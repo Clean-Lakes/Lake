@@ -4449,7 +4449,12 @@ for(const legacy of [false,true])test(`direct ACP Worker ${legacy?'legacy cumula
  assert.deepEqual(operation.data.external_reply,{id:last.publicTextId,content:last.publicText});
  assert.equal(operation.status,'completed','the late terminal event preserves the public message metadata');
  assert.equal(message.content,legacy?audit:report,'the synthetic final message cannot append earlier progress again');
- const updates=f.app.store.db.prepare('SELECT value FROM events WHERE session=? ORDER BY seq').all(receipt.assignment.sessionId).map(row=>JSON.parse(row.value)).filter(event=>event.textUpdate);
+ const packets=f.app.store.events(receipt.assignment.sessionId,0);
+ const tools=packets.flatMap(packet=>packet.externalToolUpdate?[packet.externalToolUpdate]:[]);
+ assert.deepEqual(tools[0],{id:run.id,taskId:run.taskId,rootTurnId:run.rootTurnId,progress:{total:1,running:1,failed:0}});
+ assert.ok(tools.some(update=>update.progress.total===1&&update.progress.running===0));
+ assert.deepEqual(operation.data.external_tool_progress,tools.at(-1).progress);
+ const updates=packets.filter(event=>event.textUpdate);
  assert.deepEqual(updates.at(-1).textUpdate.externalReply,{id:last.publicTextId,content:last.publicText});
  assert.equal(updates.at(-1).textUpdate.content,audit);
  const page=await f.api(`/api/sessions/${channel.sessionId}/channel`);

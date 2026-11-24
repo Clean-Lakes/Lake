@@ -3,9 +3,9 @@ import type {SessionEvent,SessionSnapshot,SpecialistReplyAuthor} from '../../sha
 import {SpecialistExecutionProcess} from './CodexActivity';
 import {specialistActivity} from '../../shared/codex-activity';
 import {api} from './api';
-import {applyLiveText} from './liveTextUpdates';
+import {applyExternalToolUpdate,applyLiveText} from './liveTextUpdates';
 import {acceptSnapshot} from './snapshotUpdates';
-import {awaitingPilotReport,pilotSpecialistBinding,pilotSpecialistPresentation,specialistSnapshotMatches,type PilotReplyPresentation,type PilotSpecialistRow} from './pilotSpecialistReplies';
+import {awaitingPilotReport,pilotSpecialistBinding,pilotSpecialistPresentation,pilotSpecialistToolLabel,specialistSnapshotMatches,type PilotReplyPresentation,type PilotSpecialistRow} from './pilotSpecialistReplies';
 import {pilotIdentity} from './superAgentPresentation';
 import {ReplyIdentity} from './ReplyIdentity';
 import {AssistantMarkdown} from './AssistantMarkdown';
@@ -45,7 +45,7 @@ function useSpecialistReply(row:PilotSpecialistRow,connected:boolean,visible:boo
   const controller=new AbortController();let disposed=false,busy=false,queued=false,healthy=false,streamOpen=false;
   let latest=state?.binding===binding?state.snapshot:undefined,frame:number|undefined,timer:ReturnType<typeof setTimeout>|undefined,stream:EventSource|undefined;
   let snapshotFailureSince:number|undefined;
-  let events:SessionEvent[]=[];
+  let frameHasText=false;
   const refresh=async()=>{
    if(busy){queued=true;return;}busy=true;
    try{
@@ -54,9 +54,12 @@ function useSpecialistReply(row:PilotSpecialistRow,connected:boolean,visible:boo
     snapshotFailureSince=undefined;
     healthy=streamOpen;
     // A response for a superseded binding cannot replace this row's prose.
-    if(next&&(!latest||next.cursor>=latest.cursor))latest=acceptSnapshot(latest??null,next);
+    if(next&&(!latest||next.cursor>=latest.cursor)){
+     if(next.ai?.rootTurnId!==latest?.ai?.rootTurnId)frameHasText=false;
+     latest=acceptSnapshot(latest??null,next);
+    }
     const snapshot=latest;
-    setState(current=>current?.binding===binding&&current.snapshot===snapshot&&!current.failed?current:{binding,snapshot,failed:false});
+    if(frame===undefined)setState(current=>current?.binding===binding&&current.snapshot===snapshot&&!current.failed?current:{binding,snapshot,failed:false});
    }catch{
     if(disposed)return;
     healthy=false;
@@ -69,15 +72,17 @@ function useSpecialistReply(row:PilotSpecialistRow,connected:boolean,visible:boo
   const schedule=()=>{if(!timer)timer=setTimeout(()=>{timer=undefined;void refresh();},100);};
   const receive=(event:SessionEvent)=>{
    try{
-    if(event.sessionId!==row.worker.sessionId||typeof event.seq!=='number'||latest&&event.seq<=latest.cursor)return;
-    if(event.textUpdate&&applyLiveText(latest??null,event)){
-     events.push(event);
+    if(event.sessionId!==row.worker.sessionId||!Number.isSafeInteger(event.seq)||latest&&event.seq<=latest.cursor)return;
+    const next=event.externalToolUpdate?applyExternalToolUpdate(latest??null,event):event.textUpdate?applyLiveText(latest??null,event):null;
+    if(next){
+     latest=next;frameHasText||=!!event.textUpdate;
      if(frame===undefined)frame=requestAnimationFrame(()=>{
       frame=undefined;if(disposed)return;
-      for(const item of events)latest=applyLiveText(latest??null,item)??latest;
-      events=[];snapshotFailureSince=undefined;
+      const snapshot=latest,hasText=frameHasText;
+      frameHasText=false;snapshotFailureSince=undefined;
       healthy=streamOpen;
-      setState({binding,snapshot:latest,failed:false,livePacket:true});
+      setState(current=>({binding,snapshot,failed:false,livePacket:hasText||
+       current?.binding===binding&&current.snapshot?.ai?.rootTurnId===snapshot?.ai?.rootTurnId&&current.livePacket}));
      });
     }else schedule();
    }catch{schedule();}
@@ -169,7 +174,6 @@ export function PilotSpecialistReplyView({
  const collapseProcess=hasActivity&&!!report&&!!text.trim();
  const hasProse=!!text.trim()||hasTranscriptProse;
  const statusMotion=working&&visible&&!awaitingReport&&status?.phase!=='settled';
- const thinking=moving&&row.activity.phase==='thinking'&&allowsAnimalThinking(snapshot?.ai)&&(!status||status.phase==='thinking')&&!hasProse&&projected?.card?.type!=='plan_reference';
  const snapshotLabel=status&&(status.phase==='waiting'||status.phase==='settled'||row.activity.phase==='thinking'&&status.phase!=='thinking')?status.state:undefined;
  const updating=row.activity.phase==='updating';
  // A brief workspace gap must not hide a real question or failure. A terminal
@@ -178,20 +182,24 @@ export function PilotSpecialistReplyView({
  const label=available?(updating?(row.continuity==='terminal'?row.activity.label:interruptionLabel??row.activity.label):snapshotLabel??row.activity.label):'进度暂未更新，正在重连';
  const waitingLabel=status?.phase==='waiting'?status.state
   :['waiting_approval','waiting_input','waiting_external'].includes(row.activity.phase)?row.activity.label:undefined;
+ const toolLabel=!hasProse&&working&&!awaitingReport&&!waitingLabel?pilotSpecialistToolLabel(row,statusSnapshot):undefined;
+ const thinking=!toolLabel&&moving&&row.activity.phase==='thinking'&&allowsAnimalThinking(snapshot?.ai)&&(!status||status.phase==='thinking')&&!hasProse&&projected?.card?.type!=='plan_reference';
  const inlineWait=text&&available&&!report&&!awaitingReport&&!updating?waitingLabel:undefined;
+ const bodyStatus=toolLabel??label;
  const planState=projected?.card?.type==='plan_reference'?(projected.card.data as {state:'saved'|'writing'|'incomplete'}).state:undefined;
  const contentState:PilotReplyContentState={
   binding,
   kind:planState?'plan':text||report?'prose':'status',id:report?.id??entry?.card?.id??'',
-  text:planState??(report?text:text||(thinking?lakeAvatarThinking[appearance.icon].label:label)),
+  text:planState??(report?text:text||(thinking?lakeAvatarThinking[appearance.icon].label:bodyStatus)),
   live:working&&visible&&!awaitingReport,
+  liveToolProgress:!!toolLabel,
   arrive:!!text&&(report?arriveReport:working&&(!!livePacket||observed)),
  };
  const process=showsTranscript&&!planState&&<SpecialistExecutionProcess key="process" items={transcript} live={working&&visible}
   animateInitial={livePacket||observed} report={report} cursorAvatar={working&&!awaitingReport?appearance.icon:undefined}
   collapse={collapseProcess} connected={available&&visible} onInspect={onInspectProcess}/>;
  const reply=<PilotReplyContent key="reply" state={contentState} onPresented={report?reportPresented:undefined} active={(moving||!!report&&!['failed','cancelled'].includes(row.worker.task.state))&&available&&visible}>
-   {planState?<PlanReference state={planState}/>:showsTranscript&&!report?null:text?<PilotReplyProse text={text} active={working&&visible&&!awaitingReport} animateInitial={livePacket} cursorAvatar={working&&!awaitingReport?appearance.icon:undefined}/>:report||awaitingReport?null:thinking?<ReplyProcessStatus><LiveTextMotionLabel active={statusMotion} glow className="pilot-specialist-thinking-label">{lakeAvatarThinking[appearance.icon].label}</LiveTextMotionLabel></ReplyProcessStatus>:<ReplyProcessStatus active={statusMotion}>{label}</ReplyProcessStatus>}
+   {planState?<PlanReference state={planState}/>:showsTranscript&&!report?null:text?<PilotReplyProse text={text} active={working&&visible&&!awaitingReport} animateInitial={livePacket} cursorAvatar={working&&!awaitingReport?appearance.icon:undefined}/>:report||awaitingReport?null:thinking?<ReplyProcessStatus><LiveTextMotionLabel active={statusMotion} glow className="pilot-specialist-thinking-label">{lakeAvatarThinking[appearance.icon].label}</LiveTextMotionLabel></ReplyProcessStatus>:<ReplyProcessStatus active={statusMotion}>{bodyStatus}</ReplyProcessStatus>}
    {report&&<MessageAttachments message={report} sessionId={report.sessionId}/>}
  </PilotReplyContent>;
  return <section className="ai-chat-message ai-role-assistant pilot-specialist-reply" data-worker-id={row.worker.id} data-task-id={row.worker.task.taskId} data-phase={report?'settled':row.activity.phase} data-report-id={report?.id} aria-label={`${row.author.name}的回复`}>

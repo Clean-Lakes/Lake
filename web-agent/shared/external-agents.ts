@@ -1,4 +1,4 @@
-import type {AICard} from './contracts';
+import type {AICard,ExternalToolProgress} from './contracts';
 export const externalAgentNames={codex:'Codex','claude-code':'Claude Code',antigravity:'Google Antigravity'} as const;
 export type ExternalAgentId = keyof typeof externalAgentNames;
 export const cliDefaultAuthentication = {'claude-code':'claude-local',antigravity:'antigravity-google'} as const;
@@ -24,6 +24,20 @@ export function executionCardTitle(card:AICard){
   data.external_run_id===card.id&&data.external_runtime_kind==='codex-app-server'?'codex-app-server':undefined);
  return card.title==='Codex · ACP'?'Codex':card.title;
 }
+
+export function directExternalOperationData(card:AICard|undefined,rootTurnId:string){
+ const data=card?.data as Record<string,unknown>|undefined;
+ return card?.type==='operation'&&data?.source==='external_agent'&&data.external_run_id===card.id&&
+  data.root_turn_id===rootTurnId&&!data.agentRunId&&!data.childSessionId?data:undefined;
+}
+
+export function isExternalToolProgress(value:unknown):value is ExternalToolProgress{
+ if(!value||typeof value!=='object')return false;
+ const {total,running,failed}=value as ExternalToolProgress;
+ return Number.isSafeInteger(total)&&total>0&&Number.isSafeInteger(running)&&running>=0&&
+  Number.isSafeInteger(failed)&&failed>=0&&failed+running<=total;
+}
+
 export type AgentModelRef = {modelId:string;providerId?:string};
 export type AgentBackendRef = {kind:'native';model?:AgentModelRef} | {kind:'acp';agent:StoredExternalAgentId;revision?:number;model?:AgentModelRef};
 export type CodexProjectOverrides = {modelOverride?:string;reasoningEffortOverride?:string};

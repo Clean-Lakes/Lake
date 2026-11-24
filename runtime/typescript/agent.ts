@@ -1,7 +1,7 @@
 import {pilotConfigurationToolNames} from './configuration-tool-names';
 import {externalExecutionName,isExternalAgentId} from '../../web-agent/shared/external-agents';
 import {captureSpecialistActivity} from './codex-conversation';
-import {externalReplyTextUpdate} from './external-reply-events';
+import {externalReplyTextUpdate,externalToolProgressUpdate} from './external-reply-events';
 import {prepareSessionArchive} from "./session-archive";
 import {finalReportBoundary} from "./final-report";
 import {messageReferences, type MessageInput} from "./message-input";
@@ -134,10 +134,14 @@ export class LakeAgents {
       if(event.publicTextId&&typeof event.publicText==='string')card.data={...(card.data??{}),external_reply:{id:event.publicTextId,content:this.redact(event.publicText)}};
     }
     if(event.kind==='status'){card.status=event.status==='completed'?'completed':['failed','cancelled','unknown','interrupted'].includes(event.status??'')?event.status!:'running';if(run.summary||run.error)card.content=run.summary||run.error||'';}
+    const externalToolUpdate=externalToolProgressUpdate(run,event);
     card.title=externalExecutionName(run.agent,run.runtimeKind);
-    card.data={...(card.data??{}),external_agent:run.agent,external_runtime_kind:run.runtimeKind,external_state:run.state,external_usage:run.usage,external_events:run.events.filter(item=>item.kind==='tool'||item.kind==='tool_update').slice(-16)};
+    card.data={...(card.data??{}),external_agent:run.agent,external_runtime_kind:run.runtimeKind,external_state:run.state,external_usage:run.usage,
+      external_events:run.events.filter(item=>item.kind==='tool'||item.kind==='tool_update').slice(-16),
+      ...(externalToolUpdate&&{external_tool_progress:externalToolUpdate.progress})};
     const activity=captureSpecialistActivity(run,event,card);
-    this.update(sessionId,view,activity?{textUpdate:activity}:externalReplyTextUpdate(run,event,{...card,content:this.redact(card.content??'')},rootTurnId));
+    this.update(sessionId,view,activity?{textUpdate:activity,...(externalToolUpdate&&{externalToolUpdate})}:externalToolUpdate?{externalToolUpdate}:
+      externalReplyTextUpdate(run,event,{...card,content:this.redact(card.content??'')},rootTurnId));
   }
   private externalActor(sessionId:string,profile:HostProfile,runtime:AgentRuntime,context:Pick<HostToolContext,'toolCallId'|'abortSignal'|'lakeSubagent'>,purpose:ExternalActor['purpose']='segment'):ExternalActor{
     if(profile.conversation){

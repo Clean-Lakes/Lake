@@ -1,18 +1,19 @@
 import {useEffect,useLayoutEffect,useMemo,useRef,useState,type ReactNode} from 'react';
 import {animateReplyEntrance} from './replyEntrance';
 
-export type PilotReplyContentState={binding:string;kind:'prose'|'plan'|'status';id:string;text:string;live?:boolean;arrive?:boolean};
+export type PilotReplyContentState={binding:string;kind:'prose'|'plan'|'status';id:string;text:string;live?:boolean;liveToolProgress?:boolean;arrive?:boolean};
 export const PILOT_REPLY_TRANSITION_MS=160;
 export const PILOT_REPLY_EXIT_MS=80;
 const visibleClip='inset(0% 0% 0% 0%)',hiddenClip='inset(0% 100% 0% 0%)';
 
-function startsProse(previous:PilotReplyContentState|undefined,next:PilotReplyContentState){
- return previous?.kind==='status'&&next.kind==='prose'&&(next.live||next.arrive);
+function presentsImmediately(previous:PilotReplyContentState|undefined,next:PilotReplyContentState){
+ return previous?.kind==='status'&&next.kind==='prose'&&(next.live||next.arrive)||
+  next.kind==='status'&&next.live&&next.liveToolProgress;
 }
 
 /** Only a replacement needs a transition; received prefixes already stream smoothly. */
 export function changesPilotReplyContent(previous:PilotReplyContentState|undefined,next:PilotReplyContentState){
- if(!previous||previous.binding!==next.binding||startsProse(previous,next))return false;
+ if(!previous||previous.binding!==next.binding||presentsImmediately(previous,next))return false;
  if(previous.kind===next.kind&&previous.text===next.text)return false;
  return previous.kind!==next.kind||previous.id!==next.id;
 }
@@ -34,7 +35,7 @@ export class PilotReplyContentTransition {
  update(next:PilotReplyContentState,enabled:boolean,height?:number){
   this.target=next;
   const canAnimate=enabled&&typeof this.surface.animate==='function';
-  if(!canAnimate||this.current?.binding!==next.binding||startsProse(this.current,next)){
+  if(!canAnimate||this.current?.binding!==next.binding||presentsImmediately(this.current,next)){
    this.stop();this.current=next;this.height=height;this.commit(next);
    if(canAnimate&&next.kind==='prose'&&next.arrive)this.beginEntry(true);
    else this.settled(next);

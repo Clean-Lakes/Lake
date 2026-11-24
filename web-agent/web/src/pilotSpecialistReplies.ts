@@ -1,4 +1,5 @@
-import type {Message,SessionSnapshot,SpecialistChannelEntry,SpecialistReplyAuthor,SuperWorker,SuperWorkspace} from '../../shared/contracts';
+import type {AICard,Message,SessionSnapshot,SpecialistChannelEntry,SpecialistReplyAuthor,SuperWorker,SuperWorkspace} from '../../shared/contracts';
+import {directExternalOperationData,isExternalToolProgress} from '../../shared/external-agents';
 import {liveSpecialistReplies} from '../../shared/specialist-replies';
 
 type PilotSpecialistActivity=Omit<NonNullable<SuperWorker['activity']>,'phase'>&{phase:NonNullable<SuperWorker['activity']>['phase']|'updating'};
@@ -117,9 +118,8 @@ export function pilotSpecialistPresentation(row:PilotSpecialistRow,snapshot:Sess
  return pilotSpecialistReply(row,snapshot);
 }
 
-/** Public current-invocation prose only; thinking, tools and old replies stay private. */
-export function pilotSpecialistReply(row:PilotSpecialistRow,snapshot?:SessionSnapshot){
- if(!snapshot||!specialistSnapshotMatches(row,snapshot)||row.activity.phase==='queued')return undefined;
+function pilotWorkerInvocation(row:PilotSpecialistRow,snapshot:SessionSnapshot){
+ if(!specialistSnapshotMatches(row,snapshot)||row.activity.phase==='queued')return undefined;
  const view=snapshot.ai;
  if(!view?.turnStartedAt||!view.rootTurnId)return undefined;
  // A missing activity no longer proves where a new invocation came from: it
@@ -127,17 +127,46 @@ export function pilotSpecialistReply(row:PilotSpecialistRow,snapshot?:SessionSna
  if(row.continuity&&view.rootTurnId!==row.observedRootTurnId)return undefined;
  const started=Date.parse(view.turnStartedAt),source=Date.parse(row.sourceCreatedAt);
  if(!Number.isFinite(started)||!Number.isFinite(source)||started<source)return undefined;
+ return {view,rootTurnId:view.rootTurnId,turnStartedAt:view.turnStartedAt};
+}
+
+function pilotExternalOperation(row:PilotSpecialistRow,snapshot:SessionSnapshot,rootTurnId:string){
  const backend=row.worker.execution?.backend,execution=snapshot.superagent?.execution;
  const runs=backend?.kind==='acp'&&execution?.backend.kind==='acp'&&execution.backend.agent===backend.agent?
   new Set(execution.runs.filter(run=>run.scope==='worker'&&run.agent===backend.agent).map(run=>run.id)):new Set<string>();
+ const taskId=row.worker.task.executionGoalId??row.worker.task.taskId;
+ return (card:AICard)=>{
+  if(!runs.has(card.id))return undefined;
+  const data=directExternalOperationData(card,rootTurnId);
+  return data?.taskId===taskId?data:undefined;
+ };
+}
+
+export function pilotSpecialistToolLabel(row:PilotSpecialistRow,snapshot?:SessionSnapshot){
+ if(!snapshot)return undefined;
+ const invocation=pilotWorkerInvocation(row,snapshot);
+ if(!invocation||invocation.view.status!=='running')return undefined;
+ const operation=pilotExternalOperation(row,snapshot,invocation.rootTurnId);
+ const card=invocation.view.cards.filter(card=>card.status==='running'&&operation(card)).at(-1);
+ const progress=card&&operation(card)?.external_tool_progress;
+ if(!isExternalToolProgress(progress))return undefined;
+ const {total,running,failed}=progress,ended=total-running;
+ return ['工具调用',running>0&&`${running} 项执行中`,ended>0&&`${ended} 项已结束`,failed>0&&`${failed} 项失败`].filter(Boolean).join(' · ');
+}
+
+/** Public current-invocation prose only; thinking, tools and old replies stay private. */
+export function pilotSpecialistReply(row:PilotSpecialistRow,snapshot?:SessionSnapshot){
+ if(!snapshot)return undefined;
+ const invocation=pilotWorkerInvocation(row,snapshot);
+ if(!invocation)return undefined;
+ const {view,rootTurnId,turnStartedAt}=invocation;
+ const operation=pilotExternalOperation(row,snapshot,rootTurnId);
  const cards=view.cards.map(card=>{
-  const data=card.data as Record<string,unknown>|undefined;
-  const direct=card.type==='operation'&&runs.has(card.id)&&data?.source==='external_agent'&&data.external_run_id===card.id&&
-   data.taskId===(row.worker.task.executionGoalId??row.worker.task.taskId)&&data.root_turn_id===view.rootTurnId&&!data.agentRunId&&!data.childSessionId;
-  const reply=direct?data?.external_reply as {id?:unknown;content?:unknown}|undefined:undefined;
+  const data=operation(card);
+  const reply=data?.external_reply as {id?:unknown;content?:unknown}|undefined;
   const publicSegment=reply&&typeof reply.id==='string'&&reply.id&&typeof reply.content==='string'?reply:undefined;
-  return direct?{...card,type:'message',...(publicSegment?{id:publicSegment.id as string,content:publicSegment.content as string}:{}),at:card.at<view.turnStartedAt!?view.turnStartedAt!:card.at}:card;
+  return data?{...card,type:'message',...(publicSegment?{id:publicSegment.id as string,content:publicSegment.content as string}:{}),at:card.at<turnStartedAt?turnStartedAt:card.at}:card;
  });
  const projectedSnapshot={...snapshot,ai:{...view,cards}};
- return liveSpecialistReplies([projectedSnapshot],[row.worker]).find(entry=>entry.reply?.turnId===view.rootTurnId);
+ return liveSpecialistReplies([projectedSnapshot],[row.worker]).find(entry=>entry.reply?.turnId===rootTurnId);
 }
