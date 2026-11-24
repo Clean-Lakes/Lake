@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import type {SessionSnapshot,SpecialistReplyAuthor,SuperWorker,SuperWorkspace} from '../../shared/contracts';
-import {InspectionRequestGuard,matchesSpecialistInspection,selectedRoleInspection,snapshotInspectionTarget,specialistInspectionWorker,workerInspectionTarget} from '../src/specialistInspection';
+import type {SessionEvent,SessionSnapshot,SpecialistReplyAuthor,SuperWorker,SuperWorkspace} from '../../shared/contracts';
+import {applySpecialistInspectionText,InspectionRequestGuard,matchesSpecialistInspection,selectedRoleInspection,snapshotInspectionTarget,specialistInspectionWorker,watchSpecialistExecution,workerInspectionTarget} from '../src/specialistInspection';
 import {inspectedCanonicalTask,latestInspectorSelection} from '../src/sessionInspectorModel';
 
 const worker:SuperWorker={id:'worker',roleId:'role',roleName:'检查专员',sessionId:'worker-session',assignmentState:'parked',task:{taskId:'task',sessionId:'worker-session',projectId:'project',title:'样例任务',state:'completed',acceptanceState:'pass',revision:1,summary:'正式结果',originRootTurnId:'task-origin'}};
@@ -77,4 +77,93 @@ test('out-of-order opening and refresh responses cannot overwrite a new target o
  assert.equal(second.signal.aborted,true);assert.equal(second.current(),false);assert.equal(refresh(),false);
  const reopened=guard.begin();assert.equal(reopened.current(),true);assert.equal(refresh(),false,'reopening never revalidates a prior refresh');
  guard.cancel();assert.equal(reopened.current(),false);
+});
+
+test('live tool text applies only to the inspected worker and its current SDK turn',()=>{
+ const saved=snapshot(),target=snapshotInspectionTarget(saved)!;
+ const running:SessionSnapshot={...saved,cursor:4,ai:{...saved.ai!,status:'running',rootTurnId:'sdk-root',cards:[],totalCards:0}};
+ const update:SessionEvent={sessionId:worker.sessionId,seq:5,type:'session',createdAt:'2026-11-24T00:00:00Z',
+  textUpdate:{target:'card',id:'thinking',cardType:'thinking',content:'开始读取工具结果',at:'2026-11-24T00:00:00Z',rootTurnId:'sdk-root'}};
+ assert.equal(applySpecialistInspectionText(running,target,update)?.ai?.cards[0]?.content,'开始读取工具结果');
+ assert.equal(applySpecialistInspectionText(running,{...target,taskId:'other-task'},update),null);
+ assert.equal(applySpecialistInspectionText(running,target,{...update,sessionId:'other-worker'}),null);
+ assert.equal(applySpecialistInspectionText(running,target,{...update,textUpdate:{...update.textUpdate!,rootTurnId:'old-turn'}}),null);
+ assert.equal(applySpecialistInspectionText({...running,ai:{...running.ai!,rootTurnId:'new-turn'}},target,update),null);
+});
+
+test('the open inspector batches worker events, serializes reads and falls back during reconnect',async t=>{
+ t.mock.timers.enable({apis:['setTimeout','setInterval']});
+ const page=Object.assign(new EventTarget(),{hidden:false});
+ const connections:FixtureStream[]=[];
+ class FixtureStream extends EventTarget {
+  onopen?:()=>void;
+  onerror?:()=>void;
+  closed=false;
+  constructor(readonly url:string){super();connections.push(this);}
+  close(){this.closed=true;}
+  emit(seq:number,type='session',sessionId=worker.sessionId,textUpdate?:SessionEvent['textUpdate']){
+   this.dispatchEvent(new MessageEvent(type,{data:JSON.stringify({sessionId,seq,type,textUpdate})}));
+  }
+ }
+ const savedSource=Object.getOwnPropertyDescriptor(globalThis,'EventSource');
+ const savedDocument=Object.getOwnPropertyDescriptor(globalThis,'document');
+ Object.defineProperty(globalThis,'EventSource',{configurable:true,value:FixtureStream});
+ Object.defineProperty(globalThis,'document',{configurable:true,value:page});
+ const reads:AbortSignal[]=[],textSequences:number[]=[];
+ let finishFirstRead!:()=>void;
+ const firstRead=new Promise<void>(resolve=>{finishFirstRead=resolve;});
+ const stop=watchSpecialistExecution(worker.sessionId,10,async signal=>{
+  reads.push(signal);
+  if(reads.length===1)await firstRead;
+ },event=>{textSequences.push(event.seq);return true;});
+ t.after(()=>{
+  stop();
+  if(savedSource)Object.defineProperty(globalThis,'EventSource',savedSource);else Reflect.deleteProperty(globalThis,'EventSource');
+  if(savedDocument)Object.defineProperty(globalThis,'document',savedDocument);else Reflect.deleteProperty(globalThis,'document');
+ });
+
+ const stream=connections[0]!;
+ assert.equal(stream.url,'/api/sessions/worker-session/events?after=10');
+ stream.onopen?.();
+ stream.emit(100,'session','other-worker');
+ stream.emit(10); // repeated cursor
+ stream.emit(11,'message',worker.sessionId,{target:'card',id:'detail',content:'实时内容'});
+ t.mock.timers.tick(1000);
+ assert.deepEqual(textSequences,[11]);
+ assert.equal(reads.length,0,'a healthy stream does not run the fallback poll or fetch for an applied text event');
+ stream.emit(12,'action');
+ stream.emit(13,'terminal');
+ t.mock.timers.tick(100);
+ assert.equal(reads.length,1);
+ stream.emit(14,'evidence');
+ t.mock.timers.tick(100);
+ assert.equal(reads.length,1,'the next read waits for the in-flight read');
+ finishFirstRead();
+ await firstRead;await Promise.resolve();await Promise.resolve();
+ assert.equal(reads.length,2,'events received during a read cause a catch-up read');
+
+ stream.onerror?.();
+ t.mock.timers.tick(100);
+ await Promise.resolve();
+ assert.equal(reads.length,3);
+ t.mock.timers.tick(900);
+ await Promise.resolve();
+ assert.equal(reads.length,4,'a disconnected inspector polls the same task');
+ stream.onopen?.();
+ t.mock.timers.tick(100);
+ await Promise.resolve();
+ assert.equal(reads.length,5,'reconnecting performs a final snapshot read');
+ t.mock.timers.tick(1000);
+ assert.equal(reads.length,5);
+
+ page.hidden=true;page.dispatchEvent(new Event('visibilitychange'));
+ assert.ok(stream.closed);
+ stream.emit(15);
+ t.mock.timers.tick(2000);
+ assert.equal(reads.length,5);
+ page.hidden=false;page.dispatchEvent(new Event('visibilitychange'));
+ assert.match(connections[1]!.url, /after=14$/);
+ stop();
+ assert.ok(connections[1]!.closed);
+ assert.ok(reads.every(signal=>signal.aborted));
 });

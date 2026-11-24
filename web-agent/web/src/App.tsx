@@ -30,7 +30,7 @@ import {useInspectorWindow} from './inspectorWindow';
 import {inspectorExitMs,retainConversation,SessionInspectorProvider,useSessionInspector,type PilotProcessTarget,type ReplyProcessSources} from './SessionInspectorContext';
 import {ReplyProcessSelect,SessionInspector} from './SessionInspector';
 import {inspectorWorker,latestInspectorSelection} from './sessionInspectorModel';
-import {InspectionRequestGuard,matchesSpecialistInspection,selectedRoleInspection,snapshotInspectionTarget,specialistInspectionWorker,workerInspectionTarget} from './specialistInspection';
+import {applySpecialistInspectionText,InspectionRequestGuard,matchesSpecialistInspection,selectedRoleInspection,snapshotInspectionTarget,specialistInspectionWorker,watchSpecialistExecution,workerInspectionTarget,type SpecialistInspectionTarget} from './specialistInspection';
 import {ServiceResourceFields} from "./ServiceResourceFields";
 import {ServiceConfigEdit} from "./ServiceConfigEdit";
 import {GrafanaResourceWebhook} from "./GrafanaEventSource";
@@ -932,6 +932,7 @@ function AppContent() {
   const [roleReplyActivity,setRoleReplyActivity]=useState<{sessionId:string;state:'running'|'waiting'|'idle'}|null>(null);
   const updateRoleReplyActivity=useCallback((id:string,state:'running'|'waiting'|'idle')=>setRoleReplyActivity(previous=>previous?.sessionId===id&&previous.state===state?previous:{sessionId:id,state}),[]);
   const [roleInspection,setRoleInspection]=useState<SessionSnapshot|null>(null);
+  const roleInspectionView=useRef(roleInspection);roleInspectionView.current=roleInspection;
   const [roleTasks,setRoleTasks]=useState<{sessionId:string;workers:SuperWorker[];page:SpecialistChannelPage}|null>(null);
   const taskListVisits=useRef(new Map<string,SpecialistTaskFilters&{scrollTop:number;taskId?:string;sessionId?:string}>());
   const taskDetailFocus=useRef<string|undefined>(undefined);
@@ -975,25 +976,48 @@ function AppContent() {
     if(!worker){handleFailure(new Error('未找到这次专员任务，或任务身份已变化，请刷新后重试'));return;}
     void inspectRoleTask(author.sessionId,worker,'execution',pilot?{pilot,specialist:author}:undefined);
   };
-  const refreshRoleInspection=async(signal?:AbortSignal)=>{
-    if(!roleInspection)return;
-    const identity=snapshotInspectionTarget(roleInspection),current=roleInspectionRequest.current.capture();
+  const refreshRoleInspection=useCallback(async(signal?:AbortSignal,target?:SpecialistInspectionTarget)=>{
+    const opened=roleInspectionView.current;
+    if(!opened)return;
+    const identity=target??snapshotInspectionTarget(opened),current=roleInspectionRequest.current.capture();
     const selected=()=>{const value=inspectionSelection.current;return value?.sessionId===identity?.sessionId&&value?.canonicalGoalId===identity?.taskId;};
-    if(!identity||!selected())return;
+    if(!identity||!matchesSpecialistInspection(opened,identity)||!selected())return;
     try{
-      const next=await api.snapshot(identity.sessionId,signal,identity.taskId);
+      const timeout=AbortSignal.timeout(12000);
+      const next=await api.snapshot(identity.sessionId,signal?AbortSignal.any([signal,timeout]):timeout,identity.taskId);
       if(signal?.aborted||!current()||!selected())return;
       if(!matchesSpecialistInspection(next,identity))throw new Error('任务不属于当前项目或执行身份已变化');
-      setRoleInspection(previous=>reuseUnchanged(previous,next));
+      setRoleInspection(previous=>{
+        if(!previous||next.cursor<previous.cursor||!matchesSpecialistInspection(previous,identity))return previous;
+        return reuseUnchanged(previous,next);
+      });
     }catch(error){if(!signal?.aborted&&current()&&selected())handleFailure(error);}
-  };
+  },[handleFailure]);
   useEffect(()=>{
-    if(!roleInspection||inspector.selection?.sessionId!==roleInspection.session.id)return;
-    const controller=new AbortController();let busy=false;
-    const refresh=async()=>{if(busy)return;busy=true;try{await refreshRoleInspection(controller.signal);}finally{busy=false;}};
-    const timer=window.setInterval(()=>void refresh(),1000);
-    return()=>{controller.abort();window.clearInterval(timer);};
-  },[sessionId,roleInspection?.session.id,roleInspection?.superagent?.task.taskId,inspector.selection?.sessionId]);
+    const opened=roleInspectionView.current;
+    if(!opened)return;
+    const target=snapshotInspectionTarget(opened);
+    if(!target||inspector.selection?.sessionId!==target.sessionId||inspector.selection.canonicalGoalId!==target.taskId)return;
+    let frame:number|undefined;
+    let text:SessionEvent[]=[];
+    const unsubscribe=watchSpecialistExecution(target.sessionId,opened.cursor,signal=>refreshRoleInspection(signal,target),event=>{
+      const view=roleInspectionView.current;
+      if(!view||!applySpecialistInspectionText(view,target,event))return false;
+      text.push(event);
+      if(frame===undefined)frame=requestAnimationFrame(()=>{
+        frame=undefined;
+        const batch=text;text=[];
+        setRoleInspection(previous=>{
+          const selection=inspectionSelection.current;
+          if(selection?.sessionId!==target.sessionId||selection.canonicalGoalId!==target.taskId||
+            !previous||!matchesSpecialistInspection(previous,target))return previous;
+          return batch.reduce((view,item)=>applySpecialistInspectionText(view,target,item)??view,previous);
+        });
+      });
+      return true;
+    });
+    return()=>{unsubscribe();if(frame!==undefined)cancelAnimationFrame(frame);};
+  },[sessionId,roleInspection?.session.id,roleInspection?.superagent?.task.taskId,inspector.selection?.sessionId,inspector.selection?.canonicalGoalId,refreshRoleInspection]);
   const inspectorOpen=!!inspectedSnapshot&&inspector.selection?.sessionId===inspectedSnapshot.session.id&&!selectedResource&&!isPlansPage;
   const selectedProjectId = selectedResource?.projectId ?? selectedSession?.projectId;
   useEffect(() => {

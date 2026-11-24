@@ -1,4 +1,6 @@
-import type {SessionSnapshot,SpecialistReplyAuthor,SuperWorker,SuperWorkspace} from '../../shared/contracts';
+import type {SessionEvent,SessionSnapshot,SpecialistReplyAuthor,SuperWorker,SuperWorkspace} from '../../shared/contracts';
+import {api} from './api';
+import {applyLiveText} from './liveTextUpdates';
 import type {InspectorSelection} from './SessionInspectorContext';
 
 export type SpecialistInspectionTarget={projectId:string;sessionId:string;taskId:string;roleId:string};
@@ -36,6 +38,93 @@ export function matchesSpecialistInspection(snapshot:SessionSnapshot,target:Spec
   (snapshot.session.workspaceRole==='worker'||(snapshot.session.workspaceRole==='router'||snapshot.session.workspaceRole==='group')&&target.roleId===`pilot:${target.projectId}`)&&
   snapshot.superagent?.roleId===target.roleId&&task?.taskId===target.taskId&&task.sessionId===target.sessionId&&
   (!task.projectId||task.projectId===target.projectId);
+}
+
+export function applySpecialistInspectionText(snapshot:SessionSnapshot,target:SpecialistInspectionTarget,event:SessionEvent){
+ const root=event.textUpdate?.rootTurnId;
+ if(snapshot.session.workspaceRole!=='worker'||!matchesSpecialistInspection(snapshot,target)||
+  !root||root!==snapshot.ai?.rootTurnId)return null;
+ return applyLiveText(snapshot,event);
+}
+
+/** A visible task gets its own session cursor. The task-scoped snapshot is
+ * authoritative for steps, tool outcomes, approvals and the finished report. */
+export function watchSpecialistExecution(
+ sessionId:string,
+ cursor:number,
+ refresh:(signal:AbortSignal)=>Promise<void>,
+ receiveText:(event:SessionEvent)=>boolean,
+){
+ const requests=new AbortController();
+ let stream:EventSource|undefined;
+ let poll:ReturnType<typeof setInterval>|undefined;
+ let scheduled:ReturnType<typeof setTimeout>|undefined;
+ let reading=false,queued=false,reconnect=false;
+ const read=async()=>{
+  if(requests.signal.aborted||document.hidden)return;
+  if(reading){queued=true;return;}
+  reading=true;
+  try{await refresh(requests.signal);}
+  finally{
+   reading=false;
+   if(queued){queued=false;void read();}
+  }
+ };
+ const schedule=()=>{
+  if(scheduled!==undefined)return;
+  scheduled=setTimeout(()=>{scheduled=undefined;void read();},100);
+ };
+ const startPolling=()=>{
+  if(poll===undefined)poll=setInterval(()=>void read(),1000);
+ };
+ const stopPolling=()=>{clearInterval(poll);poll=undefined;};
+ const disconnect=()=>{
+  stream?.close();stream=undefined;
+  stopPolling();
+  clearTimeout(scheduled);scheduled=undefined;
+ };
+ const connect=()=>{
+  if(document.hidden)return;
+  startPolling();
+  if(typeof EventSource==='undefined')return;
+  const connection=new EventSource(api.eventsUrl(sessionId,cursor),{withCredentials:true});
+  stream=connection;
+  connection.onopen=()=>{
+   if(stream!==connection)return;
+   stopPolling();
+   if(reconnect)schedule();
+   reconnect=true;
+  };
+  connection.onerror=()=>{
+   if(stream!==connection)return;
+   reconnect=true;
+   startPolling();
+   schedule();
+  };
+  const receive=(message:MessageEvent<string>)=>{
+   if(stream!==connection)return;
+   let event:SessionEvent|null;
+   try{event=JSON.parse(message.data) as SessionEvent|null;}catch{return;}
+   if(event?.sessionId!==sessionId||!Number.isSafeInteger(event.seq)||event.seq<=cursor)return;
+   cursor=event.seq;
+   if(!event.textUpdate||!receiveText(event))schedule();
+  };
+  connection.onmessage=receive;
+  for(const type of ['session','message','specialist','evidence','action','terminal']){
+   connection.addEventListener(type,receive as EventListener);
+  }
+ };
+ const visibility=()=>{
+  disconnect();
+  if(!document.hidden){connect();schedule();}
+ };
+ document.addEventListener('visibilitychange',visibility);
+ connect();
+ return ()=>{
+  document.removeEventListener('visibilitychange',visibility);
+  requests.abort();
+  disconnect();
+ };
 }
 
 /** Closing or choosing another target invalidates both pending opens and
