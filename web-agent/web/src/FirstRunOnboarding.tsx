@@ -10,6 +10,7 @@ const firstRunAvatars = ['flamingo', 'kingfisher', 'swift', 'fox', 'owl'] as con
 
 type Props = {
   editing: boolean;
+  busy: boolean;
   disabled: boolean;
   modelConfigured: boolean;
   onEditing: (value: boolean) => void;
@@ -17,12 +18,11 @@ type Props = {
   onCreate: (input: FirstProjectInput) => Promise<void>;
 };
 
-export function FirstRunOnboarding({editing,disabled,modelConfigured,onEditing,onModels,onCreate}:Props) {
+export function FirstRunOnboarding({editing,busy,disabled,modelConfigured,onEditing,onModels,onCreate}:Props) {
   const [projectName,setProjectName] = useState('');
   const [name,setName] = useState('发布专员');
   const [duties,setDuties] = useState('整理发布前检查项、验证方式和回滚条件。');
   const [avatarId,setAvatarId] = useState<LakeAvatarName>('kingfisher');
-  const [busy,setBusy] = useState(false);
   const [error,setError] = useState('');
   const entryButton = useRef<HTMLButtonElement>(null);
   const saving = useRef(false);
@@ -41,7 +41,6 @@ export function FirstRunOnboarding({editing,disabled,modelConfigured,onEditing,o
     const signature = JSON.stringify(draft);
     if (request.current?.signature !== signature) request.current = {signature, id: crypto.randomUUID()};
     saving.current = true;
-    setBusy(true);
     setError('');
     try {
       await onCreate({...draft, requestId: request.current.id});
@@ -49,7 +48,6 @@ export function FirstRunOnboarding({editing,disabled,modelConfigured,onEditing,o
       setError(readableError(reason));
     } finally {
       saving.current = false;
-      setBusy(false);
     }
   }
 

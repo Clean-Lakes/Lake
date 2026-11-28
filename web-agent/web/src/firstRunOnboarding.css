@@ -1,3 +1,18 @@
+.app-shell.first-run-shell {
+  grid-template-columns: minmax(0, 1fr);
+  grid-template-rows: minmax(0, 1fr);
+  transition: none;
+}
+
+.first-run-window {
+  height: 100%;
+  container: first-run-window / inline-size;
+}
+
+:root:is(.lake-native, .lake-windows-chrome) .first-run-window {
+  padding-block-start: var(--lake-titlebar-height, 48px);
+}
+
 .first-run {
   --first-run-muted: #53635b;
   --first-run-action: #24473d;
@@ -6,12 +21,12 @@
   --first-run-photo-shade: transparent;
   flex: 1 0 auto;
   display: grid;
-  grid-template-columns: minmax(0, 352px) minmax(0, 300px);
+  grid-template-columns: minmax(0, 360px) minmax(0, min(43cqi, 432px));
   place-content: center;
   align-items: center;
-  gap: clamp(26px, 4.2cqi, 44px);
+  gap: clamp(26px, 6.2cqi, 74px);
   min-width: 0;
-  padding: 27px;
+  padding: clamp(24px, 5.5cqi, 64px);
 }
 
 :root[data-theme="dark"] .first-run {
@@ -47,6 +62,7 @@
   position: relative;
   grid-area: 1 / 2;
   width: 100%;
+  max-height: max(240px, 68dvh);
   margin: 0;
   aspect-ratio: 6 / 7;
   overflow: hidden;
@@ -193,14 +209,14 @@
 .first-run-example:focus-visible { outline: 2px solid var(--info); outline-offset: 2px; }
 .first-run-example:disabled { color: var(--text-secondary); }
 
-@container welcome-workspace (max-width: 575px) {
+@container first-run-window (max-width: 639px) {
   .first-run {
     grid-template-columns: minmax(0, 420px);
     gap: 18px;
     padding: 18px 16px;
   }
   .first-run-intro { grid-area: 2 / 1; gap: 16px; }
-  .first-run-scene { grid-area: 1 / 1; height: clamp(112px, 27cqi, 144px); aspect-ratio: auto; }
+  .first-run-scene { grid-area: 1 / 1; height: clamp(116px, 33cqi, 166px); aspect-ratio: auto; }
   .first-run-scene img { object-position: center 55%; }
   .first-run.is-editing .first-run-scene { display: none; }
   .first-run-form-actions { gap: 3px; }
