@@ -37,6 +37,7 @@ import {emptyServiceDraft, resourceTypeOptions, resourceTypeLabel, serviceResour
 
 import {LakeLogo} from "./LakeLogo";
 import {WelcomePage,WelcomeSidebar} from "./WelcomePage";
+import {FirstRunOnboarding} from "./FirstRunOnboarding";
 import {useSessionComposerDraft} from "./sessionComposerDrafts";
 import {PilotTaskReferenceChip,pilotTaskParticipants} from './PilotTaskDirectory';
 import {MessageText} from './MessageText';
@@ -98,6 +99,7 @@ import type {
   Action,
   Catalog,
   ChatGroup,
+  FirstProjectInput,
   Message,
   AvailableModels,
   AvailableModelEntry,
@@ -262,6 +264,8 @@ function AppContent() {
   const [deleteError, setDeleteError] = useState("");
   const [deleteBusy, setDeleteBusy] = useState(false);
   const [draftProject, setDraftProject] = useState("");
+  const [firstRunEditing, setFirstRunEditing] = useState(false);
+  const [firstRunStarter, setFirstRunStarter] = useState<{sessionId: string; roleId?: string} | null>(null);
   const [dialogBusy, setDialogBusy] = useState(false);
   const [dialogError, setDialogError] = useState("");
   const [resourceKind, setResourceKind] = useState<ResourceInputType>("ssh");
@@ -314,6 +318,7 @@ function AppContent() {
   const [settingsBusy,setSettingsBusy] = useState(false);
   const consoleRef = useRef<HTMLDialogElement>(null);
   const typescriptBackend = bootstrap?.backendRuntime === 'typescript';
+  const firstRun = typescriptBackend && catalog?.projects.length === 0;
   const activeSettingsTab = availableSettingsPage(settingsTab, typescriptBackend);
   const [navigationSearchOpen, setNavigationSearchOpen] = useState(false);
   const newSessionButton = useRef<HTMLButtonElement>(null);
@@ -1378,7 +1383,21 @@ function AppContent() {
     setAuthBusy(false);
   }
   function openProjectDialog() {
+    if (firstRun) {
+      setFirstRunEditing(true);
+      if (isWorkspacePage) navigate({sessionId:null, resourceId:null});
+      else setMobileMenu(false);
+      return;
+    }
     setDraftProject(""); setDialogError(""); setDialog({ kind: "project" });
+  }
+  async function submitFirstProject(input: FirstProjectInput) {
+    const setup = await api.createFirstProject(input);
+    await refreshCatalog();
+    setFirstRunEditing(false);
+    setFirstRunStarter({sessionId:setup.routerSessionId, roleId:setup.specialist?.roleId});
+    setSidebarProjectId(setup.project.id);
+    navigate({sessionId:setup.routerSessionId, resourceId:null}, setup.project.id);
   }
   function updatePilotTaskReference(targetSession:string,task?:PilotTaskReference) {
     setPilotTaskReferences(current=>{
@@ -1931,12 +1950,37 @@ function AppContent() {
   const navigationProjects = projectList.filter(project => project.id === sidebarProject?.id);
   const itemList = activeSnapshot ? timelineItems(activeSnapshot) : [];
   const hasConversationItems=!!(itemList.length||activeSnapshot?.ai?.cards.length||activeSnapshot?.superagent||activeSnapshot?.sre?.tasks.length||activeSnapshot?.ai?.operationOutcomes?.length);
+  const starter = firstRunStarter?.sessionId === sessionId ? firstRunStarter : null;
+  const starterRole = starter?.roleId ? allMentionOptions.find(option => option.kind === 'role' && option.id === starter.roleId) : undefined;
+  const starterExample = '帮我列一份发布前的检查清单。';
+  const canUseStarter = sessionConnected && !hasMessageDraft && !pendingOperation;
+  function draftStarterExample() {
+    if (!canUseStarter || !starter || (starter.roleId && !starterRole)) return;
+    const draft = starterRole
+      ? selectComposerMention(`@ ${starterExample}`, 1, [], starterRole)
+      : {next:starterExample, references:[]};
+    setMention(null);
+    setMessageDraft(draft.next);
+    setMentionRefs(draft.references);
+    requestAnimationFrame(() => {
+      if (activeSession.current !== sessionId) return;
+      const input = messageInputRef.current;
+      input?.focus({preventScroll:true});
+      input?.setSelectionRange(draft.next.length, draft.next.length);
+    });
+  }
   const emptyConversation=<div className={selectedSuperPilot?"timeline-empty is-pilot":"timeline-empty"}>
     {selectedSuperPilot?<div className="pilot-empty-shore" aria-hidden="true">
       <SuperRoleAvatar avatarId="kingfisher" size={58} motion="still"/>
     </div>:<div className="empty-icon"><Glyph name="chat" size={25}/></div>}
     <h2>从一个问题开始</h2>
     {!selectedSuperPilot&&<p>描述你看到的故障或想核实的现象。Lake 会把调查过程、证据和需要确认的操作留在这里。</p>}
+    {starterRole && <p className="first-run-created"><Glyph name="check" size={15}/>已创建专员「{starterRole.name}」</p>}
+    {starter && (!starter.roleId || starterRole) &&
+      <button type="button" className="first-run-example" disabled={!canUseStarter} onClick={draftStarterExample}>
+        <Glyph name="return" size={16}/>
+        <span>{starterRole && <strong>@{starterRole.name}</strong>}{starterExample}</span>
+      </button>}
   </div>;
   // An empty AI view is normal before the first reply. Do not replace the
   // already mounted message tree when the engine starts publishing cards.
@@ -2351,7 +2395,9 @@ function AppContent() {
             disabled={!!sendFeedback || !sessionConnected || !!pendingOperation || !!attachmentUploads || reasoningSaving.has(sessionId) || savingModelHere || modeSaving.has(sessionId) || stoppingTurn || currentAssignment?.checking || ((composerModelConfigured || !!currentAssignment) && (!hasMessageDraft || (imageDraft.length > 0 && !acceptsInlineImages)))}
           ><Glyph name={composerSendGlyph} size={16}/></button>}
         </div></div></div></ComposerSurface></form></div>}
-      </div>{inspectorView}</div> : <WelcomePage hasProjects={projectList.length>0} projectName={sidebarProject?.name} modelConfigured={modelConfigured} modelName={bootstrap?.modelName} disabled={!connected} onCreateProject={openProjectDialog} onNewSession={()=>openSessionDialog(sidebarProject?.id??projectList[0].id)} onModels={()=>void openSettings()}/>}
+      </div>{inspectorView}</div> : firstRun ? <FirstRunOnboarding editing={firstRunEditing} disabled={!connected} modelConfigured={modelConfigured}
+        onEditing={setFirstRunEditing} onModels={()=>void openSettings()} onCreate={submitFirstProject}/>
+        : <WelcomePage hasProjects={projectList.length>0} projectName={sidebarProject?.name} modelConfigured={modelConfigured} modelName={bootstrap?.modelName} disabled={!connected} onCreateProject={openProjectDialog} onNewSession={()=>openSessionDialog(sidebarProject?.id??projectList[0].id)} onModels={()=>void openSettings()}/>}
     </main>
     <WorkspaceConsole dialogRef={consoleRef} open={isWorkspacePage} typescriptBackend={typescriptBackend}
       page={route.view==='updates'?'updates':isSettingsPage?activeSettingsTab:'workspace'} busy={isSettingsPage&&settingsBusy}

@@ -19,7 +19,7 @@ import { overlapsPrivateStorage } from "./local-shell-profile";
 import { setTimeout as delay } from "node:timers/promises";
 import { basename, dirname, join, resolve, sep } from "node:path";
 import type { ToolEntry, ToolExecutionContext } from "./sdk";
-import type { AIApproval, AIQuestionRequest, GatewayInstructionStatus, Message, SessionEvent, SessionSnapshot, SpecialistChannelInfo,
+import type { AIApproval, AIQuestionRequest, FirstProjectSetup, GatewayInstructionStatus, Message, SessionEvent, SessionSnapshot, SpecialistChannelInfo,
   SpecialistChannelPage, SpecialistQuestion, SuperProject, SuperTask, SuperWorker, SuperWorkspace } from "../../web-agent/shared/contracts";
 import type { GatewaySpecialistRef, GatewayConnection, GatewayMessage, GatewayMessageInput, GatewayMessagePage } from "../../web-agent/shared/contracts";
 import { activeResourceGrants } from "./gateway";
@@ -64,6 +64,8 @@ const questionResultBudget={maxInlineBytes:questionResultBytes,maxModelBytes:que
   preview:{maxBytes:questionResultBytes,direction:'head' as const}};
 
 type Role = { id: string; projectId: string; roleKey: string; name: string; duties: string; revision: number; avatarId?:LakeAvatarName; deletedAt?: string; execution?: import('./acp/types').AgentBackendRef };
+type ManualSpecialistProfile = {name: string; duties: string; avatar_id: LakeAvatarName};
+type FirstProjectReceipt = {hash: string; projectId: string; roleId?: string};
 type RoleMutation = {eventId: string; hash: string; result: Role; savedExecution?: {agentName: string; modelName: string}};
 type Channel = { id: string; projectId: string; roleId: string; sessionId: string; revision: number; createdAt: string };
 type InputEvent = { id: string; projectId: string; sessionId: string; messageId: string; payload: string;
@@ -538,13 +540,14 @@ export class LakeSuperagent implements AgentHost {
   }
   ensure(projectId: string): SuperProject {
     this.store.project(projectId);
-    return this.store.transaction(() => {
-      const existing = this.store.get<SuperProject>("superProjects", projectId);
-      if (existing) return existing;
-      const project: SuperProject = { projectId, routerSessionId: "sp_" + digest(projectId).slice(0, 32), version: 1 };
-      this.session(projectId, project.routerSessionId, "Pilot", "router");
-      return this.store.put("superProjects", projectId, project);
-    });
+    return this.store.transaction(() => this.ensureWorkspaceRecords(projectId));
+  }
+  private ensureWorkspaceRecords(projectId: string): SuperProject {
+    const existing = this.store.get<SuperProject>("superProjects", projectId);
+    if (existing) return existing;
+    const project: SuperProject = { projectId, routerSessionId: "sp_" + digest(projectId).slice(0, 32), version: 1 };
+    this.session(projectId, project.routerSessionId, "Pilot", "router");
+    return this.store.put("superProjects", projectId, project);
   }
   private role(projectId: string, roleId: string, includeDeleted = false) {
     const role = this.store.get<Role>("superRoles", roleId);
@@ -894,25 +897,62 @@ export class LakeSuperagent implements AgentHost {
   }
   createSpecialist(projectId: string, input: Record<string, unknown>): SpecialistChannelInfo {
     this.security?.check();
-    if (Object.keys(input).some(key => !['name', 'duties', 'avatarId', 'requestId'].includes(key)))
+    const {requestId, ...draft} = input;
+    const profile = this.manualSpecialistProfile(draft);
+    const roleKey = 'manual-' + digest(text(requestId, '添加专员请求', 128));
+    const project = this.ensure(projectId);
+    const {channel, created} = this.store.transaction(() => this.writeManualSpecialist(projectId, roleKey, profile));
+    if (created) this.notify(project.routerSessionId, 'specialist');
+    return this.channelView(channel);
+  }
+  private manualSpecialistProfile(input: Record<string, unknown>): ManualSpecialistProfile {
+    if (Object.keys(input).some(key => !['name', 'duties', 'avatarId'].includes(key)))
       throw new HttpError(400, '专员表单包含不支持的字段');
     const {avatarId} = input;
     if (typeof avatarId !== 'string' || !isLakeAvatarName(avatarId)) throw new HttpError(400, '请选择有效的专员头像');
-    const profile = {
+    return {
       name: this.agents.redact(text(input.name, '专员名称', 128).trim().replace(/\s+/g, ' ')),
       duties: this.agents.redact(text(input.duties, '角色描述', 4096).trim()),
       avatar_id: avatarId,
     };
-    const roleKey = 'manual-' + digest(text(input.requestId, '添加专员请求', 128));
-    const project = this.ensure(projectId);
-    const {channel, created} = this.store.transaction(() => {
-      const existing = this.roleByKey(projectId, roleKey);
-      const role = this.roleForCreation(projectId, roleKey, profile, existing, undefined, {kind:'acp',agent:'codex'});
-      if (!existing) this.store.put('superRoles', role.id, role);
-      return {channel: this.ensureChannel(role), created: !existing};
+  }
+  private writeManualSpecialist(projectId: string, roleKey: string, profile: ManualSpecialistProfile) {
+    const existing = this.roleByKey(projectId, roleKey);
+    const role = this.roleForCreation(projectId, roleKey, profile, existing, undefined, {kind:'acp',agent:'codex'});
+    if (!existing) this.store.put('superRoles', role.id, role);
+    return {channel: this.ensureChannel(role), created: !existing};
+  }
+  createFirstProject(input: Record<string, unknown>): FirstProjectSetup {
+    this.security?.check();
+    if (Object.keys(input).some(key => !['name', 'requestId', 'specialist'].includes(key)))
+      throw new HttpError(400, '项目引导表单包含不支持的字段');
+    const name = text(input.name, '项目名称', 320).trim();
+    if (name.length > 80) throw new HttpError(400, '项目名称不能超过 80 个字符');
+    const key = digest(text(input.requestId, '项目引导请求', 128));
+    const draft = record(input.specialist);
+    if (input.specialist !== undefined && !draft) throw new HttpError(400, '首位专员的资料无效');
+    const profile = draft && this.manualSpecialistProfile(draft);
+    const hash = digest({name, specialist: draft});
+
+    // Keep the project, router, specialist and retry receipt in one commit.
+    const {project, workspace, channel} = this.store.transaction(() => {
+      const receipt = this.store.get<FirstProjectReceipt>('firstProjectReceipts', key);
+      if (receipt) {
+        if (receipt.hash !== hash) throw new HttpError(409, '项目引导已提交，请刷新工作台');
+        return {
+          project: this.store.project(receipt.projectId),
+          workspace: this.store.require<SuperProject>('superProjects', receipt.projectId),
+          channel: receipt.roleId ? this.store.require<Channel>('superChannels', receipt.roleId) : undefined,
+        };
+      }
+      if (this.store.activeProjects().length) throw new HttpError(409, '已有项目，请刷新后打开工作台');
+      const project = this.store.createProject(name);
+      const workspace = this.ensureWorkspaceRecords(project.id);
+      const channel = profile ? this.writeManualSpecialist(project.id, 'manual-' + key, profile).channel : undefined;
+      this.store.put<FirstProjectReceipt>('firstProjectReceipts', key, {hash, projectId: project.id, roleId: channel?.roleId});
+      return {project, workspace, channel};
     });
-    if (created) this.notify(project.routerSessionId, 'specialist');
-    return this.channelView(channel);
+    return {project, routerSessionId: workspace.routerSessionId, ...(channel && {specialist: this.channelView(channel)})};
   }
   private savedExecutionLabel(role: Role) {
     const backend = role.execution, model = backend?.model;
