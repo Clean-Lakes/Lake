@@ -26,6 +26,17 @@ export type Project = {
   createdAt: string;
 };
 
+export type FirstProjectInput = {
+  name: string;
+  requestId: string;
+  specialist?: {name: string; duties: string; avatarId: LakeAvatarName};
+};
+export type FirstProjectSetup = {
+  project: Project;
+  routerSessionId: string;
+  specialist?: SpecialistChannelInfo;
+};
+
 export type LayeredMemoryActor = { kind: "pilot" | "worker"; projectId: string; roleId?: string; sessionId?: string };
 export type LayeredMemoryScope = { key: string; kind: "user" | "project" | "role"; name: string; projectId?: string; roleId?: string };
 export type LayeredMemorySettings = { useEnabled: boolean; extractionEnabled: boolean; revision: number };

@@ -175,6 +175,15 @@
       ]
     },
     {
+      "name": "createFirstProject",
+      "routes": [
+        {
+          "method": "POST",
+          "path": "\"/api/projects/onboarding\""
+        }
+      ]
+    },
+    {
       "name": "createGatewayConnection",
       "routes": [
         {

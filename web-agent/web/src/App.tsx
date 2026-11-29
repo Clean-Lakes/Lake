@@ -39,6 +39,7 @@ import {emptyServiceDraft, resourceTypeOptions, resourceTypeLabel, serviceResour
 
 import {LakeLogo} from "./LakeLogo";
 import {WelcomePage,WelcomeSidebar} from "./WelcomePage";
+import {FirstRunOnboarding} from "./FirstRunOnboarding";
 import {useSessionComposerDraft} from "./sessionComposerDrafts";
 import {PilotTaskReferenceChip,pilotTaskParticipants} from './PilotTaskDirectory';
 import {MessageText} from './MessageText';
@@ -101,6 +102,7 @@ import type {
   Action,
   Catalog,
   ChatGroup,
+  FirstProjectInput,
   Message,
   AvailableModels,
   AvailableModelEntry,
@@ -265,6 +267,9 @@ function AppContent() {
   const [deleteError, setDeleteError] = useState("");
   const [deleteBusy, setDeleteBusy] = useState(false);
   const [draftProject, setDraftProject] = useState("");
+  const [firstRunEditing, setFirstRunEditing] = useState(false);
+  const [firstRunSaving, setFirstRunSaving] = useState(false);
+  const [firstRunStarter, setFirstRunStarter] = useState<{sessionId: string; roleId?: string} | null>(null);
   const [dialogBusy, setDialogBusy] = useState(false);
   const [dialogError, setDialogError] = useState("");
   const [resourceKind, setResourceKind] = useState<ResourceInputType>("ssh");
@@ -317,6 +322,7 @@ function AppContent() {
   const [settingsBusy,setSettingsBusy] = useState(false);
   const consoleRef = useRef<HTMLDialogElement>(null);
   const typescriptBackend = bootstrap?.backendRuntime === 'typescript';
+  const firstRun = typescriptBackend && (catalog?.projects.length === 0 || firstRunSaving);
   const activeSettingsTab = availableSettingsPage(settingsTab, typescriptBackend);
   const [navigationSearchOpen, setNavigationSearchOpen] = useState(false);
   const newSessionButton = useRef<HTMLButtonElement>(null);
@@ -329,13 +335,13 @@ function AppContent() {
         if(!button||button.disabled||button.closest('[hidden],[inert]')||document.querySelector('dialog[open],[role="dialog"]:not(dialog),.modal-scrim'))return;
         event.preventDefault();button.click();return;
       }
-      if(event.key.toLowerCase()!=="k" || document.querySelector('dialog[open],[role="dialog"]:not(dialog),.modal-scrim'))return;
+      if(firstRun || event.key.toLowerCase()!=="k" || document.querySelector('dialog[open],[role="dialog"]:not(dialog),.modal-scrim'))return;
       event.preventDefault();
       setNavigationSearchOpen(true);
     };
     window.addEventListener("keydown", shortcut);
     return () => window.removeEventListener("keydown", shortcut);
-  }, []);
+  }, [firstRun]);
   const [compactNavigation, setCompactNavigation] = useState(() => matchMedia("(max-width: 700px)").matches);
   useEffect(() => {
     const media = matchMedia("(max-width: 700px)");
@@ -1386,7 +1392,25 @@ function AppContent() {
     setAuthBusy(false);
   }
   function openProjectDialog() {
+    if (firstRun) {
+      setFirstRunEditing(true);
+      if (isWorkspacePage) navigate({sessionId:null, resourceId:null});
+      return;
+    }
     setDraftProject(""); setDialogError(""); setDialog({ kind: "project" });
+  }
+  async function submitFirstProject(input: FirstProjectInput) {
+    setFirstRunSaving(true);
+    try {
+      const setup = await api.createFirstProject(input);
+      await refreshCatalog();
+      setFirstRunEditing(false);
+      setFirstRunStarter({sessionId:setup.routerSessionId, roleId:setup.specialist?.roleId});
+      setSidebarProjectId(setup.project.id);
+      navigate({sessionId:setup.routerSessionId, resourceId:null}, setup.project.id);
+    } finally {
+      setFirstRunSaving(false);
+    }
   }
   function updatePilotTaskReference(targetSession:string,task?:PilotTaskReference) {
     setPilotTaskReferences(current=>{
@@ -1969,12 +1993,37 @@ function AppContent() {
     return channel&&!member.unavailable?[{roleId:member.roleId,roleName:channel.roleName,avatarId:channel.avatarId??member.avatarId,
       selected:mentionRefs.some(ref=>ref.kind==='role'&&ref.resourceId===member.roleId)}]:[];
   }):[];
+  const starter = firstRunStarter?.sessionId === sessionId ? firstRunStarter : null;
+  const starterRole = starter?.roleId ? allMentionOptions.find(option => option.kind === 'role' && option.id === starter.roleId) : undefined;
+  const starterExample = '帮我列一份发布前的检查清单。';
+  const canUseStarter = sessionConnected && !hasMessageDraft && !pendingOperation;
+  function draftStarterExample() {
+    if (!canUseStarter || !starter || (starter.roleId && !starterRole)) return;
+    const draft = starterRole
+      ? selectComposerMention(`@ ${starterExample}`, 1, [], starterRole)
+      : {next:starterExample, references:[]};
+    setMention(null);
+    setMessageDraft(draft.next);
+    setMentionRefs(draft.references);
+    requestAnimationFrame(() => {
+      if (activeSession.current !== sessionId) return;
+      const input = messageInputRef.current;
+      input?.focus({preventScroll:true});
+      input?.setSelectionRange(draft.next.length, draft.next.length);
+    });
+  }
   const emptyConversation=isChatGroup?null:<div className={selectedSuperPilot?"timeline-empty is-pilot":"timeline-empty"}>
     {selectedSuperPilot?<div className="pilot-empty-shore" aria-hidden="true">
       <SuperRoleAvatar avatarId="kingfisher" size={58} motion="still"/>
     </div>:<div className="empty-icon"><Glyph name="chat" size={25}/></div>}
     <h2>从一个问题开始</h2>
     {!selectedSuperPilot&&<p>描述你看到的故障或想核实的现象。Lake 会把调查过程、证据和需要确认的操作留在这里。</p>}
+    {starterRole && <p className="first-run-created"><Glyph name="check" size={15}/>已创建专员「{starterRole.name}」</p>}
+    {starter && (!starter.roleId || starterRole) &&
+      <button type="button" className="first-run-example" disabled={!canUseStarter} onClick={draftStarterExample}>
+        <Glyph name="return" size={16}/>
+        <span>{starterRole && <strong>@{starterRole.name}</strong>}{starterExample}</span>
+      </button>}
   </div>;
   // An empty AI view is normal before the first reply. Do not replace the
   // already mounted message tree when the engine starts publishing cards.
@@ -2094,6 +2143,7 @@ function AppContent() {
     onUpdated={()=>{if(roleInspection)void refreshRoleInspection();else void refreshCurrent();}}/>;
 
   const noticeView = notice && <div className="toast" role="status"><Glyph name="check" size={17}/>{notice}<button aria-label="关闭提示" onClick={() => setNotice("")}><Glyph name="close" size={14}/></button></div>;
+  const connectionWarning = connection.warning && warningSessionId === sessionId && <div className="system-banner offline-banner" role="alert"><Glyph name="alert" size={18}/><span>{visibleSessionError || "实时连接已断开。当前内容可能不是最新状态，操作已暂停。"}</span><button onClick={() => sessionId ? setSessionReload(value => value + 1) : void loadApp()}><Glyph name="refresh" size={15}/>重试</button></div>;
   const workspaceOverlayOpen = Boolean(memoryProject || bulkConfirmation || navigationDelete || dialog);
   const workspaceOverlays = <>
     {memoryProject && <ProjectMemory key={memoryProject.id} project={memoryProject} onClose={() => setMemoryProject(null)}/>}
@@ -2147,6 +2197,47 @@ function AppContent() {
     },
     onWorker:(worker:SuperWorker)=>navigate({sessionId:worker.sessionId,resourceId:null}),onChannel:openSpecialistTaskList,
   };
+  const workspaceConsole = <WorkspaceConsole dialogRef={consoleRef} open={isWorkspacePage} typescriptBackend={typescriptBackend}
+      page={route.view==='updates'?'updates':isSettingsPage?activeSettingsTab:'workspace'} busy={isSettingsPage&&settingsBusy}
+      onPage={selectConsolePage} onClose={closeWorkbenchConsole} overlay={isWorkspacePage&&workspaceOverlayOpen?workspaceOverlays:undefined}
+      notice={isWorkspacePage?noticeView:undefined}>
+      <DesktopUpdate visible={route.view==='updates'} onUnreadChange={setWorkspaceUpdateUnread}/>
+      {isSettingsPage?(activeSettingsTab==='specialists'?<SpecialistManagement key={sidebarProject?.id} project={sidebarProject}
+        channels={pilotWorkspace.workspace?.active?pilotWorkspace.workspace.channels??[]:undefined}
+        connected={connected} error={pilotWorkspace.error} onSaved={pilotWorkspace.saveRole}
+        onDeleted={channel=>{
+          pilotWorkspace.removeRole(channel.roleId);
+          if(pilotNavigation.selectedRoleId===channel.roleId&&pilotRouterSession)
+            commitNavigation({sessionId:pilotRouterSession.id,resourceId:null,view:'settings'},channel.projectId,true);
+        }}/>:<ModelSettings key={settingsVisit.id} navigationGuard={settingsNavigation} tab={activeSettingsTab} onBusyChange={setSettingsBusy}
+        completionEnabled={completionEnabled} onCompletionEnabledChange={setCompletionEnabled} capabilityDetectionEnabled={bootstrap?.backendRuntime==='go'}
+        onChanged={refreshBootstrap} sendShortcut={sendShortcut} onShortcutChange={setSendShortcut}
+        onSessionConfig={activeSnapshot?.ai && !selectedResource ? () => {commitNavigation({sessionId,resourceId:null});setAgentOptionsOpen(true);} : undefined}
+      />):route.view==='workspace'?<WorkspacePage project={sidebarProject} projects={projectList} resources={catalog.resources}
+        connected={workspaceConnected} bulkSelection={bulkSelection} bulkSelectedCount={bulkSelected.length}
+        onCreateProject={openProjectDialog}
+        onOpenProject={project => switchProject(project.id)}
+        onRenameProject={async (target, name) => {
+          const updated = await api.renameProject(target.id, name);
+          setCatalog(current => current ? {...current, projects: current.projects.map(item => item.id === updated.id ? updated : item)} : current);
+          notify(`已将项目重命名为「${updated.name}」`);
+        }}
+        onDeleteProject={project=>setNavigationDelete({kind:"project",id:project.id,projectId:project.id,name:project.name})}
+        onToggleBulk={() => {setBulkMode(!bulkMode);setBulkSelected([]);}}
+        onClearSelection={() => setBulkSelected([])}
+        onDeleteSelected={() => setBulkConfirmation(orderBulkDeletion(bulkSelected, catalog))}/>:null}
+    </WorkspaceConsole>;
+
+  if (firstRun) return <div className="app-shell first-run-shell">
+    <main className="workspace first-run-window">
+      {connectionWarning}
+      <FirstRunOnboarding editing={firstRunEditing} busy={firstRunSaving} disabled={!connected} modelConfigured={modelConfigured}
+        onEditing={setFirstRunEditing} onModels={()=>void openSettings()} onCreate={submitFirstProject}/>
+    </main>
+    {workspaceConsole}
+    {!isWorkspacePage && noticeView}
+  </div>;
+
   return <SpecialistAvatarProvider channels={pilotWorkspace.workspace?.channels}><WorkbenchShell
     className={`app-shell has-workbench-navigation${terminalVisible ? " terminal-is-open" : ""}${detachedConversation?" has-workbench-conversation":""}${dockedConversation?" has-docked-conversation":""}${sharedIsland?" has-workbench-island":""}`}
     compact={compactNavigation} inspectorOpen={inspectorOpen} back={historyAvailable.back} forward={historyAvailable.forward} onStep={stepHistory}>
@@ -2284,7 +2375,7 @@ function AppContent() {
       {!detachedConversation&&(specialistTaskPage?<header className="specialist-mobile-heading"><button type="button" className="icon-button" aria-label="打开项目导航" onClick={()=>setMobileMenu(true)}><Glyph name="menu" size={21}/></button><span>专员任务</span></header>:workspaceHeading())}
 
       {!persistentMode && <div className="system-banner model-banner" role="status"><Glyph name="alert" size={18}/><span>服务端不支持持续终端。请核对服务端版本。</span></div>}
-      {connection.warning && warningSessionId === sessionId && <div className="system-banner offline-banner" role="alert"><Glyph name="alert" size={18}/><span>{visibleSessionError || "实时连接已断开。当前内容可能不是最新状态，操作已暂停。"}</span><button onClick={() => sessionId ? setSessionReload(value => value + 1) : void loadApp()}><Glyph name="refresh" size={15}/>重试</button></div>}
+      {connectionWarning}
       {sessionId&&<NaturalMemoryNotice key={sessionId} notices={activeSnapshot?.naturalMemoryNotices||[]}/>}
       {activeSnapshot?.ai?.memoryStatus === "capture_gap" && <div className="system-banner model-banner" role="status"><Glyph name="alert" size={18}/><span>Lake Memory 的部分来源尚未完整采集；原始会话与操作记录保留，不影响任务完成。</span></div>}
       {activeSnapshot?.ai?.memoryStatus === "backlog_full" && <div className="system-banner model-banner" role="status"><Glyph name="alert" size={18}/><span>项目记忆待处理队列已满，本轮未自动学习。请在项目记忆中查看任务状态。</span>{selectedProjectId && <button onClick={() => {const project = projectList.find(item => item.id === selectedProjectId); if (project) setMemoryProject(project);}}>查看项目记忆</button>}</div>}
@@ -2396,36 +2487,7 @@ function AppContent() {
         </div></div></div></ComposerSurface></form></div>}
       </div>{inspectorView}</div> : <WelcomePage hasProjects={projectList.length>0} projectName={sidebarProject?.name} modelConfigured={modelConfigured} modelName={bootstrap?.modelName} disabled={!connected} onCreateProject={openProjectDialog} onNewSession={()=>openSessionDialog(sidebarProject?.id??projectList[0].id)} onModels={()=>void openSettings()}/>}
     </main>
-    <WorkspaceConsole dialogRef={consoleRef} open={isWorkspacePage} typescriptBackend={typescriptBackend}
-      page={route.view==='updates'?'updates':isSettingsPage?activeSettingsTab:'workspace'} busy={isSettingsPage&&settingsBusy}
-      onPage={selectConsolePage} onClose={closeWorkbenchConsole} overlay={isWorkspacePage&&workspaceOverlayOpen?workspaceOverlays:undefined}
-      notice={isWorkspacePage?noticeView:undefined}>
-      <DesktopUpdate visible={route.view==='updates'} onUnreadChange={setWorkspaceUpdateUnread}/>
-      {isSettingsPage?(activeSettingsTab==='specialists'?<SpecialistManagement key={sidebarProject?.id} project={sidebarProject}
-        channels={pilotWorkspace.workspace?.active?pilotWorkspace.workspace.channels??[]:undefined}
-        connected={connected} error={pilotWorkspace.error} onSaved={pilotWorkspace.saveRole}
-        onDeleted={channel=>{
-          pilotWorkspace.removeRole(channel.roleId);
-          if(pilotNavigation.selectedRoleId===channel.roleId&&pilotRouterSession)
-            commitNavigation({sessionId:pilotRouterSession.id,resourceId:null,view:'settings'},channel.projectId,true);
-        }}/>:<ModelSettings key={settingsVisit.id} navigationGuard={settingsNavigation} tab={activeSettingsTab} onBusyChange={setSettingsBusy}
-        completionEnabled={completionEnabled} onCompletionEnabledChange={setCompletionEnabled} capabilityDetectionEnabled={bootstrap?.backendRuntime==='go'}
-        onChanged={refreshBootstrap} sendShortcut={sendShortcut} onShortcutChange={setSendShortcut}
-        onSessionConfig={activeSnapshot?.ai && !selectedResource ? () => {commitNavigation({sessionId,resourceId:null});setAgentOptionsOpen(true);} : undefined}
-      />):route.view==='workspace'?<WorkspacePage project={sidebarProject} projects={projectList} resources={catalog.resources}
-        connected={workspaceConnected} bulkSelection={bulkSelection} bulkSelectedCount={bulkSelected.length}
-        onCreateProject={openProjectDialog}
-        onOpenProject={project => switchProject(project.id)}
-        onRenameProject={async (target, name) => {
-          const updated = await api.renameProject(target.id, name);
-          setCatalog(current => current ? {...current, projects: current.projects.map(item => item.id === updated.id ? updated : item)} : current);
-          notify(`已将项目重命名为「${updated.name}」`);
-        }}
-        onDeleteProject={project=>setNavigationDelete({kind:"project",id:project.id,projectId:project.id,name:project.name})}
-        onToggleBulk={() => {setBulkMode(!bulkMode);setBulkSelected([]);}}
-        onClearSelection={() => setBulkSelected([])}
-        onDeleteSelected={() => setBulkConfirmation(orderBulkDeletion(bulkSelected, catalog))}/>:null}
-    </WorkspaceConsole>
+    {workspaceConsole}
     {codexConfiguration&&!isWorkspacePage&&<CodexModelConfiguration key={`${codexConfiguration.projectId}:${codexConfiguration.channel?.roleId??''}`}
       {...codexConfiguration} projectName={projectList.find(project=>project.id===codexConfiguration.projectId)?.name??'当前项目'}
       onClose={()=>setCodexConfiguration(null)} onRoleChanged={()=>void pilotWorkspace.refresh()}/>}

@@ -28,6 +28,7 @@
   "candidateTestedOperations": [
     "bootstrap",
     "createProject",
+    "createFirstProject",
     "createSession",
     "saveModelSettings",
     "selectSessionModel",
@@ -81,6 +82,6 @@
     "previewHexhubImport",
     "importResources"
   ],
-  "evidence": "runtime/typescript/server.test.cjs",
+  "evidence": "runtime/typescript/server.test.cjs; runtime/typescript/first-project.test.cjs",
   "notes": "Candidate tests are not full functional parity evidence. Generic aiOperation is pending until every exposed operation has equivalent behavior, persistence and recovery. The explicit --dev --ts-candidate installation is user-authorized separately; the matrix does not authorize a normal default-build or release switch."
 }

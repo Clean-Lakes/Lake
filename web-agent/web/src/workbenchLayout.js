@@ -563,7 +563,7 @@
     }
     shell = nextShell;
     if (!shell) { syncChrome(); return; }
-    addHandle(shell, 'sidebar');
+    if (shell.querySelector('.sidebar')) addHandle(shell, 'sidebar');
     const terminal = shell.querySelector('.terminal-side-panel');
     if (terminal) addHandle(terminal, 'terminal');
     const inspector = shell.querySelector('.session-layout > .session-inspector.is-open');

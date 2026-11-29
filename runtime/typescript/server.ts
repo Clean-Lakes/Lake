@@ -564,7 +564,13 @@ export async function startLakeServer(options: ServerOptions) {
       } else if (path[1] === "projects" && path.length === 4 && path[3] === "session-navigation" && method === "POST")
         result = navigation.move(path[2], data);
       else if(path[1]==="agent-capabilities"&&path.length===2&&method==="GET")result={upstreamVersion:"3.17.2",tools:agentCapabilityCatalog({nativeWebSearch:nativeSearchSupported(selected().provider?.protocol,selected().model?.supportsNativeWebSearch)}),resourceExecution:{local:process.platform==="darwin",ssh:!!execution}};
-      else if (path[1] === "projects" && path.length === 2 && method === "POST")
+      else if (path[1] === "projects" && path[2] === "onboarding" && path.length === 3 && method === "POST") {
+        if (data.specialist !== undefined) await agents.prepareRedaction();
+        if (draining) throw new HttpError(503, '服务正在退出');
+        result = superagent.createFirstProject(data);
+        status = 201;
+        catalogChanged();
+      } else if (path[1] === "projects" && path.length === 2 && method === "POST")
         result = store.createProject(String(data.name ?? ""));
       else if (path[1] === "projects" && path.length === 3 && method === "PATCH")
         result = store.renameProject(path[2], String(data.name ?? ""));
