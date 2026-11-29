@@ -2,9 +2,9 @@
 
 # Lake
 
-**An AI workspace for site reliability teams**
+**An AI workspace for collaboration**
 
-Ask Pilot to investigate an incident or prepare a change. Specialists share their findings in the conversation, and task history shows what ran.
+Assign tasks to specialists and see their progress and results.
 
 [Download for macOS](https://github.com/Clean-Lakes/Lake/releases/latest) · [Getting started](#getting-started) · [简体中文](README.zh-CN.md)
 
