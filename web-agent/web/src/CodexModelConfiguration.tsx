@@ -487,7 +487,7 @@ export function CodexModelConfiguration({projectId,projectName,anchor,channel,on
             </button>}
             <div className="codex-config-footer-buttons">
               {connectionExpanded&&!awaitingGoogle&&<button type="button" className="button secondary"
-                disabled={busy||dirty||!agent.installed||codexSelected&&!agent.enabled}
+                disabled={busy||dirty||(codexSelected&&(!agent.installed||!agent.enabled))}
                 onClick={reconnect}>{codexSelected?'重新连接':'检测连接'}</button>}
               <button type="button" className="button primary" disabled={busy||!dirty||!canSave}
                 onClick={()=>save()}>{busy?'正在处理…':'保存配置'}</button>
