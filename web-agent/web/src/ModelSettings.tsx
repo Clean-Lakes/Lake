@@ -30,7 +30,7 @@ function Switch({checked,label,onChange,disabled=false}: {checked:boolean;label:
 export type SettingsNavigationHandle = {confirmLeave: () => boolean | Promise<boolean>};
 
 export function ModelSettings({tab,navigationGuard,onBusyChange,onChanged,sendShortcut,onShortcutChange,completionEnabled,onCompletionEnabledChange,onSessionConfig:openSessionConfig,capabilityDetectionEnabled=false}: {
-  tab:SettingsPage;navigationGuard?:Ref<SettingsNavigationHandle>;onBusyChange:(busy:boolean)=>void;
+  tab:Exclude<SettingsPage,'specialists'>;navigationGuard?:Ref<SettingsNavigationHandle>;onBusyChange:(busy:boolean)=>void;
   onChanged:()=>Promise<void>;sendShortcut:SendShortcut;onShortcutChange:(value:SendShortcut)=>void;onSessionConfig?:()=>void;
   completionEnabled?:boolean;onCompletionEnabledChange?:(value:boolean)=>void;
   capabilityDetectionEnabled?:boolean;

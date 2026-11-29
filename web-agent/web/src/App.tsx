@@ -82,7 +82,8 @@ import { ActivityIndicator } from "./ActivityIndicator";
 import { PendingMessages } from "./PendingMessages";
 import { ModelSettings, type SettingsNavigationHandle } from "./ModelSettings";
 import {WorkspaceConsole} from './WorkspaceConsole';
-import type {ConsolePage, SettingsPage} from './workspaceConsoleTabs';
+import {SpecialistManagement} from './SpecialistManagement';
+import {availableSettingsPage, type ConsolePage, type SettingsPage} from './workspaceConsoleTabs';
 import { readImageSelection } from "./imageAttachments";
 import {clipboardFiles,partitionAttachments,attachmentCountLimit} from "./fileAttachments";
 import {ComposerAttachments,type PendingAttachment} from './ComposerAttachments';
@@ -313,6 +314,7 @@ function AppContent() {
   const [settingsBusy,setSettingsBusy] = useState(false);
   const consoleRef = useRef<HTMLDialogElement>(null);
   const typescriptBackend = bootstrap?.backendRuntime === 'typescript';
+  const activeSettingsTab = availableSettingsPage(settingsTab, typescriptBackend);
   const [navigationSearchOpen, setNavigationSearchOpen] = useState(false);
   const newSessionButton = useRef<HTMLButtonElement>(null);
   useEffect(() => {
@@ -568,7 +570,10 @@ function AppContent() {
   const openWorkbenchPage=useCallback((view:WorkspacePageView,tab:SettingsPage='models')=>{
     const current=routeRef.current;
     if(current.view===view){
-      if(view==='settings')setSettingsTab(tab);
+      if(view==='settings'){
+        if(tab==='specialists')afterSettings(()=>setSettingsTab(tab));
+        else setSettingsTab(tab);
+      }
       return;
     }
     afterSettings(()=>{
@@ -1888,7 +1893,7 @@ function AppContent() {
   const groupParticipants=selectedChatGroup?.members.map(member=>{
     const active=pilotHeaderActivity?.participants.find(person=>person.roleId===member.roleId);
     return {key:member.roleId,roleId:member.roleId,name:member.roleName,avatarId:member.avatarId,
-      detail:member.unavailable?'已移除':active?.detail??'',moving:!!active?.moving};
+      detail:member.unavailable?'已移除':active?.detail||member.duties||'',moving:!!active?.moving};
   });
   const pilotParticipants=sessionHeader&&selectedSuperPilot?(groupParticipants??pilotHeaderActivity?.participants??[]):undefined;
   const showPilotParticipants=isChatGroup||pilotHeaderActivity?.phase!=='summarizing';
@@ -2081,6 +2086,7 @@ function AppContent() {
     onDeleted:(channel:SpecialistChannelInfo)=>pilotWorkspace.removeRole(channel.roleId),
     onCodexSettings:typescriptBackend?openCodexConfiguration:undefined,
     onSpecialistMcp:typescriptBackend?openSpecialistMcp:undefined,
+    onSpecialistSaved:typescriptBackend?pilotWorkspace.saveRole:undefined,
     workspace:pilotWorkspace.workspace,error:pilotWorkspace.error,
     selectedId:sessionSelected?route.sessionId:null,
     selectedRoleId:sessionSelected&&selectedSession.projectId===pilotWorkspace.workspace?.project.projectId?
@@ -2129,7 +2135,7 @@ function AppContent() {
        resourceCount={catalog.resources.filter(resource=>resource.projectId===sidebarProject?.id).length}
        attention={pilotWorkspace.workspace?.channels?.some(channel=>channel.needsConfirmation===true||hasUnreadMessages(channel.messageRead))}
        specialistRail={groupsEnabled&&sidebarProject?<PilotWorkspace key={sidebarProject.id} {...pilotNavigation} presentation="rail"
-        createSpecialist={{projectId:sidebarProject.id,onCreated:pilotWorkspace.addRole}}/>:undefined}
+        createSpecialist={{projectId:sidebarProject.id,onCreated:pilotWorkspace.saveRole}}/>:undefined}
        specialists={<>
         {sidebarProject&&<PilotWorkspace {...pilotNavigation} presentation={groupsEnabled?'entry':'list'}/>}
         {groupsEnabled&&sidebarProject&&<ChatGroupNavigation key={sidebarProject.id} groups={pilotWorkspace.workspace?.chatGroups??[]}
@@ -2337,16 +2343,23 @@ function AppContent() {
         </div></div></div></ComposerSurface></form></div>}
       </div>{inspectorView}</div> : <WelcomePage hasProjects={projectList.length>0} projectName={sidebarProject?.name} modelConfigured={modelConfigured} modelName={bootstrap?.modelName} disabled={!connected} onCreateProject={openProjectDialog} onNewSession={()=>openSessionDialog(sidebarProject?.id??projectList[0].id)} onModels={()=>void openSettings()}/>}
     </main>
-    <WorkspaceConsole dialogRef={consoleRef} open={isWorkspacePage}
-      page={route.view==='updates'?'updates':isSettingsPage?settingsTab:'workspace'} busy={isSettingsPage&&settingsBusy}
+    <WorkspaceConsole dialogRef={consoleRef} open={isWorkspacePage} typescriptBackend={typescriptBackend}
+      page={route.view==='updates'?'updates':isSettingsPage?activeSettingsTab:'workspace'} busy={isSettingsPage&&settingsBusy}
       onPage={selectConsolePage} onClose={closeWorkbenchConsole} overlay={isWorkspacePage&&workspaceOverlayOpen?workspaceOverlays:undefined}
       notice={isWorkspacePage?noticeView:undefined}>
       <DesktopUpdate visible={route.view==='updates'} onUnreadChange={setWorkspaceUpdateUnread}/>
-      {isSettingsPage?<ModelSettings key={settingsVisit.id} navigationGuard={settingsNavigation} tab={settingsTab} onBusyChange={setSettingsBusy}
+      {isSettingsPage?(activeSettingsTab==='specialists'?<SpecialistManagement key={sidebarProject?.id} project={sidebarProject}
+        channels={pilotWorkspace.workspace?.active?pilotWorkspace.workspace.channels??[]:undefined}
+        connected={connected} error={pilotWorkspace.error} onSaved={pilotWorkspace.saveRole}
+        onDeleted={channel=>{
+          pilotWorkspace.removeRole(channel.roleId);
+          if(pilotNavigation.selectedRoleId===channel.roleId&&pilotRouterSession)
+            commitNavigation({sessionId:pilotRouterSession.id,resourceId:null,view:'settings'},channel.projectId,true);
+        }}/>:<ModelSettings key={settingsVisit.id} navigationGuard={settingsNavigation} tab={activeSettingsTab} onBusyChange={setSettingsBusy}
         completionEnabled={completionEnabled} onCompletionEnabledChange={setCompletionEnabled} capabilityDetectionEnabled={bootstrap?.backendRuntime==='go'}
         onChanged={refreshBootstrap} sendShortcut={sendShortcut} onShortcutChange={setSendShortcut}
         onSessionConfig={activeSnapshot?.ai && !selectedResource ? () => {commitNavigation({sessionId,resourceId:null});setAgentOptionsOpen(true);} : undefined}
-      />:route.view==='workspace'?<WorkspacePage project={sidebarProject} projects={projectList} resources={catalog.resources}
+      />):route.view==='workspace'?<WorkspacePage project={sidebarProject} projects={projectList} resources={catalog.resources}
         connected={workspaceConnected} bulkSelection={bulkSelection} bulkSelectedCount={bulkSelected.length}
         onCreateProject={openProjectDialog}
         onOpenProject={project => switchProject(project.id)}

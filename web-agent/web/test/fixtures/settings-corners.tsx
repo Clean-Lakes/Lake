@@ -4,6 +4,7 @@ import {createRoot} from 'react-dom/client';
 import {ModelSettings} from '../../src/ModelSettings';
 import {DesktopUpdate} from '../../src/DesktopUpdate';
 import {WorkspaceConsole} from '../../src/WorkspaceConsole';
+import {SpecialistManagement} from '../../src/SpecialistManagement';
 import {WorkspacePageHeader} from '../../src/WorkspacePage';
 import {consoleCategories, type ConsolePage} from '../../src/workspaceConsoleTabs';
 import type {ExternalAgentStatus} from '../../../shared/external-agents';
@@ -78,7 +79,7 @@ window.fetch=async(input,init)=>{
 function SettingsFixture() {
  const consoleRef=useRef<HTMLDialogElement>(null);
  const [open,setOpen]=useState(true),[busy,setBusy]=useState(false);
- const [page,setPage]=useState<ConsolePage>(()=>consoleCategories('').flatMap(group=>group.items)
+ const [page,setPage]=useState<ConsolePage>(()=>consoleCategories(true,'').flatMap(group=>group.items)
   .find(item=>item.key===params.get('tab'))?.key??'models');
  const close=()=>setOpen(false);
  return <>
@@ -88,9 +89,10 @@ function SettingsFixture() {
    <textarea aria-label="对话草稿" defaultValue="保留正在写的草稿"/>
    <button type="button" onClick={()=>setOpen(true)}>打开控制台</button>
   </main>
-  <WorkspaceConsole dialogRef={consoleRef} open={open} page={page} busy={busy} onPage={setPage} onClose={close}>
+  <WorkspaceConsole dialogRef={consoleRef} open={open} page={page} typescriptBackend busy={busy} onPage={setPage} onClose={close}>
    {page==='updates' ? <DesktopUpdate visible/> : page==='workspace' ?
-    <section className="workspace-page"><WorkspacePageHeader id="fixture-title" title="项目"/></section> :
+    <section className="workspace-page"><WorkspacePageHeader id="fixture-title" title="项目"/></section> : page==='specialists' ?
+    <SpecialistManagement project={{id:projectId,name:projectName,createdAt:'2026-11-16T00:00:00Z'}} channels={[]} connected={false} onSaved={()=>{}} onDeleted={()=>{}}/> :
     <ModelSettings tab={page}
      onBusyChange={setBusy} onChanged={async()=>{}} sendShortcut="enter" onShortcutChange={()=>{}}
      completionEnabled onCompletionEnabledChange={()=>{}}/>}
