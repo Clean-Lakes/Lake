@@ -1,5 +1,7 @@
-import type {Message,SessionSnapshot,SpecialistChannelEntry,SpecialistReplyAuthor,SuperWorker,SuperWorkspace} from '../../shared/contracts';
+import type {AICard,Message,SessionSnapshot,SpecialistChannelEntry,SpecialistReplyAuthor,SuperWorker,SuperWorkspace} from '../../shared/contracts';
+import {directExternalOperationData,isExternalToolProgress} from '../../shared/external-agents';
 import {liveSpecialistReplies} from '../../shared/specialist-replies';
+import {pilotWorkerFailure} from './superPilotActivity';
 
 type PilotSpecialistActivity=Omit<NonNullable<SuperWorker['activity']>,'phase'>&{phase:NonNullable<SuperWorker['activity']>['phase']|'updating'};
 export type PilotSpecialistRow={projectId:string;routerSessionId?:string;worker:SuperWorker;activity:PilotSpecialistActivity;sourceMessageId:string;sourceCreatedAt:string;author:SpecialistReplyAuthor;reportedTurns:string[];continuity?:'updating'|'terminal';observedRootTurnId?:string;finalReport?:Message};
@@ -27,10 +29,11 @@ function workerFinalReport(row:PilotSpecialistRow,sessionId:string,messages:Mess
      author?.kind!=='specialist'||author.workerId!==worker.id||author.roleId!==worker.roleId||
      author.sessionId!==worker.sessionId||author.taskId!==worker.task.taskId)return false;
   if(observedRootTurnId&&author.rootTurnId===observedRootTurnId)return true;
-  // Match the host's report ID, or its explicit source when the message update
-  // arrives before the workspace update carrying that ID.
+  // Failure receipts have no submitted-report ID. After reopening, use their
+  // explicit human source and the exact parked worker verified above.
   return message.replyToMessageId===sourceMessageId&&(
-   message.id===worker.pilotReport?.messageId||!!observedRootTurnId&&!!author.rootTurnId&&Date.parse(message.createdAt)>=Date.parse(row.activity.updatedAt)
+   message.id===worker.pilotReport?.messageId||!observedRootTurnId&&!!author.rootTurnId&&!!pilotWorkerFailure(worker)||
+   !!observedRootTurnId&&!!author.rootTurnId&&Date.parse(message.createdAt)>=Date.parse(row.activity.updatedAt)
   );
  });
 }
@@ -41,8 +44,12 @@ export function pilotDispatchRows(workspace:SuperWorkspace|null|undefined,sessio
  const users=new Map(messages.filter(message=>message.role==='user'&&message.sessionId===sessionId).map(message=>[message.id,message]));
  return workspace.workers.flatMap(worker=>{
   if(worker.parentWorkerId||worker.task.sessionId!==worker.sessionId||worker.task.projectId&&worker.task.projectId!==workspace.project.projectId)return [];
-  if(['archived','stopped'].includes(worker.assignmentState)||['completed','failed','cancelled'].includes(worker.task.state))return [];
-  const activity=worker.activity;
+  if(['archived','stopped'].includes(worker.assignmentState))return [];
+  const failure=pilotWorkerFailure(worker);
+  if(!failure&&['completed','failed','cancelled'].includes(worker.task.state))return [];
+  const activity:PilotSpecialistActivity|undefined=worker.activity??(failure&&worker.pilotSourceMessageId?{
+   phase:'updating',label:failure,updatedAt:worker.task.updatedAt??'',sourceSessionId:worker.sourceSessionId,sourceMessageId:worker.pilotSourceMessageId,
+  }:undefined);
   if(!activity||activity.sourceSessionId&&activity.sourceSessionId!==sessionId)return [];
   const dispatch=workerDispatch(worker,sessionId,messages);
   const source=activity.sourceSessionId===sessionId?activity.sourceMessageId:undefined;
@@ -52,6 +59,7 @@ export function pilotDispatchRows(workspace:SuperWorkspace|null|undefined,sessio
   const channel=workspace.channels?.find(item=>item.roleId===worker.roleId);
   const reports=workerReportedTurns(worker,sessionId,messages);
   return [{projectId:workspace.project.projectId,routerSessionId:sessionId,worker,activity,sourceMessageId,sourceCreatedAt:user.createdAt,reportedTurns:reports,
+   ...(failure&&{continuity:'terminal' as const}),
    author:{kind:'specialist',name:worker.roleName,roleId:worker.roleId,workerId:worker.id,sessionId:worker.sessionId,taskId:worker.task.taskId,
     channelSessionId:channel?.sessionId??dispatch?.channelSessionId,execution:worker.execution?.backend}}];
  });
@@ -87,7 +95,11 @@ export function continuousPilotDispatchRows(previous:PilotSpecialistRow[],worksp
     activity:{phase:'updating',label:worker.assignmentState==='stopped'?'已停止':labels[worker.task.state]??'进度暂未更新',updatedAt:worker.task.updatedAt??old.activity.updatedAt,sourceSessionId:sessionId,sourceMessageId:old.sourceMessageId}};
   }
   const observedRootTurnId=observedRoots.get(pilotSpecialistBinding(row));
-  return [{...row,observedRootTurnId,finalReport:workerFinalReport(row,sessionId,messages,observedRootTurnId)}];
+  const finalReport=workerFinalReport(row,sessionId,messages,observedRootTurnId);
+  // On reopen, a durable failure reply belongs to the same historical stack
+  // as its peers. Only an already-rendered live slot needs the handoff.
+  if(finalReport&&pilotWorkerFailure(worker)&&!prior.has(worker.id))return [];
+  return [{...row,observedRootTurnId,finalReport}];
  });
 }
 
@@ -117,9 +129,8 @@ export function pilotSpecialistPresentation(row:PilotSpecialistRow,snapshot:Sess
  return pilotSpecialistReply(row,snapshot);
 }
 
-/** Public current-invocation prose only; thinking, tools and old replies stay private. */
-export function pilotSpecialistReply(row:PilotSpecialistRow,snapshot?:SessionSnapshot){
- if(!snapshot||!specialistSnapshotMatches(row,snapshot)||row.activity.phase==='queued')return undefined;
+function pilotWorkerInvocation(row:PilotSpecialistRow,snapshot:SessionSnapshot){
+ if(!specialistSnapshotMatches(row,snapshot)||row.activity.phase==='queued')return undefined;
  const view=snapshot.ai;
  if(!view?.turnStartedAt||!view.rootTurnId)return undefined;
  // A missing activity no longer proves where a new invocation came from: it
@@ -127,17 +138,46 @@ export function pilotSpecialistReply(row:PilotSpecialistRow,snapshot?:SessionSna
  if(row.continuity&&view.rootTurnId!==row.observedRootTurnId)return undefined;
  const started=Date.parse(view.turnStartedAt),source=Date.parse(row.sourceCreatedAt);
  if(!Number.isFinite(started)||!Number.isFinite(source)||started<source)return undefined;
+ return {view,rootTurnId:view.rootTurnId,turnStartedAt:view.turnStartedAt};
+}
+
+function pilotExternalOperation(row:PilotSpecialistRow,snapshot:SessionSnapshot,rootTurnId:string){
  const backend=row.worker.execution?.backend,execution=snapshot.superagent?.execution;
  const runs=backend?.kind==='acp'&&execution?.backend.kind==='acp'&&execution.backend.agent===backend.agent?
   new Set(execution.runs.filter(run=>run.scope==='worker'&&run.agent===backend.agent).map(run=>run.id)):new Set<string>();
+ const taskId=row.worker.task.executionGoalId??row.worker.task.taskId;
+ return (card:AICard)=>{
+  if(!runs.has(card.id))return undefined;
+  const data=directExternalOperationData(card,rootTurnId);
+  return data?.taskId===taskId?data:undefined;
+ };
+}
+
+export function pilotSpecialistToolLabel(row:PilotSpecialistRow,snapshot?:SessionSnapshot){
+ if(!snapshot)return undefined;
+ const invocation=pilotWorkerInvocation(row,snapshot);
+ if(!invocation||invocation.view.status!=='running')return undefined;
+ const operation=pilotExternalOperation(row,snapshot,invocation.rootTurnId);
+ const card=invocation.view.cards.filter(card=>card.status==='running'&&operation(card)).at(-1);
+ const progress=card&&operation(card)?.external_tool_progress;
+ if(!isExternalToolProgress(progress))return undefined;
+ const {total,running,failed}=progress,ended=total-running;
+ return ['工具调用',running>0&&`${running} 项执行中`,ended>0&&`${ended} 项已结束`,failed>0&&`${failed} 项失败`].filter(Boolean).join(' · ');
+}
+
+/** Public current-invocation prose only; thinking, tools and old replies stay private. */
+export function pilotSpecialistReply(row:PilotSpecialistRow,snapshot?:SessionSnapshot){
+ if(!snapshot)return undefined;
+ const invocation=pilotWorkerInvocation(row,snapshot);
+ if(!invocation)return undefined;
+ const {view,rootTurnId,turnStartedAt}=invocation;
+ const operation=pilotExternalOperation(row,snapshot,rootTurnId);
  const cards=view.cards.map(card=>{
-  const data=card.data as Record<string,unknown>|undefined;
-  const direct=card.type==='operation'&&runs.has(card.id)&&data?.source==='external_agent'&&data.external_run_id===card.id&&
-   data.taskId===(row.worker.task.executionGoalId??row.worker.task.taskId)&&data.root_turn_id===view.rootTurnId&&!data.agentRunId&&!data.childSessionId;
-  const reply=direct?data?.external_reply as {id?:unknown;content?:unknown}|undefined:undefined;
+  const data=operation(card);
+  const reply=data?.external_reply as {id?:unknown;content?:unknown}|undefined;
   const publicSegment=reply&&typeof reply.id==='string'&&reply.id&&typeof reply.content==='string'?reply:undefined;
-  return direct?{...card,type:'message',...(publicSegment?{id:publicSegment.id as string,content:publicSegment.content as string}:{}),at:card.at<view.turnStartedAt!?view.turnStartedAt!:card.at}:card;
+  return data?{...card,type:'message',...(publicSegment?{id:publicSegment.id as string,content:publicSegment.content as string}:{}),at:card.at<turnStartedAt?turnStartedAt:card.at}:card;
  });
  const projectedSnapshot={...snapshot,ai:{...view,cards}};
- return liveSpecialistReplies([projectedSnapshot],[row.worker]).find(entry=>entry.reply?.turnId===view.rootTurnId);
+ return liveSpecialistReplies([projectedSnapshot],[row.worker]).find(entry=>entry.reply?.turnId===rootTurnId);
 }

@@ -137,6 +137,40 @@ test('the specialist form creates one project-local profile and channel without 
  assert.equal(otherChannel.projectId,other.id);
 });
 
+test('specialist profile edits update fixed group members and preserve original message authors',async t=>{
+ const f=await fixture(t,{count:0});
+ const original=await f.api(f.path+'/specialists','POST',{name:'检查专员',duties:'检查任务记录',avatarId:'beaver',requestId:'inspection'},201);
+ const teammate=await f.api(f.path+'/specialists','POST',{name:'协作专员',duties:'汇报复核证据',avatarId:'rabbit',requestId:'collaboration'},201);
+ const roleIds=[original.roleId,teammate.roleId];
+ const group=await f.api(f.path+'/groups','POST',{title:'协作群',roleIds,requestId:'create-group'},201);
+ const history={id:'original-reply',sessionId:group.sessionId,role:'assistant',text:'已完成检查。',createdAt:new Date().toISOString(),
+  author:{kind:'specialist',name:original.roleName,roleId:original.roleId,workerId:'old-worker',sessionId:original.sessionId}};
+ f.app.store.put('messages',history.id,history);
+ const profile={name:'  巡检专员  ',duties:'复核当前项目的运行状态',expectedRevision:original.roleRevision};
+ const rolePath=f.path+'/specialists/'+original.roleId;
+ const other=await f.api('/api/projects','POST',{name:'另一项目'});
+ await f.api(`/api/projects/${other.id}/superagent/specialists/${original.roleId}`,'PATCH',profile,404);
+ await f.api(rolePath,'PATCH',{...profile,execution:{kind:'native'}},400);
+
+ const saved=await f.api(rolePath,'PATCH',profile);
+ assert.equal(saved.roleId,original.roleId);
+ assert.equal(saved.sessionId,original.sessionId);
+ assert.equal(saved.roleRevision,original.roleRevision+1);
+ assert.equal(saved.roleName,'巡检专员');
+ assert.equal(saved.duties,profile.duties);
+ await f.api(rolePath,'PATCH',{...profile,name:'迟到的修改'},409);
+
+ const session=await f.api(`/api/sessions/${original.sessionId}`);
+ assert.equal(session.title,saved.roleName);
+ const state=await f.api(f.path);
+ assert.deepEqual(state.channels.find(channel=>channel.roleId===original.roleId),saved);
+ assert.deepEqual(state.chatGroups[0].members.map(member=>member.roleId),roleIds);
+ assert.deepEqual(state.chatGroups[0].members.map(member=>[member.roleName,member.duties]),
+  [[saved.roleName,saved.duties],[teammate.roleName,teammate.duties]]);
+ assert.deepEqual(f.app.store.messages(group.sessionId).find(message=>message.id===history.id),history);
+ assert.equal(f.requests.length,0);
+});
+
 test('Lake main chat can create a specialist and a fixed group, and group chat cannot create either',async t=>{
  const create='创建证据核对专员，头像用河狸，负责核对发布清单。请把它和干员1加入新群「发布复核群」。';
  const denied='在本群创建临时专员，并新建一个群组';
@@ -255,6 +289,52 @@ test('groups save a fixed roster and use separate continuous Pilot conversations
  for(const table of ['superGoals','superOperations','acpRuns'])assert.equal(f.app.store.list(table).length,0,table);
 });
 
+test('editing group members and basic information preserves committed replies and changes future invitations',async t=>{
+ const f=await fixture(t,{count:3,hold:true,pilotReply:({event,reply})=>{
+  if(reply.some(message=>message.role==='tool'))return {content:'已召集本群成员。'};
+  return toolCall('convene_specialists',{event_id:event.id,quote:event.text,part_key:'group-edit-test',
+   instruction:'每位群成员亲自回应',audience:'all',summarize:false},'invite-'+event.id);
+ }});
+ const group=await f.api(f.path+'/groups','POST',{title:'值班群',roleIds:['role-0','role-1'],requestId:'edit-group'},201);
+ const path=f.path+'/groups/'+group.sessionId;
+ const sessionPath='/api/sessions/'+group.sessionId;
+ const initial=await f.api(sessionPath+'/messages','POST',{text:'请原名单的成员分别回应'},202);
+ const readRound=async sourceMessageId=>(await f.api(f.path)).conversations.find(round=>round.sourceMessageId===sourceMessageId);
+ await until(()=>readRound(initial.id),round=>round?.members.length===2&&round.members.every(member=>member.state==='running'));
+
+ const foreign=await f.api('/api/projects','POST',{name:'另一个项目'});
+ f.app.store.put('superRoles','foreign-role',{...f.roles[0],id:'foreign-role',projectId:foreign.id});
+ const newMembers={expectedRevision:1,roleIds:['role-0','role-2']};
+ await f.api(`/api/projects/${foreign.id}/superagent/groups/${group.sessionId}`,'PATCH',{expectedRevision:1,title:'其他项目覆盖'},404);
+ await f.api(path,'PATCH',{expectedRevision:1,title:'整次保存应回滚',roleIds:['role-0','foreign-role']},404);
+ await f.api(path,'PATCH',{expectedRevision:1,roleIds:['role-0']},400);
+ await f.api(path,'PATCH',{expectedRevision:1,roleIds:['role-0','role-0']},400);
+ assert.equal((await f.api(sessionPath)).title,group.title);
+ const edited=await f.api(path,'PATCH',newMembers);
+ assert.equal(edited.revision,2);
+ assert.deepEqual(edited.members.map(member=>member.roleId),['role-0','role-2']);
+ assert.equal((await f.api(path,'PATCH',newMembers)).revision,edited.revision,'a repeated saved change is idempotent');
+ await f.api(path,'PATCH',{expectedRevision:1,roleIds:['role-0','role-1']},409);
+ const information=await f.api(path,'PATCH',{expectedRevision:2,title:'周末值班群',description:'例行工作交接'});
+ assert.equal(information.revision,3);
+ assert.equal(information.description,'例行工作交接');
+ assert.equal(information.sessionId,group.sessionId);
+ assert.equal((await f.api(sessionPath+'/snapshot')).session.title,'周末值班群');
+ assert.equal((await f.api('/api/catalog')).sessions.find(row=>row.id===group.sessionId).title,'周末值班群');
+ const saved=(await f.api(f.path)).chatGroups.find(row=>row.sessionId===group.sessionId);
+ assert.deepEqual([saved.title,saved.description,saved.members,saved.revision],[information.title,information.description,information.members,information.revision]);
+
+ f.release();
+ const original=await until(()=>readRound(initial.id),round=>round?.state==='completed');
+ assert.deepEqual(original.members.map(member=>[member.roleId,member.state]),[['role-0','replied'],['role-1','replied']]);
+ const next=await f.api(sessionPath+'/messages','POST',{text:'请现在的群成员分别回应'},202);
+ const following=await until(()=>readRound(next.id),round=>round?.state==='completed');
+ assert.deepEqual(following.members.map(member=>[member.roleId,member.state]),[['role-0','replied'],['role-2','replied']]);
+ const messages=(await f.api(sessionPath+'/snapshot')).messages;
+ assert.ok(messages.some(message=>message.id===initial.id));
+ assert.ok(messages.some(message=>message.conversation?.sourceMessageId===initial.id&&message.author?.roleId==='role-1'));
+});
+
 test('Lake and two groups bind their own Pilot models and can save while another group is replying', async t => {
  const f = await fixture(t, {count: 2, pilotReply: async ({event}, gate) => {
   if (event.text === 'group A') await gate;
@@ -334,6 +414,7 @@ test('group Pilot runs Codex work for a member and keeps the task, events and re
  const [worker]=workers;
  assert.equal(worker.roleId,'role-0');
  assert.equal(worker.pilotSessionId,group.sessionId);
+ assert.equal(worker.sourceSessionId,group.sessionId);
  assert.equal(worker.pilotSourceMessageId,request.id);
  assert.equal(worker.pilotReport.messageId,report.id);
  assert.equal(report.author.execution.kind,'acp');

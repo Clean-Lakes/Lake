@@ -3,10 +3,9 @@ import type {AICard,AgentRun,SessionSnapshot,SuperWorker} from '../../shared/con
 import {DisclosureSummary} from './DisclosureSummary';
 import {AssistantMarkdown,ReplyReferenceScope} from './AssistantMarkdown';
 import {Glyph,ResourceIcon} from './Icons';
-import {ProviderIcon} from './ProviderIcon';
 import {AgentExecution} from './AgentExecution';
 import {ExecutionAgentIcon} from './ExecutionAgentIcon';
-import {agentBackendName,executionCardTitle} from '../../shared/external-agents';
+import {agentBackendName,executionCardTitle,isExternalAgentId} from '../../shared/external-agents';
 import {ToolStep} from './ThinkingTimeline';
 import {MiniBox} from './MiniBox';
 import {isTerminalCommand,type MiniBoxScope} from './miniBoxModel';
@@ -40,7 +39,7 @@ function Calls({cards,paths}:{cards:AICard[];paths:Map<string,string>}){
  if(!calls.length)return null;
  return <ol className="thinking-steps worker-execution-calls">{calls.map(card=>{
   const data=card.data&&typeof card.data==='object'?card.data as Record<string,unknown>:{};
-  if(data.source==='external_agent')return <li key={card.id} className="worker-external-run"><Branch active={needsExecutionAttention(card.status)} summary={<>{data.external_agent==='codex'?<ProviderIcon brand="openai" size={15}/>:<Glyph name="code" size={15}/>}<span className="worker-execution-name">{executionCardTitle(card)}</span><State status={card.status}/></>}><div className="worker-child-detail"><p className="settings-note">外部执行报告 · 业务结果以本任务实际工具回执为准</p><p className="settings-note">{data.external_usage&&typeof data.external_usage==='object'?`外部 token：输入 ${Number((data.external_usage as Record<string,unknown>).inputTokens)} · 输出 ${Number((data.external_usage as Record<string,unknown>).outputTokens)}`:'外部用量未报告'}</p>{card.content&&<div className="external-execution-report">{card.content}</div>}</div></Branch></li>;
+  if(data.source==='external_agent')return <li key={card.id} className="worker-external-run"><Branch active={needsExecutionAttention(card.status)} summary={<>{isExternalAgentId(data.external_agent)?<ExecutionAgentIcon agent={data.external_agent} size={15}/>:<Glyph name="code" size={15}/>}<span className="worker-execution-name">{executionCardTitle(card)}</span><State status={card.status}/></>}><div className="worker-child-detail"><p className="settings-note">外部执行报告 · 业务结果以本任务实际工具回执为准</p><p className="settings-note">{data.external_usage&&typeof data.external_usage==='object'?`外部 token：输入 ${Number((data.external_usage as Record<string,unknown>).inputTokens)} · 输出 ${Number((data.external_usage as Record<string,unknown>).outputTokens)}`:'外部用量未报告'}</p>{card.content&&<div className="external-execution-report">{card.content}</div>}</div></Branch></li>;
   const path=typeof data.resource_id==='string'?paths.get(data.resource_id):undefined;
   const commands=typeof data.resource_id==='string'?groups.get(data.resource_id):undefined;
   if(mini&&commands){
@@ -110,9 +109,11 @@ export function WorkerExecutionResults({snapshot,readMarker}:{snapshot:SessionSn
  const cards=workerBusinessReceipts(snapshot);
  const member=task.collaboration?.participants.find(member=>member.sessionId===task.sessionId);
  return <section className="worker-execution-results" aria-label="任务结果与证据">
-  <h3 className="worker-result-heading">{member?`${member.roleName}的执行结果`:'结果摘要'}</h3>
-  {task.summary?<ReplyReferenceScope cards={cards}><AssistantMarkdown className="worker-task-report" allowImages={false}>{task.summary}</AssistantMarkdown></ReplyReferenceScope>:<p className="inspector-empty">{task.state==='cancelled'?'此任务已停止，未提交完成结果。':'任务结果尚未提交。'}</p>}
-  {task.summary&&readMarker}
+  <div className="worker-result-summary">
+   <h3 className="worker-result-heading">{member?`${member.roleName}的执行结果`:'结果摘要'}</h3>
+   {task.summary?<ReplyReferenceScope cards={cards}><AssistantMarkdown className="worker-task-report" allowImages={false}>{task.summary}</AssistantMarkdown></ReplyReferenceScope>:<p className="inspector-empty">{task.state==='cancelled'?'此任务已停止，未提交完成结果。':'任务结果尚未提交。'}</p>}
+   {task.summary&&readMarker}
+  </div>
   <section className="worker-result-evidence" aria-label="核验依据">
    <h3 className="worker-result-heading">核验依据</h3>
    {cards.length?<Branch className="worker-receipts" summary={<><Glyph name="document" size={15}/><span className="worker-execution-name">业务工具回执</span><small>{cards.length} 项</small></>}><Calls cards={cards} paths={model.resourcePaths}/></Branch>:<p className="worker-execution-empty">暂无关联的业务工具回执。</p>}

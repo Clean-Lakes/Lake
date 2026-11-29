@@ -85,9 +85,9 @@ export function ComposerMentions({
   document.addEventListener("mousedown",close);document.addEventListener("focusin",close);
   return()=>{document.removeEventListener("mousedown",close);document.removeEventListener("focusin",close);};
  },[onClose]);
- useMenuMotion(menu,true,true);
  useLayoutEffect(()=>revealActiveItem(list.current,'[aria-selected="true"]'),[activeId,index,category,query,error]);
  useLayoutEffect(()=>revealActiveItem(categories.current,'[aria-pressed="true"]'),[category]);
+ useMenuMotion(menu,true,true);
 
  function dismiss() {
   onClose();

@@ -16,14 +16,6 @@
   padding: 0;
   overflow: hidden;
   font-size: var(--font-size-process);
-  animation: mention-picker-enter 140ms ease-out both;
-}
-@keyframes mention-picker-enter {
-  from { opacity: 0; transform: translateY(5px); }
-  to { opacity: 1; transform: translateY(0); }
-}
-@media (prefers-reduced-motion: reduce) {
-  .composer-mentions.mention-menu { animation: none; }
 }
 
 .mention-header, .mention-footer {

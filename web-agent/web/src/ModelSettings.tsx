@@ -1,4 +1,3 @@
-import {GatewaySettings,type GatewayTaskTarget} from './GatewaySettings';
 import {MCPSettings,SkillSettings} from "./ExtensionSettings";
 import {ProviderIcon} from "./ProviderIcon";
 import {Glyph} from "./Icons";
@@ -20,7 +19,6 @@ import {WorkspacePageHeader, WorkspaceSettingSection} from './WorkspacePage';
 import {consoleCategoryLabel, type SettingsPage} from './workspaceConsoleTabs';
 import "./modelSettings.css";
 import "./externalAgents.css";
-import "./gatewaySettings.css";
 
 const formats = [["openai","OpenAI · Chat Completions"],["openai-response","OpenAI · Responses"],["claude","Anthropic · Messages"],["gemini","Gemini · Generate Content"],["azure-gpt","Azure OpenAI"],["ollama","Ollama"]];
 const magpieSelection = "__magpie__";
@@ -31,14 +29,13 @@ function Switch({checked,label,onChange,disabled=false}: {checked:boolean;label:
 }
 export type SettingsNavigationHandle = {confirmLeave: () => boolean | Promise<boolean>};
 
-export function ModelSettings({tab,navigationGuard,onBusyChange,onChanged,sendShortcut,onShortcutChange,completionEnabled,onCompletionEnabledChange,onSessionConfig:openSessionConfig,projectId,capabilityDetectionEnabled=false,onGatewayTask:openGatewayTask}: {
-  tab:SettingsPage;navigationGuard?:Ref<SettingsNavigationHandle>;onBusyChange:(busy:boolean)=>void;
-  onChanged:()=>Promise<void>;sendShortcut:SendShortcut;onShortcutChange:(value:SendShortcut)=>void;onSessionConfig?:()=>void;projectId?:string;
+export function ModelSettings({tab,navigationGuard,onBusyChange,onChanged,sendShortcut,onShortcutChange,completionEnabled,onCompletionEnabledChange,onSessionConfig:openSessionConfig,capabilityDetectionEnabled=false,selectFirstModelOnSave=false}: {
+  tab:Exclude<SettingsPage,'specialists'>;navigationGuard?:Ref<SettingsNavigationHandle>;onBusyChange:(busy:boolean)=>void;
+  onChanged:()=>Promise<void>;sendShortcut:SendShortcut;onShortcutChange:(value:SendShortcut)=>void;onSessionConfig?:()=>void;
   completionEnabled?:boolean;onCompletionEnabledChange?:(value:boolean)=>void;
-  capabilityDetectionEnabled?:boolean;onGatewayTask?:(target:GatewayTaskTarget)=>Promise<void>;
+  capabilityDetectionEnabled?:boolean;selectFirstModelOnSave?:boolean;
 }) {
   const [extensionBusy,setExtensionBusy]=useState(false);
-  const [actionsHost,setActionsHost]=useState<HTMLDivElement|null>(null);
   const [catalog,setCatalog] = useState<ProviderCatalog>({providers:[],activeProviderId:"",activeModelId:""});
   const [magpieModel,setMagpieModel] = useState<{name:string}|null>(null);
   const [magpieModels,setMagpieModels] = useState<AvailableModels|null>(null);
@@ -67,8 +64,8 @@ export function ModelSettings({tab,navigationGuard,onBusyChange,onChanged,sendSh
   const addressInput = useRef<HTMLInputElement>(null), keyInput = useRef<HTMLInputElement>(null), modelsButton = useRef<HTMLButtonElement>(null);
   const [sourcesExpanded,setSourcesExpanded] = useState(false);
   const onSessionConfig=openSessionConfig && (()=>void leave(openSessionConfig));
-  const onGatewayTask=openGatewayTask && ((target:GatewayTaskTarget)=>leave(()=>openGatewayTask(target)));
   const draft = drafts[selected];
+  const willSelectFirstModel = selectFirstModelOnSave && !catalog.activeModelId && draft?.enabled && draft.models.some(model => model.enabled);
   const isBusy = !!busy||extensionBusy;
   useLayoutEffect(()=>{
     onBusyChange(isBusy);
@@ -198,27 +195,37 @@ export function ModelSettings({tab,navigationGuard,onBusyChange,onChanged,sendSh
       return nextDrafts;
     });setSelected(id);
   }
-  async function saveCurrent():Promise<ModelProvider> {
+  async function saveCurrent(selectIfUnconfigured=false) {
     if (!draft) throw new Error("请选择供应商");
     if (editor) throw new Error("请先完成模型编辑");
     if (discovery) throw new Error("请先添加所选模型或关闭模型选择");
-    if (!draft.dirty && !draft.isNew) return draft;
-    const next=await api.saveProvider(draft.isNew ? null : draft.id,providerPayload(draft));
+    if (!draft.dirty && !draft.isNew) return {provider:draft,catalog};
+    const next=await api.saveProvider(draft.isNew ? null : draft.id,{
+      ...providerPayload(draft),...(selectIfUnconfigured && {selectIfUnconfigured:true}),
+    });
     const saved=next.providers.find(provider => provider.id===next.savedProviderId)!;
     acceptCatalog(next,saved.id);await onChanged();
-    if (!capabilityDetectionEnabled) return saved;
-    const status=await api.providerCapabilityStatus(saved.id);
-    setDetection({id:saved.id,...status});
-    if (status.status === "complete") await refreshDetectedProviders();
-    return saved;
+    if (capabilityDetectionEnabled) {
+      const status=await api.providerCapabilityStatus(saved.id);
+      setDetection({id:saved.id,...status});
+      if (status.status === "complete") await refreshDetectedProviders();
+    }
+    return {provider:saved,catalog:next};
   }
   async function run(kind:string, action:()=>Promise<void>) {
     if (isBusy) return;setBusy(kind);setError("");setResult(null);
     try {await action();} catch(e) {setError(readableError(e));} finally {setBusy("");}
   }
   async function save() {
-    await saveCurrent();
-    setResult({ok:true,action:"save",message:capabilityDetectionEnabled ? "供应商已保存。图片与思考级别能力将在后台识别。" : "供应商已保存。"});
+    const {provider,catalog:next}=await saveCurrent(!!willSelectFirstModel);
+    const active=willSelectFirstModel && next.activeProviderId===provider.id
+      ? provider.models.find(model => model.id===next.activeModelId)
+      : undefined;
+    let message="供应商已保存。";
+    if (active) message=`已保存并使用 ${active.displayName || active.name}。`;
+    else if (selectFirstModelOnSave && !next.activeModelId) message+="启用一个模型后即可开始对话。";
+    else if (capabilityDetectionEnabled) message+="图片与思考级别能力将在后台识别。";
+    setResult({ok:true,action:"save",message});
   }
   async function detectCapabilities() {
     if (!draft || draft.isNew || draft.dirty) throw new Error("请先保存供应商配置");
@@ -250,8 +257,8 @@ export function ModelSettings({tab,navigationGuard,onBusyChange,onChanged,sendSh
   }
 
   async function activate(modelId:string) {
-    const saved=await saveCurrent();
-    const next=await api.selectProviderModel(saved.id,modelId);setCatalog(next);await load();await onChanged();
+    const {provider}=await saveCurrent();
+    const next=await api.selectProviderModel(provider.id,modelId);setCatalog(next);await load();await onChanged();
   }
   async function activateMagpie(modelId:string) {
     await api.selectProviderModel("magpie",modelId);
@@ -281,9 +288,8 @@ export function ModelSettings({tab,navigationGuard,onBusyChange,onChanged,sendSh
   }
   const rows=Object.values(drafts);
   return <section ref={pageRef} id="workspace-settings-page" className="workspace-page model-settings-page" aria-labelledby="model-settings-title">
-    <WorkspacePageHeader id="model-settings-title" title={consoleCategoryLabel(tab) ?? '设置'}
-      actions={tab==='channels' ? <div ref={setActionsHost} className="workspace-console-page-action"/> : undefined}/>
-    {tab==="channels"?<GatewaySettings actionsHost={actionsHost} onBusyChange={setExtensionBusy} projectId={projectId} onTask={onGatewayTask}/>:tab==="mcp"?<MCPSettings onBusyChange={setExtensionBusy}/>:tab==="skills"?<SkillSettings onBusyChange={setExtensionBusy}/>:tab==="appearance" ? <AppearanceSettings/> : tab==="conversation" ? <section id="conversation-settings-panel" role="tabpanel" aria-labelledby="conversation-settings-tab" className="model-conversation conversation-settings">
+    <WorkspacePageHeader id="model-settings-title" title={consoleCategoryLabel(tab) ?? '设置'}/>
+    {tab==="mcp"?<MCPSettings onBusyChange={setExtensionBusy}/>:tab==="skills"?<SkillSettings onBusyChange={setExtensionBusy}/>:tab==="appearance" ? <AppearanceSettings/> : tab==="conversation" ? <section id="conversation-settings-panel" role="tabpanel" aria-labelledby="conversation-settings-tab" className="model-conversation conversation-settings">
       <WorkspaceSettingSection id="conversation-message-settings" title="消息">
         <div className="workspace-setting-card">
           <div className="workspace-setting-row">
@@ -433,7 +439,7 @@ export function ModelSettings({tab,navigationGuard,onBusyChange,onChanged,sendSh
         </div>
       </WorkspaceSettingSection>}</div>
     </div>}
-    {tab==="models"&&<footer className="workbench-dialog-footer model-settings-footer"><div className="provider-feedback" aria-live="polite">{error ? <p className="form-error" role="alert">{error}</p> : result ? <p className={result.ok ? "provider-success" : "form-error"}>{result.message}</p> : <p>{selected===magpieSelection ? magpieModel ? "Magpie 与手动供应商的模型可随时切换。" : "接入后会自动同步 Magpie 模型。" : discovery ? "勾选模型并添加到列表后，保存供应商使配置生效。" : selected===newProviderSelection ? "厂商预设会自动填写接入地址和 API 格式。" : editor ? "完成模型编辑后，保存供应商使配置生效。" : magpieModel ? "保存后点击「使用」即可切换模型，无需停用 Magpie 接入。" : "每个供应商独立保存密钥。保存后立即生效。"}</p>}</div>{draft && <div className="provider-footer-actions"><button className="button secondary" disabled={isBusy || !draft.baseURL.trim() || !draft.models.length || !!editor || !!discovery} onClick={() => void run("test",test)}>{busy==="test" ? "测试中…" : "测试连接"}</button><SaveAction label="保存供应商" saving={busy==="save"} saved={result?.action==="save"} disabled={isBusy || !draft.baseURL.trim() || !draft.name.trim() || !!editor || !!discovery || (!draft.dirty && !draft.isNew)} onClick={() => void run("save",save)}/></div>}</footer>}
+    {tab==="models"&&<footer className="workbench-dialog-footer model-settings-footer"><div className="provider-feedback" aria-live="polite">{error ? <p className="form-error" role="alert">{error}</p> : result ? <p className={result.ok ? "provider-success" : "form-error"}>{result.message}</p> : <p>{selected===magpieSelection ? magpieModel ? "Magpie 与手动供应商的模型可随时切换。" : "接入后会自动同步 Magpie 模型。" : discovery ? "勾选模型并添加到列表后，保存供应商使配置生效。" : selected===newProviderSelection ? "厂商预设会自动填写接入地址和 API 格式。" : editor ? "完成模型编辑后，保存供应商使配置生效。" : magpieModel ? "保存后点击「使用」即可切换模型，无需停用 Magpie 接入。" : willSelectFirstModel ? "保存后将使用列表中第一个已启用的模型。" : "每个供应商独立保存密钥。"}</p>}</div>{draft && <div className="provider-footer-actions"><button className="button secondary" disabled={isBusy || !draft.baseURL.trim() || !draft.models.length || !!editor || !!discovery} onClick={() => void run("test",test)}>{busy==="test" ? "测试中…" : "测试连接"}</button><SaveAction label={willSelectFirstModel ? "保存并使用" : "保存供应商"} saving={busy==="save"} saved={result?.action==="save"} disabled={isBusy || !draft.baseURL.trim() || !draft.name.trim() || !!editor || !!discovery || (!draft.dirty && !draft.isNew)} onClick={() => void run("save",save)}/></div>}</footer>}
     <dialog ref={discardDialog} className="presentation-dialog provider-discard-dialog" role="alertdialog" aria-modal="true" aria-labelledby="provider-discard-title" aria-describedby="provider-discard-hint" onCancel={event=>{event.preventDefault();answerDiscard(false);}}>
       <h3 id="provider-discard-title">放弃未保存的更改？</h3><p id="provider-discard-hint">选择「继续编辑」可保留刚才的输入。</p>
       <div className="provider-editor-actions"><button type="button" className="button secondary" onClick={()=>answerDiscard(false)}>继续编辑</button><button type="button" className="button danger" onClick={()=>answerDiscard(true)}>放弃更改</button></div>

@@ -4,6 +4,7 @@ import {conversationActivity,conversationAvatarMotion,type AvatarMotion} from '.
 import {ReplyIdentity,type AssistantIdentity} from './ReplyIdentity';
 import type {SpecialistReplyAuthor,SuperTask,SuperWorkspace} from '../../shared/contracts';
 import {PilotSpecialistConversation} from './PilotSpecialistConversation';
+import {pilotWorkerFailure} from './superPilotActivity';
 import type {SubscribePilotWorkerEvents} from './PilotWorkspace';
 import {PilotReportGroup} from './PilotReportGroup';
 import {PilotReportFoldScope} from './PilotReportFold';
@@ -87,7 +88,7 @@ function Chart({ card }: { card: AICard }) {
     {pie ? series[0]!.values.map((value, i) => { const start = angle; angle += Math.max(0, value) / (total || 1) * Math.PI * 2; const end = angle; const x = (a: number) => 320 + 112 * Math.cos(a); const y = (a: number) => 140 + 112 * Math.sin(a); return value >= total ? <circle key={i} cx={320} cy={140} r={112} fill={colors[i % colors.length]}><title>{data.labels[i]}：{value}</title></circle> : <path key={i} d={`M320,140 L${x(start)},${y(start)} A112,112 0 ${end - start > Math.PI ? 1 : 0},1 ${x(end)},${y(end)} Z`} fill={colors[i % colors.length]}><title>{data.labels[i]}：{value}</title></path>; }) : <>
       <line x1={35} y1={240} x2={620} y2={240} stroke="var(--border)"/>
       {series.map((item, j) => data.type === "line" ? <polyline key={j} fill="none" stroke={colors[j % colors.length]} strokeWidth={3} points={item.values.map((value, i) => `${40 + i * 570 / Math.max(1, count - 1)},${230 - value / max * 200}`).join(" ")}/> : item.values.map((value, i) => <rect key={`${j}-${i}`} x={38 + i * 578 / count + j * 540 / count / series.length} y={value >= 0 ? 230 - value / max * 190 : 230} width={Math.max(1, 520 / count / series.length - 3)} height={Math.abs(value) / max * 190} fill={colors[j % colors.length]}><title>{data.labels[i]} · {item.name}：{value}</title></rect>))}
-      {data.labels.slice(0, 24).map((label, i) => <text key={i} x={40 + i * 570 / Math.max(1, count - 1)} y={268} fontSize={11} textAnchor="middle">{label.slice(0, 10)}</text>)}
+      {data.labels.slice(0, 24).map((label, i) => <text key={i} x={40 + i * 570 / Math.max(1, count - 1)} y={268} style={{fontSize:"var(--font-size-caption)"}} textAnchor="middle">{label.slice(0, 10)}</text>)}
     </>}
     {data.type === "doughnut" && <circle cx={320} cy={140} r={65} fill="var(--surface)"/>}
   </svg><details><DisclosureSummary>查看数据</DisclosureSummary><table><thead><tr><th>项目</th>{series.map((item, i) => <th key={i}>{item.name || "数值"}</th>)}</tr></thead><tbody>{data.labels.map((label, i) => <tr key={i}><td>{label}</td>{series.map((item, j) => <td key={j}>{item.values[i]}</td>)}</tr>)}</tbody></table></details></figure>;
@@ -209,8 +210,7 @@ function AITranscriptContent({ proseInChannel=false,pilotWorkspace,pilotTaskDire
     dispatches.push(dispatch);
     dispatchesBySource.set(dispatch.sourceMessageId,dispatches);
   }
-  const settlingReports=new Set(pilotWorkspace?.workers.flatMap(({pilotReport})=>
-    pilotReport?.executionSettled===false?[pilotReport.messageId]:[]));
+  const foldSpecialistProcess=mode==='conversation'&&!!assistantIdentity?.pilot;
   // Restoring a session shows existing text immediately. Replies first observed
   // after mount reveal their first packet too (cards mount only once nonempty).
   const restoredMessageIds=useRef(new Set(snapshot.messages.map(message=>message.id)));
@@ -340,7 +340,7 @@ function AITranscriptContent({ proseInChannel=false,pilotWorkspace,pilotTaskDire
         processLabel:hasSpecialistProcess ? 'Pilot 执行过程' : undefined};
       const pilotTurnLive=turn===currentTurn&&turnStatus(timingProps.timing,timingProps.view,timingProps.cards,timingProps.latestUserAt,Date.now()).live;
       const collaborationLive=turnConversations.some(round=>['queued','running','summarizing'].includes(round.state));
-      const specialistRowsSettled=turnDispatchRows.every(row=>row.finalReport&&['completed','failed','cancelled'].includes(row.worker.task.state)&&
+      const specialistRowsSettled=turnDispatchRows.every(row=>row.finalReport&&(['completed','failed','cancelled'].includes(row.worker.task.state)||pilotWorkerFailure(row.worker))&&
         row.worker.pilotReport?.executionSettled!==false);
       const sourceUser=turn[0]?.message?.role==='user'?turn[0]!.id:undefined;
       const knownSpecialists: PilotSpecialistParticipant[]=[
@@ -354,8 +354,6 @@ function AITranscriptContent({ proseInChannel=false,pilotWorkspace,pilotTaskDire
         for(const member of round.members)knownSpecialists.push({roleId:member.roleId,workerId:member.id});
       }
       const singleSpecialist=!!sourceUser&&pilotSpecialistCount(knownSpecialists)===1;
-      const foldSpecialistProcess=!!canFoldPilotProcess&&singleSpecialist&&!pilotTurnLive&&!collaborationLive&&specialistRowsSettled&&
-        !['paused','blocked'].includes(completed??'');
       const miniStartedAt=timingProps.timing?.startedAt||timingProps.latestUserAt||turn[0]!.at;
       const miniEndedAt=timingProps.timing?(timingProps.timing.finishedAt||undefined):turns[index+1]?.find(entry=>entry.message?.role==='user')?.at;
       const miniScope={session:snapshot.session.id,taskId:snapshot.superagent?.task.executionGoalId??snapshot.superagent?.task.taskId,executions:snapshot.commandExecutions,terminals:snapshot.terminals??[],startedAt:miniStartedAt,endedAt:miniEndedAt,live:turn===currentTurn&&liveConversation,waiting:snapshot.ai?.status==='waiting_approval',connected:!disabled,multiResource:hasMultipleMiniResources(processGroups)};
@@ -391,7 +389,7 @@ function AITranscriptContent({ proseInChannel=false,pilotWorkspace,pilotTaskDire
         }
         if (entry.card && ["thinking", "operation", "shell"].includes(entry.card.type)) return <ThinkingTimeline key={entry.id} cards={group.map(item => item.card!)} live={thinkingVisible && group.at(-1)?.id === visibleEntries.at(-1)?.id} onInspect={onInspect}/>;
         if (entry.message) return entry.message.role==='user'?null:<TranscriptMessage key={entry.id} sessionId={snapshot.session.id} message={entry.message} arrive={entry.message.role==='assistant'&&replyArrives(entry.id)} roleBreak={!!entry.message.author&&roleBreaks.has(entry.id)} assistantIdentity={assistantIdentity} onSpecialist={onSpecialist} onInspectSpecialist={onInspectSpecialist} hideIdentity={hideReplyIdentity} continued={continuations.has(entry.id)} motion={replyMotion(entry.id)}
-          foldSpecialistProcess={foldSpecialistProcess&&!settlingReports.has(entry.id)} onInspectProcess={onInspect}/>;
+          foldSpecialistProcess={foldSpecialistProcess} onInspectProcess={onInspect}/>;
         if (entry.action) return <div key={entry.id}>{renderAction?.(entry.action)}</div>;
         const card=entry.card!;
         const freshText=connected&&turn===currentTurn&&!restoredText.current.has(card.id);
@@ -444,19 +442,20 @@ function AITranscriptContent({ proseInChannel=false,pilotWorkspace,pilotTaskDire
       const lastMessage=reports.at(-1)??visibleGroups.at(-1)?.entries.at(-1)?.message;
       const footerReport=lastMessage?.role==='assistant'&&hasTaskProcess(lastMessage.author)&&onInspectSpecialist?lastMessage:undefined;
       const specialistReplies=(turnDispatchRows.length>0||savedReports.length>0)&&
-        <PilotReportGroup members={participants} count={reports.length} fold={fold} connected={pilotConnected&&connected} onInspect={onInspect}>
-          <PilotSpecialistConversation rows={turnDispatchRows} onSpecialist={onSpecialist} onInspectSpecialist={onInspectSpecialist} connected={pilotConnected} subscribeWorkerEvents={subscribeWorkerEvents} onObservedTurn={onObservedTurn} onReportPresented={onPilotReportsPresented?onReportPresented:undefined} reportArrives={replyArrives} taskLabels={taskLabels} foldSpecialistProcess={foldSpecialistProcess} onInspectProcess={onInspect}/>
+        <PilotReportGroup members={participants} count={reports.length} fold={fold} connected={pilotConnected&&connected}>
+          <PilotSpecialistConversation rows={turnDispatchRows} onSpecialist={onSpecialist} onInspectSpecialist={onInspectSpecialist} connected={pilotConnected} subscribeWorkerEvents={subscribeWorkerEvents} onObservedTurn={onObservedTurn} onReportPresented={onPilotReportsPresented?onReportPresented:undefined} reportArrives={replyArrives} taskLabels={taskLabels} onInspectProcess={onInspect}/>
           {savedReports.map(message=><TranscriptMessage key={message.id} message={message} sessionId={snapshot.session.id} arrive={replyArrives(message.id)} assistantIdentity={assistantIdentity} onSpecialist={onSpecialist} onInspectSpecialist={onInspectSpecialist} hideIdentity={hideReplyIdentity} taskLabel={taskLabels.get(message.author!.workerId)}
-            foldSpecialistProcess={foldSpecialistProcess&&!settlingReports.has(message.id)} onInspectProcess={onInspect}/>)}
+            foldSpecialistProcess={foldSpecialistProcess} onInspectProcess={onInspect}/>)}
         </PilotReportGroup>;
       const collaboration=turnConversations.length?(footer:ReactNode)=>turnConversations.map((round,index)=>{
         const messages=dialogueReplies.get(round.id)??[];
         const summaryDelivered=summarySlots.some(slot=>slot.final?.conversation?.id===round.id);
         return <PilotConversationProgress key={round.id} round={round} connected={pilotConnected}
-          process={index===0?footer:undefined} onSpecialist={onSpecialist} onInspect={onInspect}
+          process={index===0?footer:undefined} onSpecialist={onSpecialist}
           summaryDelivered={summaryDelivered} replyMemberIds={summaryDelivered?new Set(messages.map(message=>message.author!.workerId)):undefined}
           replies={messages.map(message=><TranscriptMessage key={message.id} message={message} sessionId={snapshot.session.id} arrive={replyArrives(message.id)}
-            assistantIdentity={assistantIdentity} onSpecialist={onSpecialist} onInspectSpecialist={onInspectSpecialist}/>)}/>;
+            assistantIdentity={assistantIdentity} onSpecialist={onSpecialist} onInspectSpecialist={onInspectSpecialist}
+            foldSpecialistProcess={foldSpecialistProcess} onInspectProcess={onInspect}/>)}/>;
       }):undefined;
       const replyGroups=visibleGroups.filter(group=>!dialogueGroups.has(group)&&!groupedReports.includes(group));
       const hasPilotReplyAvatar=assistantIdentity?.pilot&&!hideReplyIdentity&&(summarySlots.length>0||replyGroups.some(({entries:[entry]})=>

@@ -26,6 +26,17 @@ export type Project = {
   createdAt: string;
 };
 
+export type FirstProjectInput = {
+  name: string;
+  requestId: string;
+  specialist?: {name: string; duties: string; avatarId: LakeAvatarName};
+};
+export type FirstProjectSetup = {
+  project: Project;
+  routerSessionId: string;
+  specialist?: SpecialistChannelInfo;
+};
+
 export type LayeredMemoryActor = { kind: "pilot" | "worker"; projectId: string; roleId?: string; sessionId?: string };
 export type LayeredMemoryScope = { key: string; kind: "user" | "project" | "role"; name: string; projectId?: string; roleId?: string };
 export type LayeredMemorySettings = { useEnabled: boolean; extractionEnabled: boolean; revision: number };
@@ -282,6 +293,8 @@ export type SessionSnapshot = {
  commandExecutions?:HostCommandView[];
  messageRead?:ConversationReadState;
  chatGroupRounds?:SpecialistConversation[];
+ /** The coordinator's reply ended while this conversation still has live specialist work. */
+ pilotWorkPending?:true;
 	superagent?:{task:SuperTask;goal?:WorkGoal;roleId?:string;pilotSessionId?:string;execution?:import('./external-agents').AgentExecutionSummary;deliveredReplies?:Message[];watchdog?:WatchdogView};
  naturalMemoryNotices?:{changeId:string;scope:string;entryId:string;revision:number;batchId?:string}[];
   commandStopNotices?: CommandStopNotice[];
@@ -311,6 +324,8 @@ export type ResourceTreeNode = { id: string; projectId: string; parentId: string
 
 export type SSHHostKeyTrust = { id: string; resourceId: string; host: string; port: number; algorithm: string; fingerprint: string; previousFingerprints: string[]; changed: boolean; scope: "lake" };
 
+export type ExternalToolProgress = {total:number;running:number;failed:number};
+
 export type SessionEvent = {
 	conversationMode?: ConversationMode;
   conversationProgress?: true;
@@ -320,6 +335,7 @@ export type SessionEvent = {
   type: "session" | "message" | "specialist" | "evidence" | "action" | "terminal";
   createdAt: string;
   textUpdate?: {target:"card"|"agent";id:string;content:string;cardType?:string;at?:string;rootTurnId?:string;textId?:string;codexItem?:import('./codex-activity').CodexActivityItem;codexTaskId?:string;externalReply?:{id:string;content:string}};
+  externalToolUpdate?: {id:string;taskId:string;rootTurnId:string;progress:ExternalToolProgress};
 };
 
 export type TerminalHistory = {
@@ -350,7 +366,7 @@ export type ModelReasoningCapability = {levels: string[]; default?: string; sour
 export type ProviderModel = {id: string; name: string; displayName?: string; enabled: boolean; contextWindow?: number; maxOutputTokens?:number; supportsImageInput: boolean; supportsImageOutput: boolean; supportsNativeWebSearch?:boolean; supportsVideoInput?:boolean; supportsAudioInput?:boolean; supportsPdfInput?:boolean; imageInputMode?: "auto" | "on" | "off"; imageInputDetected?: boolean; reasoningCapability?: ModelReasoningCapability};
 export type ModelProvider = {id: string; name: string; baseURL: string; protocol: string; enabled: boolean; keyConfigured: boolean; models: ProviderModel[]};
 export type ProviderCatalog = {providers: ModelProvider[]; activeProviderId: string; activeModelId: string; savedProviderId?: string};
-export type ProviderInput = Omit<ModelProvider,"id" | "keyConfigured"> & {apiKey?: string | null};
+export type ProviderInput = Omit<ModelProvider,"id" | "keyConfigured"> & {apiKey?: string | null; selectIfUnconfigured?: boolean};
 export type AvailableModelEntry = {providerId: string; providerName: string; modelId: string; name: string; displayName: string; contextWindow?: number};
 export type ModelDisplayState = {modelConfigured: boolean; modelName: string | null; modelId?: string | null; modelSelection?: AvailableModelEntry | null; supportsImageInput?: boolean};
 export type SessionModelState = ModelDisplayState & {revision: number};
@@ -433,7 +449,7 @@ export type SuperTask = {taskId:string;executionGoalId?:string;collaboration?:Ta
 export type PilotTaskReference = Pick<SuperTask,'taskId'|'title'>;
 export type SuperProject = {projectId:string;routerSessionId:string;version:number};
 export type SuperWorkerActivity = {phase:'queued'|'thinking'|'tool'|'waiting_approval'|'waiting_input'|'waiting_external';label:string;toolName?:string;updatedAt:string;sourceMessageId?:string;sourceSessionId?:string};
-export type SuperWorker = {id:string;createdAt?:string;roleId:string;roleName:string;sessionId:string;task:SuperTask;assignmentState:string;parentWorkerId?:string;sourceExternal?:boolean;pilotSessionId?:string;pilotSourceMessageId?:string;activity?:SuperWorkerActivity;pilotReport?:{messageId:string;executionSettled:boolean};execution?:import('./external-agents').AgentExecutionSummary};
+export type SuperWorker = {id:string;createdAt?:string;roleId:string;roleName:string;sessionId:string;task:SuperTask;assignmentState:string;parentWorkerId?:string;sourceExternal?:boolean;sourceSessionId?:string;pilotSessionId?:string;pilotSourceMessageId?:string;activity?:SuperWorkerActivity;pilotReport?:{messageId:string;executionSettled:boolean};execution?:import('./external-agents').AgentExecutionSummary};
 export type SpecialistChannelInfo = {avatarId?:import('./specialist-avatars').LakeAvatarName;execution?:AgentBackendRef;messageRead?:ConversationReadState;id:string;projectId:string;roleId:string;roleName:string;duties?:string;roleRevision?:number;sessionId:string;revision:number;createdAt:string;needsConfirmation?:boolean;running?:boolean;preparing?:boolean;completionCursor?:string;seenCompletionCursor?:string};
 export type SpecialistChannelEntry = {id:string;sourceSessionId:string;taskId?:string;workerId?:string;createdAt:string;message?:Message;card?:AICard;reply?:{turnId:string;state:'working'|'settled'}};
 export type SpecialistChannelPage = {replyPresentation?:'invocation';channel:SpecialistChannelInfo;entries:SpecialistChannelEntry[];nextCursor:string;workers:SuperWorker[];active:SessionSnapshot[];routing:boolean;queued:number};
@@ -450,11 +466,13 @@ export type SpecialistConversation = {
   createdAt:string;deadlineAt:string;members:SpecialistConversationMember[];summaryMessageId?:string;summaryRequested?:boolean;
   summary?: {id:string;taskId?:string;preview?:{seq:number;text:string}};
 };
-export type ChatGroupMember = {roleId:string;roleName:string;avatarId?:LakeAvatarName;unavailable?:boolean};
+export type ChatGroupMember = {roleId:string;roleName:string;duties?:string;avatarId?:LakeAvatarName;unavailable?:boolean};
 export type ChatGroup = {
   sessionId:string;
   projectId:string;
   title:string;
+  description?:string;
+  revision?:number;
   members:ChatGroupMember[];
   updatedAt:string;
   cursor?:number;

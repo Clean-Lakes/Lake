@@ -786,6 +786,30 @@ test('Gemini and Ollama catalog and actual SDK model tests reach their correct c
   const before = requests.length; await f.api('/api/settings/model/test', 'POST', {url: base, name: 'fixture', protocol: 'unknown'}, 400); assert.equal(requests.length, before);
 });
 
+test('saving the first enabled provider model selects it for chat without replacing a configured model', async t => {
+  const f = await fixture(t);
+  const path = '/api/settings/providers';
+  const provider = (await f.api(path)).providers[0];
+  await f.api(path + '/' + provider.id, 'DELETE');
+  const model = (id, enabled = true) => ({id, name: id, enabled, supportsImageInput: false});
+  const setup = {...provider, name: 'First provider', selectIfUnconfigured: true};
+  await f.api(path, 'POST', {...setup, models: []});
+  await f.api(path, 'POST', {...setup, enabled: false, models: [model('disabled-provider-model')]});
+  assert.equal((await f.api('/api/bootstrap')).modelConfigured, false);
+
+  const saved = await f.api(path, 'POST', {...setup, models: [model('disabled-model', false), model('first-chat'), model('next-chat')]});
+  assert.equal(saved.activeProviderId, saved.savedProviderId);
+  assert.equal(saved.activeModelId, 'first-chat');
+  assert.equal((await f.api('/api/bootstrap')).modelName, 'first-chat');
+  await f.api(`/api/sessions/${f.session.id}/messages`, 'POST', {text: 'Start with the newly saved model', ignoreProjectMemory: true}, 202);
+  await f.wait(['completed']);
+  assert.equal(f.requests.at(-1).model, 'first-chat');
+
+  const additional = await f.api(path, 'POST', {...setup, name: 'Second provider', models: [model('other-chat')]});
+  assert.equal(additional.activeProviderId, saved.savedProviderId, 'an out-of-date settings window cannot replace the active model');
+  assert.equal(additional.activeModelId, 'first-chat');
+});
+
 test('declared reasoning options persist, reach the actual SDK request and cannot cross model identities or frozen Workers', async t => {
   const f = await fixture(t), catalog = await f.api('/api/settings/providers'), provider = catalog.providers[0], base = `/api/sessions/${f.session.id}/ai/reasoning`;
   provider.models[0].reasoningCapability = {levels: ['low', 'high', 'not-a-real-level'], default: 'high', source: 'provider'};
@@ -4277,7 +4301,7 @@ for(const entrance of ['child','segment'])test(`Codex ACP ${entrance} returns re
 
 test('Codex settings reuse local login without storing credentials and probe without inference',async t=>{
  const f=await fixture(t),path=`/api/projects/${f.project.id}/external-agents`;
- const initial=await f.api(path);assert.deepEqual(initial.agents.map(agent=>agent.id),['codex']);assert.equal(initial.agents[0].enabled,false);
+ const initial=await f.api(path);assert.deepEqual(initial.agents.map(agent=>agent.id),['codex','claude-code','antigravity']);assert.equal(initial.agents[0].enabled,false);
  await f.enableCodexFixture();
  await f.api(path+'/codex','PUT',{expectedRevision:0,enabled:true});
  await f.api(path+'/codex','PUT',{expectedRevision:0,enabled:false},409);
@@ -4425,7 +4449,12 @@ for(const legacy of [false,true])test(`direct ACP Worker ${legacy?'legacy cumula
  assert.deepEqual(operation.data.external_reply,{id:last.publicTextId,content:last.publicText});
  assert.equal(operation.status,'completed','the late terminal event preserves the public message metadata');
  assert.equal(message.content,legacy?audit:report,'the synthetic final message cannot append earlier progress again');
- const updates=f.app.store.db.prepare('SELECT value FROM events WHERE session=? ORDER BY seq').all(receipt.assignment.sessionId).map(row=>JSON.parse(row.value)).filter(event=>event.textUpdate);
+ const packets=f.app.store.events(receipt.assignment.sessionId,0);
+ const tools=packets.flatMap(packet=>packet.externalToolUpdate?[packet.externalToolUpdate]:[]);
+ assert.deepEqual(tools[0],{id:run.id,taskId:run.taskId,rootTurnId:run.rootTurnId,progress:{total:1,running:1,failed:0}});
+ assert.ok(tools.some(update=>update.progress.total===1&&update.progress.running===0));
+ assert.deepEqual(operation.data.external_tool_progress,tools.at(-1).progress);
+ const updates=packets.filter(event=>event.textUpdate);
  assert.deepEqual(updates.at(-1).textUpdate.externalReply,{id:last.publicTextId,content:last.publicText});
  assert.equal(updates.at(-1).textUpdate.content,audit);
  const page=await f.api(`/api/sessions/${channel.sessionId}/channel`);

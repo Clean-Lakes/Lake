@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {externalReplyTextUpdate} from './external-reply-events';
+import {externalReplyTextUpdate,externalToolProgressUpdate} from './external-reply-events';
+import type {ExternalEvent,ExternalRun} from './acp/types';
 import type {AICard} from '../../web-agent/shared/contracts';
 
 test('only public root ACP Worker text gets a prefix; child and tool records remain separate',()=>{
@@ -26,4 +27,26 @@ test('public ACP message prefixes accompany the unchanged cumulative audit prefi
   const update=externalReplyTextUpdate({purpose:'worker'},{kind:'text'},{...card,data:{external_reply:invalid}},'root').textUpdate!;
   assert.equal(update.externalReply,undefined);
  }
+});
+
+test('root tool lifecycles publish counts for unique calls, including concurrent and failed calls',()=>{
+ const events:ExternalEvent[]=[];
+ const run={purpose:'worker',id:'run',rootTurnId:'sdk-root',taskId:'goal',events} satisfies Partial<ExternalRun>;
+ const add=(kind:ExternalEvent['kind'],callId:string,status:string)=>{
+  const event={sequence:events.length+1,at:'now',kind,callId,status,title:'PRIVATE_TOOL_TITLE',text:'PRIVATE_TOOL_OUTPUT'};
+  events.push(event);
+  return event;
+ };
+ const first=add('tool','a','running');
+ assert.deepEqual(externalToolProgressUpdate(run,first),{id:'run',rootTurnId:'sdk-root',taskId:'goal',progress:{total:1,running:1,failed:0}});
+ const concurrent=add('tool','b','running');
+ assert.deepEqual(externalToolProgressUpdate(run,concurrent)?.progress,{total:2,running:2,failed:0});
+ const failed=add('tool_update','a','failed');
+ assert.deepEqual(externalToolProgressUpdate(run,failed)?.progress,{total:2,running:1,failed:1});
+ add('tool','a','running');
+ const done=add('tool_update','b','completed');
+ assert.deepEqual(externalToolProgressUpdate(run,done)?.progress,{total:2,running:0,failed:1});
+ assert.equal(externalToolProgressUpdate(run,add('text','b','completed')),undefined);
+ assert.equal(externalToolProgressUpdate({...run,childSessionId:'child'},done),undefined);
+ assert.equal(externalToolProgressUpdate({...run,rootTurnId:undefined},done),undefined);
 });

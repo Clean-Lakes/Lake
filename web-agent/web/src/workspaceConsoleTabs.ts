@@ -1,6 +1,6 @@
 import type {GlyphName} from './Icons';
 
-export type SettingsPage = 'channels' | 'appearance' | 'conversation' | 'models' | 'mcp' | 'skills';
+export type SettingsPage = 'appearance' | 'conversation' | 'specialists' | 'models' | 'mcp' | 'skills';
 export type ConsolePage = SettingsPage | 'workspace' | 'updates';
 type Category = {
   key: ConsolePage;
@@ -12,12 +12,12 @@ type Category = {
 
 const categories: readonly {label: string; showLabel?: boolean; items: readonly Category[]}[] = [
   {label: '工作区', items: [
-    {key: 'channels', label: '接入渠道', icon: 'filter', keywords: '连接 客户端 路由 MCP', typescriptOnly: true},
     {key: 'appearance', label: '外观', icon: 'palette', keywords: '主题 深色 浅色 配色 颜色'},
     {key: 'conversation', label: '对话', icon: 'chat', keywords: '消息 会话 发送 快捷键'},
     {key: 'workspace', label: '项目', icon: 'folder', keywords: '切换 工作区'},
   ]},
   {label: 'Pilot', showLabel: true, items: [
+    {key: 'specialists', label: '专员管理', icon: 'lakeSpecialists', keywords: '名称 角色描述 职责', typescriptOnly: true},
     {key: 'models', label: 'Pilot 模型', icon: 'brain', keywords: '供应商 默认模型 思考强度'},
     {key: 'mcp', label: 'MCP 工具', icon: 'plug', keywords: '服务 服务器'},
     {key: 'skills', label: 'Skills', icon: 'spark', keywords: '技能'},
@@ -41,9 +41,7 @@ export function consoleCategoryLabel(page: ConsolePage) {
 }
 
 export function availableSettingsPage(page: SettingsPage, typescriptBackend: boolean): SettingsPage {
-  if (typescriptBackend) return page;
-  if (page === 'channels') return 'models';
-  return page;
+  return !typescriptBackend && page === 'specialists' ? 'models' : page;
 }
 
 export function consoleTabId(page: ConsolePage) {

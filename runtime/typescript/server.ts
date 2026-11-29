@@ -497,7 +497,7 @@ export async function startLakeServer(options: ServerOptions) {
           providerConnection(provider.protocol, provider.baseURL);
           if (data.apiKey !== undefined)
             provider.keyConfigured = !!(await store.secret(providerId, data.apiKey));
-          store.put("providers", providerId, provider);
+          store.saveModelProvider(provider, data.selectIfUnconfigured === true);
           result = { ...catalog(), savedProviderId: providerId };
         } else throw new HttpError(405, "不支持此模型供应商请求");
       } else if (path[1] === "settings" && path[2] === "model") {
@@ -564,7 +564,13 @@ export async function startLakeServer(options: ServerOptions) {
       } else if (path[1] === "projects" && path.length === 4 && path[3] === "session-navigation" && method === "POST")
         result = navigation.move(path[2], data);
       else if(path[1]==="agent-capabilities"&&path.length===2&&method==="GET")result={upstreamVersion:"3.17.2",tools:agentCapabilityCatalog({nativeWebSearch:nativeSearchSupported(selected().provider?.protocol,selected().model?.supportsNativeWebSearch)}),resourceExecution:{local:process.platform==="darwin",ssh:!!execution}};
-      else if (path[1] === "projects" && path.length === 2 && method === "POST")
+      else if (path[1] === "projects" && path[2] === "onboarding" && path.length === 3 && method === "POST") {
+        if (data.specialist !== undefined) await agents.prepareRedaction();
+        if (draining) throw new HttpError(503, '服务正在退出');
+        result = superagent.createFirstProject(data);
+        status = 201;
+        catalogChanged();
+      } else if (path[1] === "projects" && path.length === 2 && method === "POST")
         result = store.createProject(String(data.name ?? ""));
       else if (path[1] === "projects" && path.length === 3 && method === "PATCH")
         result = store.renameProject(path[2], String(data.name ?? ""));
@@ -611,10 +617,24 @@ export async function startLakeServer(options: ServerOptions) {
         const registry=agents.external.registry;
         if(path.length===4&&method==='GET')result={agents:await agents.external.status(path[2])};
         else if(path.length===5&&method==='PUT')result=await registry.save(path[2],path[4],data);
+        else if(path[4]==='antigravity'&&path[5]==='google-login'){
+          if(draining)throw new HttpError(503,'Lake 正在退出');
+          const cancel=new AbortController(),abort=()=>cancel.abort();
+          response.on('close',abort);
+          try{
+            if(path.length===6&&method==='POST')
+              result=await agents.external.startGoogleLogin(path[2],data.expectedRevision,cancel.signal);
+            else if(path.length===7&&method==='POST')
+              result=await agents.external.completeGoogleLogin(path[2],path[6],data.code,cancel.signal);
+            else if(path.length===7&&method==='DELETE')
+              result=await agents.external.cancelGoogleLogin(path[2],path[6]);
+            else throw new HttpError(405,'不支持此 Google 登录操作');
+          }finally{response.off('close',abort);}
+        }
         else if(path.length===6&&method==='POST'&&['probe','install','prepare'].includes(path[5])){
           const cancel=new AbortController(),abort=()=>cancel.abort();response.on('close',abort);
           const timeout=setTimeout(abort,path[5]==='probe'?90000:300000);
-          try{result=path[5]==='prepare'?await agents.external.prepare(path[2],path[4],data,cancel.signal):path[5]==='probe'?await agents.external.probe(path[2],path[4],cancel.signal):await registry.install(path[2],path[4],data.npmPath,cancel.signal);}
+          try{result=path[5]==='prepare'?await agents.external.prepare(path[2],path[4],data,cancel.signal):path[5]==='probe'?await agents.external.probe(path[2],path[4],cancel.signal,true):await registry.install(path[2],path[4],data.npmPath,cancel.signal);}
           finally{clearTimeout(timeout);response.off('close',abort);}
         }else throw new HttpError(405,'不支持此外部 Agent 请求');
       } else if (path[1] === "projects" && path[3] === "watchdog" && path.length === 4) {
@@ -631,6 +651,12 @@ export async function startLakeServer(options: ServerOptions) {
           status=201;
           catalogChanged();
         }
+        else if(path.length===6&&path[4]==='specialists'&&method==='PATCH'){
+          await agents.prepareRedaction();
+          if(draining)throw new HttpError(503,'服务正在退出');
+          result=superagent.updateSpecialist(path[2],path[5],data);
+          catalogChanged();
+        }
         else if(path[4]==='groups'&&method==='POST'&&(path.length===5||path.length===7&&path[6]==='messages')){
           await agents.prepareRedaction();
           if(draining)throw new HttpError(503,'服务正在退出');
@@ -642,6 +668,11 @@ export async function startLakeServer(options: ServerOptions) {
             result=await superagent.sendGroupMessage(path[2],path[5],data);
             status=202;
           }
+        }
+        else if(path[4]==='groups'&&path.length===6&&method==='PATCH'){
+          await agents.prepareRedaction();
+          if(draining)throw new HttpError(503,'服务正在退出');
+          result=superagent.conversations.updateGroup(path[2],path[5],data);
         }
         else if(path.length===5&&path[4]==="stop"&&method==="POST"){
           const target=String(data.routerSessionId??'');
@@ -1003,9 +1034,18 @@ export async function startLakeServer(options: ServerOptions) {
               throw new HttpError(501, "此会话操作尚未迁移完成");
           }
         } else if (method === "PATCH" && path.length === 3) {
-          session.title = String(data.title ?? session.title);
-          store.put("sessions", sessionId, session);
-          result = session;
+          if(group){
+            if(data.title!=null){
+              await agents.prepareRedaction(sessionId);
+              if(draining)throw new HttpError(503,'服务正在退出');
+              superagent.conversations.updateGroup(session.projectId,sessionId,{title:String(data.title),expectedRevision:group.revision??1});
+            }
+            result=store.session(sessionId);
+          }else{
+            session.title = String(data.title ?? session.title);
+            store.put("sessions", sessionId, session);
+            result = session;
+          }
         } else if (method === "DELETE" && path.length === 3) {
           if (["router", "role", "worker", "group"].includes(session.workspaceRole ?? "")) throw new HttpError(409, "受管理会话保留任务与频道身份；请使用停止任务或删除专员");
           await messageQueue!.archiveSession(sessionId);

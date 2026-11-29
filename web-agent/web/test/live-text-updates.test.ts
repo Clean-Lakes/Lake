@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {applyLiveText} from '../src/liveTextUpdates';
+import {applyExternalToolUpdate,applyLiveText} from '../src/liveTextUpdates';
 import {acceptSnapshot} from '../src/snapshotUpdates';
 import type {SessionEvent,SessionSnapshot} from '../../shared/contracts';
 const snapshot=()=>({session:{id:'s'},cursor:10,messages:[{id:'history'}],sre:{tasks:[]},resources:[],ai:{status:'running',rootTurnId:'turn',cards:[{id:'history',content:'历史',status:'completed'}],totalCards:1,agentRuns:[{id:'role',status:'running'}]}} as unknown as SessionSnapshot);
@@ -68,4 +68,26 @@ test('ACP segment prefixes replace public prose without replacing audit content 
  assert.equal((appended.ai!.cards.at(-1)!.data as any).external_reply.content,'结论完整');
  assert.equal(applyLiveText(before,event({...prefix,rootTurnId:'other'})),null);
  assert.equal(applyLiveText(before,event({...card('x'),externalReply:prefix.externalReply})),null,'unrelated message SSE cannot acquire ACP ownership');
+});
+
+test('ACP tool counts and public prefixes compose in cursor order on the same worker card',()=>{
+ const before=snapshot(),data={source:'external_agent',external_run_id:'acp',root_turn_id:'turn',taskId:'execution-goal'};
+ before.superagent={task:{taskId:'task',executionGoalId:'execution-goal'}} as SessionSnapshot['superagent'];
+ before.ai!.cards.push({id:'acp',type:'operation',status:'running',at:'now',content:'',data});
+ const update={id:'acp',taskId:'execution-goal',rootTurnId:'turn',progress:{total:1,running:1,failed:0}};
+ const start={...event(undefined),externalToolUpdate:update};
+ const started=applyExternalToolUpdate(before,start)!;
+ assert.equal(started.ai!.cards[0],before.ai!.cards[0]);assert.equal(started.messages,before.messages);
+ const publicReply={id:'public',content:'收到公开正文'};
+ const prose=applyLiveText(started,event({target:'card',id:'acp',cardType:'operation',rootTurnId:'turn',content:publicReply.content,externalReply:publicReply},12))!;
+ const finish={...start,seq:13,externalToolUpdate:{...update,progress:{total:1,running:0,failed:0}}};
+ const ended=applyExternalToolUpdate(prose,finish)!;
+ assert.deepEqual(ended.ai!.cards.at(-1)!.data,{...data,external_reply:publicReply,external_tool_progress:finish.externalToolUpdate.progress});
+ assert.equal(applyExternalToolUpdate(ended,start),ended);
+ for(const externalToolUpdate of [{...update,taskId:'task'},{...update,rootTurnId:'old'},{...update,id:'other'},
+  {...update,progress:{total:1,running:1,failed:1}}]){
+  assert.equal(applyExternalToolUpdate(before,{...start,externalToolUpdate}),null);
+ }
+ assert.equal(applyExternalToolUpdate(before,{...start,sessionId:'other'}),null);
+ assert.equal(applyExternalToolUpdate({...before,ai:{...before.ai!,status:'completed'}},start),null);
 });

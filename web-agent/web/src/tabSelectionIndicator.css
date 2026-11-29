@@ -61,9 +61,12 @@
   background:transparent;
 }
 .mention-categories > .tab-selection-indicator {
-  border-radius:var(--radius-window);
-  background:var(--surface-hover);
+  border-radius:var(--radius-settings-control);
+  corner-shape:var(--corner-window);
+  background:var(--surface-selected);
 }
+.composer-mentions .mention-categories:has(> .tab-selection-indicator[data-ready]) > button[aria-pressed="true"],
+.composer-mentions .mention-categories:has(> .tab-selection-indicator[data-ready]) > button[aria-pressed="true"]:hover,
 .mention-categories:has(> .tab-selection-indicator[data-ready]) > button[aria-pressed="true"],
 .mention-categories:has(> .tab-selection-indicator[data-ready]) > button[aria-pressed="true"]:hover {
   background:transparent;

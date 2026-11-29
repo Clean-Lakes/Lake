@@ -1,4 +1,4 @@
-import type {SuperWorker,SuperWorkerActivity,SuperWorkspace,WorkSession} from '../../shared/contracts';
+import type {SessionSnapshot,SuperWorker,SuperWorkerActivity,SuperWorkspace,WorkSession} from '../../shared/contracts';
 import type {LakeAvatarName} from '../../shared/specialist-avatars';
 import type {AvatarMotion} from './superAgentPresentation';
 import type {SpecialistTaskMember} from './specialistTaskListModel';
@@ -13,13 +13,18 @@ export type SuperPilotActivity={
  label:string;
  idleLabel?:string;
  activeLabel?:string;
- phase:SuperWorkerActivity['phase']|'finishing'|'summarizing';
+ phase:SuperWorkerActivity['phase']|'finishing'|'summarizing'|'incomplete';
  animated:boolean;
  motion:AvatarMotion;
  workerCount:number;
  participants:PilotParticipant[];
 };
-export type PilotParticipant=SpecialistTaskMember&{detail:string;avatarId?:LakeAvatarName};
+export type PilotParticipant=SpecialistTaskMember&{
+ detail:string;
+ avatarId?:LakeAvatarName;
+ phase?:SuperWorkerActivity['phase']|'finishing'|'reported'|'incomplete'|'reconnecting';
+ approvalWorkerId?:string;
+};
 
 function reconnecting(phase:SuperPilotActivity['phase'],workerCount:number,participants:PilotParticipant[]):SuperPilotActivity {
  return {status:'idle',label:'进度暂未更新，正在重连',idleLabel:'重连中',phase,animated:false,motion:'still',workerCount,participants};
@@ -29,9 +34,28 @@ function activityLabel(activity:SuperWorkerActivity) {
  return activity.label.trim()||fallbackLabels[activity.phase];
 }
 
+// The workspace carries exact, redacted root execution results. A parked
+// external worker can fail while its task is paused for a later retry.
+export function pilotWorkerFailure(worker:SuperWorker) {
+ if(worker.activity||worker.pilotReport||worker.assignmentState!=='parked')return;
+ if(worker.task.state!=='failed'&&worker.task.state!=='paused')return;
+ const run=worker.execution?.runs.filter(entry=>entry.scope==='worker').at(-1);
+ if(run?.state==='failed')return run.error||'专员未能完成本轮。';
+}
+
+/** A finished coordinator reply can reach the UI before the Worker roster. */
+export function pendingPilotWorkPresentation(snapshot:SessionSnapshot|null|undefined,workspace:SuperWorkspace|null|undefined) {
+ if(!snapshot?.pilotWorkPending)return;
+ const {session,cursor}=snapshot;
+ if(workspace?.active&&workspace.project.projectId===session.projectId&&workspace.project.routerSessionId===session.id&&
+   (workspace.cursor??-1)>=cursor)return;
+ return {status:'idle' as const,label:'准备处理',idleLabel:'准备处理'};
+}
+
 // This is a view of live host activity, never an inference from a task's last
 // status or report. Completing the Router reply does not complete its workers.
-export function superPilotActivity(workspace:SuperWorkspace|null|undefined,session:Pick<WorkSession,'id'|'projectId'>|null|undefined,connected=true,presentedReports?:ReadonlySet<string>):SuperPilotActivity|null {
+export function superPilotActivity(workspace:SuperWorkspace|null|undefined,session:Pick<WorkSession,'id'|'projectId'>|null|undefined,
+ connected=true,presentedReports?:ReadonlySet<string>,latestSourceId?:string):SuperPilotActivity|null {
  if(!session||!workspace?.active||workspace.project.projectId!==session.projectId||workspace.project.routerSessionId!==session.id)return null;
  const scoped=workspace.workers.filter(worker=>!worker.parentWorkerId&&worker.assignmentState!=='archived'&&worker.assignmentState!=='stopped'&&
   worker.task.sessionId===worker.sessionId&&(!worker.task.projectId||worker.task.projectId===session.projectId));
@@ -40,15 +64,37 @@ export function superPilotActivity(workspace:SuperWorkspace|null|undefined,sessi
  const roundMembers=rounds.flatMap(round=>round.members.filter(member=>['queued','running'].includes(member.state)));
  const closing=presentedReports?scoped.filter(worker=>worker.task.state==='completed'&&worker.pilotReport&&
    (!worker.pilotReport.executionSettled||!presentedReports.has(worker.pilotReport.messageId))):[];
+ workers.sort((a,b)=>priority[a.activity.phase]-priority[b.activity.phase]||b.activity.updatedAt.localeCompare(a.activity.updatedAt)||a.sessionId.localeCompare(b.sessionId));
  const people=new Map<string,PilotParticipant>();
- const add=(roleId:string,name:string,detail:string,moving:boolean)=>{
+ const add=(roleId:string,name:string,detail:string,phase:NonNullable<PilotParticipant['phase']>,moving:boolean,approvalWorkerId?:string)=>{
   if(!roleId||roleId==='pilot')return;
-  const active=connected&&moving,previous=people.get(roleId);
-  if(!previous||active&&!previous.moving)people.set(roleId,{key:roleId,roleId,name,detail:connected?detail:'等待重新连接',moving:active});
+  if(people.has(roleId))return;
+  people.set(roleId,{key:roleId,roleId,name,detail:connected?detail:'等待重新连接',phase:connected?phase:'reconnecting',
+   moving:connected&&moving,approvalWorkerId:connected?approvalWorkerId:undefined});
  };
- for(const worker of workers)add(worker.roleId,worker.roleName,activityLabel(worker.activity),['thinking','tool'].includes(worker.activity.phase));
- for(const worker of closing)add(worker.roleId,worker.roleName,'正在提交报告',true);
- for(const member of roundMembers)add(member.roleId,member.roleName,member.state==='running'?'正在回应':'等待回应',member.state==='running');
+ for(const worker of workers){
+  const phase=worker.activity.phase;
+  add(worker.roleId,worker.roleName,activityLabel(worker.activity),phase,phase==='thinking'||phase==='tool',
+   phase==='waiting_approval'?worker.id:undefined);
+ }
+ for(const worker of closing)add(worker.roleId,worker.roleName,'正在提交报告','finishing',true);
+ for(const member of roundMembers)add(member.roleId,member.roleName,member.state==='running'?'正在回应':'等待回应',
+  member.state==='running'?'thinking':'queued',member.state==='running');
+ const liveSources=new Set([...workers,...closing].flatMap(worker=>worker.pilotSourceMessageId?[worker.pilotSourceMessageId]:[]));
+ const incomplete=scoped.flatMap(worker=>{
+  const source=worker.pilotSourceMessageId;
+  if(!source||source!==latestSourceId&&!liveSources.has(source))return [];
+  const error=pilotWorkerFailure(worker);
+  if(!error)return [];
+  add(worker.roleId,worker.roleName,error,'incomplete',false);
+  return [worker];
+ });
+ const relevantSources=new Set([...liveSources,...incomplete.map(worker=>worker.pilotSourceMessageId!)]);
+ if(presentedReports&&relevantSources.size)for(const worker of scoped){
+  if(worker.task.state!=='completed'||!worker.pilotReport?.executionSettled||!presentedReports.has(worker.pilotReport.messageId)||
+    !worker.pilotSourceMessageId||!relevantSources.has(worker.pilotSourceMessageId))continue;
+  add(worker.roleId,worker.roleName,'报告已送达','reported',false);
+ }
  const participants=[...people.values()].sort((a,b)=>a.key.localeCompare(b.key));
  if(!workers.length){
   if(rounds.length){
@@ -59,11 +105,15 @@ export function superPilotActivity(workspace:SuperWorkspace|null|undefined,sessi
    return {status:'investigating',label:summarizing?taskSummary?'Pilot 正在汇总专员报告':'Pilot 正在汇总专员回应':`${count} 位专员尚未回应`,
     activeLabel:summarizing?'汇总中':undefined,phase:summarizing?'summarizing':'thinking',animated:true,motion:'working',workerCount:count,participants};
   }
-  if(!closing.length)return null;
+  if(!closing.length){
+   if(!incomplete.length)return null;
+   if(!connected)return reconnecting('incomplete',incomplete.length,participants);
+   const label=incomplete.slice(0,4).map(worker=>`${worker.roleName}：未完成`).join('；');
+   return {status:'failed',label,phase:'incomplete',animated:false,motion:'still',workerCount:incomplete.length,participants};
+  }
   if(!connected)return reconnecting('finishing',closing.length,participants);
   return {status:'investigating',label:'正在收尾专员回复',activeLabel:'收尾中',phase:'finishing',animated:true,motion:'working',workerCount:closing.length,participants};
  }
- workers.sort((a,b)=>priority[a.activity.phase]-priority[b.activity.phase]||b.activity.updatedAt.localeCompare(a.activity.updatedAt)||a.sessionId.localeCompare(b.sessionId));
  const phase=workers[0].activity.phase;
  if(!connected)return reconnecting(phase,workers.length,participants);
  const animated=phase==='thinking'||phase==='tool';

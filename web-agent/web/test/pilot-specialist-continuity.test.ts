@@ -39,6 +39,22 @@ test('both specialist surfaces keep one animal on the latest Codex prose through
  }
 });
 
+test('an Antigravity turn with only saved tool events renders the process before public prose',()=>{
+ const row=advance([],workspace())[0]!,state=snapshot(row),turnId=state.ai!.rootTurnId;
+ state.ai!.cards=[{id:'run',type:'operation',at,status:'running',data:{
+  source:'external_agent',external_agent:'antigravity',external_run_id:'run',taskId:row.worker.task.executionGoalId,root_turn_id:turnId,
+  external_events:[
+   {kind:'tool',callId:'one',title:'检查资源',status:'pending',at},
+   {kind:'tool_update',callId:'one',status:'completed',at},
+   {kind:'tool',callId:'two',title:'核对记录',status:'in_progress',at},
+  ],
+ }}];
+ assert.match(html(row,state),/已调用 1 个工具，正在调用 1 个工具/);
+ assert.doesNotMatch(html(row,state),/工具调用 ·|>检查资源<|>核对记录</);
+ const foreign={...state,ai:{...state.ai!,rootTurnId:'other-root'}};
+ assert.doesNotMatch(html(row,foreign),/已调用 1 个工具|正在调用 1 个工具/);
+});
+
 test('an observed dispatch survives an activity gap in its original slot without inventing work',()=>{
  const state=workspace([worker(),worker('database')]),initial=advance([],state);
  state.workers[0]!.activity=undefined;
@@ -131,6 +147,31 @@ test('a task ending before its first SDK snapshot does not leave an unknown-root
  assert.deepEqual(advance(initial,workspace([item])),[]);
 });
 
+test('a reopened conversation retains an exact failed external run instead of treating its progress as a conclusion',()=>{
+ const item=worker(),failed:SuperWorker={...item,activity:undefined,assignmentState:'parked',sourceSessionId:'pilot',
+  pilotSourceMessageId:user.id,task:{...item.task,state:'paused'},execution:{
+   backend:{kind:'acp',agent:'claude-code'},source:'specialist_default',assignedAt:at,totalRuns:1,
+   runs:[{id:'failed-run',agent:'claude-code',scope:'worker',state:'failed',dispatchPhase:'answered',createdAt:at,updatedAt:at,
+    error:'执行器未完成本轮',usage:null}],
+  }};
+ const row=advance([],workspace([failed]))[0]!;
+ assert.equal(row.sourceMessageId,user.id);
+ assert.equal(row.finalReport,undefined);
+ assert.equal(row.continuity,'terminal');
+ const rendered=html(row,snapshot(row));
+ assert.match(rendered,/data-phase="incomplete"/);
+ assert.match(rendered,/执行器未完成本轮/);
+ assert.doesNotMatch(rendered,/这是真实公开进度/);
+ assert.deepEqual(advance([],workspace([{...failed,sourceSessionId:'other-group'}])),[]);
+ const delivered={...report(row),replyToMessageId:user.id,text:'这次处理遇到错误，尚未完成。'};
+ const settledRow=advance([row],workspace([failed]),[user,delivered])[0]!;
+ assert.equal(settledRow.finalReport,delivered);
+ const settled=html(settledRow);
+ assert.match(settled,/这次处理遇到错误，尚未完成/);
+ assert.doesNotMatch(settled,/执行器未完成本轮/,'the durable result replaces the temporary notice in place');
+ assert.deepEqual(advance([],workspace([failed]),[user,delivered]),[],'reopen leaves the saved reply in chronological order');
+});
+
 test('gap labels preserve current approval and error feedback while remaining still',()=>{
  const item=worker(),initial=advance([],workspace([item]));item.activity=undefined;
  const row=advance(initial,workspace([item]),[user],new Map([[pilotSpecialistBinding(initial[0]!), 'sdk-root']]))[0]!,state=snapshot(row);
@@ -189,7 +230,7 @@ test('a host-confirmed report replaces the same task slot across SDK invocations
  assert.equal(advance(initial,workspace([item]),[user,wrongSource],roots)[0]!.finalReport,undefined);
 });
 
-test('the live specialist process waits for the formal report presentation before folding',()=>{
+test('the live specialist process is hidden as the formal report first arrives',()=>{
  const row=advance([],workspace())[0]!;
  const final:Message={...report(row),author:{...row.author,rootTurnId:'sdk-root',durationMs:135000},codexActivity:[
   {kind:'text',id:'step',text:'正在核对记录。'},
@@ -197,14 +238,13 @@ test('the live specialist process waits for the formal report presentation befor
  ]};
  const delivered={...row,finalReport:final};
  const render=(arriveReport:boolean)=>renderToStaticMarkup(createElement(PilotSpecialistReplyView,{
-  row:delivered,foldSpecialistProcess:true,arriveReport,onInspectSpecialist(){},
+  row:delivered,arriveReport,onInspectSpecialist(){},
  }));
- const presenting=render(true);
- assert.match(presenting,/正在核对记录。[\s\S]*正式结果/);
- assert.match(presenting,/data-placement="side"[^>]*aria-label="查看服务器专员的执行过程"/);
- const settled=render(false);
- assert.match(settled,/正式结果[\s\S]*aria-label="查看执行过程"[^>]*aria-expanded="false"[\s\S]*2 分钟 15 秒[\s\S]*正在核对记录。/);
- assert.doesNotMatch(settled,/data-placement="side"/);
+ for(const arrives of [true,false]){
+  const html=render(arrives);
+  assert.match(html,/正式结果[\s\S]*aria-label="查看服务器专员的执行过程"[^>]*aria-expanded="false"[\s\S]*2 分钟 15 秒[\s\S]*aria-hidden="true" inert="" hidden=""[\s\S]*正在核对记录。/);
+  assert.doesNotMatch(html,/data-placement="side"/);
+ }
 });
 
 test('published stage prose keeps working motion and trims only its terminal full stop',()=>{

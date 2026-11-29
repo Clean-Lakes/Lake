@@ -121,7 +121,7 @@ export function WorkspaceConsole({dialogRef, open, page, typescriptBackend, busy
       return;
     }
     alignSelection(list, background, !query);
-  }, [visible, displayed.page, query, typescriptBackend]);
+  }, [visible, displayed.page, query]);
   useLayoutEffect(() => {
     const list = tabs.current;
     const background = selectionBackground.current;
@@ -139,7 +139,7 @@ export function WorkspaceConsole({dialogRef, open, page, typescriptBackend, busy
       document.removeEventListener('visibilitychange', settle);
       cancelSelectionMotion(background);
     };
-  }, [visible]);
+  }, [visible, typescriptBackend]);
   useLayoutEffect(() => {
     const layer = overlayRoot.current;
     if (open && layer && !layer.contains(document.activeElement)) settingsTabStops(layer)[0]?.focus();

@@ -12,6 +12,8 @@ import type {
   AvailableModels,
   Catalog,
   ChatGroup,
+  FirstProjectInput,
+  FirstProjectSetup,
   SpecialistChannelInfo,
   WorkflowCatalog,
   WorkflowInput,
@@ -117,7 +119,16 @@ export const api = {
   probeExternalAgent:(project:string,agent:string)=>post(`/api/projects/${encodeURIComponent(project)}/external-agents/${encodeURIComponent(agent)}/probe`,{}),
   installExternalAgent:(project:string,agent:string,npmPath:string)=>post(`/api/projects/${encodeURIComponent(project)}/external-agents/${encodeURIComponent(agent)}/install`,{npmPath}),
   setRoleExecution:(project:string,role:string,expectedRevision:number,execution:import('../../shared/external-agents').AgentBackendRef)=>request<{revision:number;execution:import('../../shared/external-agents').AgentBackendRef}>(`/api/projects/${encodeURIComponent(project)}/superagent/specialists/${encodeURIComponent(role)}/execution`,{method:'PUT',body:JSON.stringify({expectedRevision,execution})}),
-  prepareExternalAgent:(project:string,data:Record<string,unknown>)=>post<{agents:import('../../shared/external-agents').ExternalAgentStatus[]}>(`/api/projects/${encodeURIComponent(project)}/external-agents/codex/prepare`,data),
+  prepareExternalAgent:(project:string,agent:import('../../shared/external-agents').ExternalAgentId,data:Record<string,unknown>)=>post<{agents:import('../../shared/external-agents').ExternalAgentStatus[]}>(`/api/projects/${encodeURIComponent(project)}/external-agents/${encodeURIComponent(agent)}/prepare`,data),
+  startAntigravityGoogleLogin:(project:string,expectedRevision:number,signal:AbortSignal)=>
+    request<import('../../shared/external-agents').AntigravityGoogleAuthorization>(
+      `/api/projects/${encodeURIComponent(project)}/external-agents/antigravity/google-login`,
+      {method:'POST',body:JSON.stringify({expectedRevision}),signal}),
+  completeAntigravityGoogleLogin:(project:string,id:string,code:string)=>
+    post<{agents:import('../../shared/external-agents').ExternalAgentStatus[]}>(
+      `/api/projects/${encodeURIComponent(project)}/external-agents/antigravity/google-login/${encodeURIComponent(id)}`,{code}),
+  cancelAntigravityGoogleLogin:(project:string,id:string)=>
+    request(`/api/projects/${encodeURIComponent(project)}/external-agents/antigravity/google-login/${encodeURIComponent(id)}`,{method:'DELETE'}),
   memoryScopes: (projectId = "", signal?: AbortSignal) => request<{engine: "typescript"; scopes: LayeredMemoryScope[]}>(`/api/memory?projectId=${encodeURIComponent(projectId)}`, {signal}),
   memoryView: (key: string, projectId = "", signal?: AbortSignal) => request<LayeredMemoryView>(`/api/memory/scopes/${encodeURIComponent(key)}?projectId=${encodeURIComponent(projectId)}`, {signal}),
   memorySettings: (key: string, projectId: string, data: LayeredMemorySettings) => request<LayeredMemorySettings>(`/api/memory/scopes/${encodeURIComponent(key)}/settings?projectId=${encodeURIComponent(projectId)}`, {method: "PATCH", body: JSON.stringify({useEnabled: data.useEnabled, extractionEnabled: data.extractionEnabled, expectedRevision: data.revision})}),
@@ -126,8 +137,14 @@ export const api = {
 	superWorkspace:(project:string,signal?:AbortSignal)=>request<import('../../shared/contracts').SuperWorkspace>(`/api/projects/${encodeURIComponent(project)}/superagent`,{signal}),
   createSpecialist:(project:string,input:{name:string;duties:string;avatarId:LakeAvatarName;requestId:string})=>
     post<SpecialistChannelInfo>(`/api/projects/${encodeURIComponent(project)}/superagent/specialists`,input),
+  updateSpecialist:(project:string,role:string,input:{name?:string;duties?:string;expectedRevision:number})=>
+    request<SpecialistChannelInfo>(`/api/projects/${encodeURIComponent(project)}/superagent/specialists/${encodeURIComponent(role)}`,{
+      method:'PATCH',body:JSON.stringify(input),
+    }),
   createChatGroup:(project:string,input:{title:string;roleIds:string[];requestId:string})=>
     post<ChatGroup>(`/api/projects/${encodeURIComponent(project)}/superagent/groups`,input),
+  updateChatGroup:(project:string,sessionId:string,input:{expectedRevision:number;title?:string;description?:string;roleIds?:string[]})=>
+    request<ChatGroup>(`/api/projects/${encodeURIComponent(project)}/superagent/groups/${encodeURIComponent(sessionId)}`,{method:'PATCH',body:JSON.stringify(input)}),
   operationReview: (sessionId: string, operationId: string, signal?: AbortSignal) =>
     request<OperationReview>(`/api/sessions/${encodeURIComponent(sessionId)}/operation-reconciliation/${encodeURIComponent(operationId)}`, {signal}),
   confirmOperationReview: (sessionId: string, operationId: string, confirmation: OperationReviewConfirmation) =>
@@ -164,16 +181,6 @@ export const api = {
 	sreEvidence:(session:string,task:string,evidence:string,offset=0)=>request<{source:string;nextCursor:number|null;sourceTruncated:boolean;sourceBytes:number;collectedAt:string}>(`/api/sessions/${encodeURIComponent(session)}/sre/tasks/${encodeURIComponent(task)}/evidence/${encodeURIComponent(evidence)}?offset=${offset}`),
 	sreExport:(session:string,task:string)=>request<{name:string;content:string}>(`/api/sessions/${encodeURIComponent(session)}/sre/tasks/${encodeURIComponent(task)}/export`),
   mcpServers:()=>request<{servers:MCPServerConfig[]}>("/api/settings/mcp"),
-  gatewayTokens:()=>request<{tokens:import('../../shared/contracts').GatewayTokenView[];command:import('../../shared/contracts').GatewayCommand}>("/api/settings/gateway/tokens"),
-  gatewaySpecialists:()=>request<{specialists:import('../../shared/contracts').GatewaySpecialistRef[]}>("/api/settings/gateway/specialists"),
-  createGatewayToken:(value:{name:string;roles?:string[]})=>request<import('../../shared/contracts').GatewayTokenView&{token:string}>("/api/settings/gateway/tokens",{method:"POST",body:JSON.stringify(value)}),
-  deleteGatewayToken:(id:string)=>request(`/api/settings/gateway/tokens/${encodeURIComponent(id)}`,{method:"DELETE"}),
-  gatewayConnections:(signal?:AbortSignal)=>request<import('../../shared/contracts').GatewayConnections>("/api/settings/gateway/connections",{signal}),
-  createGatewayConnection:(value:{name:string;projectId:string;routing:import('../../shared/contracts').GatewayRouting})=>request<import('../../shared/contracts').GatewayConnection>("/api/settings/gateway/connections",{method:"POST",body:JSON.stringify(value)}),
-  updateGatewayConnection:(id:string,value:{name?:string;enabled?:boolean;routing?:import('../../shared/contracts').GatewayRouting;expectedUpdatedAt:string})=>request<import('../../shared/contracts').GatewayConnection>(`/api/settings/gateway/connections/${encodeURIComponent(id)}`,{method:"PATCH",body:JSON.stringify(value)}),
-  deleteGatewayConnection:(id:string)=>request(`/api/settings/gateway/connections/${encodeURIComponent(id)}`,{method:"DELETE"}),
-  gatewayMessages:(id:string,cursor?:string,signal?:AbortSignal)=>request<import('../../shared/contracts').GatewayMessagePage>(`/api/settings/gateway/connections/${encodeURIComponent(id)}/messages?limit=20${cursor?`&cursor=${encodeURIComponent(cursor)}`:''}`,{signal}),
-  testGatewayConnection:(id:string)=>request<{ready:boolean;message:string;lastReceivedAt?:string}>(`/api/settings/gateway/connections/${encodeURIComponent(id)}/test`,{method:"POST",body:"{}"}),
   specialistMcp:(projectId:string,roleId:string,signal?:AbortSignal)=>request<import('../../shared/contracts').SpecialistMcpState>(`/api/projects/${encodeURIComponent(projectId)}/superagent/specialists/${encodeURIComponent(roleId)}/mcp`,{signal}),
   saveSpecialistMcpGrants:(projectId:string,roleId:string,value:{resourceGrants:import('../../shared/contracts').GatewayResourceGrant[];enabled?:boolean;expectedUpdatedAt?:string})=>request<import('../../shared/contracts').SpecialistMcpState>(`/api/projects/${encodeURIComponent(projectId)}/superagent/specialists/${encodeURIComponent(roleId)}/mcp/grants`,{method:"PUT",body:JSON.stringify(value)}),
   createSpecialistMcpInvite:(projectId:string,roleId:string,value:{name?:string;recipient?:string;ttlMinutes?:number})=>request<{invite:import('../../shared/contracts').GatewayInviteView;state:import('../../shared/contracts').SpecialistMcpState}>(`/api/projects/${encodeURIComponent(projectId)}/superagent/specialists/${encodeURIComponent(roleId)}/mcp/invites`,{method:"POST",body:JSON.stringify(value)}),
@@ -245,6 +252,7 @@ export const api = {
   availableModels: (signal?: AbortSignal) => request<AvailableModels>("/api/settings/model/available", { signal }),
   modelState: (signal?: AbortSignal, sessionId?: string | null) => request<ModelSyncState>(`/api/settings/model/state${sessionId ? `?sessionId=${encodeURIComponent(sessionId)}` : ""}`, { signal }),
   createProject: (name: string) => post<Project>("/api/projects", { name }),
+  createFirstProject: (input: FirstProjectInput) => post<FirstProjectSetup>("/api/projects/onboarding", input),
   renameProject: (id: string, name: string) => request<Project>(`/api/projects/${encodeURIComponent(id)}`, { method: "PATCH", body: JSON.stringify({ name }) }),
   projectMemories: (projectId: string, query = "", includeExpired = false, includeDeleted = false, offset = 0, signal?: AbortSignal) => request<ProjectMemoryList>(`/api/projects/${encodeURIComponent(projectId)}/memory?query=${encodeURIComponent(query)}&includeExpired=${includeExpired}&includeDeleted=${includeDeleted}&offset=${offset}&limit=50`, {signal}),
   projectMemory: (projectId: string, key: string, includeDeleted = false, signal?: AbortSignal) => request<ProjectMemoryEntry>(`/api/projects/${encodeURIComponent(projectId)}/memory/${encodeURIComponent(key)}${includeDeleted ? "?includeDeleted=true" : ""}`, {signal}),

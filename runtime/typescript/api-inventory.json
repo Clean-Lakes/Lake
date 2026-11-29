@@ -85,6 +85,15 @@
       ]
     },
     {
+      "name": "cancelAntigravityGoogleLogin",
+      "routes": [
+        {
+          "method": "DELETE",
+          "path": "`/api/projects/${encodeURIComponent(project)}/external-agents/antigravity/google-login/${encodeURIComponent(id)}`"
+        }
+      ]
+    },
+    {
       "name": "cancelWorkflow",
       "routes": [
         {
@@ -139,6 +148,15 @@
       ]
     },
     {
+      "name": "completeAntigravityGoogleLogin",
+      "routes": [
+        {
+          "method": "POST",
+          "path": "`/api/projects/${encodeURIComponent(project)}/external-agents/antigravity/google-login/${encodeURIComponent(id)}`"
+        }
+      ]
+    },
+    {
       "name": "completeDraft",
       "routes": [
         {
@@ -175,20 +193,11 @@
       ]
     },
     {
-      "name": "createGatewayConnection",
+      "name": "createFirstProject",
       "routes": [
         {
           "method": "POST",
-          "path": "\"/api/settings/gateway/connections\""
-        }
-      ]
-    },
-    {
-      "name": "createGatewayToken",
-      "routes": [
-        {
-          "method": "POST",
-          "path": "\"/api/settings/gateway/tokens\""
+          "path": "\"/api/projects/onboarding\""
         }
       ]
     },
@@ -238,6 +247,15 @@
       ]
     },
     {
+      "name": "createSpecialistMcpInvite",
+      "routes": [
+        {
+          "method": "POST",
+          "path": "`/api/projects/${encodeURIComponent(projectId)}/superagent/specialists/${encodeURIComponent(roleId)}/mcp/invites`"
+        }
+      ]
+    },
+    {
       "name": "createSshResource",
       "routes": [
         {
@@ -270,24 +288,6 @@
         {
           "method": "DELETE",
           "path": "\"/api/ai/presets\""
-        }
-      ]
-    },
-    {
-      "name": "deleteGatewayConnection",
-      "routes": [
-        {
-          "method": "DELETE",
-          "path": "`/api/settings/gateway/connections/${encodeURIComponent(id)}`"
-        }
-      ]
-    },
-    {
-      "name": "deleteGatewayToken",
-      "routes": [
-        {
-          "method": "DELETE",
-          "path": "`/api/settings/gateway/tokens/${encodeURIComponent(id)}`"
         }
       ]
     },
@@ -351,6 +351,15 @@
         {
           "method": "POST",
           "path": "`/api/settings/providers/${encodeURIComponent(id)}/detect-capabilities`"
+        }
+      ]
+    },
+    {
+      "name": "disconnectSpecialistMcp",
+      "routes": [
+        {
+          "method": "POST",
+          "path": "`/api/projects/${encodeURIComponent(projectId)}/superagent/specialists/${encodeURIComponent(roleId)}/mcp/disconnect`"
         }
       ]
     },
@@ -459,42 +468,6 @@
         {
           "method": "DELETE",
           "path": "`/api/projects/${encodeURIComponent(projectId)}/memory/${encodeURIComponent(key)}`"
-        }
-      ]
-    },
-    {
-      "name": "gatewayConnections",
-      "routes": [
-        {
-          "method": "GET",
-          "path": "\"/api/settings/gateway/connections\""
-        }
-      ]
-    },
-    {
-      "name": "gatewayMessages",
-      "routes": [
-        {
-          "method": "GET",
-          "path": "`/api/settings/gateway/connections/${encodeURIComponent(id)}/messages?limit=20${cursor?`&cursor=${encodeURIComponent(cursor)}`:''}`"
-        }
-      ]
-    },
-    {
-      "name": "gatewaySpecialists",
-      "routes": [
-        {
-          "method": "GET",
-          "path": "\"/api/settings/gateway/specialists\""
-        }
-      ]
-    },
-    {
-      "name": "gatewayTokens",
-      "routes": [
-        {
-          "method": "GET",
-          "path": "\"/api/settings/gateway/tokens\""
         }
       ]
     },
@@ -728,7 +701,7 @@
       "routes": [
         {
           "method": "POST",
-          "path": "`/api/projects/${encodeURIComponent(project)}/external-agents/codex/prepare`"
+          "path": "`/api/projects/${encodeURIComponent(project)}/external-agents/${encodeURIComponent(agent)}/prepare`"
         }
       ]
     },
@@ -868,6 +841,15 @@
       ]
     },
     {
+      "name": "renameProject",
+      "routes": [
+        {
+          "method": "PATCH",
+          "path": "`/api/projects/${encodeURIComponent(id)}`"
+        }
+      ]
+    },
+    {
       "name": "renameSession",
       "routes": [
         {
@@ -918,6 +900,15 @@
         {
           "method": "POST",
           "path": "`/api/resources/${encodeURIComponent(id)}/grafana-token`"
+        }
+      ]
+    },
+    {
+      "name": "revokeSpecialistMcpInvite",
+      "routes": [
+        {
+          "method": "DELETE",
+          "path": "`/api/projects/${encodeURIComponent(projectId)}/superagent/specialists/${encodeURIComponent(roleId)}/mcp/invites/${encodeURIComponent(inviteId)}`"
         }
       ]
     },
@@ -1017,6 +1008,15 @@
         {
           "method": "PUT",
           "path": "`/api/settings/skills/${encodeURIComponent(name)}`"
+        }
+      ]
+    },
+    {
+      "name": "saveSpecialistMcpGrants",
+      "routes": [
+        {
+          "method": "PUT",
+          "path": "`/api/projects/${encodeURIComponent(projectId)}/superagent/specialists/${encodeURIComponent(roleId)}/mcp/grants`"
         }
       ]
     },
@@ -1169,6 +1169,15 @@
       ]
     },
     {
+      "name": "specialistMcp",
+      "routes": [
+        {
+          "method": "GET",
+          "path": "`/api/projects/${encodeURIComponent(projectId)}/superagent/specialists/${encodeURIComponent(roleId)}/mcp`"
+        }
+      ]
+    },
+    {
       "name": "specialistTasks",
       "routes": [
         {
@@ -1237,6 +1246,15 @@
         {
           "method": "POST",
           "path": "\"/api/settings/ssh/keys\""
+        }
+      ]
+    },
+    {
+      "name": "startAntigravityGoogleLogin",
+      "routes": [
+        {
+          "method": "POST",
+          "path": "`/api/projects/${encodeURIComponent(project)}/external-agents/antigravity/google-login`"
         }
       ]
     },
@@ -1358,15 +1376,6 @@
       ]
     },
     {
-      "name": "testGatewayConnection",
-      "routes": [
-        {
-          "method": "POST",
-          "path": "`/api/settings/gateway/connections/${encodeURIComponent(id)}/test`"
-        }
-      ]
-    },
-    {
       "name": "testKubernetesResource",
       "routes": [
         {
@@ -1412,20 +1421,20 @@
       ]
     },
     {
+      "name": "updateChatGroup",
+      "routes": [
+        {
+          "method": "PATCH",
+          "path": "`/api/projects/${encodeURIComponent(project)}/superagent/groups/${encodeURIComponent(sessionId)}`"
+        }
+      ]
+    },
+    {
       "name": "updateEventSource",
       "routes": [
         {
           "method": "PATCH",
           "path": "`/api/settings/event-sources/${encodeURIComponent(id)}`"
-        }
-      ]
-    },
-    {
-      "name": "updateGatewayConnection",
-      "routes": [
-        {
-          "method": "PATCH",
-          "path": "`/api/settings/gateway/connections/${encodeURIComponent(id)}`"
         }
       ]
     },
@@ -1444,6 +1453,15 @@
         {
           "method": "POST",
           "path": "`/api/sessions/${encodeURIComponent(sessionId)}/message-queue`"
+        }
+      ]
+    },
+    {
+      "name": "updateSpecialist",
+      "routes": [
+        {
+          "method": "PATCH",
+          "path": "`/api/projects/${encodeURIComponent(project)}/superagent/specialists/${encodeURIComponent(role)}`"
         }
       ]
     },

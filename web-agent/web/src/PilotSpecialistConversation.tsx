@@ -1,11 +1,11 @@
 import {useCallback,useEffect,useLayoutEffect,useRef,useState} from 'react';
 import type {SessionEvent,SessionSnapshot,SpecialistReplyAuthor} from '../../shared/contracts';
 import {SpecialistExecutionProcess} from './CodexActivity';
-import {codexActivity} from '../../shared/codex-activity';
+import {specialistActivity} from '../../shared/codex-activity';
 import {api} from './api';
-import {applyLiveText} from './liveTextUpdates';
+import {applyExternalToolUpdate,applyLiveText} from './liveTextUpdates';
 import {acceptSnapshot} from './snapshotUpdates';
-import {awaitingPilotReport,pilotSpecialistBinding,pilotSpecialistPresentation,specialistSnapshotMatches,type PilotReplyPresentation,type PilotSpecialistRow} from './pilotSpecialistReplies';
+import {awaitingPilotReport,pilotSpecialistBinding,pilotSpecialistPresentation,pilotSpecialistToolLabel,specialistSnapshotMatches,type PilotReplyPresentation,type PilotSpecialistRow} from './pilotSpecialistReplies';
 import {pilotIdentity} from './superAgentPresentation';
 import {ReplyIdentity} from './ReplyIdentity';
 import {AssistantMarkdown} from './AssistantMarkdown';
@@ -22,6 +22,7 @@ import {lakeAvatarThinking} from './lakeAvatarThinking';
 import {LiveTextMotionLabel} from './liveTextMotion';
 import {PilotReplyContent,type PilotReplyContentState} from './PilotReplyContent';
 import {specialistInterimText} from './SpecialistReplyCursor';
+import {pilotWorkerFailure} from './superPilotActivity';
 import type {LakeAvatarName} from './lakeAvatarCatalog';
 import type {SubscribePilotWorkerEvents} from './PilotWorkspace';
 
@@ -34,7 +35,8 @@ export async function loadPilotSpecialistSnapshot(row:PilotSpecialistRow,signal?
 
 /** Settled, delivered slots stay retired without polling their worker forever. */
 export function shouldSubscribePilotReply(row:PilotSpecialistRow){
- return !(row.continuity==='terminal'&&(row.finalReport||row.observedRootTurnId&&row.reportedTurns.includes(row.observedRootTurnId)));
+ return !pilotWorkerFailure(row.worker)&&!(row.continuity==='terminal'&&(row.finalReport||
+  row.observedRootTurnId&&row.reportedTurns.includes(row.observedRootTurnId)));
 }
 
 function useSpecialistReply(row:PilotSpecialistRow,connected:boolean,visible:boolean,subscribeWorkerEvents?:SubscribePilotWorkerEvents){
@@ -45,7 +47,7 @@ function useSpecialistReply(row:PilotSpecialistRow,connected:boolean,visible:boo
   const controller=new AbortController();let disposed=false,busy=false,queued=false,healthy=false,streamOpen=false;
   let latest=state?.binding===binding?state.snapshot:undefined,frame:number|undefined,timer:ReturnType<typeof setTimeout>|undefined,stream:EventSource|undefined;
   let snapshotFailureSince:number|undefined;
-  let events:SessionEvent[]=[];
+  let frameHasText=false;
   const refresh=async()=>{
    if(busy){queued=true;return;}busy=true;
    try{
@@ -54,9 +56,12 @@ function useSpecialistReply(row:PilotSpecialistRow,connected:boolean,visible:boo
     snapshotFailureSince=undefined;
     healthy=streamOpen;
     // A response for a superseded binding cannot replace this row's prose.
-    if(next&&(!latest||next.cursor>=latest.cursor))latest=acceptSnapshot(latest??null,next);
+    if(next&&(!latest||next.cursor>=latest.cursor)){
+     if(next.ai?.rootTurnId!==latest?.ai?.rootTurnId)frameHasText=false;
+     latest=acceptSnapshot(latest??null,next);
+    }
     const snapshot=latest;
-    setState(current=>current?.binding===binding&&current.snapshot===snapshot&&!current.failed?current:{binding,snapshot,failed:false});
+    if(frame===undefined)setState(current=>current?.binding===binding&&current.snapshot===snapshot&&!current.failed?current:{binding,snapshot,failed:false});
    }catch{
     if(disposed)return;
     healthy=false;
@@ -69,15 +74,17 @@ function useSpecialistReply(row:PilotSpecialistRow,connected:boolean,visible:boo
   const schedule=()=>{if(!timer)timer=setTimeout(()=>{timer=undefined;void refresh();},100);};
   const receive=(event:SessionEvent)=>{
    try{
-    if(event.sessionId!==row.worker.sessionId||typeof event.seq!=='number'||latest&&event.seq<=latest.cursor)return;
-    if(event.textUpdate&&applyLiveText(latest??null,event)){
-     events.push(event);
+    if(event.sessionId!==row.worker.sessionId||!Number.isSafeInteger(event.seq)||latest&&event.seq<=latest.cursor)return;
+    const next=event.externalToolUpdate?applyExternalToolUpdate(latest??null,event):event.textUpdate?applyLiveText(latest??null,event):null;
+    if(next){
+     latest=next;frameHasText||=!!event.textUpdate;
      if(frame===undefined)frame=requestAnimationFrame(()=>{
       frame=undefined;if(disposed)return;
-      for(const item of events)latest=applyLiveText(latest??null,item)??latest;
-      events=[];snapshotFailureSince=undefined;
+      const snapshot=latest,hasText=frameHasText;
+      frameHasText=false;snapshotFailureSince=undefined;
       healthy=streamOpen;
-      setState({binding,snapshot:latest,failed:false,livePacket:true});
+      setState(current=>({binding,snapshot,failed:false,livePacket:hasText||
+       current?.binding===binding&&current.snapshot?.ai?.rootTurnId===snapshot?.ai?.rootTurnId&&current.livePacket}));
      });
     }else schedule();
    }catch{schedule();}
@@ -112,7 +119,6 @@ type SpecialistReplyProps={
  onReportPresented?:ReportPresented;
  arriveReport?:boolean;
  taskLabel?:string;
- foldSpecialistProcess?:boolean;
 };
 
 function PilotSpecialistReply({row,connected,subscribeWorkerEvents,...props}:SpecialistReplyProps&{
@@ -130,7 +136,7 @@ function PilotReplyProse({text,active,animateInitial,cursorAvatar}:{text:string;
 /** Public reply presentation is separate from the exact-worker live subscription. */
 export function PilotSpecialistReplyView({
  row,snapshot,livePacket,available=true,visible=true,onSpecialist,onInspectSpecialist,onInspectProcess,onObservedTurn,onReportPresented,
- arriveReport,taskLabel,foldSpecialistProcess=false,
+ arriveReport,taskLabel,
 }:SpecialistReplyProps&{snapshot?:SessionSnapshot;livePacket?:boolean;available?:boolean;visible?:boolean}){
  const appearance=useSpecialistAppearance(row.author);
  const previous=useRef<PilotReplyPresentation&{observed:boolean}>(undefined),binding=pilotSpecialistBinding(row);
@@ -155,23 +161,22 @@ export function PilotSpecialistReplyView({
  const moving=working||!!report&&available&&presented!==report.id&&workedBinding.current===binding;
  const reportEntry=report?conversationPlanEntry({id:report.id,at:report.createdAt,message:report},{planMode:snapshot?.conversationMode==='plan',live:false,currentPlanId:snapshot?.ai?.proposedPlan?.id}):undefined;
  const projected=reportEntry??(entry?.card?conversationPlanEntry({id:entry.card.id,at:entry.createdAt,card:entry.card},{planMode:snapshot?.conversationMode==='plan',live:moving,currentPlanId:snapshot?.ai?.proposedPlan?.id}):undefined);
- const text=projected?.card?.type==='plan_reference'?'':report?planMarkdown(report.text):
-  specialistInterimText(entry?.card?.content??'');
+ const failure=report?undefined:pilotWorkerFailure(row.worker);
+ const text=failure??(projected?.card?.type==='plan_reference'?'':report?planMarkdown(report.text):
+  specialistInterimText(entry?.card?.content??''));
  useLayoutEffect(()=>{
   if(entry?.reply?.turnId)onObservedTurn?.(row,entry.reply.turnId);
  },[entry?.reply?.turnId,onObservedTurn,row]);
  const observedRoot=entry?.reply?.turnId??row.observedRootTurnId;
  if(!report&&observedRoot&&row.reportedTurns.includes(observedRoot))return null;
- const transcript=report?.codexActivity??codexActivity(statusSnapshot?.ai,row.worker.task.executionGoalId??row.worker.task.taskId,
+ const transcript=report?.codexActivity??specialistActivity(statusSnapshot?.ai,row.worker.task.executionGoalId??row.worker.task.taskId,
   report?.author?.rootTurnId??entry?.reply?.turnId??row.observedRootTurnId??statusSnapshot?.ai?.rootTurnId);
  const hasActivity=transcript.some(item=>item.kind!=='text');
  const hasTranscriptProse=transcript.some(item=>item.kind==='text'&&!!item.text.trim());
- const showsTranscript=hasActivity||!report&&hasTranscriptProse;
- const collapseProcess=foldSpecialistProcess&&hasActivity&&!!report&&!!text.trim()&&
-  (!arriveReport||presented===report.id);
+ const showsTranscript=!failure&&(hasActivity||!report&&hasTranscriptProse);
+ const collapseProcess=hasActivity&&!!report&&!!text.trim();
  const hasProse=!!text.trim()||hasTranscriptProse;
  const statusMotion=working&&visible&&!awaitingReport&&status?.phase!=='settled';
- const thinking=moving&&row.activity.phase==='thinking'&&allowsAnimalThinking(snapshot?.ai)&&(!status||status.phase==='thinking')&&!hasProse&&projected?.card?.type!=='plan_reference';
  const snapshotLabel=status&&(status.phase==='waiting'||status.phase==='settled'||row.activity.phase==='thinking'&&status.phase!=='thinking')?status.state:undefined;
  const updating=row.activity.phase==='updating';
  // A brief workspace gap must not hide a real question or failure. A terminal
@@ -180,23 +185,27 @@ export function PilotSpecialistReplyView({
  const label=available?(updating?(row.continuity==='terminal'?row.activity.label:interruptionLabel??row.activity.label):snapshotLabel??row.activity.label):'进度暂未更新，正在重连';
  const waitingLabel=status?.phase==='waiting'?status.state
   :['waiting_approval','waiting_input','waiting_external'].includes(row.activity.phase)?row.activity.label:undefined;
+ const toolLabel=!hasProse&&working&&!awaitingReport&&!waitingLabel?pilotSpecialistToolLabel(row,statusSnapshot):undefined;
+ const thinking=!toolLabel&&moving&&row.activity.phase==='thinking'&&allowsAnimalThinking(snapshot?.ai)&&(!status||status.phase==='thinking')&&!hasProse&&projected?.card?.type!=='plan_reference';
  const inlineWait=text&&available&&!report&&!awaitingReport&&!updating?waitingLabel:undefined;
- const planState=projected?.card?.type==='plan_reference'?(projected.card.data as {state:'saved'|'writing'|'incomplete'}).state:undefined;
+ const bodyStatus=toolLabel??label;
+ const planState=!failure&&projected?.card?.type==='plan_reference'?(projected.card.data as {state:'saved'|'writing'|'incomplete'}).state:undefined;
  const contentState:PilotReplyContentState={
   binding,
   kind:planState?'plan':text||report?'prose':'status',id:report?.id??entry?.card?.id??'',
-  text:planState??(report?text:text||(thinking?lakeAvatarThinking[appearance.icon].label:label)),
+  text:planState??(report?text:text||(thinking?lakeAvatarThinking[appearance.icon].label:bodyStatus)),
   live:working&&visible&&!awaitingReport,
+  liveToolProgress:!!toolLabel,
   arrive:!!text&&(report?arriveReport:working&&(!!livePacket||observed)),
  };
  const process=showsTranscript&&!planState&&<SpecialistExecutionProcess key="process" items={transcript} live={working&&visible}
   animateInitial={livePacket||observed} report={report} cursorAvatar={working&&!awaitingReport?appearance.icon:undefined}
   collapse={collapseProcess} connected={available&&visible} onInspect={onInspectProcess}/>;
  const reply=<PilotReplyContent key="reply" state={contentState} onPresented={report?reportPresented:undefined} active={(moving||!!report&&!['failed','cancelled'].includes(row.worker.task.state))&&available&&visible}>
-   {planState?<PlanReference state={planState}/>:showsTranscript&&!report?null:text?<PilotReplyProse text={text} active={working&&visible&&!awaitingReport} animateInitial={livePacket} cursorAvatar={working&&!awaitingReport?appearance.icon:undefined}/>:report||awaitingReport?null:thinking?<ReplyProcessStatus><LiveTextMotionLabel active={statusMotion} glow className="pilot-specialist-thinking-label">{lakeAvatarThinking[appearance.icon].label}</LiveTextMotionLabel></ReplyProcessStatus>:<ReplyProcessStatus active={statusMotion}>{label}</ReplyProcessStatus>}
+   {planState?<PlanReference state={planState}/>:showsTranscript&&!report?null:text?<PilotReplyProse text={text} active={working&&visible&&!awaitingReport} animateInitial={livePacket} cursorAvatar={working&&!awaitingReport?appearance.icon:undefined}/>:report||awaitingReport?null:thinking?<ReplyProcessStatus><LiveTextMotionLabel active={statusMotion} glow className="pilot-specialist-thinking-label">{lakeAvatarThinking[appearance.icon].label}</LiveTextMotionLabel></ReplyProcessStatus>:<ReplyProcessStatus active={statusMotion}>{bodyStatus}</ReplyProcessStatus>}
    {report&&<MessageAttachments message={report} sessionId={report.sessionId}/>}
  </PilotReplyContent>;
- return <section className="ai-chat-message ai-role-assistant pilot-specialist-reply" data-worker-id={row.worker.id} data-task-id={row.worker.task.taskId} data-phase={report?'settled':row.activity.phase} data-report-id={report?.id} aria-label={`${row.author.name}的回复`}>
+ return <section className="ai-chat-message ai-role-assistant pilot-specialist-reply" data-worker-id={row.worker.id} data-task-id={row.worker.task.taskId} data-phase={report?'settled':failure?'incomplete':row.activity.phase} data-report-id={report?.id} aria-label={`${row.author.name}的回复`}>
   <ReplyIdentity identity={pilotIdentity} author={report?.author??row.author} showBackendName={hasActivity} authorMotion={moving?'working':'still'} nameMotion={statusMotion} onSpecialist={onSpecialist}/>
   {taskLabel&&<small className="pilot-specialist-task-label">{taskLabel}</small>}
   {collapseProcess?[reply,process]:[process,reply]}
