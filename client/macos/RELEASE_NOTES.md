@@ -1,11 +1,15 @@
 Lake v0.3.34 · macOS Apple Silicon
 
+- 首次引导可同时创建项目和首位专员。群聊支持右键编辑成员、名称和简介。
+- 小岛显示协作进度与待确认操作，切回群聊后可处理原任务的确认。多人报告按专员展示结论，执行过程可单独展开。阅读旧报告时，新消息到达会保留阅读位置。
+- 专员可使用 Codex、Claude Code 或 Google Antigravity。Claude Code 支持复用官方 CLI 登录和兼容 Anthropic Messages 的自定义 API。Antigravity 完成 Google 授权后可加载模型。首次保存可用模型后可直接发送消息。
+- Grafana 资源支持读取仪表盘、指标和日志，并接收告警通知。JumpServer 可挂载个人授权资产，连接时重新核对资产与账号权限。
 - 修复旧项目安全策略迁移后服务资源无法保存或测试的问题：仅适配已确认、恢复身份一致且相关规则明确允许的 legacy 策略；原策略与历史资源范围保留。
 - Kubernetes 连接支持新增、编辑和显式测试，接受 API Server/Token 或内嵌 YAML/JSON Kubeconfig，支持 Context、命名空间、超时与 TLS 设置。沿用 CA、客户端证书和服务名验证，不执行认证插件或读取外部凭据文件。
 - Redis 连接测试使用兼容旧服务的 RESP2 AUTH、SELECT 和 PING；保留 ACL 用户名、认证、TLS、超时及策略检查。
 - 外部 Agent 可通过有范围限制的 MCP 入口向项目 Pilot 或专员提交任务、补充信息和查询实际状态；消息身份、重试与任务归属继续校验。
 - 本机 Codex 接入改用官方 App Server，复用已有登录与配置，保留真实线程、轮次和工具桥边界。Pilot 支持连续任务输入与交接；专员正文、最终结果和执行过程的更新更连贯。
-- 优化专员思考状态、原位结果显示和设置视图尺寸。macOS 继续内置签名 TypeScript 运行时，无需安装 Node；本批仅面向 Apple Silicon。
+- macOS 安装包内置签名的 TypeScript 运行时。
 
 ## 已知范围
 
