@@ -28,3 +28,11 @@ After explicit authorization, merge the preparation PR to develop, verify its ex
 After an authorized merge, verify the merge commit/tree, use the signed build script from clean production source and perform an authorized local production installation. Before replacing the running production app, inspect active work, stop through the normal lifecycle, and preserve private application/Home rollback copies. Register the fourteen connections through the new authenticated production API, using independent private credential files and exact deduplication. Verify probes, retained resources and unchanged policy bytes before reporting completion.
 
 Distribution/publication is a separate operation. No public tag, GitHub Release or release-asset publishing action is part of the local installation preparation above.
+
+## 2026-11-29 macOS release scope
+
+The v0.3.34 batch covers Apple Silicon macOS 13.5 and later. The integrated release changes include full-window onboarding, chat groups, specialist executors, the status island, report history, and Grafana and JumpServer resources. The two README introductions were merged separately in [PR #326](https://github.com/Clean-Lakes/Lake/pull/326) at `4dc531c767b05f115814514c0ad66b5770db025c`.
+
+The signed Dev build at `3080fd71224d6a371713078b19a039463c08a616` passed 1,069 frontend tests and connection recovery. The preceding Dev build at `743354d33f496451d896367025c11c2bfc3b8dcb` verified setup, group and draft edits, approvals across two groups, specialist reports and reading position while a new reply arrived. Both used isolated local fixtures. Integration evidence and backend test results are recorded in [PR #325](https://github.com/Clean-Lakes/Lake/pull/325).
+
+The production PR records the final candidate and the required checks. The public macOS package uses the existing persistent signing identity and is built from the verified production merge. See the [current macOS release notes](../../../client/macos/RELEASE_NOTES.md) for scope and rollback.
