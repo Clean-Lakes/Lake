@@ -2,9 +2,9 @@
 
 # Lake
 
-**为运维团队设计的 AI 工作台**
+**AI 协作工作台**
 
-向 Pilot 描述要排查的问题或准备的变更。专员在对话里给出各自的结论，执行过程可以在任务记录中回看。
+把任务交给专员，随时查看进展与结果。
 
 [下载 macOS 版](https://github.com/Clean-Lakes/Lake/releases/latest) · [开始使用](#开始使用) · [English](README.md)
 
