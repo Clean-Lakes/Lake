@@ -147,6 +147,24 @@ test('a task ending before its first SDK snapshot does not leave an unknown-root
  assert.deepEqual(advance(initial,workspace([item])),[]);
 });
 
+test('a reopened conversation retains an exact failed external run instead of treating its progress as a conclusion',()=>{
+ const item=worker(),failed:SuperWorker={...item,activity:undefined,assignmentState:'parked',sourceSessionId:'pilot',
+  pilotSourceMessageId:user.id,task:{...item.task,state:'paused'},execution:{
+   backend:{kind:'acp',agent:'claude-code'},source:'specialist_default',assignedAt:at,totalRuns:1,
+   runs:[{id:'failed-run',agent:'claude-code',scope:'worker',state:'failed',dispatchPhase:'answered',createdAt:at,updatedAt:at,
+    error:'执行器未完成本轮',usage:null}],
+  }};
+ const row=advance([],workspace([failed]))[0]!;
+ assert.equal(row.sourceMessageId,user.id);
+ assert.equal(row.finalReport,undefined);
+ assert.equal(row.continuity,'terminal');
+ const rendered=html(row,snapshot(row));
+ assert.match(rendered,/data-phase="incomplete"/);
+ assert.match(rendered,/执行器未完成本轮/);
+ assert.doesNotMatch(rendered,/这是真实公开进度/);
+ assert.deepEqual(advance([],workspace([{...failed,sourceSessionId:'other-group'}])),[]);
+});
+
 test('gap labels preserve current approval and error feedback while remaining still',()=>{
  const item=worker(),initial=advance([],workspace([item]));item.activity=undefined;
  const row=advance(initial,workspace([item]),[user],new Map([[pilotSpecialistBinding(initial[0]!), 'sdk-root']]))[0]!,state=snapshot(row);

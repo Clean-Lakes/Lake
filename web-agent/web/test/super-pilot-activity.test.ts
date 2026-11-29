@@ -60,6 +60,37 @@ test('live approvals and questions override running work without a running anima
  assert.equal(superPilotActivity(mixed,router)!.phase,'waiting_approval');
 });
 
+test('the island selects a pending worker over other work by the same specialist',()=>{
+ const waiting=worker('waiting_approval',{id:'exact-approval'});
+ const current=workspace([worker('tool'),waiting]);
+ assert.equal(superPilotActivity(current,router)!.participants[0]?.approvalWorkerId,waiting.id);
+ const offline=superPilotActivity(current,router,false)!.participants[0];
+ assert.equal(offline?.phase,'reconnecting');
+ assert.equal(offline?.approvalWorkerId,undefined);
+});
+
+test('a delivered peer stays reported while the same request is active or ends with an incomplete worker',()=>{
+ const source='user-request';
+ const done=worker(undefined,{activity:undefined,assignmentState:'parked',pilotSourceMessageId:source,
+  task:{...task,state:'completed'},pilotReport:{messageId:'delivered',executionSettled:true}});
+ const peer=worker('thinking',{id:'peer',roleId:'db',roleName:'数据库专员',pilotSourceMessageId:source});
+ const reports=new Set(['delivered']);
+ const live=superPilotActivity(workspace([done,peer]),router,true,reports,source)!;
+ assert.equal(live.animated,true);
+ assert.equal(live.participants.find(person=>person.roleId===done.roleId)?.phase,'reported');
+ const failed:SuperWorker={...peer,assignmentState:'parked',activity:undefined,task:{...task,state:'paused'},execution:{
+  backend:{kind:'acp',agent:'claude-code'},source:'specialist_default',assignedAt:'',totalRuns:1,
+  runs:[{id:'failed-run',agent:'claude-code',scope:'worker',state:'failed',dispatchPhase:'answered',createdAt:'',updatedAt:'',usage:null}],
+ }};
+ const history=workspace([done,failed]);
+ assert.equal(superPilotActivity(history,router,true,reports,'later-message'),null);
+ const result=superPilotActivity(history,router,true,reports,source)!;
+ assert.equal(result.status,'failed');
+ assert.equal(result.animated,false);
+ assert.equal(result.participants.find(person=>person.roleId===peer.roleId)?.phase,'incomplete');
+ assert.equal(result.participants.find(person=>person.roleId===done.roleId)?.phase,'reported');
+});
+
 test('queued and external waits stay visible and still rather than claiming execution or completion',()=>{
  for(const phase of ['queued','waiting_external'] as const){
   const current=workspace([worker(phase,{assignmentState:phase==='queued'?'queued':'active'})]);

@@ -22,6 +22,7 @@ import {lakeAvatarThinking} from './lakeAvatarThinking';
 import {LiveTextMotionLabel} from './liveTextMotion';
 import {PilotReplyContent,type PilotReplyContentState} from './PilotReplyContent';
 import {specialistInterimText} from './SpecialistReplyCursor';
+import {pilotWorkerFailure} from './superPilotActivity';
 import type {LakeAvatarName} from './lakeAvatarCatalog';
 import type {SubscribePilotWorkerEvents} from './PilotWorkspace';
 
@@ -34,7 +35,8 @@ export async function loadPilotSpecialistSnapshot(row:PilotSpecialistRow,signal?
 
 /** Settled, delivered slots stay retired without polling their worker forever. */
 export function shouldSubscribePilotReply(row:PilotSpecialistRow){
- return !(row.continuity==='terminal'&&(row.finalReport||row.observedRootTurnId&&row.reportedTurns.includes(row.observedRootTurnId)));
+ return !pilotWorkerFailure(row.worker)&&!(row.continuity==='terminal'&&(row.finalReport||
+  row.observedRootTurnId&&row.reportedTurns.includes(row.observedRootTurnId)));
 }
 
 function useSpecialistReply(row:PilotSpecialistRow,connected:boolean,visible:boolean,subscribeWorkerEvents?:SubscribePilotWorkerEvents){
@@ -159,8 +161,9 @@ export function PilotSpecialistReplyView({
  const moving=working||!!report&&available&&presented!==report.id&&workedBinding.current===binding;
  const reportEntry=report?conversationPlanEntry({id:report.id,at:report.createdAt,message:report},{planMode:snapshot?.conversationMode==='plan',live:false,currentPlanId:snapshot?.ai?.proposedPlan?.id}):undefined;
  const projected=reportEntry??(entry?.card?conversationPlanEntry({id:entry.card.id,at:entry.createdAt,card:entry.card},{planMode:snapshot?.conversationMode==='plan',live:moving,currentPlanId:snapshot?.ai?.proposedPlan?.id}):undefined);
- const text=projected?.card?.type==='plan_reference'?'':report?planMarkdown(report.text):
-  specialistInterimText(entry?.card?.content??'');
+ const failure=pilotWorkerFailure(row.worker);
+ const text=failure??(projected?.card?.type==='plan_reference'?'':report?planMarkdown(report.text):
+  specialistInterimText(entry?.card?.content??''));
  useLayoutEffect(()=>{
   if(entry?.reply?.turnId)onObservedTurn?.(row,entry.reply.turnId);
  },[entry?.reply?.turnId,onObservedTurn,row]);
@@ -170,7 +173,7 @@ export function PilotSpecialistReplyView({
   report?.author?.rootTurnId??entry?.reply?.turnId??row.observedRootTurnId??statusSnapshot?.ai?.rootTurnId);
  const hasActivity=transcript.some(item=>item.kind!=='text');
  const hasTranscriptProse=transcript.some(item=>item.kind==='text'&&!!item.text.trim());
- const showsTranscript=hasActivity||!report&&hasTranscriptProse;
+ const showsTranscript=!failure&&(hasActivity||!report&&hasTranscriptProse);
  const collapseProcess=hasActivity&&!!report&&!!text.trim();
  const hasProse=!!text.trim()||hasTranscriptProse;
  const statusMotion=working&&visible&&!awaitingReport&&status?.phase!=='settled';
@@ -186,7 +189,7 @@ export function PilotSpecialistReplyView({
  const thinking=!toolLabel&&moving&&row.activity.phase==='thinking'&&allowsAnimalThinking(snapshot?.ai)&&(!status||status.phase==='thinking')&&!hasProse&&projected?.card?.type!=='plan_reference';
  const inlineWait=text&&available&&!report&&!awaitingReport&&!updating?waitingLabel:undefined;
  const bodyStatus=toolLabel??label;
- const planState=projected?.card?.type==='plan_reference'?(projected.card.data as {state:'saved'|'writing'|'incomplete'}).state:undefined;
+ const planState=!failure&&projected?.card?.type==='plan_reference'?(projected.card.data as {state:'saved'|'writing'|'incomplete'}).state:undefined;
  const contentState:PilotReplyContentState={
   binding,
   kind:planState?'plan':text||report?'prose':'status',id:report?.id??entry?.card?.id??'',
@@ -202,7 +205,7 @@ export function PilotSpecialistReplyView({
    {planState?<PlanReference state={planState}/>:showsTranscript&&!report?null:text?<PilotReplyProse text={text} active={working&&visible&&!awaitingReport} animateInitial={livePacket} cursorAvatar={working&&!awaitingReport?appearance.icon:undefined}/>:report||awaitingReport?null:thinking?<ReplyProcessStatus><LiveTextMotionLabel active={statusMotion} glow className="pilot-specialist-thinking-label">{lakeAvatarThinking[appearance.icon].label}</LiveTextMotionLabel></ReplyProcessStatus>:<ReplyProcessStatus active={statusMotion}>{bodyStatus}</ReplyProcessStatus>}
    {report&&<MessageAttachments message={report} sessionId={report.sessionId}/>}
  </PilotReplyContent>;
- return <section className="ai-chat-message ai-role-assistant pilot-specialist-reply" data-worker-id={row.worker.id} data-task-id={row.worker.task.taskId} data-phase={report?'settled':row.activity.phase} data-report-id={report?.id} aria-label={`${row.author.name}的回复`}>
+ return <section className="ai-chat-message ai-role-assistant pilot-specialist-reply" data-worker-id={row.worker.id} data-task-id={row.worker.task.taskId} data-phase={report?'settled':failure?'incomplete':row.activity.phase} data-report-id={report?.id} aria-label={`${row.author.name}的回复`}>
   <ReplyIdentity identity={pilotIdentity} author={report?.author??row.author} showBackendName={hasActivity} authorMotion={moving?'working':'still'} nameMotion={statusMotion} onSpecialist={onSpecialist}/>
   {taskLabel&&<small className="pilot-specialist-task-label">{taskLabel}</small>}
   {collapseProcess?[reply,process]:[process,reply]}

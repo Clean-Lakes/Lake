@@ -63,8 +63,22 @@ export type LakeIslandDrawerProps = {
   onToggleInspector?: () => void;
   onStop?: () => void;
   onOpenSpecialist?: (roleId: string) => void;
+  onOpenApproval?: (workerId: string) => void;
   onConfigureSpecialist?: (channel: SpecialistChannelInfo) => void;
   onClose: () => void;
+};
+
+const participantPhaseLabel: Record<NonNullable<PilotParticipant['phase']>, string> = {
+  queued: '排队中',
+  thinking: '执行中',
+  tool: '执行中',
+  finishing: '收尾中',
+  waiting_approval: '待确认',
+  waiting_input: '等补充',
+  waiting_external: '等结果',
+  reported: '已提交',
+  incomplete: '未完成',
+  reconnecting: '重连中',
 };
 
 /** Expanded Dynamic Island card matching Lake's unified frosted surface and single-line worker rows. */
@@ -89,6 +103,7 @@ export function LakeIslandDrawer({
   onToggleInspector,
   onStop,
   onOpenSpecialist,
+  onOpenApproval,
   onConfigureSpecialist,
   onClose,
 }: LakeIslandDrawerProps) {
@@ -105,18 +120,21 @@ export function LakeIslandDrawer({
   const needsSetup = !running && !waiting && !checkingExecutors && executors.find(({status}) => status?.assignmentReady !== true);
   const readinessLabel = checkingExecutors ? '检测中' : !agentStatuses ? '待确认' : `${readyCount}/${channels.length} 就绪`;
   const movingCount = participants.filter(person => person.moving).length;
+  const incomplete = !running && !waiting && participants.some(person => person.phase === 'incomplete');
   const headline = running && participants.length > 0
     ? `${title} · ${movingCount || participants.length} 位专员协作中`
     : waiting
       ? `${title} · ${statusLabel || '等待确认'}`
+      : incomplete ? `${title} · 有专员未完成`
       : projectName && projectName !== title
         ? `${title} · ${projectName}`
         : title;
   const subtitle = running
     ? (displayElapsed ? `本次排查已持续 ${displayElapsed}` : statusLabel || '正在协作处理')
     : waiting
-      ? '等待你的操作授权'
-      : channels.length === 0 ? statusLabel
+      ? participants.some(person => person.phase === 'waiting_input') && !participants.some(person => person.phase === 'waiting_approval')
+        ? '等待你补充信息' : '等待你的操作授权'
+      : incomplete || channels.length === 0 ? statusLabel
         : checkingExecutors ? '正在读取专员执行器状态'
           : !agentStatuses ? '暂时无法确认专员连接'
             : allReady ? '所有专员已就绪，随时可发起协作'
@@ -134,27 +152,29 @@ export function LakeIslandDrawer({
         </div>
       </div>
       {running ? <span className="lake-island-dots" role="img" aria-label="处理中"><i/><i/><i/></span>
-        : waiting ? <span className="lake-island-wait-pill"><span className="lake-island-wait-dot" aria-hidden="true"/>需确认</span>
+        : waiting || incomplete ? <span className="lake-island-wait-pill"><span className="lake-island-wait-dot" aria-hidden="true"/>{waiting ? '需确认' : '需关注'}</span>
         : <span className="lake-island-idle-pill"><span className="lake-island-idle-dot" data-ready={allReady || undefined} aria-hidden="true"/>{channels.length ? readinessLabel : statusLabel}</span>}
     </header>
 
     {participants.length > 0 ? <ul className="lake-island-participants" aria-label="协同专员">
       {participants.map(person => {
         const executor = executors.find(({channel}) => channel.roleId === person.roleId);
-        const label = person.moving ? '执行中' : person.detail === '已移除' ? '已移除'
+        const label = person.phase ? participantPhaseLabel[person.phase] : person.moving ? '执行中' : person.detail === '已移除' ? '已移除'
           : executor?.status?.assignmentReady ? '就绪'
             : executor?.status ? '待连接' : checkingExecutors ? '检测中' : '待确认';
+        const approval = onOpenApproval && person.approvalWorkerId;
+        const description = approval ? `处理 ${person.name} 的工具确认` : person.detail ? `${person.name} · ${person.detail}` : person.name;
         return <li key={person.key}>
         <button
           type="button"
           className="lake-island-participant-row"
-          title={person.detail ? `${person.name} · ${person.detail}` : person.name}
-          disabled={!onOpenSpecialist || !person.roleId}
+          title={description}
+          aria-label={approval ? description : undefined}
+          disabled={!approval && (!onOpenSpecialist || !person.roleId)}
           onClick={() => {
-            if (person.roleId && onOpenSpecialist) {
-              onOpenSpecialist(person.roleId);
-              onClose();
-            }
+            if (approval) onOpenApproval?.(approval);
+            else if (person.roleId) onOpenSpecialist?.(person.roleId);
+            onClose();
           }}
         >
           <SuperRoleAvatar roleId={person.roleId} name={person.name} avatarId={person.avatarId} size={20} motion={person.moving ? 'working' : 'still'}/>

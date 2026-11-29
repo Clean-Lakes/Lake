@@ -1,6 +1,7 @@
 import type {AICard,Message,SessionSnapshot,SpecialistChannelEntry,SpecialistReplyAuthor,SuperWorker,SuperWorkspace} from '../../shared/contracts';
 import {directExternalOperationData,isExternalToolProgress} from '../../shared/external-agents';
 import {liveSpecialistReplies} from '../../shared/specialist-replies';
+import {pilotWorkerFailure} from './superPilotActivity';
 
 type PilotSpecialistActivity=Omit<NonNullable<SuperWorker['activity']>,'phase'>&{phase:NonNullable<SuperWorker['activity']>['phase']|'updating'};
 export type PilotSpecialistRow={projectId:string;routerSessionId?:string;worker:SuperWorker;activity:PilotSpecialistActivity;sourceMessageId:string;sourceCreatedAt:string;author:SpecialistReplyAuthor;reportedTurns:string[];continuity?:'updating'|'terminal';observedRootTurnId?:string;finalReport?:Message};
@@ -42,8 +43,12 @@ export function pilotDispatchRows(workspace:SuperWorkspace|null|undefined,sessio
  const users=new Map(messages.filter(message=>message.role==='user'&&message.sessionId===sessionId).map(message=>[message.id,message]));
  return workspace.workers.flatMap(worker=>{
   if(worker.parentWorkerId||worker.task.sessionId!==worker.sessionId||worker.task.projectId&&worker.task.projectId!==workspace.project.projectId)return [];
-  if(['archived','stopped'].includes(worker.assignmentState)||['completed','failed','cancelled'].includes(worker.task.state))return [];
-  const activity=worker.activity;
+  if(['archived','stopped'].includes(worker.assignmentState))return [];
+  const failure=pilotWorkerFailure(worker);
+  if(!failure&&['completed','failed','cancelled'].includes(worker.task.state))return [];
+  const activity:PilotSpecialistActivity|undefined=worker.activity??(failure&&worker.pilotSourceMessageId?{
+   phase:'updating',label:failure,updatedAt:worker.task.updatedAt??'',sourceSessionId:worker.sourceSessionId,sourceMessageId:worker.pilotSourceMessageId,
+  }:undefined);
   if(!activity||activity.sourceSessionId&&activity.sourceSessionId!==sessionId)return [];
   const dispatch=workerDispatch(worker,sessionId,messages);
   const source=activity.sourceSessionId===sessionId?activity.sourceMessageId:undefined;
@@ -53,6 +58,7 @@ export function pilotDispatchRows(workspace:SuperWorkspace|null|undefined,sessio
   const channel=workspace.channels?.find(item=>item.roleId===worker.roleId);
   const reports=workerReportedTurns(worker,sessionId,messages);
   return [{projectId:workspace.project.projectId,routerSessionId:sessionId,worker,activity,sourceMessageId,sourceCreatedAt:user.createdAt,reportedTurns:reports,
+   ...(failure&&{continuity:'terminal' as const}),
    author:{kind:'specialist',name:worker.roleName,roleId:worker.roleId,workerId:worker.id,sessionId:worker.sessionId,taskId:worker.task.taskId,
     channelSessionId:channel?.sessionId??dispatch?.channelSessionId,execution:worker.execution?.backend}}];
  });
