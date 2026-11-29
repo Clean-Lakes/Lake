@@ -2,11 +2,13 @@
 
 `wechat.svg` is the WeChat logo previously used in the README contact section. It comes from SuperTinyIcons and is distributed under the MIT license. [Source](https://github.com/edent/SuperTinyIcons/blob/master/images/svg/wechat.svg) · [License](wechat.LICENSE)
 
-## Lake Dev first run
+## Specialist collaboration animation
 
-`lake-onboarding-light.webp` and `lake-onboarding-dark.webp` show the first-run screen from the signed Lake Dev build at `e6315ead`, which includes the onboarding changes from PR #324. Both are direct **1200 × 720** Chromium captures at device scale 1, encoded as WebP.
+`lake-specialists-light.webp` and `lake-specialists-dark.webp` show the React workbench handling a fictional release check in an 11.34-second loop. Three specialists work in parallel, report their findings, and appear in the report group beneath the summary. The animation finishes by opening those reports.
 
-To reproduce them, start the signed Dev backend with an empty temporary `--home`, its own `--data`, and `--port 0`. Open the onboarding screen in a browser. For the dark capture, open appearance settings, select the dark theme, and return to onboarding. [Local development guide](../../CONTRIBUTING.md)
+Use the Vite command below and open `/test/fixtures/readme-macos.html?theme=light&session=readme-release-group&replay=specialists` or the matching dark URL. Set the viewport to **1200 × 840** at device scale 1 and resize the sidebar to 340 pixels. Call `window.lakeReadmeCapture.advanceReplay(1)` through `advanceReplay(5)` in order to replay the status and replies as the application renders them. Open the three specialist reports once the summary appears. Record directly from the viewport and encode the frames with `img2webp`.
+
+The fixture serves fictional records and events from memory and accepts only read requests.
 
 ## Lake v0.3.33 workbench
 

@@ -11,12 +11,12 @@
 </div>
 
 <picture>
-  <source media="(prefers-color-scheme: dark)" srcset="docs/images/lake-onboarding-dark.webp">
-  <source media="(prefers-color-scheme: light)" srcset="docs/images/lake-onboarding-light.webp">
-  <img alt="Lake Dev 的整窗引导，左侧选择首位专员的头像，右侧为湖景" src="docs/images/lake-onboarding-light.webp" width="1200">
+  <source media="(prefers-color-scheme: dark)" srcset="docs/images/lake-specialists-dark.webp">
+  <source media="(prefers-color-scheme: light)" srcset="docs/images/lake-specialists-light.webp">
+  <img alt="Lake 的三位专员并行核对服务状态、发布记录和数据库连接" src="docs/images/lake-specialists-light.webp" width="1200">
 </picture>
 
-<p align="center"><sub>Lake Dev · 首次启动</sub></p>
+<p align="center"><sub>三位专员协作核对发布状态 · 虚构演示数据</sub></p>
 
 ## 开始使用
 
@@ -30,7 +30,6 @@
 
 - **协调专员。** Pilot 根据任务召集专员，每位专员以自己的身份回复。需要总结时，Pilot 汇总实际收到的报告。
 - **引用资源，核查执行。** 输入 `@` 引用专员、项目资源、Skills 或 MCP 集成。打开专员的任务记录，可以查看工具调用、操作确认与失败结果。
-- **先规划，再执行。** 输入 `/plan` 开始只读调查。你可以继续修订计划，确认后按当前会话权限执行。
 
 <details>
 <summary>查看工作台与专员任务记录</summary>

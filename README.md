@@ -11,12 +11,12 @@ Ask Pilot to investigate an incident or prepare a change. Specialists share thei
 </div>
 
 <picture>
-  <source media="(prefers-color-scheme: dark)" srcset="docs/images/lake-onboarding-dark.webp">
-  <source media="(prefers-color-scheme: light)" srcset="docs/images/lake-onboarding-light.webp">
-  <img alt="Lake Dev's first-run screen, with a choice of specialist avatars beside a lake photograph" src="docs/images/lake-onboarding-light.webp" width="1200">
+  <source media="(prefers-color-scheme: dark)" srcset="docs/images/lake-specialists-dark.webp">
+  <source media="(prefers-color-scheme: light)" srcset="docs/images/lake-specialists-light.webp">
+  <img alt="Three Lake specialists check service health, release records, and database connections in parallel" src="docs/images/lake-specialists-light.webp" width="1200">
 </picture>
 
-<p align="center"><sub>First run in Lake Dev · UI shown in Chinese</sub></p>
+<p align="center"><sub>Three specialists review a release · Fictional demonstration data</sub></p>
 
 ## Getting started
 
@@ -30,7 +30,6 @@ Ask Pilot to investigate an incident or prepare a change. Specialists share thei
 
 - **Coordinate specialists.** Pilot works with specialists who reply under their own names. When asked for a summary, Pilot uses the reports it received.
 - **Reference resources and review execution.** Type `@` to reference specialists, project resources, Skills, or MCP integrations. Open a specialist's task history to see what ran, which actions needed approval, and what failed.
-- **Plan before making changes.** Enter `/plan` for a read-only investigation and a plan you can revise. Executing the plan uses the conversation's existing permissions.
 
 <details>
 <summary>See the workbench and specialist task history</summary>
