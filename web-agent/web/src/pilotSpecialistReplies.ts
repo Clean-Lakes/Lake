@@ -29,10 +29,11 @@ function workerFinalReport(row:PilotSpecialistRow,sessionId:string,messages:Mess
      author?.kind!=='specialist'||author.workerId!==worker.id||author.roleId!==worker.roleId||
      author.sessionId!==worker.sessionId||author.taskId!==worker.task.taskId)return false;
   if(observedRootTurnId&&author.rootTurnId===observedRootTurnId)return true;
-  // Match the host's report ID, or its explicit source when the message update
-  // arrives before the workspace update carrying that ID.
+  // Failure receipts have no submitted-report ID. After reopening, use their
+  // explicit human source and the exact parked worker verified above.
   return message.replyToMessageId===sourceMessageId&&(
-   message.id===worker.pilotReport?.messageId||!!observedRootTurnId&&!!author.rootTurnId&&Date.parse(message.createdAt)>=Date.parse(row.activity.updatedAt)
+   message.id===worker.pilotReport?.messageId||!observedRootTurnId&&!!author.rootTurnId&&!!pilotWorkerFailure(worker)||
+   !!observedRootTurnId&&!!author.rootTurnId&&Date.parse(message.createdAt)>=Date.parse(row.activity.updatedAt)
   );
  });
 }

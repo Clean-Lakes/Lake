@@ -4,6 +4,7 @@ import {conversationActivity,conversationAvatarMotion,type AvatarMotion} from '.
 import {ReplyIdentity,type AssistantIdentity} from './ReplyIdentity';
 import type {SpecialistReplyAuthor,SuperTask,SuperWorkspace} from '../../shared/contracts';
 import {PilotSpecialistConversation} from './PilotSpecialistConversation';
+import {pilotWorkerFailure} from './superPilotActivity';
 import type {SubscribePilotWorkerEvents} from './PilotWorkspace';
 import {PilotReportGroup} from './PilotReportGroup';
 import {PilotReportFoldScope} from './PilotReportFold';
@@ -339,7 +340,7 @@ function AITranscriptContent({ proseInChannel=false,pilotWorkspace,pilotTaskDire
         processLabel:hasSpecialistProcess ? 'Pilot 执行过程' : undefined};
       const pilotTurnLive=turn===currentTurn&&turnStatus(timingProps.timing,timingProps.view,timingProps.cards,timingProps.latestUserAt,Date.now()).live;
       const collaborationLive=turnConversations.some(round=>['queued','running','summarizing'].includes(round.state));
-      const specialistRowsSettled=turnDispatchRows.every(row=>row.finalReport&&['completed','failed','cancelled'].includes(row.worker.task.state)&&
+      const specialistRowsSettled=turnDispatchRows.every(row=>row.finalReport&&(['completed','failed','cancelled'].includes(row.worker.task.state)||pilotWorkerFailure(row.worker))&&
         row.worker.pilotReport?.executionSettled!==false);
       const sourceUser=turn[0]?.message?.role==='user'?turn[0]!.id:undefined;
       const knownSpecialists: PilotSpecialistParticipant[]=[

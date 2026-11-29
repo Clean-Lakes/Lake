@@ -161,7 +161,7 @@ export function PilotSpecialistReplyView({
  const moving=working||!!report&&available&&presented!==report.id&&workedBinding.current===binding;
  const reportEntry=report?conversationPlanEntry({id:report.id,at:report.createdAt,message:report},{planMode:snapshot?.conversationMode==='plan',live:false,currentPlanId:snapshot?.ai?.proposedPlan?.id}):undefined;
  const projected=reportEntry??(entry?.card?conversationPlanEntry({id:entry.card.id,at:entry.createdAt,card:entry.card},{planMode:snapshot?.conversationMode==='plan',live:moving,currentPlanId:snapshot?.ai?.proposedPlan?.id}):undefined);
- const failure=pilotWorkerFailure(row.worker);
+ const failure=report?undefined:pilotWorkerFailure(row.worker);
  const text=failure??(projected?.card?.type==='plan_reference'?'':report?planMarkdown(report.text):
   specialistInterimText(entry?.card?.content??''));
  useLayoutEffect(()=>{
