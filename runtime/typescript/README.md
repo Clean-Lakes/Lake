@@ -59,6 +59,8 @@ Magpie 与手动供应商共存。明确选择手动模型后保持该选择；�
 
 迁移优先读取旧 ADK state 指向的准确 artifact 版本并核验 hash；不选择最大 artifact 版本，旧 UI JSON 仅作前 ADK 兼容缓存。历史卡片分页保留，旧任务不成为新执行权威。原项目明确 Security 策略尚未完成 TS 适配时阻止资源执行；原安全 gate/epoch/reader 不兼容时只允许查看，不能改成 Agent SDK 默认放行。`security.ts` 是迁移屏障，完整 Security/grant/恢复合同仍待移植。
 
+连接配置的增量适配独立于 Worker 执行：已确认的原 legacy 策略须具有准确项目/恢复身份、有效版本及明确的 resource.manage 允许规则；显式测试另外要求 resource.resolve 和对应 db.read、cluster.read 或 network.fetch。deny、ask、未支持的非空限制保持关闭；无准确资源 ID 的测试遇到按资源细分的规则时拒绝。测试过程中和发布结果前重验原策略摘要、资源与凭据版本，不改写旧 ResourceIDs 或规则、不授权历史任务。Kubernetes 现有新增/编辑表单接通 TS 的私有 Kubeconfig/Token 保存与只读 `/version` 测试，支持内嵌 CA、客户端证书、TLS server name、上下文、命名空间、超时和取消；拒绝外部文件、插件、代理、身份模拟、YAML 引用和重定向。Kubernetes Agent 查询/变更工具及完整策略管理迁移仍不在本增量内。实际测试和安装范围见[验证记录](../../docs/validation/typescript-candidate/resource-policy-kubernetes.md)。
+
 最初 24 项隔离集成验证与真实 Dev 目录副本演练见[Super-agent 验证记录](../../docs/validation/typescript-candidate/superagent.md)。该批是已有迁移候选的增量，不代表全量功能切换。
 
 ### 验证和切换门槛
@@ -71,11 +73,17 @@ python3 scripts/check_typescript_parity.py --report
 python3 scripts/check_typescript_parity.py
 ```
 
-Node 命令须使用准备好的 24.14.0。测试经过真实 Agent SDK 源码与本地模型 HTTP 夹具，覆盖鉴权、Origin、单 Home、聊天/流式投影、写入批准与拒绝、取消不派发、重启历史和凭据隔离。会话置顶/排序、图标和标签已移植现有合同，并验证项目范围、乐观版本、并发冲突、持久化以及不改变活动时间；这些候选测试仍不代表原生 Lake Dev 的完整验收。
+Node 命令须使用准备好的 24.14.0。测试经过真实 Agent SDK 源码与本地模型 HTTP 夹具，覆盖鉴权、Origin、单 Home、聊天/流式投影、写入批准与拒绝、取消不派发、重启历史和凭据隔离。会话置顶/排序和图标支持项目范围、乐观版本和持久化，并验证并发冲突以及不改变活动时间；这些候选测试仍不代表原生 Lake Dev 的完整验收。
 
-`api-inventory.json` 从现有前端 TypeScript AST 提取完整 API 操作表；`parity.json` 记录逐项与领域验收。最后一个检查目前**必须失败**：候选测试不等于功能等价。资产/SSH/数据库/终端、Pilot/专员/频道、任务/权限账本、工作流/日程、记忆、附件、MCP/Skills、队列/补充/压缩、历史迁移、CLI/Magpie、macOS/Windows 与 Lake Dev 主题/窄窗均需补齐。候选 API 的 501、空只读目录或关闭的开关不能作为已迁移证据。
+`api-inventory.json` 从现有前端 TypeScript AST 提取完整 API 操作表；`parity.json` 记录逐项与领域验收。最后一个检查目前**必须失败**：候选测试不等于功能等价。资产/SSH/数据库/终端、Pilot/专员/频道、任务/权限账本、工作流、记忆、附件、MCP/Skills、队列/补充/压缩、历史迁移、CLI/Magpie、macOS/Windows 与 Lake Dev 主题/窄窗均需补齐。候选 API 的 501、空只读目录或关闭的开关不能作为已迁移证据。
 
 完整等价验收继续逐项进行；0.3.28 macOS 正式分发是用户明确选择当前 TS 水位后的例外，不将缺口标为已完成。其发布仍需独立验证准确生产 SHA、迁移、签名包与更新回退。合并、生产安装和发布继续遵守仓库原有授权流程。
+
+### 资源导入增量
+
+认证 UI 的 `resource-import-preview` / `resource-import` 两步接口支持 JSON、HexHub 明文结构导出、含表头 CSV/TSV 和明确的 SSH Host 配置。HexHub 按本机 MCP `list_assets` 的范围读取，只有与当前原生 assets 存储唯一匹配的连接才补充登录信息；不读取其他对象存储、Keychain 或过期 LevelDB 表。无法稳定读取本地存储时返回明确的仅清单预览。
+
+预览不连接现场、不创建资源；凭据进入当前 Home 的私有文件，30 分钟预览计划仅保存引用与指纹。提交校验选择、项目、策略、源清单、凭据和旧资源版本，再原子写入资源、目录、版本及重放回执。完整连接跳过，缺少登录信息的唯一旧连接保留 ID、名称、目录及其他设置；活动项目拒绝补充已有连接。配置导入不扩展 Worker 资源范围或旧策略。文件路径、凭据引用、SSH 代理/通配配置、整体加密导出、SQLite/Docker 及自然语言推断未在此增量接通。实际验证和限制见[资源导入记录](../../docs/validation/typescript-candidate/resource-import.md)。
 
 本轮准确源码 SHA、签名进程检查、界面截图与未验证项见[阶段验证记录](../../docs/validation/typescript-candidate/README.md)。
 
@@ -83,9 +91,19 @@ Node 命令须使用准备好的 24.14.0。测试经过真实 Agent SDK 源码�
 
 已增量接通原安全 epoch 下的 MCP 继承/绑定迁移、原生自动记忆提取、准确资源引用、Plan 模式与原计划确认、持久消息队列、目录编辑/回收站、原 PostgreSQL/Redis 配置及工作流模板保留。模型思考能力优先使用供应商明确元数据，兼容旧版按准确模型版本匹配的 OpenAI/Claude/DeepSeek 注册表，可通过原 UI 选择，按供应商/地址/协议/模型身份校验，并冻结到任务及其子执行；默认不添加推理参数，未知模型不猜测能力。模型目录返回前端要求的名称数组，保留服务明确报告的上下文和思考能力；Gemini/Ollama 使用对应的 OpenAI 兼容入口。
 
-队列支持暂停、编辑、排序、移除及空闲后继续发送；重启暂停未发送输入，准入结果不明时保留且不重发。准确的同轮补充协议尚未接通，因此返回 `pushSupported=false` 并禁用队列推送按钮。附件/图片、上下文压缩/回退/文件恢复、资源导入、Kubernetes 与旧本机执行适配、直接 PostgreSQL/Redis 查询、工作流运行/日程、完整安全恢复、CLI/平台能力仍有缺口。现有 API 不以空成功伪装支持；已保存配置不等于实际连接成功。完整切换门禁继续关闭，后续验证和未完成条目须与[修复记录](../../docs/validation/typescript-candidate/cutover-repair-2026-11-07.md)一起评审。
+队列支持暂停、编辑、排序、移除及空闲后继续发送；重启暂停未发送输入，准入结果不明时保留且不重发。准确的同轮补充协议尚未接通，因此返回 `pushSupported=false` 并禁用队列推送按钮。附件/图片、上下文压缩/回退/文件恢复、资源导入、Kubernetes 与旧本机执行适配、直接 PostgreSQL/Redis 查询、工作流运行、完整安全恢复、CLI/平台能力仍有缺口。现有 API 不以空成功伪装支持；已保存配置不等于实际连接成功。完整切换门禁继续关闭，后续验证和未完成条目须与[修复记录](../../docs/validation/typescript-candidate/cutover-repair-2026-11-07.md)一起评审。
 
 持续终端与 MCP/Skills 增量的实际范围、36 项隔离回归和 Dev 实测另见[验证记录](../../docs/validation/typescript-candidate/terminal-extensions.md)。本机 PTY 使用随包签名的 node-pty 1.1.0 原生 addon/启动程序，macOS 无需系统 Node；该记录保留当时的本机 PTY 水位；后续 SSH/确认入口修复见[SSH 增量记录](../../docs/validation/typescript-candidate/ssh-confirmation.md)，Agent 接管仍待移植。
+
+## JumpServer 个人授权目录
+
+在目标项目的「资源」页点「＋」→「JumpServer 资源来源」。填写 JumpServer 服务根地址和个人 Access Key 或 Bearer Token。默认组织会自动带入，使用其他组织时展开「切换组织」填写组织 UUID。验证返回的用户名后选择挂载目录，再填 KoKo 的 SSH 主机和端口。macOS 已信任的 HTTPS 证书可直接使用。需要为某个绑定指定信任时，可在「内部证书」导入可信的 CA 或已核对的服务器公开证书（PEM）。Lake 继续检查证书覆盖的地址和有效期。绑定属于当前 Lake Home 和项目，个人凭据仅存入此 Home 的私有文件。
+
+目录每 30 秒核对一次，回到前台或展开挂载目录也会刷新。同一资产在多个目录下共享一个 Lake 资源 ID。直接授权且没有可见父目录的资产列在挂载根目录。分页或网络失败时保留上次完整目录，认证失效会清空资产。解除绑定会关闭相关终端并移除本机凭据。
+
+在资产的终端菜单选择登录账号。仅有一个有效授权账号时会自动采用。手动终端使用 KoKo 交互 shell，专员通过现有 Lake Security 和任务审批后使用独立 SSH exec。两者连接时都重新校验挂载范围、资产和账号，并向 JumpServer 申请一次性连接令牌。Lake 在本地终端或命令记录中保存连接令牌 ID，并在堡垒机审计中按用户、资产、账号及时间核对。KoKo 拒绝复核命令会收到失败回执，静默零退出无法区分成功与拒绝时显示结果待核实。
+
+迁移项目可沿旧宿主的目录继承规则对当前挂载做只读诊断。Lake 核对原策略及宿主签发记录、当前挂载身份、资源解析权限和诊断能力，再按实时堡垒机授权连接。明确配置的项目规则、资源范围限制和变更命令的授权继续按原策略执行。
 
 ## 普通任务与对话续派
 
@@ -134,7 +152,7 @@ Pilot、专员 Worker 与临时 child 共享公开 Agent SDK 文件、Bash、搜
 
 原生 Enter/ExitPlanMode 连接实际 SDK mode 和 Lake 审批；批准计划不扩大命令、文件或资源权限。模式切换重新注册工具时同样保留宿主包装。Todo 以 Task + 实际 SDK Session 存储，直接 Pilot 历史任务通过准确 taskId 检查，避免多任务共用展示入口导致错读回执。合格 Pilot 执行经验进入现有项目 Memory，专员仍归 RoleID，child 通过父任务回流。
 
-`GET /api/agent-capabilities` 列出固定上游完整工具清单及实际连接状态。Cron/OffPeak、动态工作流、浏览器插件和跨会话上下文读取等还需要相应 Lake 宿主服务及范围适配，不注册成可成功调用的假工具。未连接项不被称为已完成，完整 TS 产品等价门禁保持原状态。准确检查、签名 Dev 来源和未验证项见[本批记录](../../docs/validation/typescript-candidate/agent-capabilities.md)。
+`GET /api/agent-capabilities` 列出固定上游完整工具清单及实际连接状态。Lake 已移除项目定时任务，Cron/OffPeak 不接入。动态工作流、浏览器插件和跨会话上下文读取还需要相应 Lake 宿主服务及范围适配，不注册成可成功调用的假工具。未连接项不被称为已完成，完整 TS 产品等价门禁保持原状态。准确检查、签名 Dev 来源和未验证项见[本批记录](../../docs/validation/typescript-candidate/agent-capabilities.md)。
 
 普通命令/只读数据库免确认的缺省值与现有 Web 设置共用 shared/execution-preferences.ts，显式关闭仍询问。程序发现和有限容器查询包装按实际内部命令判断，不因 command 或 exec 这几个字一律升级；危险动作、动态或未识别脚本保留确认。此判定只影响追加确认，不构成 readonly 证据或 TaskGrant，仍受当前权限策略约束；历史 unknown 不阻止新调用。验证见上面的本批记录。
 
@@ -150,19 +168,21 @@ TS Dev 支持 MySQL、PostgreSQL、Redis、APISIX、Prometheus 和 VictoriaMetri
 
 从 0.3.27 或更早客户端自动更新时，执行的是旧客户端携带的安装器，仍受原 45 秒总就绪窗口约束，不能提前获得新版的 120 秒准备阶段。若首次迁移较大导致旧安装器回退，请保留备份并改用本版 ZIP/DMG 手动安装；本版安装器的单独准备与回退测试仅证明从本版开始的后续更新路径。
 
-### 项目 ACP 执行后端
+### 项目本机 Agent 执行后端
 
 常规 Worker 检查先采集有界概况，按异常及用户范围深入；复用已交付的目录、任务上下文和工具结果，避免无收益拆分或每次工具前更新待办。后台结果通过原 TaskOutput 句柄有界等待。完成校验若发现旧 unknown/dispatched，会明确返回 unresolved_operations 并指向部分结果提交；新成功检查不结清旧记录，不以额外巡检强行取得完成。本机 Codex 的模型和思考强度继续原样继承，本轮不降低 max；流程指引不构成真实模型延迟下降的测量。
 
 专员页面已改为角色任务列表，派单及自然语言配置由 Pilot 完成。新专员的 Agent／模型默认规则见下文；旧无绑定专员保留 Codex 兼容默认。Codex 发送沿原显式新任务准入直接派发，不依赖 Router 推理；新 Worker 冻结当前执行配置，已有任务及原生偏好保持。原生 Worker 的 `Agent` 可选择 `codex-acp`，Worker 或已有原生 child 也可用 `run_external_agent(agent='codex')` 委派一段工作。外部 leaf 不再递归委派；任务仍最多 7 个逻辑 child。runtime-acp 生产启动与私有模型代理已删除，仅保留历史绑定的读取与明确拒绝，Lake 自身仍使用原公开 SDK。
 
-在模型菜单选择“配置 Codex”后启用，自动识别 Node 22.22+ / 24.14+ 和配套 npm，在当前 Home 的私有目录安装固定 ACP adapter 2.2.2 与引擎 0.160.1，并完成模型无关的 ACP 握手。路径覆盖折叠在高级设置；主 TS 后端仍使用 Node 24.14.0。Codex 直接复用宿主 CODEX_HOME（默认 ~/.codex）的登录、默认模型、服务地址与思考强度；不再填写或保存项目独立 Key，也不依赖普通模型配置。登录文件由 Codex 原机制读取和刷新；Lake 不复制凭据、不修改本机 config.toml。用于工具托管的 SDK 在没有普通模型时采用不可推理的 Model 端口，原生 child 若需要推理会明确要求普通模型。Codex 原生执行工具关闭，继承的 MCP、hooks 与 notify 在启动和线程配置中关闭；私有模型目录在启动时注入。SQLite 与日志使用 Lake 私有目录。业务调用走每次执行的私有 MCP 桥及原 Lake 审批/账本。具体支持、版本、认证和平台限制见 [兼容记录](../../docs/validation/acp-agent-execution/compatibility.md)。
+在模型菜单选择“配置 Codex”后启用，自动识别 Node 22.22+ / 24.14+ 和配套 npm，在当前 Home 的私有目录安装固定的官方 Codex 引擎 0.170.0，完成本机登录和兼容模型连接检查。路径覆盖折叠在高级设置；主 TS 后端仍使用 Node 24.14.0。Codex 直接复用宿主 CODEX_HOME（默认 ~/.codex）的登录、默认模型、服务地址与思考强度；不再填写或保存项目独立 Key，也不依赖普通模型配置。登录文件由 Codex 原机制读取和刷新；Lake 不复制凭据、不修改本机 config.toml。用于工具托管的 SDK 在没有普通模型时采用不可推理的 Model 端口，原生 child 若需要推理会明确要求普通模型。Codex 原生执行工具关闭，继承的 MCP、hooks 与 notify 在启动和线程配置中关闭；私有模型目录在启动时注入。SQLite 与日志使用 Lake 私有目录。业务调用走每次执行的私有 MCP 桥及原 Lake 审批/账本。具体支持、版本、认证和平台限制见 [兼容记录](../../docs/validation/acp-agent-execution/compatibility.md)。
 
-项目 profile 采用 schema2；旧 schema1 自动递增 revision 迁移，旧 Worker/run 不转用本机认证。修改 Agent 连接配置、本机 config 或登录账号会终止使用旧 revision 的调用，同账号正常令牌刷新保持身份。状态查询自动执行无模型的连接检查；缺登录时提示先在本机 Codex 登录。停止或断线后已发送但未明确回答的 prompt 保留 unknown，不自动重放或回退其他引擎。外部报告交回原任务；原任务提交最终报告后结束执行，不再独立验收，真实业务观察仍以原工具回执为准。
+调用层参考 Tutti 的进程／提供商适配／活动归一设计：`JsonRpcProcess` 管理子进程与按行 RPC，`CodexAppServer` 管理线程、轮次和传输批准，`LakeExternalAgents` 保留任务身份与工具桥。`turn/start` 应答只确认接收，完成来自准确轮次的终态通知。profile schema3 在迁移时递增 revision，旧执行绑定不被改写。历史 ACP 表名、`kind: acp` 和 `codex-acp` 子类型仅为兼容标识；生产路径不依赖 ACP SDK 或包装器。详情见[本机执行架构](../../docs/design/local-agent-runtime.md)。
+
+项目 profile 采用 schema3，记录 codex-app-server 运行方式；旧 schema1/schema2 自动递增 revision 迁移，旧 Worker/run 不转用新传输。修改 Agent 连接配置、本机 config 或登录账号会终止使用旧 revision 的调用，同账号正常令牌刷新保持身份。状态查询自动执行无模型的连接检查；缺登录时提示先在本机 Codex 登录。停止或断线后已发送但未明确回答的 prompt 保留 unknown，不自动重放或回退其他引擎。外部报告交回原任务；原任务提交最终报告后结束执行，不再独立验收，真实业务观察仍以原工具回执为准。
 
 ## Pilot 自然语言专员配置
 
-2026-11-12 专员创建默认规则：Pilot 未指定 Agent／模型时，宿主从当前已配置可用组合中先随机 Agent，再随机其模型，并把准确引用保存到专员；只指定其中一项时随机其余部分。`route_work` 隐式新建角色沿同一规则。`list_specialist_execution_options` 提供有界分页目录，`manage_specialist` 支持 `model_id`／`provider_id` 或 execution.model 的明确选择。原生候选排除禁用、未配置凭据、未接入协议及图片输出模型；Codex 仅用当前就绪探针报告且属于固定兼容目录的模型。当前目录只有 gpt-6.1-sol，不从普通 Lake 模型菜单猜测 Codex 支持。空候选集不创建角色，实际调用失败也不静默重抽。
+2026-11-12 专员创建默认规则：Pilot 未指定 Agent／模型时，宿主从当前已配置可用组合中先随机 Agent，再随机其模型，并把准确引用保存到专员；只指定其中一项时随机其余部分。`route_work` 隐式新建角色沿同一规则。`list_specialist_execution_options` 提供有界分页目录，`manage_specialist` 支持 `model_id`／`provider_id` 或 execution.model 的明确选择。原生候选排除禁用、未配置凭据、未接入协议及图片输出模型；Codex 仅用当前就绪探针报告且属于固定兼容目录的模型。当前 Codex 兼容目录包含 gpt-6.1-sol 和 gpt-6.2-sol。引擎或兼容目录变化后，宿主重新检查对应项目的本机 Codex。空候选集不创建角色，实际调用失败也不静默重抽。
 
 原生 Worker 使用保存的 provider/model 引用，切换 Pilot 全局模型不改变它；Codex 使用单进程模型覆盖，登录、服务与 max 继续沿用本机配置，启动脚本按配置内容区分。重复创建返回原回执，更新省略字段保留，已有角色／任务不迁移或改派；旧无绑定专员保留原兼容默认。配置创建本身不制造业务任务，不修改资源权限、本机配置或全局模型。专员页面仍为任务列表，派单及自然语言配置由 Pilot 完成。
 

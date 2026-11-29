@@ -4,10 +4,34 @@ import {mkdtemp,mkdir,writeFile,readFile,rm} from 'node:fs/promises';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {parse} from 'smol-toml';
-import {CodexLocalSource,shellQuote} from './acp/codex-local';
+import {CodexLocalSource} from './acp/codex-local';
 import {codexStartupArgs} from './acp/codex-profile';
 import {ExternalAgentRegistry} from './acp/registry';
 import {LakeStore} from './store';
+import {DatabaseSync} from 'node:sqlite';
+import {resolveCodexRunOrigins} from './acp/run-origin';
+import type {ExternalRun} from './acp/types';
+
+test('historical CLI attribution needs the exact project, thread, Lake client and run directory',async t=>{
+ const home=await mkdtemp(join(tmpdir(),'lake-cli-origin-')),data=join(home,'data');
+ t.after(()=>rm(home,{recursive:true,force:true}));
+ const run:ExternalRun={schemaVersion:1,id:'r',projectId:'p',workerId:'w',sessionId:'s',contextId:'context',externalSessionId:'thread',
+  agent:'codex',profileRevision:2,generation:1,scopeHash:'scope',requestKey:'request',inputHash:'input',state:'completed',
+  dispatchPhase:'answered',createdAt:'2026-11-18',updatedAt:'2026-11-18',events:[],usage:null};
+ assert.equal(resolveCodexRunOrigins(home,data,'p',[run])[0],run);
+ const folder=join(home,'external-agents','profiles','p','codex','state');
+ await mkdir(folder,{recursive:true});
+ const db=new DatabaseSync(join(folder,'state_5.sqlite'));
+ try{
+  db.exec('CREATE TABLE threads(id TEXT PRIMARY KEY, originator TEXT, cwd TEXT)');
+  const add=db.prepare('INSERT INTO threads VALUES(?,?,?)'),cwd=join(data,'external-agents','runs','context');
+  add.run('thread','lake',cwd);add.run('other-client','other',cwd);add.run('other-cwd','lake',join(data,'elsewhere'));
+ }finally{db.close();}
+ const inputs=[run,{...run,id:'wrong-client',externalSessionId:'other-client'},{...run,id:'wrong-cwd',externalSessionId:'other-cwd'},
+  {...run,id:'foreign',projectId:'another'},{...run,id:'absent',externalSessionId:'missing'},{...run,id:'retired',agent:'runtime-acp' as const}];
+ assert.deepEqual(resolveCodexRunOrigins(home,data,'p',inputs).map(r=>r.runtimeKind),['codex-app-server',undefined,undefined,undefined,undefined,undefined]);
+ assert.ok(inputs.every(r=>!r.runtimeKind),'reading a snapshot preserves original records');
+});
 
 async function fixture(t:{after(fn:()=>Promise<void>):void}){
  const home=await mkdtemp(join(tmpdir(),'lake-codex-local-')),source=join(home,'codex');await mkdir(source);
@@ -40,13 +64,13 @@ test('provider credentials follow only the selected environment and are never pe
  assert.ok(!JSON.stringify(store.list('acpProfiles')).includes('synthetic-provider'));
 });
 
-test('migration and source changes fence old bindings without rewriting their history or copying login',async t=>{
+for(const schemaVersion of [1,2])test('schema '+schemaVersion+' migration and source changes fence old bindings without rewriting history or copying login',async t=>{
  const f=await fixture(t),store=await LakeStore.open(join(f.home,'lake'),join(f.home,'data'));t.after(async()=>{store.db.close();});
  const project=store.createProject('legacy profile'),key=project.id+':codex';
- store.put('acpProfiles',key,{schemaVersion:1,id:'codex',projectId:project.id,revision:4,enabled:true,model:'obsolete-model'});
+ store.put('acpProfiles',key,{schemaVersion,id:'codex',projectId:project.id,revision:4,enabled:true,model:'obsolete-model',sourceFingerprint:f.local.current().fingerprint});
  const frozen={execution:{kind:'acp',agent:'codex',revision:4}};store.put('superWorkers','old-worker',frozen);
  const registry=new ExternalAgentRegistry(store,{codexHome:f.source}),profile=registry.get(project.id,'codex');
- assert.equal(profile.schemaVersion,2);assert.equal(profile.revision,5);assert.equal(profile.authentication,'codex-local');assert.equal((profile as any).model,undefined);
+ assert.equal(profile.schemaVersion,3);assert.equal(profile.runtimeKind,'codex-app-server');assert.equal(profile.revision,5);assert.equal(profile.authentication,'codex-local');assert.equal((profile as any).model,undefined);
  await f.login('account-a','refresh');assert.equal(registry.get(project.id,'codex').revision,5);
  await f.login('account-b','switch');assert.equal(registry.get(project.id,'codex').revision,6);assert.deepEqual(store.get('superWorkers','old-worker'),frozen);
  const before=await readFile(f.auth,'utf8'),managed=await registry.prepareHome(profile);
@@ -61,13 +85,14 @@ test('malformed local configuration gives an actionable blocker without preventi
 });
 
 test('startup overrides disable inherited services with literal IDs and preserve native model choice',()=>{
- const args=codexStartupArgs('/private/lake', ['a.b','a"b'],{SessionStart:[{}]}),config=Object.fromEntries(Array.from({length:args.length/2},(_,i)=>{const override=args[i*2+1],index=override.indexOf('=');return [override.slice(0,index),parse('value = '+override.slice(index+1)).value];}));
+ const hooks={SessionStart:[{}],state:{fixture:{enabled:true}}};
+ const args=codexStartupArgs('/private/lake', ['a.b','a"b'],hooks),config=Object.fromEntries(Array.from({length:args.length/2},(_,i)=>{const override=args[i*2+1],index=override.indexOf('=');return [override.slice(0,index),parse('value = '+override.slice(index+1)).value];}));
  assert.deepEqual(config.mcp_servers,{'a.b':{enabled:false},'a"b':{enabled:false}});assert.deepEqual(config.hooks,{SessionStart:[]});assert.deepEqual(config.notify,[]);
  assert.equal(config.model,undefined);assert.equal(config.model_provider,undefined);assert.equal(config.model_reasoning_effort,undefined);
- assert.equal(config.sqlite_home,'/private/lake/state');assert.equal(shellQuote("one'two"),"'one'\\''two'");
+ assert.equal(config.sqlite_home,'/private/lake/state');
 });
 
-test('role model overrides keep local login and max intact and concurrent launch configurations use distinct immutable files',async t=>{
+test('role model overrides keep local login and max intact and concurrent launch configurations own separate argv arrays',async t=>{
  const f=await fixture(t),store=await LakeStore.open(join(f.home,'lake'),join(f.home,'data'));t.after(async()=>{store.db.close();});
  const project=store.createProject('parallel model launch'),registry=new ExternalAgentRegistry(store,{codexHome:f.source});
  const profile={...registry.get(project.id,'codex'),enabled:true,nodePath:process.execPath};store.put('acpProfiles',project.id+':codex',profile);
@@ -77,12 +102,74 @@ test('role model overrides keep local login and max intact and concurrent launch
   return {model:model?parse('value = '+model.slice('model='.length)).value as string:'gpt-6.1-sol',provider:'openai',reasoningEffort:'max',authenticated:true,authMode:'chatgpt',mcpIds:[],hooks:{},environment:f.local.current().environment};
  };
  const signal=new AbortController().signal;
- const [inherited,selected]=await Promise.all([registry.prepareLaunch(profile,signal),registry.prepareLaunch(profile,signal,'gpt-6.1-sol')]);
- assert.notEqual(inherited.launcher,selected.launcher);
- const original=await readFile(inherited.launcher,'utf8'),overridden=await readFile(selected.launcher,'utf8');
- assert.ok(!original.includes('model='));assert.ok(overridden.includes('model='));assert.ok(overridden.includes('gpt-6.1-sol'));
+ const [inherited,selected]=await Promise.all([registry.prepareLaunch(profile,signal),registry.prepareLaunch(profile,signal,'provider/alternative')]);
+ const original=[...inherited.args];
+ assert.notDeepEqual(inherited.args,selected.args);
+ assert.ok(inherited.args.includes('model="gpt-6.1-sol"'));
+ assert.ok(selected.args.includes('model="provider/alternative"'));
+ assert.notEqual(inherited.catalogPath,selected.catalogPath);
+ const {models}=JSON.parse(await readFile(selected.catalogPath,'utf8'));
+ assert.deepEqual(models.map((model:any)=>[model.slug,model.shell_type,model.tool_mode,model.node_repl_disabled]),[
+  ['provider/alternative','disabled','direct',true],
+ ]);
+ assert.equal(inherited.args.at(-1),'app-server');assert.equal(selected.args.at(-1),'app-server');
  assert.equal(selected.observed.reasoningEffort,'max');assert.equal(selected.observed.authenticated,true);
- await registry.prepareLaunch(profile,signal,'gpt-6.1-sol');assert.equal(await readFile(inherited.launcher,'utf8'),original);
+ await registry.prepareLaunch(profile,signal,'gpt-6.1-sol');assert.deepEqual(inherited.args,original);
  assert.deepEqual([await readFile(f.config,'utf8'),await readFile(f.auth,'utf8')],before);
- await assert.rejects(registry.prepareLaunch(profile,signal,'unverified-model'),/兼容目录/);
+ await assert.rejects(registry.prepareLaunch(profile,signal,'unsafe\nmodel'),/模型 ID 无效/);
+});
+
+test('project Codex selections persist independently and clearing either value restores inheritance',async t=>{
+ const f=await fixture(t),store=await LakeStore.open(join(f.home,'lake'),join(f.home,'data'));
+ t.after(async()=>{store.db.close();});
+ const first=store.createProject('project defaults'),second=store.createProject('local defaults');
+ const registry=new ExternalAgentRegistry(store,{codexHome:f.source});
+ const before=[await readFile(f.config,'utf8'),await readFile(f.auth,'utf8')];
+ registry.local.inspect=async(_node,_engine,_directory,overrides)=>{
+  const value=(key:string)=>{
+   const match=overrides.find(arg=>arg.startsWith(key+'='));
+   return match?parse('value = '+match.slice(key.length+1)).value as string:undefined;
+  };
+  return {model:value('model')??'gpt-6.1-sol',provider:'openai',reasoningEffort:value('model_reasoning_effort')??'max',
+   authenticated:true,authMode:'chatgpt',mcpIds:[],hooks:{},environment:f.local.current().environment};
+ };
+ const save=(expectedRevision:number,values:Record<string,unknown>)=>registry.save(first.id,'codex',{expectedRevision,enabled:false,...values});
+ const signal=new AbortController().signal;
+ const profile=await save(0,{modelOverride:'gpt-6.2-astra',reasoningEffortOverride:'high'});
+ store.put('acpProbes',first.id+':codex',{revision:1,authentication:'codex-local',ready:true,authenticated:true,
+  model:'gpt-6.2-astra',localModel:'gpt-6.1-sol',models:[
+   {id:'gpt-6.1-sol',reasoningEfforts:['low','high','max','ultra']},
+   {id:'gpt-6.2-astra',reasoningEfforts:['low','high','max']},
+   {id:'provider/alternative',reasoningEfforts:['high']},
+  ]});
+ await assert.rejects(save(0,{modelOverride:null}),/请刷新后重试/);
+ await assert.rejects(save(1,{modelOverride:'invalid\nmodel'}),/模型 ID 无效/);
+ await assert.rejects(save(1,{reasoningEffortOverride:'ultra'}),/不支持这个思考强度/);
+ const newRegistry=new ExternalAgentRegistry(store,{codexHome:f.source});
+ const listed=(await newRegistry.list(first.id))[0]!;
+ assert.equal(listed.modelOverride,'gpt-6.2-astra');
+ assert.equal(listed.reasoningEffortOverride,'high');
+ assert.deepEqual(listed.modelOptions,['gpt-6.1-sol','gpt-6.2-astra','provider/alternative']);
+ assert.deepEqual(listed.reasoningEffortOptions,['low','high','max']);
+ assert.deepEqual(listed.modelEffortOptions?.['provider/alternative'],['high']);
+ const [configured,inherited,bound]=await Promise.all([
+  registry.prepareConnection(profile,signal),registry.prepareLaunch(registry.get(second.id,'codex'),signal),
+  registry.prepareLaunch(profile,signal,'gpt-6.1-sol'),
+ ]);
+ assert.deepEqual([configured.observed.model,configured.observed.reasoningEffort],['gpt-6.2-astra','high']);
+ assert.deepEqual([inherited.observed.model,inherited.observed.reasoningEffort],['gpt-6.1-sol','max']);
+ assert.deepEqual([bound.observed.model,bound.observed.reasoningEffort],['gpt-6.1-sol','high']);
+ assert.ok(configured.args.includes('model_reasoning_effort="high"')&&!inherited.args.some(arg=>arg.startsWith('model_reasoning_effort=')));
+ const followedModel=await save(1,{modelOverride:null});
+ assert.equal(followedModel.modelOverride,undefined);
+ assert.equal(followedModel.reasoningEffortOverride,'high');
+ await f.login('account-b','new');
+ const reloaded=registry.get(first.id,'codex');
+ assert.equal(reloaded.reasoningEffortOverride,'high');
+ const followedBoth=await save(reloaded.revision,{reasoningEffortOverride:null});
+ assert.equal(followedBoth.reasoningEffortOverride,undefined);
+ assert.equal((await registry.prepareLaunch(followedBoth,signal)).observed.reasoningEffort,'max');
+ assert.equal(await readFile(f.config,'utf8'),before[0]);
+ await f.login('account-a','initial');
+ assert.equal(await readFile(f.auth,'utf8'),before[1]);
 });

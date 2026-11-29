@@ -1,6 +1,7 @@
 import {useEffect, useMemo, useRef, useState} from "react";
 import type {Project, Resource, WorkSession} from "../../shared/contracts";
 import {Glyph, ResourceIcon} from "./Icons";
+import {isUserWorkspaceSession} from "./sidebarState";
 import "./workspaceSearch.css";
 
 type SearchEntry = {kind: "session" | "resource"; id: string; projectId: string; label: string; projectName: string; icon: string};
@@ -25,7 +26,7 @@ export function WorkspaceSearch({projects, sessions, resources, canCreate, onCho
     const words = query.trim().toLocaleLowerCase().split(/\s+/).filter(Boolean);
     const matches = (label: string, projectId: string) => names.has(projectId) && words.every(word => `${label} ${names.get(projectId)}`.toLocaleLowerCase().includes(word));
     return {
-      chats: sessions.filter(session => matches(session.title, session.projectId)).sort((a, b) => b.updatedAt.localeCompare(a.updatedAt)).slice(0, words.length ? 30 : 9).map(session => ({kind: "session" as const, id: session.id, projectId: session.projectId, label: session.title, projectName: names.get(session.projectId)!, icon: session.icon ?? "chat"})),
+      chats: sessions.filter(session => (isUserWorkspaceSession(session)||session.workspaceRole==='group') && matches(session.title, session.projectId)).sort((a, b) => b.updatedAt.localeCompare(a.updatedAt)).slice(0, words.length ? 30 : 9).map(session => ({kind: "session" as const, id: session.id, projectId: session.projectId, label: session.title, projectName: names.get(session.projectId)!, icon: session.workspaceRole==='group'?'lakeSpecialists':session.icon??"chat"})),
       assets: words.length ? resources.filter(resource => matches(resource.name, resource.projectId)).sort((a, b) => a.name.localeCompare(b.name)).slice(0, 20).map(resource => ({kind: "resource" as const, id: resource.id, projectId: resource.projectId, label: resource.name, projectName: names.get(resource.projectId)!, icon: resource.kind})) : [],
     };
   }, [projects, sessions, resources, query]);
@@ -51,12 +52,12 @@ export function WorkspaceSearch({projects, sessions, resources, canCreate, onCho
     if (entry) { dismiss(); onChoose(entry); }
     else if (index === entries.length && canCreate) { dismiss(); onNewSession(); }
   };
-  const row = (entry: SearchEntry, index: number) => <button key={`${entry.kind}-${entry.id}`} id={`workspace-search-option-${index}`} role="option" aria-selected={selected === index} type="button" tabIndex={-1} className="workspace-search-row" onPointerMove={() => setActive(index)} onClick={() => choose(index)}>
+  const row = (entry: SearchEntry, index: number) => <button key={`${entry.kind}-${entry.id}`} id={`workspace-search-option-${index}`} role="option" aria-selected={selected === index} type="button" tabIndex={-1} className="workspace-search-row" onClick={() => choose(index)}>
     {entry.kind === "resource" ? <ResourceIcon kind={entry.icon} size={17}/> : <Glyph name={entry.icon} size={17}/>}
     <span className="workspace-search-label">{entry.label}</span><span className="workspace-search-project">{entry.projectName}</span>
     {selected === index && <kbd>↵</kbd>}
   </button>;
-  return <dialog ref={dialog} id="workspace-search-dialog" className="workspace-search-dialog" aria-label="搜索会话和资源" onCancel={event => {event.preventDefault(); dismiss();}} onClick={event => {
+  return <dialog ref={dialog} id="workspace-search-dialog" className="workbench-dialog workspace-search-dialog" aria-label="搜索会话和资源" onCancel={event => {event.preventDefault(); dismiss();}} onClick={event => {
     if (event.target !== event.currentTarget) return;
     const rect = event.currentTarget.getBoundingClientRect();
     if (event.clientX < rect.left || event.clientX > rect.right || event.clientY < rect.top || event.clientY > rect.bottom) dismiss();
@@ -80,7 +81,7 @@ export function WorkspaceSearch({projects, sessions, resources, canCreate, onCho
       {!!chats.length && <div role="group" aria-labelledby="workspace-search-chats"><div className="workspace-search-group" id="workspace-search-chats">{query.trim() ? "会话" : "最近会话"}</div>{chats.map((entry, index) => row(entry, index))}</div>}
       {!!assets.length && <div role="group" aria-labelledby="workspace-search-assets"><div className="workspace-search-group" id="workspace-search-assets">资源</div>{assets.map((entry, index) => row(entry, chats.length + index))}</div>}
       {!entries.length && <p className="workspace-search-empty" role="status">{query.trim() ? "没有找到匹配的会话或资源" : "还没有会话"}</p>}
-      {canCreate && <div role="group" aria-labelledby="workspace-search-actions"><div className="workspace-search-group" id="workspace-search-actions">快捷操作</div><button type="button" role="option" id={`workspace-search-option-${entries.length}`} aria-selected={selected === entries.length} tabIndex={-1} className="workspace-search-row" onPointerMove={() => setActive(entries.length)} onClick={() => choose(entries.length)}><Glyph name="edit" size={17}/><span className="workspace-search-label">新对话</span><kbd>{/Mac/.test(navigator.platform) ? "⌘N" : "Ctrl N"}</kbd></button></div>}
+      {canCreate && <div role="group" aria-labelledby="workspace-search-actions"><div className="workspace-search-group" id="workspace-search-actions">快捷操作</div><button type="button" role="option" id={`workspace-search-option-${entries.length}`} aria-selected={selected === entries.length} tabIndex={-1} className="workspace-search-row" onClick={() => choose(entries.length)}><Glyph name="edit" size={17}/><span className="workspace-search-label">新对话</span><kbd>{/Mac/.test(navigator.platform) ? "⌘N" : "Ctrl N"}</kbd></button></div>}
     </div>
   </dialog>;
 }

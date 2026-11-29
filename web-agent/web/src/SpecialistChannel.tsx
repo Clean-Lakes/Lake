@@ -1,3 +1,5 @@
+import {CodexActivity} from './CodexActivity';
+import {specialistActivity} from '../../shared/codex-activity';
 import {AgentExecution} from './AgentExecution';
 import {useEffect,useLayoutEffect,useRef,useState,type ReactNode} from 'react';
 import type {SessionSnapshot,SpecialistChannelEntry,SpecialistChannelPage,SuperWorker} from '../../shared/contracts';
@@ -5,15 +7,16 @@ import {api,readableError} from './api';
 import {Card,TranscriptMessage} from './AIPanel';
 import {conversationActivity} from './superAgentPresentation';
 import {isCompactionFallbackEntry} from './timeline';
-import {AppSelect} from './AppSelect';
-import {LoadingWaves} from './LoadingWaves';
 import {StatusText} from './StatusText';
 import {channelExecutionTimeline,currentChannelReplies,mergeChannelPage} from './specialistChannelProjection';
 import {conversationPlanEntry} from './planConversation';
 import {useSmoothText} from './useSmoothText';
 import {usePageVisible} from './usePageVisible';
-import {SpecialistTaskList} from './SpecialistTaskList';
-import {specialistTaskRows} from './specialistTaskListModel';
+import {SpecialistTaskList,type OpenSpecialistTaskSource} from './SpecialistTaskList';
+import {specialistTaskRows,type SpecialistTaskFilters,type SpecialistTaskSources} from './specialistTaskListModel';
+import {SpecialistReplyCursorTail,specialistInterimText} from './SpecialistReplyCursor';
+import {useReplyWaitingMotion} from './replyWaitingMotion';
+import {useSpecialistAppearance} from './SuperRoleAvatar';
 export {mergeChannelEntries} from './specialistChannelProjection';
 export {SpecialistTaskControls} from './SpecialistTaskControls';
 
@@ -27,19 +30,29 @@ export function channelTasksByRecentRecord(workers:SuperWorker[],entries:Special
  return [...workers].sort((a,b)=>(latest.get(b.sessionId)??0)-(latest.get(a.sessionId)??0));
 }
 
-export function SpecialistTaskSelect({workers,sessionId,onTask}:{workers:SuperWorker[];sessionId:string;onTask:(sessionId:string)=>void}){
- return <label className="specialist-task-select"><span>任务记录</span><AppSelect aria-label="查看专员任务" value={sessionId} title={workers.find(worker=>worker.sessionId===sessionId)?.task.title} onChange={event=>onTask(event.target.value)}>{workers.map(worker=><option key={worker.id} value={worker.sessionId}>{worker.task.title}</option>)}</AppSelect></label>;
-}
-
-export function SpecialistLiveReply({text,worker,snapshot,connected=true}:{text?:string;worker?:SuperWorker;snapshot?:SessionSnapshot;connected?:boolean}){
+export function SpecialistLiveReply({text,worker,snapshot,turnId,connected=true}:{turnId?:string;text?:string;worker?:SuperWorker;snapshot?:SessionSnapshot;connected?:boolean}){
  const visible=usePageVisible();
+ const roleId=worker?.roleId??snapshot?.superagent?.roleId;
+ const {icon}=useSpecialistAppearance({roleId,name:worker?.roleName});
  const activity=worker?.activity;
  const waiting=conversationActivity(snapshot?.ai)==='waiting'||!!activity&&['waiting_approval','waiting_input','waiting_external','queued'].includes(activity.phase);
  const moving=connected&&!waiting&&conversationActivity(snapshot?.ai)==='running';
- const label=!connected?'进度暂未更新，正在重连':waiting?activity?.label??'等待确认后继续':text?.trim()||activity?.label||'正在思考…';
+ const interim=specialistInterimText(text?.trim()??'');
+ const label=!connected?'进度暂未更新，正在重连':waiting?activity?.label??'等待确认后继续':interim||activity?.label||'正在思考…';
  const shown=useSmoothText(label,moving);
+ const task=snapshot?.superagent?.task;
+ const bound=worker&&task&&snapshot.session.id===worker.sessionId&&task.taskId===worker.task.taskId&&snapshot.superagent?.roleId===worker.roleId&&turnId===snapshot.ai?.rootTurnId;
+ const items=bound?specialistActivity(snapshot.ai,task.executionGoalId??task.taskId,turnId):[];
+ const showsTranscript=items.some(item=>item.kind!=='text'||!!item.text.trim());
+ const hasProse=!!interim&&moving;
+ const showCursor=hasProse&&!!(roleId||worker?.roleName);
+ const prose=useRef<HTMLSpanElement>(null);
+ useReplyWaitingMotion(prose,interim,showCursor&&!showsTranscript);
+ if(showsTranscript)return <><CodexActivity items={items} live={moving&&visible} cursorAvatar={moving?icon:undefined}/>{(!connected||waiting)&&<small>{label}</small>}</>;
  return <div className={`specialist-live-reply${moving?' is-running':''}`} role="status" aria-live="polite" aria-atomic="true" data-phase={!connected?'disconnected':waiting?'waiting':moving?'running':'idle'}>
-  {moving&&<LoadingWaves/>}<SpecialistReplyTransition revision="progress" text={label} enabled={moving&&visible}><StatusText active={moving&&visible}>{shown}</StatusText></SpecialistReplyTransition>
+  <SpecialistReplyTransition revision="progress" text={label} enabled={moving&&visible}>
+   {hasProse?<span ref={prose} className="status-text specialist-interim-prose">{showCursor?<SpecialistReplyCursorTail avatar={icon}>{shown}</SpecialistReplyCursorTail>:shown}</span>:<StatusText active={moving&&visible}>{shown}</StatusText>}
+  </SpecialistReplyTransition>
  </div>;
 }
 
@@ -98,7 +111,7 @@ export function SpecialistChannelEntries({entries,resources,workers=[],activeSou
    <div className="specialist-reply-content" data-reply-state={entry.reply?.state}>
    {entry.reply&&<SpecialistReplyMeta entry={entry} worker={bySession.get(entry.sourceSessionId)} latest={current.keys.has(entry.id)}/>}
    <SpecialistReplyTransition revision={`${entry.reply?.turnId??entry.id}:${entry.reply?.state??''}`} text={entry.reply?.state==='working'?'':entry.message?.text??entry.card?.content} enabled={connected&&!['failed','cancelled','blocked','paused','waiting_user','waiting_external'].includes(bySession.get(entry.sourceSessionId)?.task.state??'')}>
-    {entry.reply?.state==='working'&&projected.card?.type!=='plan_reference'?<SpecialistLiveReply text={entry.card?.content} worker={bySession.get(entry.sourceSessionId)} snapshot={active} connected={connected}/>:projected.message?<TranscriptMessage message={projected.message} sessionId={entry.sourceSessionId} resources={resources} hideIdentity/>:projected.card?<Card card={projected.card} streaming={activeSources?projected.card.status==='running'&&activeSources.has(entry.sourceSessionId):undefined}/>:null}
+    {entry.reply?.state==='working'&&projected.card?.type!=='plan_reference'?<SpecialistLiveReply turnId={entry.reply?.turnId} text={entry.card?.content} worker={bySession.get(entry.sourceSessionId)} snapshot={active} connected={connected}/>:projected.message?<TranscriptMessage message={projected.message} sessionId={entry.sourceSessionId} resources={resources} hideIdentity/>:projected.card?<Card card={projected.card} streaming={activeSources?projected.card.status==='running'&&activeSources.has(entry.sourceSessionId):undefined}/>:null}
    </SpecialistReplyTransition>
    {history.length>0&&<details className="specialist-reply-history"><summary>之前的 {history.length} 次执行</summary><div>{history.map(previous=>{
     const saved=conversationPlanEntry({id:previous.card?.id??previous.message?.id??previous.id,at:previous.createdAt,card:previous.card,message:previous.message},{planMode:false,live:false});
@@ -109,7 +122,12 @@ export function SpecialistChannelEntries({entries,resources,workers=[],activeSou
  })}</>;
 }
 
-export function SpecialistChannel({snapshot,connected,onTask,onTasks,onActivity,onReady,selectedSessionId,inspectedSnapshot}:{snapshot:SessionSnapshot;connected:boolean;onTask:(sessionId:string)=>void;onTasks?:(sessionId:string,workers:SuperWorker[],page:SpecialistChannelPage)=>void;onActivity?:(sessionId:string,state:"running"|"waiting"|"idle")=>void;onReady?:(sessionId:string,ready:boolean)=>void;selectedSessionId?:string;inspectedSnapshot?:SessionSnapshot}){
+export function SpecialistChannel({snapshot,connected,onTask,onTasks,onActivity,onReady,sources,initialFilters,onOpenSource}:{
+ snapshot:SessionSnapshot;connected:boolean;onTask:(worker:SuperWorker,filters:SpecialistTaskFilters)=>void;
+ onTasks?:(sessionId:string,workers:SuperWorker[],page:SpecialistChannelPage)=>void;
+ onActivity?:(sessionId:string,state:"running"|"waiting"|"idle")=>void;onReady?:(sessionId:string,ready:boolean)=>void;
+ sources?:SpecialistTaskSources;initialFilters?:SpecialistTaskFilters;onOpenSource?:OpenSpecialistTaskSource;
+}){
  const session=snapshot.session.id;
  const [page,setPage]=useState<SpecialistChannelPage|null>(null),[entries,setEntries]=useState<SpecialistChannelEntry[]>([]),[error,setError]=useState('');
  const generation=useRef(0);
@@ -145,9 +163,8 @@ export function SpecialistChannel({snapshot,connected,onTask,onTasks,onActivity,
  const admitting=latestOwn?.role==='user'&&(!page||!entries.length||Date.parse(latestOwn.createdAt)>Date.parse(entries.at(-1)!.createdAt));
  const activity=page?.routing||admitting||!!page?.queued||page?.active.some(active=>conversationActivity(active.ai)==='running')?'running':page?.active.length?'waiting':'idle';
  useEffect(()=>{onActivity?.(session,activity)},[session,activity,onActivity]);
- // Reuse the detail read for a parked task; never fetch one snapshot per row.
- const available=[...(page?.active??[]),...(inspectedSnapshot?[inspectedSnapshot]:[])];
- const rows=specialistTaskRows({workers:page?.workers??[],entries,active:available,projectId:snapshot.session.projectId,resources:snapshot.resources,resourceTree:snapshot.resourceTree});
+ const rows=specialistTaskRows({workers:page?.workers??[],entries,active:page?.active,projectId:snapshot.session.projectId,resources:snapshot.resources,resourceTree:snapshot.resourceTree,sources});
  const channel=page?.channel??{id:session,sessionId:session,projectId:snapshot.session.projectId,roleId:'',roleName:snapshot.session.title,revision:0,createdAt:''};
- return <SpecialistTaskList channel={channel} rows={rows} selectedSessionId={selectedSessionId} onTask={onTask} connected={connected} loading={!page&&!error} routing={!!page?.routing||admitting} queued={page?.queued} error={error} onRetry={()=>refreshCurrent.current()}/>;
+ return <SpecialistTaskList channel={channel} rows={rows} sources={sources} initialFilters={initialFilters} onTask={onTask} onOpenSource={onOpenSource}
+  connected={connected} loading={!page&&!error} routing={!!page?.routing||admitting} queued={page?.queued} error={error} onRetry={()=>refreshCurrent.current()}/>;
 }

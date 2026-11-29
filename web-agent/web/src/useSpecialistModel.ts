@@ -1,37 +1,45 @@
-import {useCallback,useEffect,useRef,useState} from 'react';
+import {useEffect,useRef,useState} from 'react';
 import type {SpecialistChannelInfo} from '../../shared/contracts';
-import type {AgentBackendRef,ExternalAgentStatus,SpecialistAgentAssignment} from '../../shared/external-agents';
+import type {ExternalAgentStatus,SpecialistAgentAssignment} from '../../shared/external-agents';
+import {externalAgentName,isExternalAgentId} from '../../shared/external-agents';
 import {api,readableError} from './api';
 
-export function useSpecialistModel(channel:SpecialistChannelInfo|undefined,settingsOpen:boolean,menuOpen=false,settingsProjectId?:string){
- const [agent,setAgent]=useState<ExternalAgentStatus>(),[loading,setLoading]=useState(false),[error,setError]=useState(''),[saving,setSaving]=useState(false);
- const [override,setOverride]=useState<{sessionId:string;roleRevision:number;execution:AgentBackendRef}>();
- const request=useRef({sessionId:'',id:crypto.randomUUID()}),flight=useRef(false);
+export function useSpecialistModel(channel:SpecialistChannelInfo|undefined,configurationOpen:boolean,menuOpen=false,settingsProjectId?:string){
+ const [connection,setConnection]=useState<{scope:string;agents?:ExternalAgentStatus[];error?:string}>();
+ const request=useRef({sessionId:'',id:crypto.randomUUID()});
  const sessionId=channel?.sessionId,projectId=channel?.projectId??settingsProjectId;
+ const binding=channel?.execution?.kind==='acp'?channel.execution:undefined;
+ const agentId=isExternalAgentId(binding?.agent)?binding.agent:'codex';
+ const name=externalAgentName(agentId);
+ const scope=JSON.stringify([projectId,agentId,binding?.revision,configurationOpen,menuOpen]);
+ const current=connection?.scope===scope?connection:undefined;
+ const agents=current?.agents;
+ const loading=!!projectId&&!agents&&!current?.error;
+ const agent=agents?.find(agent=>agent.id===agentId&&agent.projectId===projectId);
  if(request.current.sessionId!==sessionId)request.current={sessionId:sessionId??'',id:crypto.randomUUID()};
  useEffect(()=>{
-  const controller=new AbortController();setAgent(undefined);setError('');
-  if(!projectId){setLoading(false);return;}
-  setLoading(true);
-  void api.externalAgents(projectId,controller.signal).then(result=>{if(!controller.signal.aborted)setAgent(result.agents.find(agent=>agent.id==='codex'));})
-   .catch(cause=>{if(!controller.signal.aborted)setError(readableError(cause));})
-   .finally(()=>{if(!controller.signal.aborted)setLoading(false);});
-  return()=>controller.abort();
- },[projectId,settingsOpen,menuOpen]);
- const current=override&&override.sessionId===sessionId&&(override.roleRevision>(channel?.roleRevision??0))?{...channel!,...override}:channel;
- const selected=!!current&&(current.execution?.kind!=='native');
- const select=useCallback(async(kind:'codex'|'native')=>{
-  if(!current||flight.current)return;
-  flight.current=true;setSaving(true);
-  try{
-   const execution:AgentBackendRef=kind==='native'?{kind:'native'}:{kind:'acp',agent:'codex'};
-   const updated=await api.setRoleExecution(current.projectId,current.roleId,current.roleRevision!,execution);
-   setOverride({sessionId:current.sessionId,roleRevision:updated.revision,execution:updated.execution});
-   request.current={sessionId:current.sessionId,id:crypto.randomUUID()};
-  }finally{flight.current=false;setSaving(false);}
- },[current?.sessionId,current?.projectId,current?.roleId,current?.roleRevision]);
- const message=loading?'正在读取 Codex 配置':error||agent?.assignmentBlocker||(!agent?.assignmentReady?'请先配置 Codex':undefined);
- const blocker=selected?message:undefined;
- const assignment=():SpecialistAgentAssignment|undefined=>selected&&current?{requestId:request.current.id,roleRevision:current.roleRevision!,execution:{kind:'acp',agent:'codex',revision:agent?.revision}}:undefined;
- return {selected,agent,loading,saving,blocker,message,select,assignment,accepted:()=>{request.current.id=crypto.randomUUID();}};
+  if(!projectId)return;
+  const controller=new AbortController();
+  let pending=false;
+  const refresh=async()=>{
+   if(pending)return;
+   pending=true;setConnection({scope});
+   try{
+    const {agents}=await api.externalAgents(projectId,controller.signal);
+    if(!controller.signal.aborted)setConnection({scope,agents});
+   }catch(cause){
+    if(!controller.signal.aborted)setConnection({scope,error:readableError(cause)});
+   }finally{pending=false;}
+  };
+  void refresh();
+  window.addEventListener('focus',refresh);
+  return()=>{controller.abort();window.removeEventListener('focus',refresh);};
+ },[projectId,scope]);
+ const message=loading?`正在读取 ${name} 配置`:current?.error||agent?.assignmentBlocker||(!agent?.assignmentReady?`请先配置 ${name}`:undefined);
+ const savedModel=binding?.agent===agentId?binding.model?.modelId:undefined;
+ const model=agent?.modelOverride??savedModel??agent?.defaultTaskModel??agent?.model;
+ const assignment=():SpecialistAgentAssignment|undefined=>channel?.roleRevision&&agent?.assignmentReady&&agent.projectId===projectId&&agent.id===agentId
+  ? {requestId:request.current.id,roleRevision:channel.roleRevision,execution:{kind:'acp',agent:agent.id,revision:agent.revision}}
+  : undefined;
+ return {agent,agents,agentId,loading,message,model,assignment,accepted:()=>{request.current.id=crypto.randomUUID();}};
 }

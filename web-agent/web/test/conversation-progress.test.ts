@@ -63,7 +63,7 @@ test('conversation keeps public replies visible and leaves process disclosure un
 test('stopped turns show one neutral status without hiding actual errors or activity records',()=>{
  const s={session:{id:'s'},messages:[user.message],actions:[],resources:[],replyTimings:[{messageId:'user',startedAt:at,finishedAt:'2026-10-18T08:00:04Z',status:'cancelled'}],ai:{session:'s',status:'cancelled',cardsOffset:0,cards:[card('stop','error','cancelled','context canceled').card,card('failure','error','failed','连接已中断，请检查网络').card]}} as SessionSnapshot;
  const html=renderToStaticMarkup(createElement(AITranscript,{snapshot:s}));
- assert.ok(html.includes('已停止')&&html.includes('4秒'));
+ assert.ok(html.includes('已停止')&&html.includes('4 秒'));
  assert.ok(!html.includes('已停止本轮'));
  assert.ok(!html.includes('data-conversation-entry="stop"'));
  assert.ok(html.includes('连接已中断，请检查网络'));
@@ -94,7 +94,7 @@ test('all prose stays visible while one resource row retains all tool rounds',()
  assert.equal((html.match(/data-conversation-entry=/g)||[]).length,14);
  assert.equal((html.match(/class="thinking-timeline /g)||[]).length,1);
  assert.ok(!html.includes('reply-arrival'),'restored rows must not animate');
- assert.equal((html.match(/turn-status-text/g)||[]).length,1);
+ assert.equal((html.match(/turn-status-elapsed/g)||[]).length,1);
  const activity=renderToStaticMarkup(createElement(AITranscript,{snapshot:s,mode:'activity'}));
  assert.equal((activity.match(/class="thinking-timeline /g)||[]).length,1);
 });
@@ -175,7 +175,7 @@ test('resource identities stay separate while all statuses and subtargets share 
 });
 
 const sessionOperation=(id:string,title:string,args:Record<string,unknown>={},status='completed')=>({...card(id,'operation',status),card:{...card(id,'operation',status).card,title,data:{target:'当前项目/会话',arguments:args}}});
-test('workflow and schedule domains each reuse one row with a stable first key',()=>{
+test('workflow and historical schedule records each reuse one row with a stable first key',()=>{
  const before=conversationGroups([sessionOperation('list','list_workflows')]);
  const result=conversationGroups([sessionOperation('list','list_workflows'),sessionOperation('save','save_workflow'),sessionOperation('create','schedule_create'),sessionOperation('check','schedule_list')]);
  assert.deepEqual(result.map(group=>group.entries.map(entry=>entry.id)),[['list','save'],['create','check']]);
@@ -187,7 +187,7 @@ test('workflow and schedule domains each reuse one row with a stable first key',
  assert.equal((html.match(/2 项/g)||[]).length,2);
 });
 test('audit all current session tools for explicit family grouping or decision boundaries',()=>{
- const families=[['list_workflows','get_workflow_run','run_workflow','save_workflow'],['schedule_create','schedule_list','schedule_update','schedule_delete'],['todo_read','todo_write'],['load_skill'],['read_session_context'],['read_tool_result'],['task_output','task_stop'],['list_mcp_servers'],['list_mcp_tools','call_mcp_tool']];
+ const families=[['list_workflows','get_workflow_run','run_workflow','save_workflow'],['todo_read','todo_write'],['load_skill'],['read_session_context'],['read_tool_result'],['task_output','task_stop'],['list_mcp_servers'],['list_mcp_tools','call_mcp_tool']];
  const args={session_id:'history-session',result_id:'result',task_id:'task',server_id:'mcp'};
  const names=[...readFileSync(new URL('../../../internal/ai/extended_catalog.go',import.meta.url),'utf8').matchAll(/^\s*\{"([a-z_]+)", "/gm)].map(match=>match[1]);
  assert.deepEqual([...names].sort(),[...families.flat(),'ask_user_question'].sort(),'new session tools need an explicit grouping/boundary decision');
@@ -250,10 +250,13 @@ test('recorded process remains available while generated prose retires the live 
 test('collapsed process retains commands and alerts without hiding prose or pending decision controls',()=>{
  const s={session:{id:'s'},messages:[user.message],actions:[],resources:[],replyTimings:[{messageId:user.message!.id,startedAt:at,finishedAt:'2026-10-18T08:09:54Z',status:'completed'}],ai:{session:'s',status:'completed',cardsOffset:0,cards:[card('tool','operation','failed').card,card('reply','message','completed','最终结果仍然可见').card]}} as SessionSnapshot;
  const html=renderToStaticMarkup(createElement(AITranscript,{snapshot:s}));
- assert.ok(html.includes('用时 9分钟 54秒')&&html.includes('1 项失败'));
  assert.ok(html.includes('aria-expanded="false"')&&html.includes('执行详细过程'));
  const bodyStart=html.indexOf('class="turn-execution-details"'),replyEnd=html.indexOf('data-conversation-entry="reply"');
  assert.ok(replyEnd<bodyStart,'final reply remains above the elapsed line and process disclosure');
+ const footer=html.slice(replyEnd,bodyStart);
+ assert.match(footer,/<button[^>]*aria-label="查看执行过程"[^>]*>[\s\S]*?<\/button><span class="turn-status-elapsed"[^>]*>9 分钟 54 秒<\/span>/);
+ assert.doesNotMatch(footer,/项失败/);
+ assert.match(html.slice(bodyStart),/1 项失败/);
  assert.ok(html.slice(bodyStart).includes('执行失败'),'recorded tool summary remains inside the hidden process body');
  assert.ok(html.slice(replyEnd,bodyStart).includes('最终结果仍然可见'));
 });

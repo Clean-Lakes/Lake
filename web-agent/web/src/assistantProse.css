@@ -15,10 +15,10 @@ div.ai-markdown.assistant-prose:has(> .reply-info-facts) > :is(h1,h2,h3,h4) { fo
 .ai-markdown.assistant-prose :not(pre) > code { padding: 2px 5px; border-radius: 4px; background: var(--surface-muted); font-size: .9em; font-weight:var(--font-weight-normal); }
 .ai-markdown.assistant-prose pre { margin: 16px 0 20px; padding: 14px 16px; line-height: 1.65; }
 .ai-markdown.assistant-prose pre { font-weight:var(--font-weight-normal); }
-.ai-markdown.assistant-prose pre code { font-size: 12px; font-weight:var(--font-weight-normal); }
+.ai-markdown.assistant-prose pre code { font-size: var(--font-size-toolbar); font-weight:var(--font-weight-normal); }
 .ai-markdown.assistant-prose h1,.ai-markdown.assistant-prose h2,.ai-markdown.assistant-prose h3,.ai-markdown.assistant-prose h4 { margin: 24px 0 12px; line-height: 1.5; font-weight:var(--font-weight-semibold); }
-.ai-markdown.assistant-prose h1 { font-size: 22px; }
-.ai-markdown.assistant-prose h2 { font-size: 19px; }
+.ai-markdown.assistant-prose h1 { font-size: 1.6rem; }
+.ai-markdown.assistant-prose h2 { font-size: 1.375rem; }
 .ai-markdown.assistant-prose h3 { font-size: var(--font-size-ui); }
 .ai-markdown.assistant-prose h4 { font-size: var(--font-size-body); }
 .ai-markdown.assistant-prose p.assistant-summary { margin: 0 0 16px; padding: 0; border: 0; border-radius: 0; background: none; }
@@ -32,6 +32,61 @@ div.ai-markdown.assistant-prose:has(> .reply-info-facts) > :is(h1,h2,h3,h4) { fo
 .sre-report-facts > li > .sre-prose > .assistant-prose { display: inline; }
 .sre-report-facts > li > .sre-prose > .assistant-prose > p:last-child { display: inline; margin: 0; }
 .sre-report-section h4 { font-weight:var(--font-weight-semibold); }
+@media (prefers-reduced-motion:no-preference) {
+  :is(.ai-markdown.assistant-prose :is(p,li,h1,h2,h3,h4,h5,h6),.specialist-interim-prose)[data-reply-waiting-sweep] {
+    --reply-waiting-highlight: color-mix(in srgb, currentColor 38%, var(--info));
+    background-color: currentColor;
+    background-image: var(--reply-waiting-sweep);
+    -webkit-background-clip: text;
+    background-clip: text;
+    -webkit-text-fill-color: transparent;
+  }
+  [data-reply-waiting-sweep] :is(a,button,code,.object-reference) { -webkit-text-fill-color: currentColor; }
+}
+/* Only an opted-in live reply moves, with a bounded tail. Keep received prose
+   gently moving while work continues, including the gaps between tool updates. */
+.live-text-motion-character { position:relative; top:0; animation:4200ms ease-in-out var(--live-text-phase,0ms) infinite; animation-play-state:paused; }
+:is(.assistant-prose,.live-text-motion-label)[data-live-motion=active] .live-text-motion-character { animation-name:lake-live-text-rise; animation-play-state:running; }
+@keyframes lake-live-text-rise { 0%,12%,100% { top:0; } 6% { top:-1px; } }
+.assistant-prose[data-live-motion=active] .live-text-motion-character { animation-name:lake-live-prose-rise; }
+.pilot-summary-cursor,.assistant-prose:not([data-live-motion=active]) .pilot-summary-cursor-line { display:none; }
+.pilot-summary-cursor-tail { white-space:nowrap; }
+.assistant-prose[data-live-motion=active] .pilot-summary-cursor {
+ display:inline-flex;
+ margin-inline-start:3px;
+ vertical-align:-.18em;
+ color:var(--info);
+ pointer-events:none;
+ user-select:none;
+ opacity:.85;
+}
+@media (prefers-reduced-motion:no-preference) {
+ .assistant-prose[data-live-motion=active] .pilot-summary-cursor { animation:lake-summary-cursor 1.25s ease-in-out infinite; }
+}
+@keyframes lake-summary-cursor {
+ 0%,100% { transform:translateY(0) scale(.88); opacity:.46; }
+ 42% { transform:translateY(-1.3px) scale(1); opacity:1; filter:drop-shadow(0 0 2.5px color-mix(in srgb,var(--info) 68%,transparent)); }
+}
+@keyframes lake-live-prose-rise { 0%,100% { top:0; } 50% { top:-1px; } }
+/* Opaque glyph color carries the highlight even inside a clipped author name.
+   Combining the lift and light keeps one clock per glyph; no text-clip mask. */
+.live-text-motion-label[data-live-glow] { --live-text-glow-base:var(--text-secondary); --live-text-glow-highlight:var(--foreground); --live-text-glow-halo:color-mix(in srgb,var(--foreground) 22%,transparent); }
+.live-text-motion-label[data-live-glow] .live-text-motion-character { animation-duration:var(--live-light-period); -webkit-text-fill-color:currentColor; }
+.live-text-motion-label.reply-author-name-motion { --live-text-glow-base:var(--foreground); --live-text-glow-highlight:var(--info); --live-text-glow-halo:color-mix(in srgb,var(--info) 28%,transparent); }
+.live-text-motion-label[data-live-glow=active] .live-text-motion-character { animation-name:lake-live-text-glow-rise; }
+@keyframes lake-live-text-glow-rise {
+ 0%,44%,56%,100% { top:0; color:var(--live-text-glow-base); text-shadow:none; }
+ 50% { top:-1px; color:var(--live-text-glow-highlight); text-shadow:0 0 1px var(--live-text-glow-halo); }
+}
+@media (forced-colors:active) {
+ /* currentColor can resolve before forced colors; glyph fill must name the
+    system color explicitly, including stopped and reduced-motion labels. */
+ .live-text-motion-label[data-live-glow] .live-text-motion-character { color:CanvasText; -webkit-text-fill-color:CanvasText; text-shadow:none; }
+ .live-text-motion-label[data-live-glow=active] .live-text-motion-character { animation-name:lake-live-text-rise; }
+}
+@media (prefers-reduced-motion:reduce) {
+ :is(.assistant-prose,.live-text-motion-label)[data-live-motion] .live-text-motion-character { animation-name:none; animation-play-state:paused; top:0; text-shadow:none; }
+}
 @media (max-width: 600px) {
   .ai-markdown.assistant-prose ul,.ai-markdown.assistant-prose ol { padding-inline-start: 1.35em; }
   .ai-markdown.assistant-prose li { padding-inline-start: 2px; }

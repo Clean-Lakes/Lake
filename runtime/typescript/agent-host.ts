@@ -1,6 +1,6 @@
 import type { ToolEntry, ToolExecutionContext } from "./sdk";
 import type { ExecutionPort, FileSystemPort, HttpClientPort, PermissionRuleset } from "./sdk";
-import type { LayeredMemoryActor } from "../../web-agent/shared/contracts";
+import type { LayeredMemoryActor, SessionEvent } from "../../web-agent/shared/contracts";
 import type {AgentBackendRef} from './acp/types';
 
 /** Host-issued child attribution; never accepted from model arguments. */
@@ -21,7 +21,10 @@ export type HostProfile = {
   wrapExecution?: (execution: ExecutionPort) => ExecutionPort;
   taskId?: string;
   workerId?: string;
+  taskDeadline?: () => string;
   execution?: AgentBackendRef;
+  /** Host-owned conversation whose model is used for a separate Pilot summary. */
+  modelSessionId?: string;
   conversation?: {id:string;participantId:string;deadlineAt:string};
   validateExecution?: () => void;
   memoryActor?: LayeredMemoryActor;
@@ -36,9 +39,19 @@ export type HostProfile = {
   /** Native child controls use the task lease, without creating business evidence. */
   invokeControl?: (entry: ToolEntry, input: unknown, context: HostToolContext) => Promise<unknown>;
 };
+export type TurnOutcome = {
+  response?: string;
+  error?: string;
+  failure?: import("./model-errors").TurnFailure;
+  deadlineReached?: true;
+  timing?: {startedAt:string;finishedAt:string;rootTurnId?:string};
+  externalRunId?:string;
+};
 export interface AgentHost {
   profile(sessionId: string): HostProfile | undefined;
   currentTask?(sessionId:string):string|undefined;
-  changed(sessionId: string): void;
-  settled(sessionId: string, outcome?: { response?: string; error?: string; failure?: import("./model-errors").TurnFailure }): void;
+  /** Actual same-turn input consumption, never a steering queue acknowledgement. */
+  inputsConsumed?(sessionId:string,inputIds:string[]):void;
+  changed(sessionId: string, event?:SessionEvent): void;
+  settled(sessionId: string, outcome?: TurnOutcome): void;
 }

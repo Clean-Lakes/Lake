@@ -534,7 +534,7 @@ func (s *Store) Catalog() Object {
 		for _, r := range s.rows("SELECT id FROM sessions WHERE " + sidebarVisibleSessionsSQL + " ORDER BY createdAt DESC,rowid DESC") {
 			sessions = append(sessions, s.session(stringOf(r["id"])))
 		}
-		return Object{"tags": s.rows("SELECT t.* FROM workspaceTags t WHERE NOT EXISTS(SELECT 1 FROM navigationTrash d WHERE d.kind='project' AND d.id=t.projectId) ORDER BY name,id"), "projects": s.rows("SELECT * FROM projects WHERE " + activeProjectsSQL + " ORDER BY createdAt,id"), "resources": resources, "resourceTree": s.rows("SELECT * FROM resourceTree WHERE NOT EXISTS(SELECT 1 FROM navigationTrash d WHERE d.kind='project' AND d.id=resourceTree.projectId) ORDER BY position,id"), "sessions": sessions, "terminals": s.rows("SELECT t.id,t.sessionId,t.resourceId,t.status,t.holder,t.contextVersion,t.createdAt,s.title AS sessionTitle FROM terminals t JOIN sessions s ON s.id=t.sessionId WHERE t.status!='disconnected' ORDER BY t.createdAt,t.rowid")}
+		return Object{"projects": s.rows("SELECT * FROM projects WHERE " + activeProjectsSQL + " ORDER BY createdAt,id"), "resources": resources, "resourceTree": s.rows("SELECT * FROM resourceTree WHERE NOT EXISTS(SELECT 1 FROM navigationTrash d WHERE d.kind='project' AND d.id=resourceTree.projectId) ORDER BY position,id"), "sessions": sessions, "terminals": s.rows("SELECT t.id,t.sessionId,t.resourceId,t.status,t.holder,t.contextVersion,t.createdAt,s.title AS sessionTitle FROM terminals t JOIN sessions s ON s.id=t.sessionId WHERE t.status!='disconnected' ORDER BY t.createdAt,t.rowid")}
 	}).(Object)
 }
 func (s *Store) Project(id string) Object {
@@ -552,6 +552,14 @@ func (s *Store) CreateProject(name string) Object {
 		must(s.securityProjectCreated(stringOf(project["id"])))
 	}
 	return project
+}
+func (s *Store) RenameProject(projectID, name string) Object {
+	return s.resourceUpdate(func() any {
+		p := s.activeProject(projectID)
+		s.exec("UPDATE projects SET name=? WHERE id=?", name, projectID)
+		p["name"] = name
+		return p
+	}, "").(Object)
 }
 func (s *Store) CreateResource(project, name, kind string, config Object) Object {
 	return s.resourceUpdate(func() any {
@@ -664,7 +672,7 @@ func (s *Store) DeleteSession(id string) {
 		s.strategyEraseSessionSources(id)
 		s.exec("UPDATE terminalEntries SET actionId=NULL WHERE actionId IN (SELECT id FROM actions WHERE sessionId=?)", id)
 		s.exec("DELETE FROM terminalEntries WHERE terminalId IN (SELECT id FROM terminals WHERE sessionId=?)", id)
-		for _, table := range []string{"aiOptions", "events", "evidence", "specialists", "actions", "terminals", "messages", "sessionResources"} {
+		for _, table := range []string{"aiOptions", "sessionModelChoices", "events", "evidence", "specialists", "actions", "terminals", "messages", "sessionResources"} {
 			s.exec("DELETE FROM "+table+" WHERE sessionId=?", id)
 		}
 		s.exec("DELETE FROM sessions WHERE id=?", id)

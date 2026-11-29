@@ -12,6 +12,7 @@ type AssetSource = {
   sshRevision?: (resource: Resource) => string;
   executionRevision?:(resource:Resource)=>string;
   databaseRevision?: (resource:Resource)=>string;
+  grafanaRevision?: (resource:Resource)=>string;
   configurationPin?: (resource:Resource, revision:string)=>string|undefined;
 };
 type AssetEntry = Pick<Resource, "id" | "name" | "kind" | "status"> & {
@@ -53,20 +54,29 @@ function directoryIndex(source: AssetSource) {
     if (node.kind === "resource" && node.resourceId)
       leaves.set(node.resourceId, [...(leaves.get(node.resourceId) ?? []), node]);
   }
-  return (resource: Resource): { path: string; lineage: string[] } | { unavailable: true } => {
-    const candidates = leaves.get(resource.id) ?? [];
-    if (candidates.length > 1) return { unavailable: true };
-    const leaf = candidates[0];
-    if (leaf && duplicates.has(leaf.id)) return { unavailable: true };
+  const pathOf = (resource: Resource, leaf?: ResourceTreeNode): {path:string; lineage:string[]} | undefined => {
+    if (leaf && duplicates.has(leaf.id)) return;
     const parts = [resource.name], lineage = leaf ? [leaf.id] : [], seen = new Set(lineage);
     let parentId = leaf?.parentId;
     while (parentId) {
       const parent = nodes.get(parentId);
       if (!parent || parent.kind !== "folder" || typeof parent.name !== "string" || duplicates.has(parentId) || seen.has(parentId) || seen.size >= 32)
-        return { unavailable: true };
+        return;
+      if (resource.jumpServer && parent.bindingId !== resource.jumpServer.bindingId) return;
       seen.add(parentId); lineage.unshift(parentId); parts.unshift(parent.name); parentId = parent.parentId;
     }
     return { path: parts.join(" / "), lineage };
+  };
+  return (resource: Resource): {path:string; lineage:string[]; alternatives?:string[]} | {unavailable:true} => {
+    const candidates = leaves.get(resource.id) ?? [];
+    if (resource.jumpServer) {
+      if (!candidates.length || candidates.some(n=>n.bindingId !== resource.jumpServer!.bindingId)) return {unavailable:true};
+      const paths = candidates.map(n=>pathOf(resource,n));
+      if (paths.some(p=>!p)) return {unavailable:true};
+      const ordered = paths.filter(p=>!!p).sort((a,b)=>a.path.localeCompare(b.path) || a.lineage.join("/").localeCompare(b.lineage.join("/")));
+      return {...ordered[0], alternatives:ordered.slice(1).map(p=>p.path)};
+    }
+    return candidates.length > 1 ? {unavailable:true} : pathOf(resource,candidates[0]) ?? {unavailable:true};
   };
 }
 
@@ -112,7 +122,7 @@ export function listProjectAssets(source: AssetSource, input: AssetQuery = {}) {
   const matches = resources.filter((resource) => {
     const current = directories.get(resource.id)!;
     return assetRef ? resource.id === assetRef : !search || normalized(resource.name).includes(search) || normalized(resource.id).includes(search) ||
-      ("path" in current && normalizedPath(current.path).includes(normalizedPath(search)));
+      ("path" in current && [current.path,...current.alternatives??[]].some(p=>normalizedPath(p).includes(normalizedPath(search))));
   });
   let start = 0;
   if (cursorText) {
@@ -132,7 +142,7 @@ export function listProjectAssets(source: AssetSource, input: AssetQuery = {}) {
   for (const resource of matches.slice(start, start + limit)) {
     const entry: AssetEntry = { id: resource.id, asset_ref: resource.id, ...clipName(resource.name), kind: resource.kind, status: resource.status };
     const current = directories.get(resource.id)!;
-    if ("path" in current) Object.assign(entry, boundedPath(current.path));
+    if ("path" in current) Object.assign(entry, boundedPath(search ? [current.path,...current.alternatives??[]].find(p=>normalizedPath(p).includes(normalizedPath(search))) ?? current.path : current.path));
     else entry.path_state = "unavailable";
     if (resource.kind === "ssh" && resource.status === "available" && source.sshRevision) {
       try {
@@ -153,6 +163,10 @@ export function listProjectAssets(source: AssetSource, input: AssetQuery = {}) {
     if(resource.kind==='database'&&resource.settings?.driver==='mysql'){
       entry.driver='mysql';if(typeof resource.settings.database==='string')entry.database=resource.settings.database;
       if(resource.status==='available'&&source.databaseRevision)try{entry.configuration_revision=source.databaseRevision(resource);entry.connectionState='configured; not a connectivity or health observation';}catch{entry.configuration_state='unavailable';}
+    }
+    if(resource.kind==='grafana'&&source.grafanaRevision){
+      try{entry.configuration_revision=source.grafanaRevision(resource);}
+      catch{entry.configuration_state='unavailable';}
     }
     if(entry.configuration_revision && source.configurationPin) entry.configuration_pin=source.configurationPin(resource,entry.configuration_revision);
     assets.push(entry);

@@ -23,7 +23,7 @@
   box-shadow: var(--shadow-popover);
 }
 .workspace.has-floating-header .breadcrumbs { flex: 0 1 auto; }
-.workspace.has-floating-header > .workspace-header .header-normal-state .header-morph-content { gap:4px; }
+.workspace.has-floating-header > .workspace-header .header-normal-state .header-morph-content { gap:var(--header-status-gap,4px); }
 .crumb-title { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .workspace.has-floating-header .conversation { container-type: normal; min-height: 0; scrollbar-gutter: stable; scroll-padding-top: 80px; }
 .workspace.has-floating-header .timeline-list {
@@ -34,6 +34,80 @@
 }
 .workspace.has-floating-header :is(.composer,.composer-session-controls) { width: var(--session-content-width); }
 .workspace.has-floating-header > .workspace-header + .system-banner { margin-top: 72px; }
+
+/* Conversations and specialist task pages share the workbench palette. */
+.workbench-conversation-surface.is-specialist-task-surface { display:none; }
+@media (min-width: 768px) {
+  :root:not(.lake-windows-chrome) .app-shell:has(> .workspace:is(.has-floating-header, .has-specialist-task-page)) {
+    --workbench-sidebar-background: color-mix(in srgb, var(--sidebar) 58%, var(--border));
+    --workbench-content-background: var(--conversation-frame-background, var(--surface-subtle));
+    background: var(--workbench-chrome-background, var(--workbench-sidebar-background));
+  }
+  :root[data-theme="dark"]:not(.lake-windows-chrome) .app-shell:has(> .workspace:is(.has-floating-header, .has-specialist-task-page)) {
+    --conversation-frame-background: #181818;
+    --conversation-frame-border: #3b3b3b;
+    --workbench-sidebar-background: #262626;
+  }
+  :root:not(.lake-windows-chrome) .app-shell:has(> .workspace:is(.has-floating-header, .has-specialist-task-page)) > .sidebar {
+    background: transparent;
+  }
+  :root:not(.lake-windows-chrome) .app-shell:where(:not(.has-docked-conversation)) > .workspace.has-floating-header {
+    --conversation-frame-inset: 8px;
+    --conversation-frame-radius: max(0px, calc(var(--radius-window) - var(--conversation-frame-inset)));
+    --background: var(--workbench-content-background);
+    --paper: var(--background);
+    margin: var(--conversation-frame-inset) var(--conversation-frame-inset) var(--conversation-frame-inset) 0;
+    overflow: hidden;
+    border: 1px solid var(--conversation-frame-border, var(--border));
+    border-radius: var(--conversation-frame-radius);
+    corner-shape: var(--corner-window);
+  }
+  :root:not(.lake-windows-chrome) .app-shell > .workspace.has-specialist-task-page {
+    --background: var(--workbench-content-background);
+    --paper: var(--background);
+    background: transparent;
+    overflow: hidden;
+    border-inline-start: 1px solid transparent;
+    border-start-start-radius: var(--conversation-frame-radius);
+    border-end-start-radius: var(--conversation-frame-radius);
+    corner-shape: var(--corner-window);
+  }
+  :root:not(.lake-windows-chrome) .workbench-conversation-surface.is-specialist-task-surface { display:block; }
+  :root:not(.lake-windows-chrome) .app-shell > .workspace.has-floating-header {
+    --session-gutter: clamp(16px, calc(var(--docked-reading-viewport,100cqw) * .034), 32px);
+    --workbench-bottom-inset: 12px;
+  }
+  :root[data-theme="dark"]:not(.lake-windows-chrome) .workspace.has-floating-header {
+    --user-message-background: #303030;
+    --conversation-composer-border: #3d3d3d;
+  }
+  :root.lake-corner-fallback:not(.lake-windows-chrome) .app-shell:where(:not(.has-docked-conversation)) > .workspace.has-floating-header {
+    /* Keep the border's layout space while using the shared continuous contour. */
+    border: 0;
+    padding: 1px;
+    border-radius: 0;
+    -webkit-mask-box-image: url('/window-corner-fill.svg') 22 fill / var(--conversation-frame-radius) / 0 stretch;
+  }
+  :root.lake-corner-fallback:not(.lake-windows-chrome) .app-shell:where(:not(.has-docked-conversation)) > .workspace.has-floating-header::after {
+    content: "";
+    position: absolute;
+    inset: 0;
+    z-index: 30;
+    pointer-events: none;
+    background: var(--conversation-frame-border, var(--border));
+    -webkit-mask-box-image: url('/window-corner-stroke.svg') 22 fill / var(--conversation-frame-radius) / 0 stretch;
+  }
+  :root:not(.lake-windows-chrome) .workspace.has-floating-header > .workspace-header {
+    top: var(--conversation-frame-inset);
+    left: calc(var(--conversation-frame-inset) * 2);
+  }
+  :root[data-theme="dark"]:not(.lake-windows-chrome) .workspace.has-floating-header .composer-input:not(.attachment-drop-active) {
+    --composer-fill: #2b2b2b;
+  }
+  :root:not(.lake-windows-chrome) .app-shell:has(> .workspace:is(.has-floating-header, .has-specialist-task-page)) > .workbench-splitter-sidebar:not(:hover,:focus-visible,.is-dragging)::after {
+    opacity: 0;
+  }
+}
 .sidebar-footer .desktop-update-trigger { flex: 0 0 28px; width: 28px; height: 28px; padding: 0; color: var(--text-secondary); }
 .session-nav-row.active ~ .session-actions-trigger { opacity: 1; }
 @media (max-width: 700px) {
@@ -71,7 +145,7 @@ html.lake-windows-chrome .workspace.has-floating-header > .workspace-header {
   position:absolute;
   inset:0;
   background:linear-gradient(105deg,transparent 20%,color-mix(in srgb,var(--info) 5%,transparent) 36%,color-mix(in srgb,var(--info) 14%,transparent) 50%,color-mix(in srgb,var(--info) 5%,transparent) 64%,transparent 80%);
-  animation:workspace-header-sweep 2.1s ease-in-out infinite;
+  animation:workspace-header-sweep var(--live-light-period) ease-in-out infinite;
   will-change:transform;
 }
 @keyframes workspace-header-sweep {
@@ -107,6 +181,7 @@ html.lake-windows-chrome .workspace.has-floating-header > .workspace-header {
    The pass belongs to the fixed viewport edge, outside the scrolling content. */
 .session-layout > .session-view { position:relative; }
 .conversation-header-backdrop {
+ --conversation-header-cover:62px;
  position:absolute;
  top:0;
  left:0;
@@ -114,11 +189,11 @@ html.lake-windows-chrome .workspace.has-floating-header > .workspace-header {
  height:92px;
  z-index:7;
  pointer-events:none;
- background:linear-gradient(to bottom,color-mix(in srgb,var(--background) 56%,transparent),color-mix(in srgb,var(--background) 24%,transparent) 60%,transparent);
+ background:linear-gradient(to bottom,var(--background) var(--conversation-header-cover),transparent);
  -webkit-backdrop-filter:blur(24px) saturate(125%);
  backdrop-filter:blur(24px) saturate(125%);
- -webkit-mask-image:linear-gradient(to bottom,#000 0%,#000 45%,transparent 100%);
- mask-image:linear-gradient(to bottom,#000 0%,#000 45%,transparent 100%);
+ -webkit-mask-image:linear-gradient(to bottom,#000 var(--conversation-header-cover),transparent);
+ mask-image:linear-gradient(to bottom,#000 var(--conversation-header-cover),transparent);
 }
 html.lake-windows-chrome .conversation-header-backdrop { top:48px; }
 /* The band already blurs what passes under the island: do not stack filters. */
@@ -126,9 +201,96 @@ html.lake-windows-chrome .conversation-header-backdrop { top:48px; }
  -webkit-backdrop-filter:none;
  backdrop-filter:none;
 }
-@supports not ((backdrop-filter:blur(1px)) or (-webkit-backdrop-filter:blur(1px))) {
- .conversation-header-backdrop { background:linear-gradient(to bottom,var(--background) 0%,var(--background) 45%,transparent 100%); }
-}
 @media(prefers-reduced-transparency:reduce) {
- .conversation-header-backdrop { -webkit-backdrop-filter:none; backdrop-filter:none; background:linear-gradient(to bottom,var(--background) 0%,var(--background) 45%,transparent 100%); }
+ .conversation-header-backdrop { -webkit-backdrop-filter:none; backdrop-filter:none; }
+}
+
+/* The conversation and task surfaces share the same sidebar contour. */
+.app-shell:has(> .workbench-conversation-surface) {
+ --conversation-frame-radius:max(8px,calc(var(--radius-window) - 8px));
+}
+.app-shell.has-workbench-conversation { --conversation-header-actions-offset:76px; }
+.app-shell.has-docked-conversation {
+ --conversation-header-inset:16px;
+ --conversation-island-top:12px;
+ --conversation-island-bottom:calc(var(--conversation-island-top) + 46px);
+ --conversation-header-clearance:calc(var(--conversation-island-bottom) + 18px);
+}
+:root.lake-windows-chrome .app-shell.has-docked-conversation { --conversation-island-top:52px; }
+:root .app-shell.has-docked-conversation > .workspace.has-floating-header {
+ --background:var(--workbench-chrome-background);
+ --paper:var(--background);
+ --workbench-bottom-inset:16px;
+ /* Keep line breaks stable across the toggle. The reading column is centered
+    in the available space and scales when the window or sidebar is resized. */
+ --docked-reading-viewport:calc(var(--expanded-conversation-width,100cqw) - var(--inspector-width,0px) - 1px);
+ --session-content-width:var(--inspector-reading-width,min(960px,calc(var(--docked-reading-viewport) - var(--session-gutter) - var(--session-gutter))));
+ --session-content-start:max(var(--session-gutter),calc((var(--inspector-main-width,calc(100cqw - var(--inspector-width,0px))) - var(--session-content-width)) / 2));
+ background:transparent;
+ border-inline-start:1px solid transparent;
+ border-start-start-radius:var(--conversation-frame-radius);
+ border-end-start-radius:var(--conversation-frame-radius);
+ corner-shape:var(--corner-window);
+}
+.workbench-conversation-surface {
+ position:absolute;
+ grid-column:2 / 3;
+ inset:0;
+ background:var(--workbench-chrome-background);
+ pointer-events:none;
+}
+@media (min-width:701px) {
+ .workbench-conversation-surface {
+  border-inline-start:1px solid var(--conversation-frame-border,var(--border));
+  border-start-start-radius:var(--conversation-frame-radius);
+  border-end-start-radius:var(--conversation-frame-radius);
+  corner-shape:var(--corner-window);
+ }
+ :root .app-shell.has-collapsed-sidebar > .workbench-conversation-surface { border-inline-start-color:transparent; }
+ /* Both ends of the divider share the native fallback contour. */
+ :root.lake-corner-fallback .workbench-conversation-surface {
+  --conversation-frame-mask-width:var(--conversation-frame-radius) 0 var(--conversation-frame-radius) var(--conversation-frame-radius);
+  border-inline-start-color:transparent;
+  border-start-start-radius:0;
+  border-end-start-radius:0;
+  -webkit-mask-box-image:url('/window-corner-fill.svg') 22 fill / var(--conversation-frame-mask-width) / 0 stretch;
+ }
+ :root.lake-corner-fallback .workbench-conversation-surface::after {
+  content:"";
+  position:absolute;
+  inset:0 0 0 -1px;
+  z-index:30;
+  pointer-events:none;
+  background:var(--conversation-frame-border,var(--border));
+  clip-path:inset(0 calc(100% - var(--conversation-frame-radius)) 0 0);
+  -webkit-mask-box-image:url('/window-corner-stroke.svg') 22 fill / var(--conversation-frame-mask-width) / 0 stretch;
+  transition:opacity var(--workbench-sidebar-duration) var(--workbench-sidebar-ease);
+ }
+ :root.lake-corner-fallback .app-shell.has-collapsed-sidebar > .workbench-conversation-surface::after { opacity:0; }
+}
+@media (prefers-reduced-motion:reduce) {
+ :root.lake-corner-fallback .workbench-conversation-surface::after { transition:none; }
+}
+.app-shell.has-docked-conversation .conversation { scroll-padding-top:var(--conversation-header-clearance); }
+.app-shell.has-docked-conversation .timeline-list { padding-top:var(--conversation-header-clearance); }
+.app-shell.has-docked-conversation .composer-dock { background:transparent; }
+.app-shell.has-docked-conversation > .workspace.has-floating-header > .system-banner { margin-top:var(--conversation-header-clearance); }
+html .app-shell.has-docked-conversation .conversation-header-backdrop {
+ --conversation-header-cover:var(--conversation-island-bottom);
+ top:0;
+ left:var(--session-content-start);
+ right:auto;
+ width:var(--session-content-width);
+ height:var(--conversation-header-clearance);
+ -webkit-backdrop-filter:none;
+ backdrop-filter:none;
+ -webkit-mask-image:none;
+ mask-image:none;
+}
+.app-shell.has-docked-conversation > .workbench-splitter-sidebar::after { content:none; }
+.app-shell.has-docked-conversation:has(> .workbench-splitter-sidebar:is(:hover,.is-dragging)) > .workbench-conversation-surface {
+ --conversation-frame-border:var(--border-strong);
+}
+.app-shell.has-docked-conversation:has(> .workbench-splitter-sidebar:focus-visible:not(.is-dragging)) > .workbench-conversation-surface {
+ --conversation-frame-border:var(--info);
 }

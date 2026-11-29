@@ -18,7 +18,7 @@ function render(cards:AICard[],nextUser=false){
  const snapshot={session:{id:'pilot'},messages,resources:[],actions:[],ai:{session:'pilot',status:'completed',cardsOffset:0,cards}} as SessionSnapshot;
  return renderToStaticMarkup(createElement(AITranscript,{snapshot,assistantIdentity:{name:'Pilot',pilot:true}}));
 }
-const notices=(html:string)=>[...html.matchAll(/class="turn-execution-notice">([^<]*)</g)].map(match=>match[1]);
+const notices=(html:string)=>[...html.matchAll(/class="execution-detail-note">([^<]*)</g)].map(match=>match[1]);
 
 test('a followup handoff can explicitly create an independent readonly recheck for that exact source',()=>{
  const card={...route('recheck','completed',1),data:{arguments:{event_id:'event',part_key:'host',action:'followup',task_id:'source',role_id:'role'}}};
@@ -69,16 +69,16 @@ test('recovery requires an actual host dispatch receipt, not a successful conver
  assert.ok(recoveredRouteFailures([{...failed,data:followup.data},followup]).has('failed'));
 });
 
-test('the main failure caption excludes recovered routing only; raw process and other failures stay intact',()=>{
+test('folded execution details keep recovery and actual failures without changing the source',()=>{
  const cards=[route('failed','failed',1),route('success','completed',2)];
  const before=JSON.stringify(cards),html=render(cards);
- assert.deepEqual(notices(html),[' · 1 项派单重试后已恢复']);
+ assert.deepEqual(notices(html),['1 项派单重试后已恢复']);
  assert.ok(html.includes('data-conversation-entry="failed"')&&html.includes('重试后已恢复'),'the original failed row remains in execution details');
  const host={...route('host','failed',4),title:'inspect_host'};
- assert.deepEqual(notices(render([...cards,host])),[' · 1 项派单重试后已恢复 · 1 项失败']);
+ assert.deepEqual(notices(render([...cards,host])),['1 项派单重试后已恢复 · 1 项失败']);
  const other=route('other','failed',4,'other-event');
- assert.deepEqual(notices(render([...cards,other])),[' · 1 项派单重试后已恢复 · 1 项失败']);
- assert.deepEqual(notices(render([cards[0]!,{...cards[1]!,at:at(4)}],true)),[' · 1 项失败'],'recovery cannot cross user turns');
+ assert.deepEqual(notices(render([...cards,other])),['1 项派单重试后已恢复 · 1 项失败']);
+ assert.deepEqual(notices(render([cards[0]!,{...cards[1]!,at:at(4)}],true)),['1 项失败'],'recovery cannot cross user turns');
  assert.equal(JSON.stringify(cards),before,'presentation must preserve the persisted failure status and body');
 });
 
@@ -157,9 +157,10 @@ test('independent assignments share one final confirmation without combining lat
  assert.equal(pilotHandoffInterimIds([orderedTranscript(snapshot,cards,0)[0]!,{id:'before',at:at(1),card:cards[0]},reportBeforeFinal,...cards.slice(1).map(card=>({id:card.id,at:card.at,card}))]).size,1,'a role boundary protects the earlier packet while a later independent preamble can still retire');
 });
 
-test('ordinary assistants, clipped pages and pending user controls keep their original prose',()=>{
+test('ordinary tool replies also retire narration, while clipped pages and pending controls retain context',()=>{
  const snapshot=handoffSnapshot(handoff());
- assert.ok(mainReply(handoffHTML(snapshot,false)).includes('我安排重新检查运行时长。'));
+ assert.ok(!mainReply(handoffHTML(snapshot,false)).includes('我安排重新检查运行时长。'));
+ assert.ok(handoffHTML(snapshot,false).includes('我安排重新检查运行时长。'));
  snapshot.ai!.cardsOffset=1;
  assert.ok(mainReply(handoffHTML(snapshot)).includes('我安排重新检查运行时长。'));
  snapshot.ai!.cardsOffset=0;snapshot.ai!.question={} as NonNullable<NonNullable<SessionSnapshot['ai']>['question']>;
@@ -206,12 +207,50 @@ test('joint handoff folds only with all requested members and each exact forward
  assert.equal(recoveredRouteFailures([failed,cards[1]!]).size,0);
 });
 
+test('a finished Ops handoff archives the pre-check narration through the exact joint forwarding records',()=>{
+ const members=['host','database'].map(id=>({roleId:`role-${id}`,workerId:`worker-${id}`,sessionId:`session-${id}`,dispatch:{state:'queued'}}));
+ const preface='我先核对上一次的检查记录。',acknowledgement='已安排两位专员重新检查。';
+ const cards=[prose('before',1,preface),bound({id:'history',type:'operation',title:'read_super_object',status:'completed',at:at(2),content:'原检查记录'}),
+  bound({...route('dispatch','completed',3),content:JSON.stringify({...receipt(),id:'receipt',assignments:members})}),prose('after',5,acknowledgement)];
+ const snapshot=handoffSnapshot(cards);
+ for(const [index,member] of members.entries()){
+  const {roleId,workerId,sessionId}=member,roleName=index===0?'运维专员':'数据库专员';
+  snapshot.messages.push({id:`forward-${index}`,sessionId:'pilot',role:'assistant',text:'内部分派记录',createdAt:at(4),
+   dispatch:{id:'receipt',sourceMessageId:'user',workerId,roleId,sessionId,taskId:'task',roleName,channelSessionId:`channel-${index}`,instruction:'核对样例',action:'create'}});
+  snapshot.messages.push({id:`report-${index}`,sessionId:'pilot',role:'assistant',text:`样例 ${index+1} 已核对。`,createdAt:at(6+index),replyToMessageId:'user',
+   author:{kind:'specialist',name:roleName,roleId,workerId,sessionId,taskId:'task'}});
+ }
+ const original=JSON.stringify(snapshot),html=handoffHTML(snapshot);
+ assert.match(mainReply(html),new RegExp(acknowledgement));
+ assert.doesNotMatch(mainReply(html),new RegExp(preface));
+ assert.match(html,/data-conversation-entry="before" class="turn-process-prose/);
+ assert.match(mainReply(html),/2 份专员报告/);
+ assert.equal(JSON.stringify(snapshot),original);
+ assert.match(mainReply(handoffHTML({...snapshot,ai:{...snapshot.ai!,status:'running'}})),new RegExp(preface));
+ const foreign={...snapshot,messages:snapshot.messages.map(message=>message.dispatch?{...message,dispatch:{...message.dispatch,workerId:'another-worker'}}:message)};
+ assert.match(mainReply(handoffHTML(foreign)),new RegExp(preface));
+ const summarized:SessionSnapshot={...snapshot,messages:[...snapshot.messages,
+  {id:'next-question',sessionId:'pilot',role:'user',text:'另一项检查',createdAt:at(8)},
+  {id:'joint-conclusion',sessionId:'pilot',role:'assistant',text:'两个样例均完成核对。',createdAt:at(10),replyToMessageId:'user',
+   jointReport:{taskId:'task',reportId:'result',kind:'summary'}}]};
+ const result=handoffHTML(summarized),main=mainReply(result);
+ assert.match(main,/data-conversation-entry="after"[^>]+>[\s\S]*两个样例均完成核对。/);
+ assert.doesNotMatch(main,new RegExp(acknowledgement));
+ assert.equal((result.match(/两个样例均完成核对。/g)??[]).length,1);
+ assert.ok(result.indexOf('两个样例均完成核对。')<result.indexOf('另一项检查'));
+ const reports=main.match(/class="pilot-report-toggle" aria-expanded="false" aria-controls="([^"]+)"/);
+ assert.ok(reports);
+ assert.ok(main.includes(`id="${reports[1]}" class="pilot-report-body" aria-hidden="true" inert=""`));
+ assert.ok(main.indexOf('两个样例均完成核对。')<main.indexOf('2 份专员报告'));
+ assert.ok(result.includes(acknowledgement));
+});
+
 
 test('corrected recipient recovery requires the host proof and matching later receipt in the same root and request',()=>{
  const failed=bound({...route('typo','failed',1),content:'记录不存在',data:{arguments:{event_id:'event',part_key:'host',action:'create',role_id:'mistyped',title:'检查',quote:'检查服务器',resource_ids:['host']},routingRecovery:{kind:'corrected_missing_specialist',recoveredBy:'corrected'}}});
  const success=bound({...route('corrected','completed',2),data:{arguments:{...(failed.data as any).arguments,role_id:'ops'}},content:JSON.stringify({...receipt(),roleId:'ops'})});
  assert.deepEqual([...recoveredRouteFailures([failed,success])],['typo']);
- const html=render([failed,success]);assert.deepEqual(notices(html),[' · 1 项派单重试后已恢复']);
+ const html=render([failed,success]);assert.deepEqual(notices(html),['1 项派单重试后已恢复']);
  const detail=renderToStaticMarkup(createElement(RoutingRecoveryContext.Provider,{value:recoveredRouteFailures([failed,success])},createElement(ToolStep,{card:failed})));
  assert.ok(detail.includes('首次失败 · 重试后已恢复'));assert.ok(!detail.includes('step-failed'));assert.ok(detail.includes('step-recovered'));
  assert.ok(renderToStaticMarkup(createElement(ToolStep,{card:failed})).includes('step-failed'));
@@ -225,7 +264,7 @@ test('corrected recipient recovery requires the host proof and matching later re
  assert.equal(recoveredRouteFailures([failed,{...success,content:JSON.stringify({...receipt(),roleId:'other'})}]).size,0);
  assert.equal(recoveredRouteFailures([failed,{...success,content:JSON.stringify({...receipt(),roleId:'ops',dispatch:{state:'needs_input'}})}]).size,0);
  assert.equal(recoveredRouteFailures([success,failed]).size,0);
- assert.deepEqual(notices(render([failed,{...success,at:at(4)}],true)),[' · 1 项失败']);
+ assert.deepEqual(notices(render([failed,{...success,at:at(4)}],true)),['1 项失败']);
 });
 
 test('unchanged recipients cannot recover changed scope, instructions, deliverable or SDK root',()=>{
@@ -233,4 +272,39 @@ test('unchanged recipients cannot recover changed scope, instructions, deliverab
  for(const change of [{title:'other'},{resource_ids:['other']},{quote:'other'},{role_instructions:[{role_id:'ops',instruction:'other'}]}])
   assert.equal(recoveredRouteFailures([failed,{...success,data:{...(success.data as any),arguments:{...(success.data as any).arguments,...change}}}]).size,0);
  assert.equal(recoveredRouteFailures([failed,bound(success,'other-root')]).size,0);
+});
+
+test('a host-confirmed stale resource selection retry is recovered without rewriting the original failure',()=>{
+ const args={event_id:'event',part_key:'host',action:'create',role_id:'ops',predecessor_task_id:'previous',title:'复查主机',quote:'再查一下'};
+ const failed=bound({...route('stale-selection','failed',1),content:"resource_ids must be a nonempty subset of this human event's selected resource IDs",data:{arguments:{...args,resource_ids:['host'],reason:'复查同一目标'},routingRecovery:{kind:'corrected_resource_selection',recoveredBy:'corrected'}}});
+ const success=bound({...route('corrected','completed',2),data:{arguments:{...args,reason:'按前次上下文复查'}},content:JSON.stringify({...receipt(),roleId:'ops',handoff:{recorded:true}})});
+ const original=JSON.stringify([failed,success]);
+ assert.deepEqual([...recoveredRouteFailures([failed,success])],['stale-selection']);
+ assert.deepEqual(notices(render([failed,success])),['1 项派单重试后已恢复']);
+ const detail=renderToStaticMarkup(createElement(RoutingRecoveryContext.Provider,{value:recoveredRouteFailures([failed,success])},createElement(ToolStep,{card:failed})));
+ assert.ok(detail.includes('首次失败 · 重试后已恢复')&&detail.includes('step-recovered'));
+ const live=renderToStaticMarkup(createElement(TurnExecutionDetails,{cards:[failed,success],view:{session:'pilot',status:'running',cards:[failed,success],turnStartedAt:at(0)} as SessionSnapshot['ai'],latestUserAt:at(0),details:[]}));
+ assert.ok(!live.includes('turn-current-step'),'recovered coordination cannot remain a failed execution operation');
+ assert.equal(JSON.stringify([failed,success]),original);
+});
+
+test('resource correction cannot borrow recovery across roots, users, targets, scope or an unconfirmed handoff',()=>{
+ const args={event_id:'event',part_key:'host',action:'create',role_id:'ops',predecessor_task_id:'previous',title:'复查主机',quote:'再查一下'};
+ const failed=bound({...route('failed','failed',1),data:{arguments:{...args,resource_ids:['host']},routingRecovery:{kind:'corrected_resource_selection',recoveredBy:'success'}}});
+ const success=bound({...route('success','completed',2),data:{arguments:args},content:JSON.stringify({...receipt(),roleId:'ops',handoff:{recorded:true}})});
+ const noRecovery=(first:AICard,second=success)=>assert.equal(recoveredRouteFailures([first,second]).size,0);
+ for(const proof of [undefined,{kind:'corrected_resource_selection',recoveredBy:'absent'},{kind:'corrected_missing_specialist',recoveredBy:'success'}])
+  noRecovery({...failed,data:{...failed.data as object,routingRecovery:proof}});
+ for(const resources of [[],[''],['host','host'],['host',3],'host'])
+  noRecovery({...failed,data:{...failed.data as object,arguments:{...args,resource_ids:resources}}});
+ for(const change of [{event_id:'other'},{part_key:'other'},{role_id:'other'},{predecessor_task_id:'other'},{title:'other'},{quote:'other'},{action:'followup'},
+  {resource_ids:['other']},{resource_ids:[]},{resource_ids:null},{role_ids:['ops']},{role_instructions:[{role_id:'ops',instruction:'other'}]}])
+  noRecovery(failed,{...success,data:{...success.data as object,arguments:{...args,...change}}});
+ noRecovery(failed,bound(success,'other-root'));
+ noRecovery(failed,{...success,status:'running'});
+ noRecovery(failed,{...success,content:JSON.stringify({...receipt(),roleId:'other'})});
+ noRecovery(failed,{...success,content:JSON.stringify({...receipt(),roleId:'ops',dispatch:{state:'needs_input'},handoff:{recorded:true}})});
+ assert.equal(recoveredRouteFailures([success,failed]).size,0);
+ assert.deepEqual(notices(render([failed,{...success,at:at(4)}],true)),['1 项失败']);
+ assert.deepEqual(notices(render([failed,success,{...route('host-failure','failed',3),title:'inspect_host'}])),['1 项派单重试后已恢复 · 1 项失败']);
 });

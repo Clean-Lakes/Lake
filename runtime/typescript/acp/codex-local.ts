@@ -2,47 +2,11 @@ import {readFileSync,existsSync} from 'node:fs';
 import {homedir} from 'node:os';
 import {isAbsolute,join,resolve} from 'node:path';
 import {createHash} from 'node:crypto';
-import {spawn} from 'node:child_process';
+import {JsonRpcProcess} from './process';
 import {parse} from 'smol-toml';
 import {HttpError} from '../store';
-
-/** Codex app-server's configuration RPC omits the JSON-RPC envelope used by ACP.
- * This connection has no thread/prompt/tool methods and never starts a task. */
-class CodexConfigurationReader {
-  private sequence=0;
-  private pending=new Map<number,{resolve:(value:any)=>void;reject:(error:Error)=>void}>();
-  private buffer='';
-  private child;
-  private closed=false;
-  constructor(node:string,args:string[],directory:string,env:NodeJS.ProcessEnv){
-    this.child=spawn(node,args,{cwd:directory,env,shell:false,detached:process.platform!=='win32',stdio:['pipe','pipe','ignore']});
-    this.child.stdout.setEncoding('utf8');
-    this.child.stdout.on('data',(chunk:string)=>{
-      this.buffer+=chunk;if(Buffer.byteLength(this.buffer)>8*1024*1024){this.fail();return;}
-      let newline:number;
-      while((newline=this.buffer.indexOf('\n'))>=0){const line=this.buffer.slice(0,newline);this.buffer=this.buffer.slice(newline+1);
-        try{const response=JSON.parse(line),pending=this.pending.get(response.id);if(!pending)continue;
-          this.pending.delete(response.id);response.error?pending.reject(new Error('本机 Codex 配置读取失败')):pending.resolve(response.result);
-        }catch{this.fail();}
-      }
-    });
-    this.child.on('error',()=>this.fail());this.child.on('exit',()=>this.fail());this.child.stdin.on('error',()=>this.fail());
-  }
-  private fail(){this.closed=true;for(const pending of this.pending.values())pending.reject(new Error('无法读取本机 Codex 登录与配置'));this.pending.clear();}
-  async request(method:'initialize'|'config/read'|'account/read'|'model/list',params:unknown,signal:AbortSignal){
-    signal.throwIfAborted();if(this.closed)throw new Error('Codex 配置读取进程已结束');
-    const id=++this.sequence;let timer:ReturnType<typeof setTimeout>|undefined;
-    const abort=()=>{this.pending.get(id)?.reject(new Error('读取本机 Codex '+method+' 已取消或超时'));this.pending.delete(id);};
-    try{return await new Promise<any>((resolve,reject)=>{this.pending.set(id,{resolve,reject});signal.addEventListener('abort',abort,{once:true});timer=setTimeout(abort,method==='initialize'?60000:15000);
-      this.child.stdin.write(JSON.stringify({id,method,params})+'\n');});}
-    finally{clearTimeout(timer);signal.removeEventListener('abort',abort);}
-  }
-  async close(){
-    this.fail();this.child.stdin.end();const pid=this.child.pid;if(!pid)return;
-    const kill=(signal:NodeJS.Signals)=>{try{if(process.platform==='win32')this.child.kill(signal);else process.kill(-pid,signal);}catch{/* already stopped */}};
-    kill('SIGTERM');if(this.child.exitCode===null)await Promise.race([new Promise<void>(resolve=>this.child.once('exit',()=>resolve())),new Promise<void>(resolve=>setTimeout(resolve,300))]);kill('SIGKILL');
-  }
-}
+import {isCodexModelId,isCodexReasoningEffort} from './codex-profile';
+import type {CodexModelOption} from './types';
 
 const hash=(value:unknown)=>createHash('sha256').update(JSON.stringify(value)).digest('hex');
 const object=(value:unknown):Record<string,any>=>value&&typeof value==='object'&&!Array.isArray(value)?value as Record<string,any>:{};
@@ -50,7 +14,30 @@ function merge(base:Record<string,any>,override:Record<string,any>){
   const result={...base};for(const [key,value] of Object.entries(override))result[key]=value&&typeof value==='object'&&!Array.isArray(value)?merge(object(result[key]),value):value;return result;
 }
 export type CodexLocalInfo={home:string;fingerprint:string;environment:NodeJS.ProcessEnv;mcpIds:string[];hooks:Record<string,unknown>};
-export type CodexLocalConfiguration={model:string;provider:string;reasoningEffort?:string;authenticated:boolean;authMode:'chatgpt'|'api_key'|'provider'|'none';mcpIds:string[];hooks:Record<string,unknown>;environment:NodeJS.ProcessEnv};
+export type CodexLocalConfiguration={model:string;models?:CodexModelOption[];provider:string;reasoningEffort?:string;authenticated:boolean;authMode:'chatgpt'|'api_key'|'provider'|'none';mcpIds:string[];hooks:Record<string,unknown>;environment:NodeJS.ProcessEnv};
+
+async function listModels(connection:JsonRpcProcess,signal:AbortSignal) {
+  const models=new Map<string,CodexModelOption>(),cursors=new Set<string>();
+  let cursor:string|undefined,defaultModel:string|undefined;
+  do {
+    const page=await connection.request('model/list',{limit:100,cursor},signal);
+    for(const raw of Array.isArray(page?.data)?page.data:[]){
+      const option=object(raw),id=option.model??option.id;
+      if(!isCodexModelId(id)||option.hidden===true||models.has(id))continue;
+      const efforts=Array.isArray(option.supportedReasoningEfforts)?option.supportedReasoningEfforts:[];
+      const reasoningEfforts=[...new Set(efforts.map(item=>object(item).reasoningEffort).filter(isCodexReasoningEffort))];
+      const defaultReasoningEffort=isCodexReasoningEffort(option.defaultReasoningEffort)?option.defaultReasoningEffort:undefined;
+      models.set(id,{id,reasoningEfforts,defaultReasoningEffort});
+      if(option.isDefault===true)defaultModel=id;
+    }
+    cursor=typeof page?.nextCursor==='string'&&page.nextCursor?page.nextCursor:undefined;
+    if(cursor){
+      if(cursors.has(cursor))throw new Error('Codex 模型列表重复返回同一页');
+      cursors.add(cursor);
+    }
+  }while(cursor);
+  return {models:[...models.values()],defaultModel};
+}
 
 /** Local secrets are registered in memory only. No source config/auth body is persisted. */
 export class CodexLocalSource {
@@ -99,26 +86,39 @@ export class CodexLocalSource {
       const value=process.env[name];if(value){env[name]=value;this.registerSecret(value);}
     }
   }
-  async inspect(node:string,engine:string,directory:string,overrides:string[],signal:AbortSignal):Promise<CodexLocalConfiguration>{
+  async inspect(node:string,engine:string,directory:string,overrides:string[],signal:AbortSignal,
+    options:{discoverModels?:boolean;knownDefaultModel?:string}={}):Promise<CodexLocalConfiguration>{
     const source=this.current(),env:NodeJS.ProcessEnv={...source.environment,TMPDIR:directory};
-    const connection=new CodexConfigurationReader(node,[engine,...overrides,'app-server'],directory,env);
+    const connection=new JsonRpcProcess({executable:node,args:[engine,...overrides,'app-server'],cwd:directory,env});
     try{
       await connection.request('initialize',{clientInfo:{name:'lake-codex-config',version:'1'},capabilities:null},signal);
+      connection.notify('initialized');
       const result=await connection.request('config/read',{includeLayers:false},signal),config=object(result.config);
       this.secrets(config);
       const provider=typeof config.model_provider==='string'?config.model_provider:'openai',providerConfig=object(object(config.model_providers)[provider]);
       this.providerEnvironment(providerConfig,env);
       if(providerConfig.env_key&&!env[providerConfig.env_key])throw new HttpError(409,'本机 Codex provider 所需的环境凭据不可用，请检查本机 Codex 配置');
       const account=await connection.request('account/read',{refreshToken:false},signal);
-      let model=typeof config.model==='string'?config.model:'';
-      if(!model){const models=await connection.request('model/list',{},signal);model=models.data?.find((item:any)=>item.isDefault)?.id??'';}
-      if(!model)throw new HttpError(409,'本机 Codex 没有返回可用的默认模型');
       const authenticated=account.requiresOpenaiAuth===false||!!account.account;
       const authMode=account.account?.type==='chatgpt'?'chatgpt':account.account?.type==='apiKey'?'api_key':account.requiresOpenaiAuth===false?'provider':'none';
-      return {model,provider,reasoningEffort:typeof config.model_reasoning_effort==='string'?config.model_reasoning_effort:undefined,authenticated,authMode,mcpIds:Object.keys(object(config.mcp_servers)),hooks:object(config.hooks),environment:env};
+      let model=isCodexModelId(config.model)?config.model:undefined;
+      let models:CodexModelOption[]|undefined;
+      if((options.discoverModels&&authenticated)||(!model&&!options.knownDefaultModel)){
+        try {
+          const catalog=await listModels(connection,AbortSignal.any([signal,AbortSignal.timeout(12_000)]));
+          models=catalog.models;
+          model??=catalog.defaultModel;
+        }catch{
+          signal.throwIfAborted();
+          // A configured default is usable even when the provider has no catalog.
+        }
+      }
+      model??=options.knownDefaultModel;
+      if(!model)throw new HttpError(409,'本机 Codex 没有返回可用的默认模型');
+      return {model,models,provider,reasoningEffort:isCodexReasoningEffort(config.model_reasoning_effort)?config.model_reasoning_effort:undefined,
+        authenticated,authMode,mcpIds:Object.keys(object(config.mcp_servers)),hooks:object(config.hooks),environment:env};
     }finally{await connection.close();}
   }
 }
 
 export function codexHomePresent(home:string){return existsSync(home);}
-export function shellQuote(value:string){return "'"+value.replaceAll("'","'\\''")+"'";}

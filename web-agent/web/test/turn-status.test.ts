@@ -49,7 +49,7 @@ test("current compaction has one live footer even when its card is hidden from t
  const html=renderToStaticMarkup(createElement(AITranscript,{snapshot}));
  assert.equal(html.split("正在压缩上下文…").length-1,1);
  assert.equal((html.match(/class="reply-duration /g)||[]).length,1);
- assert.ok(html.includes('turn-activity-mark')&&html.includes('reply-duration-spinner')&&html.includes('status-text--active'));
+ assert.ok(html.includes('status-text--active')&&!html.includes('turn-activity-mark'));
  assert.ok(html.includes('title="正在压缩上下文 · 已处理 '),'the actual compaction state remains available on hover');
 });
 test("unverified and background results stay honest; missing endpoints never invent elapsed time",()=>{
@@ -92,6 +92,7 @@ test("elapsed preview follows public prose and stays there for subsequent tools;
  s.ai!.cards.push({...tool,id:'next-tool'});
  const next=render();
  assert.equal((next.match(/class="reply-duration /g)||[]).length,1,'a real subsequent tool restores execution status');
+ assert.ok(next.includes('is-live')&&next.includes('正在执行工具'),'public progress must not suppress the next real operation');
  assert.ok(next.indexOf('最后的回复')<next.indexOf('class="reply-duration '),'the same paragraph remains above status after the next tool starts');
  assert.ok(!next.includes('is-archived')&&!next.includes('is-awaiting-reply'));
  s.messages.push({id:"v",sessionId:"s",role:"user",text:"新提问",createdAt:"2026-10-14T03:01:00Z"});
@@ -106,10 +107,10 @@ test('each turn keeps its own elapsed line after the public reply',()=>{
  const html=renderToStaticMarkup(createElement(AITranscript,{snapshot}));
  const older=html.slice(html.indexOf('id="conversation-turn-s-old"'),html.indexOf('id="conversation-turn-s-u"'));
  const current=html.slice(html.indexOf('id="conversation-turn-s-u"'));
- assert.ok(older.indexOf('历史问题')<older.indexOf('历史答复')&&older.indexOf('历史答复')<older.indexOf('2秒'));
- assert.ok(current.indexOf('当前问题')<current.indexOf('本轮答复')&&current.indexOf('本轮答复')<current.indexOf('49秒'));
+ assert.ok(older.indexOf('历史问题')<older.indexOf('历史答复')&&older.indexOf('历史答复')<older.indexOf('2 秒'));
+ assert.ok(current.indexOf('当前问题')<current.indexOf('本轮答复')&&current.indexOf('本轮答复')<current.indexOf('49 秒'));
  assert.equal((html.match(/aria-label="回答耗时"/g)||[]).length,2);
- assert.ok(!older.includes('49秒')&&!current.includes('2秒'));
+ assert.ok(!older.includes('49 秒')&&!current.includes('2 秒'));
 });
 test('only actual running operations receive the stronger execution motion',()=>{
  const render=(status:string,live:boolean)=>renderToStaticMarkup(createElement(ThinkingTimeline,{cards:[{...tool,status}],live,resourceRow:true}));

@@ -4,7 +4,7 @@ import {createElement} from 'react';
 import {renderToStaticMarkup} from 'react-dom/server';
 import type {Message,SessionSnapshot,SuperWorker,SuperWorkspace} from '../../shared/contracts';
 import {AITranscript} from '../src/AIPanel';
-import {PilotSpecialistConversation} from '../src/PilotSpecialistConversation';
+import {loadPilotSpecialistSnapshot,PilotSpecialistConversation,PilotSpecialistReplyView} from '../src/PilotSpecialistConversation';
 import {pilotDispatchRows,pilotSpecialistReply} from '../src/pilotSpecialistReplies';
 
 const at='2026-11-06T00:00:00Z';
@@ -16,7 +16,7 @@ const workspace=(workers=[worker()]):SuperWorkspace=>({active:true,project:{proj
  channels:workers.map(item=>({id:`channel-${item.id}`,roleId:item.roleId,roleName:item.roleName,sessionId:`channel-session-${item.id}`,projectId:'project',revision:1,createdAt:at}))});
 const render=(value:SuperWorkspace,connected=true)=>renderToStaticMarkup(createElement(PilotSpecialistConversation,{rows:pilotDispatchRows(value,'pilot',[user]),onSpecialist(){},connected}));
 
-test('Pilot retains each dispatched worker after its own reply, with exact task and channel targets',()=>{
+test('Pilot shows each exact dispatched worker and its thinking text below the source reply',()=>{
  const a=worker(),b={...worker('database'),roleName:'数据库专员'},state=workspace([a,b]);
  const rows=pilotDispatchRows(state,'pilot',[user]);
  assert.equal(rows.length,2);assert.deepEqual(rows.map(row=>row.author.channelSessionId),['channel-session-host','channel-session-database']);
@@ -26,8 +26,11 @@ test('Pilot retains each dispatched worker after its own reply, with exact task 
  const html=renderToStaticMarkup(createElement(AITranscript,{snapshot,pilotWorkspace:state,assistantIdentity:{name:'Pilot',pilot:true},onSpecialist(){}}));
  assert.ok(html.indexOf('我会检查这两项。')<html.indexOf('pilot-specialist-reply'));
  assert.equal((html.match(/data-worker-id=/g)??[]).length,2);
- assert.ok(html.includes('turn-activity-mark')&&html.includes('data-motion="working"'));
- assert.ok(html.includes('<strong>服务器专员</strong>')&&html.includes('<strong>数据库专员</strong>'));
+ assert.equal((html.match(/data-live-motion="active"/g)??[]).length,4);
+ assert.equal((html.match(/data-live-glow="active"/g)??[]).length,4);
+ assert.doesNotMatch(html,/animal-thinking-bubble|animal-thinking-character|turn-activity-mark|status-text--active/);
+ const names=[...html.matchAll(/<strong>([\s\S]*?)<\/strong>/g)].map(match=>match[1].replace(/<[^>]*>/g,''));
+ assert.ok(names.includes('服务器专员')&&names.includes('数据库专员'));
  assert.doesNotMatch(html,/pilot-dispatch-progress|专员工作进展/);
  assert.equal(JSON.stringify(snapshot),before,'live progress must never be persisted as a reply or report');
 });
@@ -35,8 +38,12 @@ test('Pilot retains each dispatched worker after its own reply, with exact task 
 test('queued, human confirmation, questions and external waits stay static; only current work moves',()=>{
  for(const phase of ['queued','thinking','tool','waiting_approval','waiting_input','waiting_external'] as const){
   const item=worker();item.activity!.phase=phase;item.activity!.label=phase==='queued'?'准备处理':phase.startsWith('waiting')?'等待确认':'正在分析';
-  const html=render(workspace([item])),moving=['thinking','tool'].includes(phase);
-  assert.equal(html.includes('turn-activity-mark'),moving,phase);assert.equal(html.includes('data-motion="working"'),moving,phase);
+  const html=render(workspace([item]));
+  assert.doesNotMatch(html,/animal-thinking-bubble|data-motion="thinking"/,phase);
+  assert.ok(html.includes('pilot-specialist-reply'),phase);
+  assert.equal(html.includes('pilot-specialist-thinking-label'),phase==='thinking',phase);
+  assert.equal(html.includes('data-live-glow="active"'),phase==='thinking'||phase==='tool',phase);
+  assert.doesNotMatch(html,/turn-activity-mark/,phase);assert.equal(html.includes('data-motion="working"'),phase==='tool'||phase==='thinking',phase);
  }
  const offline=render(workspace(),false);
  assert.ok(offline.includes('进度暂未更新，正在重连'));assert.ok(!offline.includes('data-motion="working"')&&!offline.includes('turn-activity-mark'));
@@ -63,11 +70,46 @@ test('specialist conversation reads only the exact current invocation public pro
  assert.equal(JSON.stringify(snapshot),before);
 });
 
+test('Pilot live loading preserves the SDK root instead of the task inspector root and rejects changed ownership',async t=>{
+ const item=worker();item.task.originRootTurnId='super-task-origin';
+ item.task.executionGoalId='execution-goal';
+ const row=pilotDispatchRows(workspace([item]),'pilot',[user])[0]!;
+ // Shape observed in installed Lake Dev: the task origin and the current SDK
+ // invocation differ; ?taskId projects only ai.rootTurnId to the task origin.
+ const snapshot={session:{id:item.sessionId,projectId:'project'},superagent:{roleId:item.roleId,task:{...item.task}},cursor:4,
+  ai:{session:item.sessionId,status:'running',replyStatus:'running',rootTurnId:'turn-current-sdk',turnStartedAt:'2026-11-06T00:00:01Z',cards:[
+   {id:'current-message',type:'message',status:'running',at:'2026-11-06T00:00:02Z',content:'本次隔离验收正文已经开始输出。',data:{root_turn_id:'turn-current-sdk',taskId:'execution-goal'}},
+  ],cardsOffset:0,totalCards:1}} as SessionSnapshot;
+ const scoped={...snapshot,ai:{...snapshot.ai!,rootTurnId:item.task.originRootTurnId}};
+ assert.equal(pilotSpecialistReply(row,scoped)?.card,undefined,'the inspector root cannot stand in for the current model invocation');
+ let response=snapshot;const calls:{url:string;signal?:AbortSignal|null}[]=[];
+ t.mock.method(globalThis,'fetch',async(input:string,init?:RequestInit)=>{
+  calls.push({url:String(input),signal:init?.signal});
+  return Response.json(String(input).includes('?taskId=')?scoped:response);
+ });
+ const controller=new AbortController();
+ const loaded=await loadPilotSpecialistSnapshot(row,controller.signal);
+ assert.deepEqual(calls,[{url:`/api/sessions/${item.sessionId}/snapshot`,signal:controller.signal}]);
+ assert.equal(pilotSpecialistReply(row,loaded)?.card?.content,snapshot.ai!.cards[0]!.content);
+ const html=renderToStaticMarkup(createElement(PilotSpecialistReplyView,{row,snapshot:loaded}));
+ assert.match(html.replace(/<[^>]*>/g,''),/本次隔离验收正文已经开始输出/);
+ assert.doesNotMatch(html,/animal-thinking-bubble|正在生成回复/);
+ assert.equal(renderToStaticMarkup(createElement(PilotSpecialistReplyView,{row:{...row,reportedTurns:['turn-current-sdk']},snapshot:loaded})),'','a delivered report retires only this exact live SDK invocation');
+ assert.match(renderToStaticMarkup(createElement(PilotSpecialistReplyView,{row:{...row,reportedTurns:['super-task-origin']},snapshot:loaded})),/class="specialist-reply-cursor"/,'task origin is not proof that the current public reply was delivered');
+ for(const changed of [
+  {...snapshot,session:{...snapshot.session,id:'other-session'}},
+  {...snapshot,session:{...snapshot.session,projectId:'other-project'}},
+  {...snapshot,superagent:{...snapshot.superagent!,roleId:'other-role'}},
+  {...snapshot,superagent:{...snapshot.superagent!,task:{...item.task,taskId:'other-task'}}},
+  {...snapshot,superagent:{...snapshot.superagent!,task:{...item.task,executionGoalId:'other-execution'}}},
+ ]){response=changed;assert.equal(await loadPilotSpecialistSnapshot(row),undefined,'current snapshot still requires every exact ownership binding');}
+});
+
 test('live authors use the original execution and only exact delivered roots retire a live reply',()=>{
  const item=worker();item.execution={backend:{kind:'acp',agent:'codex'},source:'task_assignment',assignedAt:at,runs:[],totalRuns:0};
  const state=workspace([item]);state.channels![0].execution={kind:'native'};
  const row=pilotDispatchRows(state,'pilot',[user])[0]!;
- assert.equal(row.author.execution?.kind,'acp');assert.match(render(state),/Agent 类型：Codex/);
+ assert.equal(row.author.execution?.kind,'acp');item.activity!.phase='tool';assert.match(render(state),/Agent 类型：Codex/);
  const report:Message={id:'report',sessionId:'pilot',role:'assistant',text:'实际结果',createdAt:at,author:{...row.author,rootTurnId:'reported-root'}};
  const other:Message={...report,id:'other',author:{...row.author,workerId:'another-worker',rootTurnId:'unrelated-root'}};
  assert.deepEqual(pilotDispatchRows(state,'pilot',[user,report,other])[0]!.reportedTurns,['reported-root']);
@@ -81,6 +123,10 @@ test('Codex public root-worker text is projected from its exact ACP run, without
  const card={id:'acp-run',type:'operation',status:'running',at,content:'Codex 正在核对项目目录。',data:{source:'external_agent',external_run_id:'acp-run',taskId:item.task.taskId,root_turn_id:'current'}};
  const snapshot={session:{id:item.sessionId,projectId:'project'},superagent:{roleId:item.roleId,task:item.task,execution:item.execution},cursor:1,ai:{session:item.sessionId,status:'running',rootTurnId:'current',turnStartedAt:at,cards:[card],cardsOffset:0,totalCards:1}} as SessionSnapshot;
  assert.equal(pilotSpecialistReply(row,snapshot)?.card?.content,card.content);
+ const segmented={...card,data:{...card.data,external_reply:{id:'message-final',content:'仅结论'}}};
+ const selected=pilotSpecialistReply(row,{...snapshot,ai:{...snapshot.ai!,cards:[segmented]}})?.card;
+ assert.equal(selected?.id,'message-final');assert.equal(selected?.content,'仅结论');
+ assert.equal(segmented.content,card.content,'the original cumulative audit is unchanged');
  for(const wrong of [{...card,data:{...card.data,source:'tool'}},{...card,data:{...card.data,taskId:'another-task'}},{...card,data:{...card.data,childSessionId:'child'}},{...card,data:{...card.data,root_turn_id:'old'}}]){
   assert.equal(pilotSpecialistReply(row,{...snapshot,ai:{...snapshot.ai!,cards:[wrong]}})?.card,undefined);
  }
@@ -120,7 +166,8 @@ test('a followup moves the same worker to its exact new user turn, with committe
 test('current progress stays below its source reply when newer unrelated dialogue arrives',()=>{
  const later={...user,id:'later',text:'另一件事',createdAt:'2026-11-06T00:00:02Z'};
  const snapshot={session:{id:'pilot',workspaceRole:'router'},messages:[user,{id:'reply',sessionId:'pilot',role:'assistant',text:'已经安排检查。',createdAt:'2026-11-06T00:00:01Z'},later],resources:[],actions:[],ai:{session:'pilot',status:'completed',cards:[],cardsOffset:0}} as SessionSnapshot;
- const html=renderToStaticMarkup(createElement(AITranscript,{snapshot,pilotWorkspace:workspace(),assistantIdentity:{name:'Pilot',pilot:true},onSpecialist(){}}));
+ const state=workspace();state.workers[0]!.activity!.phase='tool';
+ const html=renderToStaticMarkup(createElement(AITranscript,{snapshot,pilotWorkspace:state,assistantIdentity:{name:'Pilot',pilot:true},onSpecialist(){}}));
  assert.ok(html.indexOf('已经安排检查。')<html.indexOf('data-worker-id="host"'));
  assert.ok(html.indexOf('data-worker-id="host"')<html.indexOf('class="user-message-text">另一件事'));
 });
@@ -135,4 +182,74 @@ test('completed specialists leave their distinct formal reports without another 
  const html=renderToStaticMarkup(createElement(AITranscript,{snapshot,pilotWorkspace:state,assistantIdentity:{name:'Pilot',pilot:true},onSpecialist(){}}));
  assert.equal(html.split('服务器检查结果。').length-1,1);assert.equal(html.split('发布查询结果。').length-1,1);
  assert.doesNotMatch(html,/pilot-specialist-reply|pilot-dispatch-progress/);
+});
+
+const releaseReport:Message={
+ id:'report-host',sessionId:'pilot',role:'assistant',replyToMessageId:user.id,text:'发布记录核对完成。',
+ createdAt:'2026-11-06T00:00:03Z',
+ author:{kind:'specialist',name:'发布专员',roleId:'role-host',workerId:'host',sessionId:'worker-host',taskId:'task-host',durationMs:282000},
+ files:[{sourceId:'report-file',name:'发布记录.txt'}],
+ codexActivity:[
+  {kind:'text',id:'interim',text:'正在读取发布记录。'},
+  {kind:'integration',id:'read',text:'读取记录',status:'completed',at},
+  {kind:'text',id:'result',text:'发布记录核对完成。'},
+ ],
+};
+function renderedReport(messages:Message[],status='completed',pilotWorkspace=workspace([])){
+ const snapshot={session:{id:'pilot',projectId:'project',workspaceRole:'group'},messages:[user,...messages],
+  resources:[],actions:[],ai:{session:'pilot',status,cards:[],cardsOffset:0}} as SessionSnapshot;
+ return renderToStaticMarkup(createElement(AITranscript,{
+  snapshot,pilotWorkspace,assistantIdentity:{name:'Lake',pilot:true},onInspectSpecialist(){},
+ }));
+}
+const collapsedExecution=/<button[^>]*data-placement="inline"[^>]*aria-label="查看[^"]+的执行过程"[^>]*aria-expanded="false"/;
+const hiddenExecution=/class="pilot-report-body" aria-hidden="true" inert="" hidden=""/;
+
+test('a finished single-specialist report has one inline process footer after the conclusion and attachments',()=>{
+ const state=workspace();
+ state.workers=[];
+ state.channels!.push(...workspace([worker('database')]).channels!);
+ const html=renderedReport([releaseReport],'completed',state);
+ const footer=html.match(collapsedExecution);
+ assert.ok(footer);
+ assert.equal(html.match(/aria-label="查看发布专员的执行过程"/g)?.length,1);
+ const attachment=html.indexOf('aria-label="下载 发布记录.txt"');
+ assert.ok(attachment>html.indexOf('发布记录核对完成。')&&attachment<footer.index!);
+ const duration=html.indexOf('4 分钟 42 秒');
+ const hiddenProcess=html.search(hiddenExecution);
+ assert.ok(footer.index!<duration&&duration<hiddenProcess&&hiddenProcess<html.indexOf('正在读取发布记录。'));
+ assert.equal(html.split('发布记录核对完成。').length-1,1);
+ assert.doesNotMatch(html,/data-placement="side"[^>]*data-specialist-process="task-host"/);
+});
+
+test('a delivered report folds its own process independently of other active work',()=>{
+ for(const status of ['running','paused','waiting_approval']){
+  assert.match(renderedReport([releaseReport],status),collapsedExecution,status);
+ }
+ const otherDispatch:Message={
+  id:'another-dispatch',sessionId:'pilot',role:'assistant',text:'',createdAt:'2026-11-06T00:00:01Z',
+  dispatch:{id:'dispatch',sourceMessageId:user.id,roleId:'another-role',roleName:'发布专员',
+   workerId:'another-worker',sessionId:'another-session',taskId:'another-task',channelSessionId:'another-channel',instruction:'复核',action:'create'},
+ };
+ assert.match(renderedReport([otherDispatch,releaseReport]),collapsedExecution);
+ const newerQuestion={...user,id:'newer',createdAt:'2026-11-06T00:00:02Z'};
+ const delayedDispatch={...otherDispatch,createdAt:'2026-11-06T00:00:04Z'};
+ assert.match(renderedReport([releaseReport,newerQuestion,delayedDispatch]),collapsedExecution);
+ assert.doesNotMatch(renderedReport([{...releaseReport,text:''}]),collapsedExecution);
+ const settling=worker();
+ settling.task.state='completed';
+ settling.pilotReport={messageId:releaseReport.id,executionSettled:false};
+ assert.match(renderedReport([releaseReport],'completed',workspace([settling])),collapsedExecution);
+});
+
+test('multiple saved reports have independent closed execution details',()=>{
+ const second:Message={...releaseReport,id:'report-database',text:'数据库核对完成。',files:[],
+  author:{...releaseReport.author!,name:'数据库专员',roleId:'database',workerId:'database',sessionId:'worker-database',taskId:'task-database'},
+  codexActivity:[{kind:'integration',id:'db-read',text:'读取数据库样例',status:'completed',at}],
+ };
+ const html=renderedReport([releaseReport,second]);
+ assert.match(html,/2 份专员报告/);
+ assert.match(html,/发布记录核对完成。[\s\S]*aria-label="查看发布专员的执行过程"[^>]*aria-expanded="false"/);
+ assert.match(html,/数据库核对完成。[\s\S]*aria-label="查看数据库专员的执行过程"[^>]*aria-expanded="false"/);
+ assert.equal(html.match(new RegExp(hiddenExecution.source,'g'))?.length,2);
 });

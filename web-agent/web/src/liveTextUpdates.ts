@@ -1,4 +1,6 @@
+import {updateCodexActivity,type CodexActivityItem} from '../../shared/codex-activity';
 import type {SessionEvent,SessionSnapshot} from '../../shared/contracts';
+import {directExternalOperationData,isExternalAgentId,isExternalToolProgress} from '../../shared/external-agents';
 
 // Live events address one item. They carry its received prefix, making replay,
 // dropped packets and Unicode boundaries independent of network chunking.
@@ -17,12 +19,33 @@ export function applyLiveText(previous:SessionSnapshot|null,event:SessionEvent):
  }
  if(update.target!=='card'||!['message','thinking','operation'].includes(update.cardType??'')||ai.status!=='running'||!update.rootTurnId||update.rootTurnId!==ai.rootTurnId)return null;
  const index=ai.cards.findIndex(card=>card.id===update.id);
- if(update.cardType==='operation'){
-  const card=ai.cards[index],data=card?.data as Record<string,unknown>|undefined;
-  if(card?.type!=='operation'||data?.source!=='external_agent'||data.external_run_id!==update.id||data.root_turn_id!==ai.rootTurnId||data.agentRunId||data.childSessionId)return null;
+ if(update.cardType==='operation'&&!directExternalOperationData(ai.cards[index],update.rootTurnId))return null;
+ if(update.externalReply&&(update.cardType!=='operation'||typeof update.externalReply.id!=='string'||!update.externalReply.id||typeof update.externalReply.content!=='string'))return null;
+ if(update.codexItem){
+  const data=ai.cards[index]?.data as {taskId?:string;codex_activity?:CodexActivityItem[];external_agent?:string}|undefined;
+  if(update.cardType!=='operation'||!data||!isExternalAgentId(data.external_agent)||!update.codexTaskId||data.taskId!==update.codexTaskId)return null;
+  const cards=ai.cards.slice();
+  cards[index]={...cards[index]!,content:update.content,data:{...data,codex_activity:updateCodexActivity(data.codex_activity??[],update.codexItem),
+    ...(update.externalReply&&{external_reply:update.externalReply})}};
+  return {...previous,cursor:event.seq,ai:{...ai,cards}};
  }
  if(index<0&&!update.at)return null;
  if(index>=0&&ai.cards[index]!.status!=='running')return null;
- const cards=index<0?[...ai.cards,{id:update.id,type:update.cardType!,content:update.content,status:'running',at:update.at!}]:ai.cards.map((card,i)=>i===index?{...card,content:update.content}:card);
+ const cards=index<0?[...ai.cards,{id:update.id,type:update.cardType!,content:update.content,status:'running',at:update.at!,data:{root_turn_id:update.rootTurnId,source_message_id:ai.sourceMessageIds?.[0]}}]:ai.cards.map((card,i)=>i===index?{...card,content:update.content,...(update.externalReply?{data:{...(card.data as Record<string,unknown>),external_reply:update.externalReply}}:{})}:card);
  return {...previous,cursor:event.seq,ai:{...ai,cards,totalCards:ai.totalCards+(index<0?1:0)}};
+}
+
+/** Live counts update one known root operation while the rest of the snapshot stays intact. */
+export function applyExternalToolUpdate(previous:SessionSnapshot|null,event:SessionEvent):SessionSnapshot|null{
+ const update=event.externalToolUpdate,ai=previous?.ai,task=previous?.superagent?.task;
+ if(!previous||previous.session.id!==event.sessionId||!update?.id||!update.rootTurnId||ai?.status!=='running'||
+    ai.rootTurnId!==update.rootTurnId||!task||update.taskId!==(task.executionGoalId??task.taskId)||!isExternalToolProgress(update.progress))return null;
+ if(event.seq<=previous.cursor)return previous;
+ const index=ai.cards.findIndex(card=>card.id===update.id);
+ const card=ai.cards[index],data=directExternalOperationData(card,update.rootTurnId);
+ if(card?.status!=='running'||data?.taskId!==update.taskId)return null;
+ const cards=ai.cards.slice();
+ const detailed=event.textUpdate?.codexItem?applyLiveText(previous,event)?.ai?.cards[index]:undefined;
+ cards[index]={...(detailed??card),data:{...data,...(detailed?.data as object|undefined),external_tool_progress:update.progress}};
+ return {...previous,cursor:event.seq,ai:{...ai,cards}};
 }

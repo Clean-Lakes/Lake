@@ -13,35 +13,69 @@ import {ObjectReferencesProvider} from './AssistantMarkdown';
 import {SREPlanCard} from './SREPlanCard';
 import {SRERoleMessage} from './SRERoleMessage';
 import {sreRoles,sreStatus,sreStepStatus} from './sreTranscript';
-import {inspectorGoal,hasInspectorTask,inspectedTask,inspectedAttempt,inspectorAttempts,resolvedInspectorSelection} from './sessionInspectorModel';
-import {sessionInspectorId,useSessionInspector,type InspectorSelection} from './SessionInspectorContext';
+import {inspectorGoal,hasInspectorTask,inspectedTask,inspectedCanonicalTask,inspectedAttempt,inspectorAttempts,resolvedInspectorSelection} from './sessionInspectorModel';
+import {inspectorExitMs,retainConversation,sessionInspectorId,useSessionInspector,type InspectSpecialist,type InspectorSelection} from './SessionInspectorContext';
+import {TabSelectionIndicator} from "./TabSelectionIndicator";
+import {AppSelect} from './AppSelect';
 import {SpecialistTaskSteps} from './SpecialistTaskList';
 
-export function SessionInspector({snapshot,connected,onUpdated,worker,readOnly=false,taskNavigation,taskMetadata,taskControls,resultsFooter,taskPage=false}:{snapshot:SessionSnapshot;connected:boolean;onUpdated:()=>void;worker?:SuperWorker;readOnly?:boolean;taskNavigation?:ReactNode;taskMetadata?:ReactNode;taskControls?:ReactNode;resultsFooter?:ReactNode;taskPage?:boolean}){
+export function ReplyProcessSelect({sessionId,onSpecialist,onPilot}:{sessionId?:string;onSpecialist:InspectSpecialist;onPilot?:()=>void}){
+ const inspector=useSessionInspector();
+ const sources=inspector?.selection?.replySources;
+ if(!sources||sources.pilot.sessionId!==sessionId)return null;
+ return <label className="specialist-task-select"><span>记录来源</span>
+  <AppSelect popupMotion aria-label="记录来源" value={inspector.selection?.sessionId===sources.specialist.sessionId?'specialist':'pilot'} onChange={event=>{
+   if(event.target.value==='specialist'){onSpecialist(sources.specialist,sources.pilot);return;}
+   onPilot?.();
+   inspector.open({...sources.pilot,tab:'execution',replySources:sources});
+  }}>
+   <option value="specialist">{sources.specialist.name}</option><option value="pilot">Pilot 协调记录</option>
+  </AppSelect>
+ </label>;
+}
+
+export function SessionInspector({snapshot,connected,onUpdated,worker,readOnly=false,taskNavigation,taskMetadata,taskControls,resultsFooter,taskPage=false,waitingForWindow=false,nativePresence}:{snapshot:SessionSnapshot;connected:boolean;onUpdated:()=>void;worker?:SuperWorker;readOnly?:boolean;taskNavigation?:ReactNode;taskMetadata?:ReactNode;taskControls?:ReactNode;resultsFooter?:ReactNode;taskPage?:boolean;waitingForWindow?:boolean;nativePresence?:boolean}){
  readOnly=readOnly||snapshot.session.workspaceRole==='legacy';
  const inspector=useSessionInspector()!;
  const selection=resolvedInspectorSelection(snapshot,inspector.selection);
+ const visible=!!selection&&!waitingForWindow;
  const retained=useRef<InspectorSelection|null>(selection);
  if(selection)retained.current=selection;
- const [present,setPresent]=useState(!!selection),panel=useRef<HTMLElement>(null);
+ const [present,setPresent]=useState(visible),panel=useRef<HTMLElement>(null);
+ const restoreAfterExit=useRef<(()=>void)|null>(null);
  useEffect(()=>{
-  if(selection){setPresent(true);return;}
-  const timer=setTimeout(()=>setPresent(false),window.matchMedia('(prefers-reduced-motion: reduce)').matches?0:180);
+  if(nativePresence!==undefined)return;
+  if(visible){setPresent(true);return;}
+  if(!present)return;
+  const timer=setTimeout(()=>{
+   restoreAfterExit.current=retainConversation();
+   setPresent(false);
+  },window.matchMedia('(prefers-reduced-motion: reduce)').matches?0:inspectorExitMs);
   return()=>clearTimeout(timer);
- },[!!selection]);
+ },[visible,present,nativePresence]);
+ useLayoutEffect(()=>{
+  if(present)return;
+  restoreAfterExit.current?.();
+  restoreAfterExit.current=null;
+ },[present]);
  const target=selection??retained.current;
  const followTurn=selection?.followLatest?snapshot.messages?.filter(message=>message.role==='user').at(-1)?.id:undefined;
- useLayoutEffect(()=>{const scroll=panel.current?.querySelector('.session-inspector-scroll');if(scroll)scroll.scrollTop=0;},[selection?.sessionId,selection?.turnId,selection?.taskId,selection?.canonicalGoalId,followTurn]);
+ const selectedSessionId=selection?.sessionId;
+ useLayoutEffect(()=>{
+  if(!selectedSessionId)return;
+  const scroll=panel.current?.querySelector('.session-inspector-scroll');
+  if(scroll)scroll.scrollTop=0;
+ },[selectedSessionId,selection?.turnId,selection?.taskId,selection?.canonicalGoalId,followTurn]);
  const task=target?inspectedTask(snapshot,target):undefined;
  const plan=task?.plans?.at(-1);
- const canonical=snapshot.superagent?.task;
- const goal=inspectorGoal(snapshot,target?.canonicalGoalId);
+ const canonical=target?inspectedCanonicalTask(snapshot,target):undefined;
+ const goal=canonical?inspectorGoal(snapshot,target?.canonicalGoalId):undefined;
  const hasPlan=!!plan||!!goal?.items?.length;
  const selected=task?inspectedAttempt(task,target?.attemptId):undefined;
  useLayoutEffect(()=>{
-  if(selection&&!selection.automatic&&panel.current&&!panel.current.contains(document.activeElement))panel.current.focus({preventScroll:true});
- },[inspector.selection]);
- if((!present&&!selection)||!target||target.sessionId!==snapshot.session.id)return null;
+  if(visible&&!selection?.automatic&&panel.current&&!panel.current.contains(document.activeElement))panel.current.focus({preventScroll:true});
+ },[inspector.selection,visible]);
+ if((!(nativePresence??present)&&!selection)||!target||target.sessionId!==snapshot.session.id)return null;
  const currentEntry=selected&&task?(task.messages?.find(entry=>entry.attemptId===selected.attempt.id&&entry.kind==='progress')??task.messages?.find(entry=>entry.attemptId===selected.attempt.id)??{id:`inspector-${selected.attempt.id}`,sessionId:task.sessionId,taskId:task.id,roleId:selected.step.role,roleRunId:selected.attempt.roleRunId,attemptId:selected.attempt.id,kind:'progress',body:'',source:'runtime',sequence:0,revision:0,createdAt:selected.attempt.startedAt} satisfies SRETranscriptEntry):undefined;
  const attemptStatus=selected&&task?(selected.attempt.planRunId===task.runs?.at(-1)?.id?sreStepStatus(task,selected.step,snapshot.ai?.agentRuns):selected.attempt.status):'';
  const activeTab=hasPlan||goal?target.tab:'execution';
@@ -49,10 +83,14 @@ export function SessionInspector({snapshot,connected,onUpdated,worker,readOnly=f
  const tabs=<div className="session-inspector-tabs" role="tablist" aria-label="任务视图" onKeyDown={event=>{if((hasPlan||goal)&&['ArrowLeft','ArrowRight','Home','End'].includes(event.key)){event.preventDefault();choose(event.key==='Home'?'plan':event.key==='End'?'execution':activeTab==='plan'?'execution':'plan');requestAnimationFrame(()=>panel.current?.querySelector<HTMLButtonElement>('[role=tab][aria-selected=true]')?.focus());}}}>
   <button type="button" role="tab" id="inspector-plan-tab" aria-selected={activeTab==='plan'} aria-controls="inspector-plan-panel" tabIndex={activeTab==='plan'?0:-1} disabled={!hasPlan&&!goal} title={!hasPlan&&!goal?'暂无最新计划':undefined} onClick={()=>choose('plan')}>{goal?'结果与证据':'计划'}</button>
   <button type="button" role="tab" id="inspector-execution-tab" aria-selected={activeTab==='execution'} aria-controls="inspector-execution-panel" tabIndex={activeTab==='execution'?0:-1} onClick={()=>choose('execution')}>{goal?'执行过程':'执行'}</button>
+  <TabSelectionIndicator selection={activeTab} axis="x"/>
  </div>;
- return <aside ref={panel} id={sessionInspectorId} tabIndex={-1} className={`session-inspector${selection?' is-open':' is-closing'}`} inert={!selection} aria-hidden={!selection} aria-label="任务检查" onKeyDown={event=>{if(event.key==='Escape'&&!event.defaultPrevented){event.preventDefault();event.stopPropagation();inspector.close();}}}>
+ return <aside ref={panel} id={sessionInspectorId} tabIndex={-1} className={`session-inspector${selection?' is-open':' is-closing'}${waitingForWindow?' is-waiting':''}`} data-window-reveal={nativePresence||undefined} inert={!visible} aria-hidden={!visible} aria-label="任务检查" onKeyDown={event=>{if(event.key==='Escape'&&!event.defaultPrevented){event.preventDefault();event.stopPropagation();inspector.close();}}}>
   <div className="session-inspector-card">
-   <header className="session-inspector-heading"><Glyph name="document" size={17}/>{goal?<strong className="worker-inspector-title">任务详情</strong>:tabs}<button type="button" className="icon-button" aria-label="关闭任务检查" onClick={inspector.close}><Glyph name="close" size={16}/></button></header>
+   <header className="session-inspector-heading">
+    <Glyph name="document" size={17}/>{goal?<strong className="worker-inspector-title">任务详情</strong>:tabs}
+    <button type="button" className="icon-button" aria-label="关闭任务检查" onClick={inspector.close}><Glyph name="close" size={16}/></button>
+   </header>
   <ObjectReferencesProvider resources={snapshot.resources} tasks={snapshot.ai?.agentRuns}>
    <div className="session-inspector-scroll">
     {taskNavigation}
@@ -73,16 +111,16 @@ export function SessionInspector({snapshot,connected,onUpdated,worker,readOnly=f
        {currentEntry?<SRERoleMessage key={`${task.id}:${currentEntry.attemptId}`} detailsOnly connected={connected&&!readOnly} task={task} entry={currentEntry} snapshot={snapshot} onUpdated={onUpdated} renderApproval={()=>null}/>:<p className="inspector-empty">本步骤尚无执行记录。</p>}
       </details>
      </>}
-     {goal&&canonical&&<>
-      {taskPage?<><SpecialistTaskSteps snapshot={snapshot} worker={worker} connected={connected}/><details className="specialist-inspector-records"><DisclosureSummary><Glyph name="layers" size={14}/><span>完整执行记录</span>{!!snapshot.ai?.agentRuns?.length&&<small>协作 Agent · {snapshot.ai.agentRuns.length}</small>}</DisclosureSummary><WorkerExecutionTree snapshot={snapshot} worker={worker} connected={connected&&!readOnly} onUpdated={onUpdated}/></details></>:<><TaskProgress cards={snapshot.ai?.cards??[]} executionId={goal.id} historical={!hasCurrentTaskProgress(canonical.state)}/><WorkerExecutionTree snapshot={snapshot} worker={worker} connected={connected&&!readOnly} onUpdated={onUpdated}/></>}
-      <SuperTaskInspector task={canonical} goal={goal} worker={worker} controlsOnly connected={connected&&!readOnly} onUpdated={onUpdated}/>
+     {canonical&&<>
+      {taskPage?<><SpecialistTaskSteps snapshot={snapshot} worker={worker} connected={connected}/><details className="specialist-inspector-records"><DisclosureSummary><Glyph name="layers" size={14}/><span>完整执行记录</span>{!!snapshot.ai?.agentRuns?.length&&<small>协作 Agent · {snapshot.ai.agentRuns.length}</small>}</DisclosureSummary><WorkerExecutionTree snapshot={snapshot} worker={worker} connected={connected&&!readOnly} onUpdated={onUpdated}/></details></>:<><TaskProgress cards={snapshot.ai?.cards??[]} executionId={canonical.executionGoalId??canonical.taskId} historical={!hasCurrentTaskProgress(canonical.state)}/><WorkerExecutionTree snapshot={snapshot} worker={worker} connected={connected&&!readOnly} onUpdated={onUpdated}/></>}
+      {goal&&<SuperTaskInspector task={canonical} goal={goal} worker={worker} controlsOnly connected={connected&&!readOnly} onUpdated={onUpdated}/>}
      </>}
      {goal && canonical && snapshot.superagent?.watchdog && <TaskWatchdog
        key={JSON.stringify([snapshot.session.projectId, snapshot.session.id, goal.id])}
        view={snapshot.superagent.watchdog}/>}
-     {!task&&!goal&&<h3 className="inspector-execution-title"><Glyph name="document" size={17}/>当前执行</h3>}
+     {!task&&!canonical&&<h3 className="inspector-execution-title"><Glyph name="document" size={17}/>当前执行</h3>}
      {!hasInspectorTask(snapshot,target)&&!target.turnId&&(!target.followLatest||!(snapshot.messages?.length??0)&&!snapshot.ai?.cards.length)&&<p className="inspector-empty">本轮尚无执行记录。</p>}
-     {!goal&&<div ref={inspector.setHost} className="inspector-turn-host"/>}
+     {!canonical&&<div ref={inspector.setHost} className="inspector-turn-host"/>}
     </div>
    </div>
   </ObjectReferencesProvider>

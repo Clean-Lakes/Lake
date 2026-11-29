@@ -51,6 +51,7 @@ export type Operation = {
   hostConfigurationHash?: string;
   commandExecutionId?:string;networkURL?:string;
   databaseConfigurationHash?:string;databaseScope?:{database:string;schema:string;maxRows:number;maxDurationMS:number};
+  grafanaConfigurationHash?:string;
   agentRunId?: string; childSessionId?: string; originalCallId?: string;
   externalRunId?: string; externalSessionId?: string;
 };
@@ -277,7 +278,12 @@ export class TaskLedger {
       throw new HttpError(409, "An active, confirmed task within its deadline is required");
   }
   unresolved(goalId: string) {
-    return this.store.list<Operation>("superOperations").some((operation) => operation.goalId === goalId && this.requiresReconciliation(operation));
+    const candidates = this.store.db.prepare(`SELECT value FROM records WHERE kind='superOperations' AND json_extract(value,'$.goalId')=?
+      AND json_extract(value,'$.status') IN ('unknown','dispatched')`);
+    for (const row of candidates.iterate(goalId)) {
+      if (this.requiresReconciliation(JSON.parse(String(row.value)))) return true;
+    }
+    return false;
   }
   requiresReconciliation(operation: Operation) {
     return ["unknown", "dispatched"].includes(operation.status) && this.effectResolution?.(operation)?.effects !== "none";
@@ -294,7 +300,7 @@ export class TaskLedger {
   }
   async operation<T>(goalId: string, generation: number, policyHash: string, callId: string, tool: string,
     input: unknown, dispatch: () => Promise<T>, redact: <V>(value: V) => V,
-    binding: Pick<Operation, "resourceId" | "resourceRevision" | "readOnly" | "mcpServerId" | "mcpTool" | "remoteMcp" | "configurationHash" | "bindingHash" | "catalogHash" | "skillName" | "skillHash" | "hostConfigurationHash" | "commandExecutionId" | "networkURL" | "databaseConfigurationHash" | "databaseScope" | "agentRunId" | "childSessionId" | "originalCallId" | "externalRunId" | "externalSessionId"> = {}): Promise<T> {
+    binding: Pick<Operation, "resourceId" | "resourceRevision" | "readOnly" | "mcpServerId" | "mcpTool" | "remoteMcp" | "configurationHash" | "bindingHash" | "catalogHash" | "skillName" | "skillHash" | "hostConfigurationHash" | "commandExecutionId" | "networkURL" | "databaseConfigurationHash" | "databaseScope" | "grafanaConfigurationHash" | "agentRunId" | "childSessionId" | "originalCallId" | "externalRunId" | "externalSessionId"> = {}): Promise<T> {
     const current = this.get(goalId);
     // Historical results never gate a new call. Exact call identities remain idempotent.
     if (current.readOnlyRecoveryOf && binding.readOnly !== true)

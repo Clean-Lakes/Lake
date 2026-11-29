@@ -2,11 +2,13 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import type {MCPServerConfig,Resource,SkillConfig} from "../../shared/contracts";
 import {rebaseMentions,referencedExtensions,referencedResources,rebaseExtensionReferences} from "../../shared/references";
-import {composerClipboardFragment,composerToken,replaceComposerRange,composerMessage,composerResourceIds,selectComposerMention,appendResourceMention,filterMentions,mentionCategoryCount,mentionInsertion,mentionOptions,nextMentionCategory,mentionTypeLabel,type MentionOption} from "../src/composerMentionState";
+import {composerMentionQuery,composerClipboardFragment,composerToken,replaceComposerRange,composerMessage,composerResourceIds,selectComposerMention,appendComposerMention,appendResourceMention,filterMentions,mentionInsertion,mentionOptions,nextMentionCategory,mentionTypeLabel,type MentionOption} from "../src/composerMentionState";
 
 test("left and right cycle visible categories including empty categories",()=>{
  assert.equal(nextMentionCategory("all",[],{key:"ArrowRight"}),"resource");
- assert.equal(nextMentionCategory("resource",[],{key:"ArrowRight"}),"skill");
+ assert.equal(nextMentionCategory("resource",[],{key:"ArrowRight"}),"jumpserver");
+ assert.equal(nextMentionCategory("jumpserver",[],{key:"ArrowRight"}),"skill");
+ assert.equal(nextMentionCategory("jumpserver",[],{key:"ArrowLeft"}),"resource");
  assert.equal(nextMentionCategory("skill",[],{key:"ArrowRight"}),"mcp");
  assert.equal(nextMentionCategory("mcp",[],{key:"ArrowRight"}),"all");
  assert.equal(nextMentionCategory("all",[],{key:"ArrowLeft"}),"mcp");
@@ -26,6 +28,35 @@ test("category navigation preserves modified arrows and other keys",()=>{
  }
 });
 
+test("a mention query follows a collapsed caret and leaves email addresses as prose",()=>{
+ const text="请联系 ops+lake@example.test，检查@db.replica";
+ assert.equal(composerMentionQuery(text,text.indexOf("example")+2),null);
+ assert.equal(composerMentionQuery(text,text.indexOf("，")),null);
+ assert.deepEqual(composerMentionQuery(text,text.length),{start:text.lastIndexOf("@"),query:"db.replica"});
+ assert.deepEqual(composerMentionQuery("check@host",10),{start:5,query:"host"});
+ assert.equal(composerMentionQuery(text,text.length-1,text.length),null);
+ assert.equal(composerMentionQuery("检查@库 后续",7),null);
+});
+
+test("choosing a stale candidate cannot insert at a new caret or another identical query",()=>{
+ const draft="@库 和 @库",option:MentionOption={id:"db",kind:"resource",name:"归档库",detail:""};
+ const expected=composerMentionQuery(draft,draft.length)!;
+ for(const caret of [0,2,4]){
+  const result=selectComposerMention(draft,caret,[],option,expected);
+  assert.equal(result.next,draft);assert.deepEqual(result.references,[]);
+ }
+ assert.equal(selectComposerMention(draft,draft.length,[],option,expected).next,"@库 和 "+composerToken);
+});
+
+test("resource search includes descriptions and preserves status and distinct same-name IDs",()=>{
+ const common={name:"归档",kind:"local",status:"available"} as const;
+ const resources=[{...common,id:"hot",description:"本周日报"},{...common,id:"cold",description:"月末结算"},{...common,id:"old",description:"",status:"unavailable"}] as Resource[];
+ const options=mentionOptions(resources,[],[]);
+ assert.deepEqual(filterMentions(options,"结算","resource").map(o=>o.id),["cold"]);
+ assert.equal(options[0]?.detail,"本周日报 · 可用资源");
+ assert.equal(options[2]?.detail,"不可用资源");
+});
+
 const skill:SkillConfig={name:"service-check",description:"检查服务健康",path:"/fixture/SKILL.md",source:"Lake",enabled:true,managed:true};
 const mcp:MCPServerConfig={id:"tools",name:"Team tools",transport:"http",enabled:true,url:"http://localhost:1",command:"",args:[],headersConfigured:false,envConfigured:false};
 test('same-name resource candidates retain their real types and distinct selection IDs',()=>{
@@ -36,6 +67,24 @@ test('same-name resource candidates retain their real types and distinct selecti
  assert.deepEqual(filterMentions(options,'数据库','resource').map(o=>o.id),['database']);
  const picked=selectComposerMention('@141',4,[],options[1]!);
  assert.deepEqual(composerMessage(picked.next,picked.references,kinds).resourceIds,['database']);
+});
+test("JumpServer separates managed assets in the menu and inserts an ordinary resource reference",()=>{
+ const host: Resource = {id:"direct",projectId:"project",name:"同名主机",kind:"ssh",description:"",status:"available"};
+ const jumpServer = {bindingId:"mount",assetId:"asset",endpointHash:"endpoint"};
+ const options=mentionOptions([
+  host,
+  {...host,id:"managed",jumpServer},
+  {...host,id:"browse",name:"控制台",kind:"jumpserver",status:"unavailable",jumpServer:{...jumpServer,assetId:"console"}},
+ ],[],[]);
+ assert.deepEqual(filterMentions(options,"","resource").map(option=>option.id),["direct"]);
+ assert.deepEqual(filterMentions(options,"","jumpserver").map(option=>option.id),["managed","browse"]);
+ assert.deepEqual(filterMentions(options,"SSH","all").map(option=>option.id),["direct","managed"]);
+ assert.deepEqual(filterMentions(options,"堡垒机","all").map(option=>option.id),["managed","browse"]);
+ assert.equal(filterMentions(options,"","all").length,3);
+ const managed=filterMentions(options,"同名","jumpserver")[0]!;
+ assert.equal(mentionTypeLabel(managed),"JumpServer");
+ const picked=selectComposerMention("@同名",3,[],managed);
+ assert.deepEqual(composerMessage(picked.next,picked.references,["direct","managed","browse"]).resourceIds,["managed"]);
 });
 test("mentions expose enabled Skills and MCP services without mixing same-name identities",()=>{
  const resources=[{id:"tools",name:"Team tools",status:"available"}] as Resource[];
@@ -106,6 +155,18 @@ test("@ selection at any sentence position replaces the query and keeps followin
  assert.deepEqual(payload.resourceIds,["host"]);
  assert.equal(payload.references[0]?.kind,"skill");assert.equal(payload.references[0]?.start,5);assert.equal(payload.references[0]?.end,8);
 });
+test("a group welcome mention keeps the draft and uses the specialist identity",()=>{
+ const resource=appendResourceMention("检查",[],{id:"same",name:"同名"});
+ const specialist={id:"same",name:"同名",kind:"role" as const};
+ const added=appendComposerMention(resource.next,resource.references,specialist);
+ assert.equal(added.next,`检查${composerToken}${composerToken}`);
+ const repeated=appendComposerMention(added.next,added.references,specialist,0);
+ assert.deepEqual(repeated,added);
+ assert.deepEqual(composerMessage(added.next,added.references,["same"]).mentions,[
+  {kind:"resource",id:"same",label:"@同名",start:2,end:5},
+  {kind:"role",id:"same",label:"@同名",start:5,end:8},
+ ]);
+});
 test("editing before, between and across tokens shifts or removes exactly the selected references",()=>{
  let doc=appendResourceMention("和",[],{id:"a",name:"A"},0);
  doc=appendResourceMention(doc.next,doc.references,{id:"b",name:"B"},2);
@@ -161,7 +222,7 @@ test('created specialists appear before resources and retain exact RoleID across
 test('specialists display only in their category while default tool references retain matching counts',()=>{
  const options:MentionOption[]=[{id:'r',kind:'resource',name:'资源',detail:''},{id:'role-a',kind:'role',name:'资源专员',detail:'维护资源'},{id:'s',kind:'skill',name:'流程',detail:''},{id:'m',kind:'mcp',name:'工具',detail:''}];
  assert.deepEqual(filterMentions(options,'','all').map(o=>o.id),['r','s','m']);
- assert.equal(mentionCategoryCount(options,'all'),3);assert.equal(mentionCategoryCount(options,'role'),1);
+ assert.equal(filterMentions(options,'','all').length,3);
  assert.deepEqual(filterMentions(options,'','role').map(o=>o.id),['role-a']);
  assert.deepEqual(filterMentions(options,'专员','all'),[]);
  assert.equal(filterMentions(options,'维护','role')[0]!.id,'role-a');

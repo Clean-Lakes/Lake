@@ -3,6 +3,7 @@ import {MiniBox} from './MiniBox';
 import {isTerminalCommand,type MiniBoxScope} from './miniBoxModel';
 import {ExecutionDetailsOpen,RoutingRecoveryContext} from './TurnExecutionDetails';
 import {ExecutionIcon} from './ExecutionIcon';
+import {executionCardTitle} from '../../shared/external-agents';
 import {DisclosureSummary} from './DisclosureSummary';
 import { memo, useContext, useRef, useState, type ReactNode } from "react";
 import Markdown from "react-markdown";
@@ -10,6 +11,7 @@ import remarkGfm from "remark-gfm";
 import type { AICard } from "../../shared/contracts";
 import { sameCard } from "./cardEquality";
 import { processDescription, toolDescription, toolLabels } from "./activity";
+
 export const ToolStep = memo(function ToolStep({ card, onInspect, active=false, hideTarget=false }: { card: AICard; onInspect?: () => void; active?:boolean; hideTarget?:boolean }) {
   const recovered=useContext(RoutingRecoveryContext).has(card.id);
   const [open,setOpen]=useState(false);
@@ -17,10 +19,16 @@ export const ToolStep = memo(function ToolStep({ card, onInspect, active=false, 
   const args = data.arguments && typeof data.arguments === "object" ? data.arguments as Record<string, unknown> : {};
   const state = recovered ? "首次失败 · 重试后已恢复" : card.status === "pending" ? "等待确认" : card.status === "background_running" ? "后台执行中" : card.status === "running" ? "执行中" : card.status === "failed" ? "失败" : card.status === "not_executed" ? "未执行" : ["interrupted", "cancelled"].includes(card.status) ? "已停止" : ["completed", "succeeded", "success"].includes(card.status) ? "已完成" : "结果待核查";
   const command = typeof args.command === "string" ? args.command : "";
+  const title=toolLabels[card.title||""]||executionCardTitle(card)||"执行操作";
+  const target=!hideTarget&&typeof data.target==="string"?data.target:undefined;
+  const marker=<span className="thinking-step-marker"><ExecutionIcon card={card} active={active&&["running","completed","succeeded","success"].includes(card.status)} size={20}/></span>;
   return <li className={`thinking-step thinking-tool step-${recovered?'recovered':card.status}`}>
-    <span className="thinking-step-marker"><ExecutionIcon card={card} active={active&&["running","completed","succeeded","success"].includes(card.status)} size={20}/></span>
+    {marker}
     <details onToggle={event => { setOpen(event.currentTarget.open); if (event.currentTarget.open) onInspect?.(); }}>
-      <summary><span className="thinking-tool-label">{toolLabels[card.title || ""] || card.title || "执行操作"}</span>{!hideTarget && typeof data.target === "string" && <span className="thinking-tool-target">{data.target}</span>}<small>{state}</small><svg className="thinking-chevron" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5" aria-hidden="true"><path d="m4 6 4 4 4-4"/></svg></summary>
+      <summary>
+        <span className="thinking-tool-label">{title}</span>{target&&<span className="thinking-tool-target">{target}</span>}
+        <small>{state}</small><svg className="thinking-chevron" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5" aria-hidden="true"><path d="m4 6 4 4 4-4"/></svg>
+      </summary>
       {open && <div className="thinking-tool-detail">
         {command ? <><strong>命令</strong><pre>{command}</pre></> : card.data != null && <><strong>调用参数</strong><pre>{JSON.stringify(data.arguments ?? card.data, null, 2)}</pre></>}
         {card.content && <><strong>结果</strong><pre>{card.content}</pre></>}
@@ -71,7 +79,18 @@ export const ThinkingTimeline = memo(function ThinkingTimeline({ cards, live, on
     </button>
     {(open||hasOpened.current&&miniCards.length>0) && <div className="thinking-detail-panel" id={panelId} hidden={!open} inert={!open}>
       {stage}
-      {tools.length > 0 && <ol className="thinking-steps">{tools.map(card => miniCards.includes(card)?card.id===miniCards[0]!.id?<li className="thinking-step thinking-tool" key={card.id}><MiniBox marker scope={miniScope!} resource={resource!.id!} kind={terminalKind!} cards={miniCards} onInspect={onInspect}/><details className="mini-box-audit" onToggle={event=>setCommandsOpen(event.currentTarget.open)}><DisclosureSummary>原始执行记录 · {miniCards.length}</DisclosureSummary>{commandsOpen&&<ol className="thinking-steps">{miniCards.map(item=><ToolStep card={item} key={item.id} hideTarget onInspect={onInspect}/>)}</ol>}</details></li>:null:<ToolStep card={card} key={card.id} active={iconActive&&currentTool?.id===card.id} hideTarget={!!resource} onInspect={onInspect}/>)}</ol>}
+      {tools.length>0&&<ol className="thinking-steps">{tools.map(card=>{
+        if(!miniCards.includes(card))return <ToolStep key={card.id} card={card} active={iconActive&&currentTool?.id===card.id}
+          hideTarget={!!resource} onInspect={onInspect}/>;
+        if(card.id!==miniCards[0]?.id)return null;
+        return <li className="thinking-step thinking-tool" key={card.id}>
+          <MiniBox marker scope={miniScope!} resource={resource!.id!} kind={terminalKind!} cards={miniCards} onInspect={onInspect}/>
+          <details className="mini-box-audit" onToggle={event=>setCommandsOpen(event.currentTarget.open)}>
+            <DisclosureSummary>原始执行记录 · {miniCards.length}</DisclosureSummary>
+            {commandsOpen&&<ol className="thinking-steps">{miniCards.map(item=><ToolStep card={item} key={item.id} hideTarget onInspect={onInspect}/>)}</ol>}
+          </details>
+        </li>;
+      })}</ol>}
       {thoughts.length > 0 && <details className="thinking-raw-records" onToggle={event => setRawOpen(event.currentTarget.open)}><DisclosureSummary>原始思考记录</DisclosureSummary>{rawOpen && <ol className="thinking-steps">{thoughts.map(card => <ReasonStep card={card} key={card.id}/>)}</ol>}</details>}
     </div>}
   </section>;

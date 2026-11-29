@@ -1,5 +1,29 @@
 # Lake Super-agent 内核与三模块协作约定
 
+2026-11-20 Pilot 的纯文字召集使用独立并发容量，每项目 8 个，全局 16 个。多人召集全部收件人结清后，Pilot 依据实际回应给出简短结论。原始回应按同一人工来源和召集轮次归档，界面以多头像入口展开，失败原因可查看。
+
+2026-11-28 TypeScript 专员支持 Codex、Claude Code 和 Google Antigravity。项目共享连接和模型，由用户在「模型配置」中选定每位专员的默认执行器。新任务和协作回复冻结执行器与配置版本。Claude Code 由官方流式 CLI 复用本机登录，Antigravity 由官方 CLI 完成项目 Google 授权并通过 ACP 加载模型。已有项目 API Key 仍可选用。业务工具经原 Task/Worker 的私有 MCP 桥及 ToolExecutor。Pilot 使用项目的协调模型。见[本机执行架构](docs/design/local-agent-runtime.md)。
+
+2026-11-20 TypeScript 长期专员的新任务、协作回复和受托子任务统一使用本机 Codex App Server。新派单按当前已验证的连接冻结角色、模型与执行身份。旧 Lake Agent 绑定和回执仍可查看，旧执行不能续跑。Pilot 继续使用项目的对话模型。
+
+2026-11-18 Items 保存 Grafana 基础地址和私有服务账号令牌引用。资源详情自动读取目录、仪表盘、数据源、告警规则及活动告警概览。Pilot 和专员可查询仪表盘详情、实际指标和日志，仍使用原 Task/Worker 账本，按准确资源、配置版本、Lake 项目网络权限和 Grafana 组织授权执行。见[只读接入计划](plan/feature-grafana-read-1.md)与[接入说明](docs/grafana-event-receiver.md)。
+
+2026-11-18 Grafana 事件接入先交付本机收件。用户从资源详情注入接入点时，Lake 使用该资源现有的令牌和部署接收地址，或在内网启动专用 Webhook 监听并验证回调。来源固定绑定 Items 的资源 ID 及所属项目，收件前和提交前校验当前资源、项目和独立凭据。Lake 逐次保存默认 JSON v1 投递的批次和各条告警状态，SQLite 提交后返回回执。早期独立来源可继续从接入渠道查看和管理。人工和 MCP 消息沿原 `superInputs`。规则、去重和 Pilot/Worker 调度后续另行设计。见[接入说明](docs/grafana-event-receiver.md)与[实施计划](plan/feature-grafana-event-receiver-1.md)。
+
+2026-11-17 用户报告后续补充未被专员读取、仍重复提问。成功路由的补充沿同一 Task/Worker/代次送入当前执行：原生 SDK 以真实 guide drain、Codex App Server 以准确 thread/turn/clientUserMessageId 的 userMessage 事件确认消费，排队应答不算消费。专员等待业务缺失信息时，宿主将补充原文作为新上下文返回原问题，不伪造选项答案，由专员重新判断尚缺内容。计划确认、操作审批及终端接管不因补充而解除；未确认消费的输入仍沿原安全续接边界处理，停止、原期限、权限与历史操作不变。Pilot 只能根据已记录回执描述补充，不能把登记说成已读取。见[修复计划](plan/refactor-specialist-followups-1.md)。
+
+2026-11-17 资源连接迁移增量：TypeScript 的服务资源配置和显式连接测试可适配已确认、恢复身份一致、相关规则明确允许且无未支持范围限制的旧 legacy 项目策略；拒绝、ask、按资源身份限定的测试和策略变化继续阻止对应操作。只扩展 Items 的连接管理，不删除旧策略、不扩大其 ResourceIDs、不为 Worker/历史任务签发执行权限。Kubernetes 连接支持上传的内嵌 Kubeconfig 或端点/Token、上下文、命名空间及明确 TLS/超时设置；不执行插件、不读取外部凭据文件、不跟随凭据请求重定向。该增量不代表完整 Security 恢复或 Kubernetes Agent 操作工具已迁移。实施及真实安装状态见[计划](plan/feature-resource-policy-kubernetes-1.md)与[验证记录](docs/validation/typescript-candidate/resource-policy-kubernetes.md)。
+
+2026-11-16 用户要求采用 Tutti 的本地智能体调用设计。Codex 从第三方 codex-acp 包装器迁移为官方 `codex app-server` 直连：受管理进程传输、Codex 线程/轮次协议适配和提供商中立的活动/生命周期接口分层。配置探测与执行共用进程传输；通知必须匹配实际 thread/turn，RPC 应答不代表完成，恢复历史不重放。固定引擎保持 0.160.1，移除 ACP SDK 与适配器安装依赖。profile 升级 schema3/runtimeKind 并增加旧配置 revision，旧 Worker/run 与未知结果保留，不静默换用新传输。历史 `kind: acp`、表名与 `codex-acp` 子类型作为兼容标识保留。按已观察的当前 Lake MCP 调用单次允许进入私有工具桥，业务操作继续经过原 ToolExecutor、Pilot 权限及 Task/Worker 身份。CODEX_HOME 仍直接复用已有登录/配置，不复制凭据、不改写用户配置；原生工具、继承 MCP/hooks/notify 与递归仍关闭。Claude SDK 和其他 Agent 不在本批实现范围。见[本机执行架构](docs/design/local-agent-runtime.md)及[迁移计划](plan/refactor-codex-app-server-1.md)。本条替代下文“所有外部执行统一使用 ACP 传输”的旧约定，不更改任务报告和模块归属。
+
+2026-11-16 用户明确 Pilot 持续接单：A 发出后仍可发送新消息，分别创建新目标或补充准确旧任务，面向同一专员或一个/多个不同专员。消息沿现有 `superInputs` 立即保存，Router 按消息串行协调，后台 Worker 不因新消息而停止；同一稳定 RoleID 的独立任务保持各自 Task/Worker/Session。补充沿原任务的安全续接边界处理，宿主不把仅已记录的补充当成本次模型已消费；未消费补充不能被旧报告抢先结清。前台回复按真实来源消息归属，不能在后来消息到达后改挂。原任务、权限、期限、并发与历史结果继续有效，不引入第二套路由或模型执行循环。见[持续接单说明](docs/lake-pilot.md#持续接单与任务补充typescript)。
+
+2026-11-15 用户确认将外部专员 MCP 演进为 **Super Agent 接入渠道**：本机 MCP 连接固定绑定项目，默认由 Pilot 统一处理消息，也可显式固定专员。宿主从独立凭据派生连接/项目身份，客户端携带外部线程与消息键；幂等按连接、线程和消息隔离，追问通过同线程准确消息引用续接。来源消息进入既有 `superInputs`，Router 工作集及模型历史按来源隔离，任务沿原 Task/Worker 与当前权限执行。渠道只投影真实任务、专员、进展及报告，不创建第二套任务状态权威；多任务须等全部执行结清，不把首份报告或派单确认当成完成。设置分为「接入渠道」「Agent 执行器」「MCP 工具」，渠道页可从来源消息打开现有任务详情。旧 `--mcp-specialist` 和角色范围凭据保留，不自动升级项目权限；新 `--mcp-channel --connection <id>` 只读取本连接消息，停用/吊销及配置变化在异步准入和等待返回前重验。此条替代下段对新接入的「每个专员一个入口」要求；现阶段仅本机 MCP，未来 Webhook/IM 的请求者绑定与机器观察规则仍未交付。见[接入渠道改造计划](plan/refactor-superagent-incoming-channels-1.md)。
+
+2026-11-23 移除工作区的项目标签和定时任务。保留旧标签关联、日程配置和执行历史，旧日程停止触发与接续。手动工作流继续使用原任务授权，巡检继续沿项目 Watchdog 运行。见[历史调度记录](docs/security/schedule-authority.md)。
+
+2026-11-14 用户要求开放长期专员给研发人员的自有 Agent：每位专员经 stdio MCP 入口（`--mcp-specialist`）接收外部指令。指令复用专员频道的真实人工输入链路（InputEvent → Pilot 路由 → Worker），携带 `external` 来源标记并等同本人输入授权；Lake Security、operation permissions、计划/审批确认照旧在 Lake 界面完成，网关工具不提供资源工具、不签发许可或成功证据。外部访问使用独立签发的受限网关凭据（`secrets/mcp-gateway.json`，constant-time 校验、可限定专员、可吊销），与 UI 会话令牌互不通用；stdio 进程只经回环 HTTP 访问后端，不直接打开 SQLite。停止频道后未结指令进入已停止状态；已停止/已取消任务的署名通知不得冒充正常回应。实现计划见[外部接入计划](plan/feature-external-specialist-mcp-1.md)。
+
 2026-11-13 用户要求 Pilot 真正召集干员在当前对话中逐人回应，追踪缺席并最终汇总。TypeScript 使用 `convene_specialists` 将当前真实人工事件绑定到独立对话轮次，冻结全部或指定的稳定 RoleID 和职责版本；每位收件人冻结既有 Agent/模型与头像，使用独立原生 SDK 或 Codex ACP Session 生成自己的文字回复，宿主按准确来源署名投递到 Pilot 与角色频道。共享全局/项目调度容量，持久记录排队、回应、失败、超时、停止和中断；按用户后续反馈，报数、介绍与普通讨论在收件人全部结清后直接结束，只显示实际人数与缺席状态，不再重复生成名单/职责总结；仅用户明确要求综合结论或比较时通过 summarize=true 启动独立 Pilot 汇总。过程使用 13px 次要状态字体，与 15px 正式正文区分；历史自动总结仅从主对话展示隐藏，原消息不改写。对话不创建业务 Goal/Operation/验收回执，不提供资源工具、子智能体或长期记忆读取，不把报到当业务完成。业务调查继续沿 ACP 分支的 Task/Worker 报告协议执行，不恢复已移除的待核实和验收系统。停止撤销未结回应和汇总，重启保留状态但不重放模型；此条细化下文“纯对话直接答复”，普通单人聊天继续直接答复。实现计划见[多人对话计划](plan/feature-pilot-conversation-1.md)。
 
 2026-11-12 用户要求 Pilot 创建专员时，未指定 Agent 和模型的部分从当前已配置可用组合中随机选择并保存：先等概率选择 Agent，再选择该 Agent 的兼容模型；只指定一个字段时仅随机其余部分。原生候选只包含启用且已配置凭据（或 Ollama）的对话模型，Codex 只包含当前就绪且在固定兼容目录中的本机模型，不扩大适配器目录。随机只发生在新专员创建时，含 route_work 隐式建角色；重复创建回执、已有专员、局部更新与原 Worker 不重抽。execution.model 保存准确 provider/model 引用，新 Worker 冻结引用并实际用于原生 SDK 或 Codex 进程级模型覆盖，不修改 Pilot 全局选择、本机登录/配置或思考强度。Codex 启动脚本按内容区分，避免并发覆盖；原权限、来源、任务报告和幂等约定保持。本条替代下文“新专员未指定时默认 Codex”的旧规则，历史未绑定专员仍保持兼容默认。见[实施计划](plan/feature-specialist-random-execution-1.md)。
@@ -34,6 +58,8 @@
 
 TypeScript Dev 的本机 Watchdog 周期性读取每个专员分工的进展，遇到持续停滞或到达复核间隔时使用独立模型上下文审阅。项目选择「允许纠偏」后，可以向原执行会话发送提示，或在模型暂时故障且成员尚未调过工具时有限重试。任务、证据、审批、权限、记忆及共同验收由各自的原账本管理。跨进程监督和实际工作负载的误报评估见 [Watchdog 实施方案](plan/feature-typescript-watchdog-1.md)。
 
+2026-11-24 控制台移除「记忆」和「巡检」配置入口。TypeScript 应用对所有项目统一使用「仅观察」巡检，关闭长期记忆的自动积累和回答时读取。原配置、已保存的记忆和历史巡检记录继续按原归属保存。记忆管理接口仍通过现有的范围与权限校验。
+
 2026-11-07：TypeScript Dev 支持长期专员与任务多对多。同一公共 Task 在各参与角色的频道可见；每个分工有独立的 Worker、Session、attempt 和 Operation，按稳定 RoleID 投递。成员贡献回执不是目标验收：只有全部成员的真实证据复核通过，任务账本才生成一张统一验收回执。这个约定更新了下文早期阶段「每个目标只有一个专员」的假设；原任务期限、累计轮数、项目权限、未决操作、角色记忆范围及旧任务历史继续保留。见[多专员共同任务](docs/lake-pilot.md#多位专员共同处理一项任务typescript-dev)。
 
 更新日期：2026-11-06。本文记录用户确认的架构方向，供后续 Agent 和模块维护者共同遵循。它不代表所有能力已经实现，也不改变 `AGENTS.md`、`CONTRIBUTING.md` 和 `docs/development-workflow.md` 中的开发、合并、发布与数据隔离要求。
@@ -53,7 +79,7 @@ Items、Security、Memory、任务与证据的权威职责、bearqy 当前记忆
 2026-11-06 用户进一步确认：Pilot、长期专员对应的 Task Worker 和临时 child 共享通用 Agent 执行能力，职责不用于裁剪 Shell、文件、搜索或工具使用。Pilot 默认协调和委派，也可直接调查与执行；首次实际执行按本轮受信输入建立原 Task/attempt/Operation，纯对话及派单不制造业务任务。直接任务在连续 Pilot 展示入口内保留独立的目标、操作、待办与有界请求工作集；专员 Worker 和 child 仍使用独立 SDK Session。SSH Bash 通过准确资源与当前配置版本接入已有凭据/指纹，模型可使用远端已安装的 kubectl、mysql 等工具自主调查；缺少专用适配器不等于没有通用执行能力。计划切换与工具延迟加载均经过同一权限包装，后台进程汇合和停止沿原 Task 记账。完整通用 Agent 接入及外部可选服务边界见[实施计划](plan/feature-typescript-agent-capabilities-1.md)和[验证记录](docs/validation/typescript-candidate/agent-capabilities.md)。此方向取代下面历史阶段的“Pilot 只路由/固定诊断”限制，既有资源、安全、记忆及未知操作职责继续有效。
 
 
-Lake 的目标业务架构统一为持续的 **Pilot Router + 独立任务 Worker**：Pilot 接收用户要求、路由工作、跨任务协调并统一回复；Worker 使用官方 ADK 完成执行，复杂任务内部按同一受控协议组织专员。普通操作、Plan、SRE、保存工作流、日程和外部结果逐步进入同一事件与任务链路，不维护彼此竞争的接单、调度与结清内核。用户无需管理执行会话；内部 Session、原 RootTurnID、操作句柄、审批和证据继续保留。 Pilot 与 Worker 复用当前项目原资源目录和已有权限，不新增用户管理的资源勾选层；未配置过独立策略时由可信宿主接入既有会话权限适配器，明确策略和项目隔离继续生效。
+Lake 的目标业务架构统一为持续的 **Pilot Router + 独立任务 Worker**：Pilot 接收用户要求、路由工作、跨任务协调并统一回复；Worker 使用官方 ADK 完成执行，复杂任务内部按同一受控协议组织专员。普通操作、Plan、SRE、保存工作流和外部结果逐步进入同一事件与任务链路，不维护彼此竞争的接单、调度与结清内核。用户无需管理执行会话；内部 Session、原 RootTurnID、操作句柄、审批和证据继续保留。 Pilot 与 Worker 复用当前项目原资源目录和已有权限，不新增用户管理的资源勾选层；未配置过独立策略时由可信宿主接入既有会话权限适配器，明确策略和项目隔离继续生效。
 
 项目可以显式选择继承全局已启用的 MCP。该选择和单服务绑定按项目持久化，专员复用项目的有效目录及操作权限。纯 MCP 或技能任务可使用空资产清单建单。专员普通任务自动注册计划并推进，根据真实工具回执验收；Plan 模式先确认计划。原任务期限、资源权限和具体操作审批继续生效，既有人工或显式业务验收契约不自动改写。详见 [任务计划与结果验收](docs/security/task-confirmation.md)。
 

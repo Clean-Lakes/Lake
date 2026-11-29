@@ -1,6 +1,7 @@
 import { DatabaseSync } from "node:sqlite";
 import { existsSync, lstatSync, readFileSync, realpathSync } from "node:fs";
 import { join, sep } from "node:path";
+import type { JumpServerBinding, Resource } from "../../web-agent/shared/contracts";
 import { HttpError, LakeStore } from "./store";
 import { digest } from "./tasks";
 import type {DatabaseScope} from './mysql';
@@ -68,27 +69,129 @@ export class LakeSecurity {
     if (this.store.get("legacyProjectPolicies", projectId))
       throw new HttpError(409, "此项目的安全策略已保留，资源操作须完成迁移核验后继续");
   }
-  network(projectId:string,address:string):'allow'|'ask' {
+  /** Authenticated connection management only; never grants task execution. */
+  resourceConfiguration(projectId: string, resourceId?: string, probeCapability?: "db.read" | "cluster.read" | "network.fetch") {
+    this.check(); this.store.project(projectId);
+    if (resourceId && this.store.require<any>("resources", resourceId).projectId !== projectId)
+      throw new HttpError(404, "资源不属于当前项目");
+    const legacy = this.store.get<any>("legacyProjectPolicies", projectId);
+    if (!legacy) return digest([projectId, null, this.authority()]);
+    const policy = legacy.data;
+    // Other modes/constraints retain their migration barrier until a matching
+    // adapter exists. A saved legacy policy is data, never an implicit allow.
+    if (!policy || policy.SchemaVersion !== 1 || policy.Confirmed !== true || policy.ProjectID !== projectId || policy.Mode !== "legacy" ||
+        !Number.isSafeInteger(policy.Revision) || policy.Revision < 1 || legacy.revision !== undefined && legacy.revision !== policy.Revision ||
+        legacy.mode !== undefined && legacy.mode !== policy.Mode || legacy.projectId !== undefined && legacy.projectId !== projectId ||
+        !/^[a-fA-F0-9]{64}$/.test(policy.StoreID ?? "") || !/^[a-fA-F0-9]{64}$/.test(policy.RecoveryEpoch ?? "") ||
+        !Array.isArray(policy.ResourceIDs) || !policy.ResourceIDs.every((id: unknown) => typeof id === "string" && id) || !Array.isArray(policy.Rules))
+      throw new HttpError(409, "原项目策略尚不支持连接管理迁移，请先核实策略");
+    const path = join(this.store.home, "security/control.json");
+    if (existsSync(path)) {
+      const control = JSON.parse(readFileSync(path, "utf8"));
+      if (policy.StoreID !== control.storeID || policy.RecoveryEpoch !== control.recoveryEpoch)
+        throw new HttpError(409, "原项目策略的安全身份已失效");
+    }
+    const limits = new Set(["FileRoots", "DatabaseID", "Schemas", "MaxRows", "MaxDurationMS", "ClusterID", "Namespaces", "ResourceKinds", "Verbs", "MaxLogLines", "MaxLogSeconds", "NetworkTargets"]);
+    for (const rule of policy.Rules) {
+      if (!rule || typeof rule.Capability !== "string" || !["allow", "ask", "deny"].includes(rule.Effect) ||
+          rule.ResourceIDs != null && (!Array.isArray(rule.ResourceIDs) || !rule.ResourceIDs.every((id: unknown) => typeof id === "string" && id)))
+        throw new HttpError(409, "原项目策略规则无效");
+    }
+    const capabilities = ["resource.manage", ...(probeCapability ? ["resource.resolve", probeCapability] : [])];
+    for (const capability of capabilities) {
+      if (probeCapability && resourceId === undefined && policy.Rules.some((rule: any) => rule.Capability === capability && rule.ResourceIDs?.length))
+        throw new HttpError(409, "按资源限定的连接测试须先保存资源并绑定准确身份");
+      const rules = policy.Rules.filter((rule: any) => rule.Capability === capability &&
+        (!rule.ResourceIDs?.length || resourceId !== undefined && rule.ResourceIDs.includes(resourceId)));
+      if (!rules.length || rules.some((rule: any) => rule.Effect !== "allow"))
+        throw new HttpError(403, "原项目策略未允许此连接管理或连接测试");
+      for (const rule of rules) {
+        if (rule.Limits != null && (typeof rule.Limits !== "object" || Array.isArray(rule.Limits) ||
+            Object.entries(rule.Limits).some(([key, value]) => !limits.has(key) || !(value == null || value === "" || value === 0 || Array.isArray(value) && value.length === 0))))
+          throw new HttpError(409, "原项目连接规则的范围限制尚未完成迁移");
+      }
+    }
+    return digest([projectId, legacy, this.authority()]);
+  }
+  private followsLegacyCatalog(projectId: string, policy: any, control: any): boolean {
+    if (policy.Mode !== "legacy" || policy.Confirmed !== true || control?.storeReady !== true || control.gate !== "open" ||
+        policy.StoreID !== control.storeID || policy.RecoveryEpoch !== control.recoveryEpoch) return false;
+    const path = join(this.store.data, "adk/sessions.sqlite");
+    try {
+      this.ownedFile(path, Number.MAX_SAFE_INTEGER);
+      const db = new DatabaseSync(path, {readOnly: true});
+      try {
+        // Same provenance as InheritSuperProjectAccess. Match the current Go
+        // policy and its host receipt, so a later manual revision ends inheritance.
+        const row = db.prepare(`
+          SELECT p.data FROM security_project_policies p
+          WHERE p.project_id = ? AND p.store_id = ? AND p.recovery_epoch = ?
+            AND p.revision = ? AND p.mode = 'legacy' AND p.confirmed = 1
+            AND EXISTS (
+              SELECT 1 FROM security_authority_events e
+              WHERE e.project_id = p.project_id AND e.object_id = p.project_id
+                AND e.store_id = p.store_id AND e.recovery_epoch = p.recovery_epoch
+                AND e.kind = 'policy.put' AND e.actor_id = 'host' AND e.action_id = ?
+                AND e.after_revision = p.revision AND e.before_revision = p.revision - 1
+                AND e.result = p.data
+            )
+        `).get(projectId, policy.StoreID, policy.RecoveryEpoch, policy.Revision, `superagent-catalog:${projectId}:${policy.Revision}`);
+        return typeof row?.data === "string" && digest(JSON.parse(row.data)) === digest(policy);
+      } finally { db.close(); }
+    } catch { return false; }
+  }
+  private followsJumpServerCatalog(resource: Resource, policy: any, control: any): boolean {
+    const ref = resource.jumpServer;
+    if (resource.kind !== "ssh" || !ref || this.store.get("navigationTrash", "project:" + resource.projectId))
+      return false;
+    const binding = this.store.get<JumpServerBinding>("jumpServerBindings", resource.projectId);
+    return binding?.state === "ready" && binding.id === ref.bindingId && binding.projectId === resource.projectId &&
+      this.followsLegacyCatalog(resource.projectId, policy, control);
+  }
+  network(projectId:string,address:string,resourceId?:string):'allow'|'ask' {
     this.check();this.store.project(projectId);let url:URL;try{url=new URL(address);}catch{throw new HttpError(400,'网页地址无效');}
+    const resource=resourceId?this.store.require<Resource>('resources',resourceId):undefined;
+    if(resource&&resource.projectId!==projectId)
+      throw new HttpError(403,'读取资源不属于当前项目');
     if(!['http:','https:'].includes(url.protocol)||url.username||url.password)throw new HttpError(403,'网页读取仅允许不携带认证凭据的 HTTP(S) 地址');
     const legacy=this.store.get<any>('legacyProjectPolicies',projectId);if(!legacy)return 'allow';
     const policy=legacy.data;
     if(!policy||policy.SchemaVersion!==1||!policy.Confirmed||policy.ProjectID!==projectId||!['legacy','restricted','compatible'].includes(policy.Mode)||!Number.isSafeInteger(policy.Revision)||policy.Revision<1||!Array.isArray(policy.Rules))throw new HttpError(403,'原项目网络策略需要核实');
-    const path=join(this.store.home,'security/control.json');if(existsSync(path)){const control=JSON.parse(readFileSync(path,'utf8'));if(policy.StoreID!==control.storeID||policy.RecoveryEpoch!==control.recoveryEpoch)throw new HttpError(409,'原项目安全身份已失效');}
-    const rules=policy.Rules.filter((rule:any)=>rule.Capability==='network.fetch'&&!rule.ResourceIDs?.length);
-    if(!rules.length||rules.some((rule:any)=>rule.Effect==='deny'))throw new HttpError(403,'原项目策略未允许该网页读取');
-    let decision:'allow'|'ask'='allow';for(const rule of rules){
+    const path=join(this.store.home,'security/control.json');
+    const control=existsSync(path)?JSON.parse(readFileSync(path,'utf8')):undefined;
+    if(control&&(policy.StoreID!==control.storeID||policy.RecoveryEpoch!==control.recoveryEpoch))
+      throw new HttpError(409,'原项目安全身份已失效');
+    if(resourceId&&!(Array.isArray(policy.ResourceIDs)&&policy.ResourceIDs.includes(resourceId))){
+      // Follow the live project catalog only for the configured Grafana read.
+      if(resource?.kind!=='grafana'||resource.status!=='available'||resource.settings?.endpoint!==address||
+         !this.followsLegacyCatalog(projectId,policy,control))
+        throw new HttpError(403,'原项目策略未授权此资源');
+    }
+    const capabilities=resourceId?['resource.resolve','network.fetch']:['network.fetch'];
+    let decision:'allow'|'ask'='allow';
+    for(const capability of capabilities){
+      const rules=policy.Rules.filter((rule:any)=>rule.Capability===capability&&
+        (!rule.ResourceIDs?.length||resourceId&&rule.ResourceIDs.includes(resourceId)));
+      if(!rules.length||rules.some((rule:any)=>rule.Effect==='deny'))
+        throw new HttpError(403,resourceId?'原项目策略未允许该资源读取':'原项目策略未允许该网页读取');
+      for(const rule of rules){
       if(rule.Limits&&Object.values(rule.Limits).some(value=>Array.isArray(value)?value.length:!!value))throw new HttpError(403,'受限网络策略需要对应地址范围适配器');
       if(rule.Effect==='ask'){if(!['single','either'].includes(rule.Confirmation))throw new HttpError(409,'原网页策略需要专用任务授权');decision='ask';}else if(rule.Effect!=='allow')throw new HttpError(403,'原网页策略无效');
-    }return decision;
+      }
+    }
+    return decision;
   }
   command(projectId:string,resourceId:string,provenReadOnly=false):'allow'|'ask' {
-    this.check();const resource=this.store.require<any>('resources',resourceId);
+    this.check();const resource=this.store.require<Resource>('resources',resourceId);
     if(resource.projectId!==projectId||!['local','ssh'].includes(resource.kind)||resource.status!=='available')throw new HttpError(403,'命令资源不属于当前项目或连接不可用');
     const legacy=this.store.get<any>('legacyProjectPolicies',projectId);if(!legacy)return 'allow';
     const policy=legacy.data;
-    if(!policy||policy.SchemaVersion!==1||!policy.Confirmed||policy.ProjectID!==projectId||!['legacy','restricted','compatible'].includes(policy.Mode)||!Number.isSafeInteger(policy.Revision)||policy.Revision<1||!Array.isArray(policy.Rules)||!policy.ResourceIDs?.includes(resourceId))throw new HttpError(403,'原项目策略不允许此命令资源');
-    const path=join(this.store.home,'security/control.json');if(existsSync(path)){const control=JSON.parse(readFileSync(path,'utf8'));if(policy.StoreID!==control.storeID||policy.RecoveryEpoch!==control.recoveryEpoch)throw new HttpError(409,'原项目安全身份已失效');}
+    if(!policy||policy.SchemaVersion!==1||!policy.Confirmed||policy.ProjectID!==projectId||!['legacy','restricted','compatible'].includes(policy.Mode)||!Number.isSafeInteger(policy.Revision)||policy.Revision<1||!Array.isArray(policy.Rules)||!Array.isArray(policy.ResourceIDs))throw new HttpError(403,'原项目策略不允许此命令资源');
+    const path=join(this.store.home,'security/control.json');
+    const control=existsSync(path)?JSON.parse(readFileSync(path,'utf8')):undefined;
+    if(control&&(policy.StoreID!==control.storeID||policy.RecoveryEpoch!==control.recoveryEpoch))throw new HttpError(409,'原项目安全身份已失效');
+    if(!policy.ResourceIDs.includes(resourceId)&&(!provenReadOnly||!this.followsJumpServerCatalog(resource,policy,control)))
+      throw new HttpError(403,'原项目策略不允许此命令资源');
     if(resource.kind==='local'&&policy.DenyLocal)throw new HttpError(403,'原项目策略禁止本机命令执行');
     let decision:'allow'|'ask'='allow';
     for(const capability of ['resource.resolve',...(resource.kind==='local'?['local.execute']:[]),provenReadOnly?'command.diagnostics':'terminal.execute']){
@@ -128,12 +231,16 @@ export class LakeSecurity {
     return {decision,maxRows,maxDurationMS};
   }
   host(projectId:string,resourceId:string):'allow'|'ask' {
-    this.check();const resource=this.store.require<any>('resources',resourceId);
+    this.check();const resource=this.store.require<Resource>('resources',resourceId);
     if(resource.projectId!==projectId||resource.kind!=='ssh'||resource.status!=='available')throw new HttpError(403,'主机不在当前项目或连接配置不可用');
     const legacy=this.store.get<any>('legacyProjectPolicies',projectId);if(!legacy)return 'allow';
     const policy=legacy.data;
-    if(!policy||policy.SchemaVersion!==1||!policy.Confirmed||policy.ProjectID!==projectId||!['legacy','restricted','compatible'].includes(policy.Mode)||!Number.isSafeInteger(policy.Revision)||policy.Revision<1||!Array.isArray(policy.Rules)||!Array.isArray(policy.ResourceIDs)||!policy.ResourceIDs.includes(resourceId))throw new HttpError(403,'原项目策略不允许此主机范围，或策略需核实');
-    const path=join(this.store.home,'security/control.json');if(existsSync(path)){const control=JSON.parse(readFileSync(path,'utf8'));if(policy.StoreID!==control.storeID||policy.RecoveryEpoch!==control.recoveryEpoch)throw new HttpError(409,'原项目安全身份已失效');}
+    if(!policy||policy.SchemaVersion!==1||!policy.Confirmed||policy.ProjectID!==projectId||!['legacy','restricted','compatible'].includes(policy.Mode)||!Number.isSafeInteger(policy.Revision)||policy.Revision<1||!Array.isArray(policy.Rules)||!Array.isArray(policy.ResourceIDs))throw new HttpError(403,'原项目策略不允许此主机范围，或策略需核实');
+    const path=join(this.store.home,'security/control.json');
+    const control=existsSync(path)?JSON.parse(readFileSync(path,'utf8')):undefined;
+    if(control&&(policy.StoreID!==control.storeID||policy.RecoveryEpoch!==control.recoveryEpoch))throw new HttpError(409,'原项目安全身份已失效');
+    if(!policy.ResourceIDs.includes(resourceId)&&!this.followsJumpServerCatalog(resource,policy,control))
+      throw new HttpError(403,'原项目策略不允许此主机范围，或策略需核实');
     let result:'allow'|'ask'='allow';
     for(const capability of ['command.diagnostics','resource.resolve']){
       const applicable=policy.Rules.filter((rule:any)=>rule.Capability===capability&&(!rule.ResourceIDs?.length||rule.ResourceIDs.includes(resourceId)));

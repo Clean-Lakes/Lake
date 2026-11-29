@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {applyLiveText} from '../src/liveTextUpdates';
+import {applyExternalToolUpdate,applyLiveText} from '../src/liveTextUpdates';
 import {acceptSnapshot} from '../src/snapshotUpdates';
 import type {SessionEvent,SessionSnapshot} from '../../shared/contracts';
 const snapshot=()=>({session:{id:'s'},cursor:10,messages:[{id:'history'}],sre:{tasks:[]},resources:[],ai:{status:'running',rootTurnId:'turn',cards:[{id:'history',content:'历史',status:'completed'}],totalCards:1,agentRuns:[{id:'role',status:'running'}]}} as unknown as SessionSnapshot);
@@ -54,4 +54,40 @@ test('completion wins over queued live frames and final authoritative replacemen
  const final=acceptSnapshot(streaming,{...streaming,cursor:13,ai:{...streaming.ai!,status:'completed',cards:streaming.ai!.cards.map(c=>c.id==='reply'?{...c,content:'最终正文',status:'completed'}:c)}});
  assert.equal(applyLiveText(final,event(card('旧部分'),12)),final);
  assert.equal(final.ai!.cards.at(-1)!.content,'最终正文');
+});
+
+
+test('ACP segment prefixes replace public prose without replacing audit content or history nodes',()=>{
+ const before=snapshot();before.ai!.cards.push({id:'acp',type:'operation',status:'running',at:'now',content:'过程',data:{source:'external_agent',external_run_id:'acp',root_turn_id:'turn',external_reply:{id:'first',content:'过程'}}});
+ const prefix={target:'card' as const,id:'acp',cardType:'operation',content:'过程结论',rootTurnId:'turn',externalReply:{id:'final',content:'结论'}};
+ const next=applyLiveText(before,event(prefix))!;
+ assert.equal(next.ai!.cards.at(-1)!.content,'过程结论','original cumulative audit remains available');
+ assert.deepEqual((next.ai!.cards.at(-1)!.data as any).external_reply,{id:'final',content:'结论'});
+ assert.equal(next.messages,before.messages);assert.equal(next.ai!.cards[0],before.ai!.cards[0]);
+ const appended=applyLiveText(next,event({...prefix,content:'过程结论完整',externalReply:{id:'final',content:'结论完整'}},12))!;
+ assert.equal((appended.ai!.cards.at(-1)!.data as any).external_reply.content,'结论完整');
+ assert.equal(applyLiveText(before,event({...prefix,rootTurnId:'other'})),null);
+ assert.equal(applyLiveText(before,event({...card('x'),externalReply:prefix.externalReply})),null,'unrelated message SSE cannot acquire ACP ownership');
+});
+
+test('ACP tool counts and public prefixes compose in cursor order on the same worker card',()=>{
+ const before=snapshot(),data={source:'external_agent',external_run_id:'acp',root_turn_id:'turn',taskId:'execution-goal'};
+ before.superagent={task:{taskId:'task',executionGoalId:'execution-goal'}} as SessionSnapshot['superagent'];
+ before.ai!.cards.push({id:'acp',type:'operation',status:'running',at:'now',content:'',data});
+ const update={id:'acp',taskId:'execution-goal',rootTurnId:'turn',progress:{total:1,running:1,failed:0}};
+ const start={...event(undefined),externalToolUpdate:update};
+ const started=applyExternalToolUpdate(before,start)!;
+ assert.equal(started.ai!.cards[0],before.ai!.cards[0]);assert.equal(started.messages,before.messages);
+ const publicReply={id:'public',content:'收到公开正文'};
+ const prose=applyLiveText(started,event({target:'card',id:'acp',cardType:'operation',rootTurnId:'turn',content:publicReply.content,externalReply:publicReply},12))!;
+ const finish={...start,seq:13,externalToolUpdate:{...update,progress:{total:1,running:0,failed:0}}};
+ const ended=applyExternalToolUpdate(prose,finish)!;
+ assert.deepEqual(ended.ai!.cards.at(-1)!.data,{...data,external_reply:publicReply,external_tool_progress:finish.externalToolUpdate.progress});
+ assert.equal(applyExternalToolUpdate(ended,start),ended);
+ for(const externalToolUpdate of [{...update,taskId:'task'},{...update,rootTurnId:'old'},{...update,id:'other'},
+  {...update,progress:{total:1,running:1,failed:1}}]){
+  assert.equal(applyExternalToolUpdate(before,{...start,externalToolUpdate}),null);
+ }
+ assert.equal(applyExternalToolUpdate(before,{...start,sessionId:'other'}),null);
+ assert.equal(applyExternalToolUpdate({...before,ai:{...before.ai!,status:'completed'}},start),null);
 });

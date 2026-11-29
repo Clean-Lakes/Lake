@@ -25,15 +25,20 @@ function legacyCapability(provider: ModelProvider, model: ProviderModel) {
     if (['gpt-5', 'gpt-5-mini', 'gpt-5-nano'].some(is)) return result(['minimal', 'low', 'medium', 'high']);
     if (is('gpt-5.1')) return result(['none', 'low', 'medium', 'high'], 'none');
     if (['gpt-5.2', 'gpt-5.4', 'gpt-5.5'].some(is)) return result(['none', 'low', 'medium', 'high', 'xhigh'], is('gpt-5.5') ? 'medium' : 'none');
+    if (is('gpt-6.2-sol')) return result(['low', 'medium', 'high', 'xhigh', 'max']);
     if (api === 'openai-responses' && ['gpt-6-astra', 'gpt-6.1-sol'].some(is)) return result(['low', 'medium', 'high', 'xhigh', 'max', 'ultra'], 'medium');
   }
   return undefined;
 }
 
+export function reasoningModelIdentity(provider: ModelProvider, model: ProviderModel) {
+  return createHash('sha256').update(JSON.stringify([provider.id, provider.baseURL, provider.protocol, model.id, model.name])).digest('hex');
+}
+
 /** Unknown names never acquire support by matching a loose substring. */
 export function reasoningSettings(provider?: ModelProvider, model?: ProviderModel, options: Record<string, unknown> = {}) {
   if (!provider || !model) return {modelId: '', levels: [] as string[], effort: '', supported: false};
-  const modelId = createHash('sha256').update(JSON.stringify([provider.id, provider.baseURL, provider.protocol, model.id, model.name])).digest('hex');
+  const modelId = reasoningModelIdentity(provider, model);
   const api = providerConnection(provider.protocol, provider.baseURL).apiType;
   const compatible = ['openai-chat-completions', 'openai-responses', 'anthropic-messages'].includes(api);
   const metadata = model.reasoningCapability ?? legacyCapability(provider, model);

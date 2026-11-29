@@ -10,13 +10,13 @@ import type {
   Catalog,
   Message,
   ModelProvider,
+  NavigationTrashItem,
   Project,
   Resource,
   SessionEvent,
   SessionSnapshot,
   WorkSession,
   ResourceTreeNode,
-  WorkspaceTag,
 } from "../../web-agent/shared/contracts";
 
 export const now = () => new Date().toISOString();
@@ -31,6 +31,8 @@ export class HttpError extends Error {
 }
 export type Provider = ModelProvider;
 export type StoredSession = WorkSession & { options: Record<string, unknown> };
+type ModelChoice = {providerId: string; modelId: string};
+type SessionModelChoice = ModelChoice & {revision: number};
 
 export async function privateDirectory(path: string) {
   await mkdir(path, { recursive: true, mode: 0o700 });
@@ -44,34 +46,65 @@ export async function privateDirectory(path: string) {
   await chmod(path, 0o700);
 }
 
+// Deleted messages remain addressable by ID for stored input receipts.
+const visibleMessagesQuery = `SELECT value FROM records WHERE kind='messages'
+  AND json_extract(value,'$.sessionId')=? AND json_extract(value,'$.deletedAt') IS NULL`;
+
 export class LakeStore {
   magpie?: LakeMagpie;
   async refreshModels() { await this.magpie?.refresh(); }
   modelProvider(providerId: string) { return providerId === 'magpie' ? this.magpie?.provider() : this.get<ModelProvider>('providers', providerId); }
   modelProviders() { const native = this.list<ModelProvider>('providers').filter(value => value.id !== 'magpie'); const managed = this.magpie?.provider(); return managed ? [...native, managed] : native; }
-  modelSelection() {
-    type Selection = {providerId: string; modelId: string};
-    const valid = (choice: Selection | undefined) => {
+  sessionModelChoice(sessionId: string) { return this.get<SessionModelChoice>('sessionModelChoices', sessionId); }
+  modelSelection(sessionId?: string): ModelChoice | undefined {
+    // Keep unavailable explicit choices so a turn cannot silently route to another provider.
+    const sessionChoice = sessionId && this.sessionModelChoice(sessionId);
+    if (sessionChoice) return {providerId: sessionChoice.providerId, modelId: sessionChoice.modelId};
+    const valid = (choice: ModelChoice | undefined) => {
       if (!choice || choice.providerId === 'magpie') return false;
       const provider = this.modelProvider(choice.providerId);
       return provider?.enabled && provider.models.some(model => model.id === choice.modelId && model.enabled);
     };
-    const selected = this.get<Selection>('settings', 'modelSelection');
+    const selected = this.get<ModelChoice>('settings', 'modelSelection');
     if (valid(selected)) return selected;
     const managed = this.magpie?.selectedId();
     if (managed) return {providerId: 'magpie', modelId: managed};
-    const native = this.get<Selection>('settings', 'nativeModelSelection');
+    const native = this.get<ModelChoice>('settings', 'nativeModelSelection');
     return valid(native) ? native : undefined;
   }
-  selectModel(providerId: string, modelId: string) {
-    const provider = this.modelProvider(providerId);
-    if (!provider?.enabled || !provider.models.some(model => model.id === modelId && model.enabled)) throw new HttpError(400, '模型不可用');
+  resolveModel(choice: ModelChoice | undefined) {
+    const provider = choice && this.modelProvider(choice.providerId);
+    return {provider, model: provider?.enabled ? provider.models.find(model => model.id === choice?.modelId && model.enabled) : undefined};
+  }
+  selectSessionModel(sessionId: string, choice: ModelChoice) {
+    if (!this.resolveModel(choice).model) throw new HttpError(400, '模型不可用');
+    const previous = this.sessionModelChoice(sessionId);
+    if (previous?.providerId === choice.providerId && previous.modelId === choice.modelId) return;
+    return this.transaction(() => {
+      this.put('sessionModelChoices', sessionId, {...choice, revision: (previous?.revision ?? 0) + 1});
+      return this.event(sessionId, 'session');
+    });
+  }
+  private selectNativeModel(choice: ModelChoice) {
+    this.put('settings', 'nativeModelSelection', choice);
+    this.put('settings', 'modelSelection', choice);
+  }
+  saveModelProvider(provider: ModelProvider, selectIfUnconfigured: boolean) {
     this.transaction(() => {
+      const hadModel = selectIfUnconfigured && !!this.resolveModel(this.modelSelection()).model;
+      this.put('providers', provider.id, provider);
+      if (!selectIfUnconfigured || hadModel || !provider.enabled || this.resolveModel(this.modelSelection()).model) return;
+      const model = provider.models.find(model => model.enabled);
+      if (model) this.selectNativeModel({providerId: provider.id, modelId: model.id});
+    });
+  }
+  selectModel(providerId: string, modelId: string) {
+    if (!this.resolveModel({providerId, modelId}).model) throw new HttpError(400, '模型不可用');
+    this.transaction(() => {
+      if (providerId !== 'magpie') return this.selectNativeModel({providerId, modelId});
       const previous = this.modelSelection();
-      if (providerId === 'magpie') {
-        if (previous && previous.providerId !== 'magpie') this.put('settings', 'nativeModelSelection', previous);
-        this.magpie!.select(modelId);
-      } else this.put('settings', 'nativeModelSelection', {providerId, modelId});
+      if (previous && previous.providerId !== 'magpie') this.put('settings', 'nativeModelSelection', previous);
+      this.magpie!.select(modelId);
       this.put('settings', 'modelSelection', {providerId, modelId});
     });
   }
@@ -108,12 +141,18 @@ export class LakeStore {
       let changed = false;
       if (["running", "waiting_approval", "waiting_input"].includes(view.status)) {
         view.status = "interrupted";
+        view.replyStatus='interrupted';
         view.pending = undefined;
         view.pendingApprovals = [];
         view.question = undefined;
         for (const card of view.cards)
           if (["running", "pending"].includes(card.status)) card.status = "interrupted";
         changed = true;
+      }
+      if(view.replyTimings?.some(timing=>timing.status==='running')){
+        view.replyTimings=view.replyTimings.map(timing=>timing.status==='running'?{...timing,status:'interrupted',finishedAt:now()}:timing);
+        if(view.replyStatus==='running')view.replyStatus=view.status;
+        changed=true;
       }
       for (const run of view.agentRuns ?? []) {
         if (!isNativeAgentSource(run.source) || !["queued", "running", "waiting_approval", "waiting_input"].includes(run.status)) continue;
@@ -174,21 +213,20 @@ export class LakeStore {
   project(projectId: string) {
     return this.require<Project>("projects", projectId);
   }
+  activeProjects(trash: readonly NavigationTrashItem[] = this.list<NavigationTrashItem>('navigationTrash')) {
+    const archived = new Set(trash.filter(item => item.kind === 'project').map(item => item.id));
+    return this.list<Project>("projects").filter(project => !archived.has(project.id));
+  }
   session(sessionId: string) {
-    const session = this.require<StoredSession>("sessions", sessionId);
+    // Older versions wrote decorated sessions back along with their raw fields.
+    const { tags: _legacyTags, ...session } = this.require<StoredSession & { tags?: unknown }>("sessions", sessionId);
     const presentation = this.get<Presentation>("sessionPresentation", sessionId);
     const position = this.get<Position>("sessionNavigation", sessionId);
-    const compare = (a: string, b: string) => a < b ? -1 : a > b ? 1 : 0;
-    const tags = (presentation?.tagIds ?? [])
-      .map((id) => this.get<WorkspaceTag>("tags", id))
-      .filter((tag): tag is WorkspaceTag => !!tag && tag.projectId === session.projectId)
-      .sort((a, b) => compare(a.name, b.name) || compare(a.id, b.id));
     // Derived metadata cannot be replaced by a stale model/runtime session write.
     return {
       ...session,
       icon: presentation?.icon ?? "chat",
       presentationRevision: presentation?.revision ?? 0,
-      tags,
       pinned: position?.pinned ?? false,
       navigationPosition: position?.position,
       navigationRevision: this.get<number>("navigationRevisions", session.projectId) ?? 0,
@@ -210,8 +248,21 @@ export class LakeStore {
     this.put("resources", resource.id, resource);
     return project;
   }
+  renameProject(projectId: string, name: string) {
+    const project = this.project(projectId);
+    const trash = this.list<NavigationTrashItem>("navigationTrash");
+    if (trash.some(item => item.kind === "project" && item.id === projectId)) {
+      throw new HttpError(404, "项目不存在");
+    }
+    const trimmed = name.trim();
+    if (!trimmed) throw new HttpError(400, "项目名称不能为空");
+    if (trimmed.length > 120) throw new HttpError(400, "项目名称不能超过 120 个字符");
+    const updated: Project = { ...project, name: trimmed };
+    this.put("projects", projectId, updated);
+    return updated;
+  }
   catalog(): Catalog {
-    const trash = this.list<{kind: string; id: string}>('navigationTrash');
+    const trash = this.list<NavigationTrashItem>('navigationTrash');
     const hidden = (kind: string, key: string) => trash.some(item => item.kind === kind && item.id === key);
     const resources = this.list<Resource>("resources").filter(resource => !hidden('resource', resource.id) && !hidden('project', resource.projectId)).map(resource=>({...resource,configurationRevision:this.get<number>('resourceRevisions',resource.id)??1}));
     const tree = this.list<ResourceTreeNode>("tree").filter(node => !hidden('project', node.projectId) && !hidden(node.kind, node.resourceId ?? node.id));
@@ -227,14 +278,13 @@ export class LakeStore {
           position: tree.length,
         });
     return {
-      projects: this.list<Project>("projects").filter(project => !hidden('project', project.id)),
+      projects: this.activeProjects(trash),
       resources,
       resourceTree: tree,
       sessions: this.list<StoredSession>("sessions").filter((session) => session.workspaceRole!=='conversation' && !hidden('project', session.projectId) && !this.list<string>("terminalScopes").includes(session.id)).map(({ id }) => {
         const { options, ...session } = this.session(id);
         return session;
       }),
-      tags: this.list("tags"),
       terminals: this.list<import("../../web-agent/shared/contracts").TerminalSession>("terminals").map((terminal) => ({ ...terminal, sessionTitle: this.session(terminal.sessionId).title })),
     };
   }
@@ -288,8 +338,14 @@ export class LakeStore {
     // Unread/channel polling reads many sessions. Select before decoding JSON
     // so another conversation's entire history never blocks this session.
     return this.db
-      .prepare("SELECT value FROM records WHERE kind='messages' AND json_extract(value,'$.sessionId')=? ORDER BY rowid")
+      .prepare(`${visibleMessagesQuery} ORDER BY rowid`)
       .all(sessionId)
+      .map(row => JSON.parse(String(row.value)) as Message);
+  }
+  recentMessages(sessionId: string, limit: number): Message[] {
+    return this.db
+      .prepare(`${visibleMessagesQuery} ORDER BY rowid DESC LIMIT ?`)
+      .all(sessionId, limit).reverse()
       .map(row => JSON.parse(String(row.value)) as Message);
   }
   viewPage(sessionId: string, before?: number, limit = 300): AIView {
@@ -299,7 +355,7 @@ export class LakeStore {
     const start = Math.max(0, end - limit);
     return { ...view, cards: view.cards.slice(start, end), cardsOffset: start, totalCards: total };
   }
-  addMessage(sessionId: string, role: Message["role"], text: string, metadata: Pick<Message, 'mentions' | 'images' | 'files'> = {}) {
+  addMessage(sessionId: string, role: Message["role"], text: string, metadata: Pick<Message, 'mentions' | 'images' | 'files' | 'external' | 'replyToMessageId' | 'taskReference'> = {}) {
     const message: Message = { ...metadata, id: id(), sessionId, role, text, createdAt: now() };
     return this.put("messages", message.id, message);
   }
@@ -331,6 +387,7 @@ export class LakeStore {
   snapshot(sessionId: string): SessionSnapshot {
     const session = this.session(sessionId);
     const catalog = this.catalog();
+    const view=this.view(sessionId);
     const { options, ...publicSession } = session;
     return {
       session: publicSession,
@@ -342,8 +399,9 @@ export class LakeStore {
       actions: [],
       terminals: (catalog.terminals ?? []).filter((terminal) => terminal.sessionId === sessionId),
       cursor: this.cursor(sessionId),
+      replyTimings:view.replyTimings,
       messageQueue: {...(this.get<import('../../web-agent/shared/contracts').MessageQueue>('messageQueues', sessionId) ?? {paused: false, revision: 0, lastError: '', items: []}), pushSupported: false},
-      ai: this.view(sessionId),
+      ai: view,
       conversationMode: options.conversationMode === "plan" ? "plan" : "default",
     };
   }

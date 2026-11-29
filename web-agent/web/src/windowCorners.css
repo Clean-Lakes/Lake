@@ -1,7 +1,8 @@
 /* Major surfaces share one visible corner contour, not just a CSS radius value.
    Both dimensions must fit two complete corners to prevent browser scaling. */
 :root :is(
- .sidebar.workspace-navigation .project-switcher,
+ .sidebar.workspace-navigation .pilot-workspace .nav-row,
+ .sidebar.workspace-navigation .chat-group-nav-row,
  .sidebar.workspace-navigation .navigation-search,
  .sidebar.workspace-navigation .session-nav-row,
  .sidebar.workspace-navigation .resource-row,
@@ -10,11 +11,11 @@
  .sidebar.workspace-navigation .resource-folder-row,
  .sidebar.workspace-navigation .resource-nav-row,
  .sidebar.workspace-navigation .sidebar-settings,
- .workspace-utilities-trigger,
  .workspace.has-floating-header > .workspace-header,
  .lake-workbench-island,
  .island-module-glass,
  .composer-input,
+ .composer-backplate,
  .ai-role-user:not(.has-message-images),
  .ai-role-user.has-message-images > .user-message-text,
  .markdown-code-block,
@@ -22,20 +23,20 @@
  .composer-mentions .mention-item
 ) {
  min-width:calc(var(--window-corner-radius,var(--radius-window)) * 2);
- min-height:calc(var(--window-corner-radius,var(--radius-window)) * 2);
+ min-height:max(var(--window-corner-min-height,0px),calc(var(--window-corner-radius,var(--radius-window)) * 2));
  border-radius:var(--window-corner-radius,var(--radius-window));
  corner-shape:var(--corner-window);
 }
 
-/* Compact desktop navigation scales the window curve without clipping its corners. */
-:root .sidebar.workspace-navigation :is(.navigation-search,.session-nav-row,.resource-row,.resource-folder-toggle,.resource-tree-row,.resource-folder-row,.resource-nav-row,.pilot-workspace .nav-row) {
+/* Scale the window curve for compact navigation. */
+:root .sidebar.workspace-navigation :is(.navigation-search,.session-nav-row,.resource-row,.resource-folder-toggle,.resource-tree-row,.resource-folder-row,.resource-nav-row) {
  --window-corner-radius:18px;
  --window-corner-stroke-image:url('/window-corner-stroke-compact.svg');
  --window-corner-stroke-slice:18;
 }
 @media(pointer:coarse) {
- :root .sidebar.workspace-navigation :is(.navigation-search,.session-nav-row,.resource-row,.resource-folder-toggle,.resource-tree-row,.resource-folder-row,.resource-nav-row,.pilot-workspace .nav-row) {
-  &:not(.pilot-worker-row) { min-height:44px; }
+ :root .sidebar.workspace-navigation :is(.navigation-search,.session-nav-row,.resource-row,.resource-folder-toggle,.resource-tree-row,.resource-folder-row,.resource-nav-row) {
+  min-height:44px;
   --window-corner-radius:var(--radius-window);
   --window-corner-stroke-image:url('/window-corner-stroke.svg');
   --window-corner-stroke-slice:22;
@@ -43,7 +44,7 @@
 }
 
 /* Compact badges and composer actions retain their size and scale the same curve. */
-:root :is(.session-state-badge,.composer-reference-token,.message-reference-token,:where(.composer-input) .composer-attach-button,:where(.composer-input) .send-button) {
+:root :is(.session-state-badge,.composer-reference-token,.message-reference-token,:where(.composer-input) .composer-attach-button,:where(.composer-input) .send-button:where(.stop-button),:where(.composer-foot) > .composer-permission-button:where(:not(.sre-mode-toggle))) {
  --window-corner-radius:8px;
  --window-corner-stroke-image:url('/window-corner-stroke-small.svg');
  --window-corner-stroke-slice:8;
@@ -52,14 +53,14 @@
 }
 :root .composer-reference-token { --window-corner-radius:var(--radius-composer-reference); }
 :root .message-reference-token { --window-corner-radius:var(--radius-message-reference); }
-:root .composer-input :is(.composer-attach-button,.send-button) { --window-corner-radius:var(--radius-composer-action); }
+:root .composer-input :is(.composer-attach-button,.send-button:where(.stop-button),.composer-permission-button:where(:not(.sre-mode-toggle))) { --window-corner-radius:var(--radius-composer-action); }
 
 /* WKWebView versions without corner-shape use the same contour as local nine-slice
    masks. Background and border remain inherited so hover, focus and theme updates
    are native CSS changes; no observer or per-frame JavaScript is needed. */
 :root.lake-corner-fallback :is(
  .sidebar.workspace-navigation .pilot-workspace .nav-row,
- .sidebar.workspace-navigation .project-switcher,
+ .sidebar.workspace-navigation .chat-group-nav-row,
  .sidebar.workspace-navigation .navigation-search,
  .sidebar.workspace-navigation .session-nav-row,
  .sidebar.workspace-navigation .resource-row,
@@ -68,11 +69,11 @@
  .sidebar.workspace-navigation .resource-folder-row,
  .sidebar.workspace-navigation .resource-nav-row,
  .sidebar.workspace-navigation .sidebar-settings,
- .workspace-utilities-trigger,
  .workspace.has-floating-header > .workspace-header,
  .lake-workbench-island,
  .island-module-glass,
- .composer-input,
+ .composer-input:not(.composer-resizing-surface),
+ .composer-backplate,
  .ai-role-user:not(.has-message-images),
  .ai-role-user.has-message-images > .user-message-text,
  .markdown-code-block,
@@ -82,7 +83,8 @@
  .composer-reference-token,
  .message-reference-token,
  .composer-input .composer-attach-button,
- .composer-input .send-button
+ .composer-foot > .composer-permission-button:not(.sre-mode-toggle),
+ .composer-input .send-button:where(.stop-button)
 ) {
  --window-corner-inset:0px;
  isolation:isolate;
@@ -90,6 +92,10 @@
  background-clip:text;
  border-image:linear-gradient(transparent,transparent) 1;
  overflow:visible;
+ &:where(.workspace.has-floating-header > .workspace-header,.lake-workbench-island,.composer-input,.composer-backplate) {
+  /* Paint the masked stroke over the reserved border so it follows the box edge. */
+  --window-corner-inset:-1px;
+ }
  &::before,&::after {
   content:"";
   position:absolute;
@@ -114,17 +120,13 @@
 }
 :root.lake-corner-fallback :is(
  .sidebar.workspace-navigation .navigation-search,
- .workspace-utilities-trigger,
- .workspace.has-floating-header > .workspace-header,
- .lake-workbench-island,
  .island-module-glass,
- .composer-input,
  .markdown-code-block,
  .composer-mentions.mention-menu
 ) { --window-corner-inset:-1px; }
 :root.lake-corner-fallback :is(
  .sidebar.workspace-navigation .pilot-workspace .nav-row,
- .sidebar.workspace-navigation .project-switcher,
+ .sidebar.workspace-navigation .chat-group-nav-row,
  .sidebar.workspace-navigation .navigation-search,
  .sidebar.workspace-navigation .session-nav-row,
  .sidebar.workspace-navigation .resource-row,
@@ -133,7 +135,6 @@
  .sidebar.workspace-navigation .resource-folder-row,
  .sidebar.workspace-navigation .resource-nav-row,
  .sidebar.workspace-navigation .sidebar-settings,
- .workspace-utilities-trigger,
  .composer-input,
  .ai-role-user:not(.has-message-images),
  .ai-role-user.has-message-images > .user-message-text,
@@ -143,8 +144,20 @@
  .composer-reference-token,
  .message-reference-token,
  .composer-input .composer-attach-button,
- .composer-input .send-button
+ .composer-foot > .composer-permission-button:not(.sre-mode-toggle),
+ .composer-input .send-button:where(.stop-button)
 ) { position:relative; }
+
+:root.lake-corner-fallback .composer-input :is(
+ .composer-attach-button,
+ .send-button:where(.stop-button),
+ .composer-foot > .composer-permission-button:not(.sre-mode-toggle)
+) {
+ background:transparent;
+ -webkit-background-clip:border-box;
+ background-clip:border-box;
+ &::before { background:var(--composer-action-background,transparent); }
+}
 
 /* Keep human text out of WebKit's clipped background paint when switching
    native appearance. The existing masked layer alone paints the bubble. */
@@ -156,4 +169,8 @@
  -webkit-background-clip:border-box;
  background-clip:border-box;
  &::before { background:var(--user-message-background); }
+}
+:root.lake-corner-fallback .sidebar-conversation-selection {
+ border-radius:0;
+ -webkit-mask-box-image:url('/window-corner-fill.svg') 22 fill / var(--radius-window) / 0 stretch;
 }

@@ -9,18 +9,23 @@ import type { MessageInput } from "./message-input";
 import { memoryContextUnavailable, memoryContextUnavailableNotice } from "./memory-errors";
 import {digest} from "./tasks";
 import {HttpError} from "./store";
+import {ExternalAgentRegistry} from './acp/registry';
+import {codexConnectionVersion,type CodexConnectionProbe} from './acp/types';
+const {enableNativeSpecialistFixture}=require('./test-fixtures/native-specialists.cjs');
 
 // Exercise the actual host and SQLite ledger with a controlled SDK boundary.
 // No model, credential, remote server or existing Dev data is accessed.
 async function fixture(t: { after(fn: () => Promise<void>): void }, clock = Date.now) {
   const home = await mkdtemp(join(tmpdir(), "lake-dispatch-lifecycle-"));
   const store = await LakeStore.open(home, join(home, "data"));
-  const requests: { sessionId: string; input: any }[] = [];
+  const requests: { sessionId: string; input: any;sourceMessageIds?:string[] }[] = [];
+  const aborted:string[]=[];
   let steering = 0;
   const agents = { executionView: (_sessionId:string,view:any)=>view, redact: (value: string) => value, publish() {}, prepareRedaction: async () => {}, isRunning: () => false,
-    send: async (sessionId: string, _text: string, options: any) => { requests.push({ sessionId, input: JSON.parse(options.input) }); },
-    steer: async () => { steering++; return true; }, abort: async () => {} };
+    send: async (sessionId: string, _text: string, options: any) => { requests.push({ sessionId, input: options.input.startsWith('{')?JSON.parse(options.input):options.input,sourceMessageIds:options.sourceMessageIds }); },
+    steer: async (_sessionId:string,_input:string,_inputId:string) => { steering++; return true; }, abort: async (sessionId:string) => {aborted.push(sessionId);} };
   const host = new LakeSuperagent(store, agents as any, undefined, undefined, undefined, undefined, undefined, clock), internal = host as any;
+  enableNativeSpecialistFixture(host);
   internal.schedule = () => {};
   t.after(async () => { await host.close(); store.db.close(); await rm(home, { recursive: true, force: true }); });
   const project = store.createProject("isolated lifecycle"), router = host.ensure(project.id).routerSessionId;
@@ -62,8 +67,319 @@ async function fixture(t: { after(fn: () => Promise<void>): void }, clock = Date
     return { event, handoff, taskId: handoff.taskId };
   };
   return { store, host, internal, agents, project, router, role, requests, admit, route, settleRouter, activate, worker, read, finish, settleWorker, start,
-    steering: () => steering };
+    aborted,steering: () => steering };
 }
+
+test('worker text deltas stay on their stream while structural changes still notify the router',async t=>{
+  const f=await fixture(t),{taskId}=await f.start(),worker=f.worker(taskId);
+  const before=f.store.cursor(f.router);
+  for(const content of ['第一行','第一行已更新','第一行已更新\n第二行']){
+    const event=f.store.event(worker.sessionId,'session',{textUpdate:{target:'card',cardType:'message',id:'reply',rootTurnId:'turn',content}});
+    f.host.changed(worker.sessionId,event);
+  }
+  assert.equal(f.store.cursor(f.router),before);
+  assert.equal(f.store.events(worker.sessionId,0).at(-1)?.textUpdate?.content,'第一行已更新\n第二行');
+  f.host.changed(worker.sessionId);
+  assert.equal(f.store.events(f.router,before).at(-1)?.type,'specialist');
+});
+
+test('a successfully routed supplement resumes the exact pending prerequisite without inventing answers',async t=>{
+  const f=await fixture(t),initial=await f.start(),worker=f.worker(initial.taskId),generation=worker.generation;
+  const ask=f.host.profile(worker.sessionId)!.tools.find(tool=>tool.metadata.name==='ask_user_question')!;
+  const question=ask.handler({questions:[{id:'entrance',title:'Which entrance should be used?'}]},
+    {abortSignal:new AbortController().signal} as any) as Promise<any>;
+  void question.catch(()=>{});
+  assert.equal(f.store.view(worker.sessionId).status,'waiting_input');
+  const event=await f.admit('补充：沿已选测试入口复制配置，并使用测试凭据引用。');
+  const receipt=f.route(event,{action:'followup',task_id:initial.taskId,role_id:f.role.id});
+  assert.equal(receipt.assignments[0].supplement.state,'recorded');
+  assert.equal(f.internal.interactions.size,1,'routing admission alone cannot answer the question');
+  f.settleRouter();
+  assert.equal(f.internal.interactions.size,0,'successful routing wakes the original question');
+  const result=await question;
+  assert.equal(result.superseded,true);assert.deepEqual(result.answers,{});
+  assert.deepEqual(result.unanswered,['entrance']);assert.deepEqual(result.followups,[{id:event.id,text:event.payload}]);
+  assert.equal(f.store.view(worker.sessionId).question,undefined);
+  assert.equal(f.host.ledger.get(initial.taskId).status,'running');
+  assert.deepEqual(f.worker(initial.taskId).invocationInputIds,[initial.event.id,event.id]);
+  assert.equal(f.worker(initial.taskId).generation,generation);assert.equal(f.steering(),0);
+  assert.notEqual((await f.finish(initial.taskId)).completionDeferred,true);
+  f.settleWorker(initial.taskId);await f.activate();
+  assert.equal(f.requests.filter(request=>request.sessionId===worker.sessionId).length,1,'consumed context is never sent in another invocation');
+});
+
+test('Pilot projects only current source-bound specialist questions and answers the exact original session',async t=>{
+  const f=await fixture(t),initial=await f.start(),worker=f.worker(initial.taskId);
+  const ask=f.host.profile(worker.sessionId)!.tools.find(tool=>tool.metadata.name==='ask_user_question')!;
+  const promise=ask.handler({questions:[{id:'source',title:'Which synthetic source?'}]},{abortSignal:new AbortController().signal} as any) as Promise<any>;
+  void promise.catch(()=>{});
+  const [question]=f.host.workspace(f.project.id).questions!;
+  assert.equal(question.author.workerId,worker.id);assert.equal(question.author.sessionId,worker.sessionId);
+  assert.equal(question.author.taskId,worker.taskId);assert.equal(question.author.name,worker.roleSnapshot.name);
+  assert.equal(question.request.id,f.store.view(worker.sessionId).question!.id);
+  const foreign=f.store.createProject('unrelated synthetic project');assert.deepEqual(f.host.workspace(foreign.id).questions,[]);
+  assert.throws(()=>f.host.answer(f.router,{id:question.request.id,answers:{source:['Test A']}}),/another task/);
+  assert.equal(f.host.workspace(f.project.id).questions!.length,1);
+  f.host.answer(question.author.sessionId,{id:question.request.id,answers:{source:['Test A']}});
+  assert.deepEqual((await promise).answers,{source:['Test A']});assert.deepEqual(f.host.workspace(f.project.id).questions,[]);
+  assert.equal(f.worker(initial.taskId).generation,worker.generation);
+  assert.throws(()=>f.host.answer(worker.sessionId,{id:question.request.id,answers:{source:['late']}}),/no longer active/);
+});
+
+for(const boundary of ['plan','operation','stopped','deadline','stale-generation','mismatched-question'] as const)
+test('Pilot question projection excludes '+boundary,async t=>{
+  const f=await fixture(t),initial=await f.start(),worker=f.worker(initial.taskId),signal=new AbortController().signal;
+  if(boundary==='plan'){
+    const promise=f.internal.planInteraction(worker,f.host.ledger.get(initial.taskId),signal);void promise.catch(()=>{});
+  }else if(boundary==='operation'){
+    const view=f.store.view(worker.sessionId);view.pending={id:'synthetic-operation'} as any;f.store.put('views',worker.sessionId,view);
+  }else{
+    const promise=f.internal.questionInteraction(worker,{questions:[{id:'source',title:'Synthetic source?'}]},signal);void promise.catch(()=>{});
+    if(boundary==='stopped'||boundary==='stale-generation'){
+      const current=f.worker(initial.taskId);if(boundary==='stopped')current.state='stopped';else current.generation++;
+      f.store.put('superWorkers',current.id,current);
+    }else if(boundary==='deadline'){
+      const goal=f.host.ledger.get(initial.taskId);goal.deadlineAt=new Date(Date.now()-1).toISOString();f.host.ledger.save(goal);
+    }else{
+      const view=f.store.view(worker.sessionId);view.question!.id='unrelated-question';f.store.put('views',worker.sessionId,view);
+    }
+  }
+  assert.deepEqual(f.host.workspace(f.project.id).questions,[]);
+});
+
+test('a question checks already-routed supplements and replaces a deferred old report',async t=>{
+  const f=await fixture(t),initial=await f.start(),worker=f.worker(initial.taskId);
+  const event=await f.admit('补充：使用源环境的同名应用和网关配置。');
+  f.route(event,{action:'followup',task_id:initial.taskId,role_id:f.role.id});f.settleRouter();
+  assert.equal((await f.finish(initial.taskId)).completionDeferred,true);
+  const ask=f.host.profile(worker.sessionId)!.tools.find(tool=>tool.metadata.name==='ask_user_question')!;
+  const result:any=await ask.handler({questions:[{id:'source',title:'Provide the source application.'}]},
+    {abortSignal:new AbortController().signal} as any);
+  assert.equal(result.superseded,true);assert.equal(result.followups[0].id,event.id);
+  assert.equal(f.store.list('superDeferredFinishes').length,0);
+  assert.notEqual((await f.finish(initial.taskId)).completionDeferred,true);
+});
+
+test('question results consume only a complete prefix within the model budget and retain the rest',async t=>{
+  const f=await fixture(t),initial=await f.start(),worker=f.worker(initial.taskId),events:any[]=[];
+  for(let index=0;index<12;index++){
+    const event=await f.admit(`Supplement ${index}: `+'x'.repeat(16200)+` COMPLETE_TAIL_${index}`);
+    f.route(event,{action:'followup',task_id:initial.taskId,role_id:f.role.id});f.settleRouter();events.push(event);
+  }
+  const ask=f.host.profile(worker.sessionId)!.tools.find(tool=>tool.metadata.name==='ask_user_question')!;
+  const result:any=await ask.handler({questions:[{id:'source',title:'Which synthetic source?'}]},
+    {abortSignal:new AbortController().signal} as any);
+  const count=result.followups.length;
+  assert.ok(count>0&&count<events.length);
+  assert.ok(Buffer.byteLength(JSON.stringify(result))<=ask.resultBudget!.maxModelBytes);
+  assert.deepEqual(result.followups,events.slice(0,count).map(event=>({id:event.id,text:event.payload})));
+  assert.deepEqual(f.worker(initial.taskId).invocationInputIds,[initial.event.id,...events.slice(0,count).map(event=>event.id)]);
+  assert.equal(f.store.list<any>('superInputDeliveries').filter(row=>row.state==='consumed').length,count);
+  assert.equal((await f.finish(initial.taskId)).completionDeferred,true,'unread suffix cannot settle with the old report');
+  f.settleWorker(initial.taskId);await f.activate();
+  assert.deepEqual(f.requests.at(-1)!.input.followups,events.slice(count).map(event=>({id:event.id,text:event.payload})));
+});
+
+test('an oversized reference context wakes the question without consuming or truncating that input',async t=>{
+  const f=await fixture(t),initial=await f.start(),worker=f.worker(initial.taskId),payload='x'.repeat(16000);
+  const selected={resourceIds:[],mentions:[],references:Array.from({length:32},()=>({kind:'skill',skill_name:'synthetic',label:payload,start:0,end:payload.length}))};
+  const event=await f.admit(payload,selected);
+  f.route(event,{action:'followup',task_id:initial.taskId,role_id:f.role.id});f.settleRouter();
+  const ask=f.host.profile(worker.sessionId)!.tools.find(tool=>tool.metadata.name==='ask_user_question')!;
+  const result:any=await ask.handler({questions:[{id:'source',title:'Which synthetic source?'}]},
+    {abortSignal:new AbortController().signal} as any);
+  assert.equal(result.superseded,true);assert.deepEqual(result.followups,[]);
+  assert.deepEqual(f.worker(initial.taskId).invocationInputIds,[initial.event.id]);
+  assert.equal(f.store.list('superInputDeliveries').length,0);
+  assert.equal((await f.finish(initial.taskId)).completionDeferred,true);
+  f.settleWorker(initial.taskId);await f.activate();
+  assert.deepEqual(f.requests.at(-1)!.input.followups,[{id:event.id,text:payload}]);
+  assert.deepEqual(f.store.require<any>('superInputs',event.id).selectedReferences,selected);
+});
+
+test('an active guide is consumed only by its exact runtime receipt and cannot leak to another task',async t=>{
+  const f=await fixture(t),initial=await f.start(),worker=f.worker(initial.taskId);
+  const guides:{sessionId:string;input:string;inputId:string}[]=[];
+  f.agents.isRunning=()=>true;
+  f.agents.steer=async(sessionId:string,input:string,inputId:string)=>{guides.push({sessionId,input,inputId});return true;};
+  const event=await f.admit('补充：先查看测试入口。');f.route(event,{action:'followup',task_id:initial.taskId,role_id:f.role.id});f.settleRouter();
+  assert.equal(guides.length,1);assert.equal(guides[0].sessionId,worker.sessionId);
+  assert.deepEqual(JSON.parse(guides[0].input).followups,[{id:event.id,text:event.payload}]);
+  assert.deepEqual(f.worker(initial.taskId).invocationInputIds,[initial.event.id],'queue acknowledgement is not consumption');
+  f.host.inputsConsumed(f.router,[guides[0].inputId]);f.host.inputsConsumed(worker.sessionId,['wrong-input']);
+  assert.deepEqual(f.worker(initial.taskId).invocationInputIds,[initial.event.id]);
+  f.host.inputsConsumed(worker.sessionId,[guides[0].inputId]);f.host.inputsConsumed(worker.sessionId,[guides[0].inputId]);
+  assert.deepEqual(f.worker(initial.taskId).invocationInputIds,[initial.event.id,event.id]);
+  assert.equal(f.store.list<any>('superInputDeliveries')[0].state,'consumed');
+  assert.notEqual((await f.finish(initial.taskId)).completionDeferred,true);
+});
+
+for(const boundary of ['failed-routing','plan','operation','stopped','deadline','stale-generation'] as const)
+test('supplement delivery preserves '+boundary,async t=>{
+  const f=await fixture(t),initial=await f.start(),worker=f.worker(initial.taskId);
+  const guides:string[]=[];f.agents.isRunning=()=>true;
+  f.agents.steer=async(_sessionId:string,_input:string,inputId:string)=>{guides.push(inputId);return true;};
+  if(boundary==='plan'){
+    const result=f.internal.planInteraction(worker,f.host.ledger.get(initial.taskId),new AbortController().signal);void result.catch(()=>{});
+  }
+  if(boundary==='operation'){
+    const view=f.store.view(worker.sessionId);view.pending={id:'synthetic-operation'} as any;f.store.put('views',worker.sessionId,view);
+  }
+  const event=await f.admit('补充：使用新提供的配置线索。');f.route(event,{action:'followup',task_id:initial.taskId,role_id:f.role.id});
+  if(boundary==='stopped'){
+    const current=f.worker(initial.taskId);current.state='stopped';f.store.put('superWorkers',current.id,current);
+  }
+  if(boundary==='deadline'){
+    const goal=f.host.ledger.get(initial.taskId);goal.deadlineAt=new Date(Date.now()-1).toISOString();f.host.ledger.save(goal);
+  }
+  f.settleRouter(boundary==='failed-routing'?'synthetic routing failure':undefined);
+  if(boundary==='stale-generation'){
+    assert.equal(guides.length,1);
+    const current=f.worker(initial.taskId);current.generation++;f.store.put('superWorkers',current.id,current);
+    f.host.inputsConsumed(worker.sessionId,guides);
+  }else assert.equal(guides.length,0);
+  assert.deepEqual(f.worker(initial.taskId).invocationInputIds,[initial.event.id]);
+  if(boundary==='plan')assert.equal(f.internal.interactions.size,1,'supplements do not approve plans');
+});
+
+test('a question racing an accepted guide wakes without injecting the queued supplement twice',async t=>{
+  const f=await fixture(t),initial=await f.start(),worker=f.worker(initial.taskId);
+  const ids:string[]=[];f.agents.isRunning=()=>true;
+  f.agents.steer=async(_sessionId:string,_input:string,inputId:string)=>{ids.push(inputId);return true;};
+  const event=await f.admit('补充：先检查已给出的源配置。');f.route(event,{action:'followup',task_id:initial.taskId,role_id:f.role.id});f.settleRouter();
+  const ask=f.host.profile(worker.sessionId)!.tools.find(tool=>tool.metadata.name==='ask_user_question')!;
+  const result:any=await ask.handler({questions:[{id:'source',title:'Which source?'}]},{abortSignal:new AbortController().signal} as any);
+  assert.equal(result.superseded,true);assert.deepEqual(result.followups,[]);assert.deepEqual(result.pendingInputIds,ids);
+  assert.deepEqual(f.worker(initial.taskId).invocationInputIds,[initial.event.id]);
+  f.host.inputsConsumed(worker.sessionId,ids);
+  assert.deepEqual(f.worker(initial.taskId).invocationInputIds,[initial.event.id,event.id]);
+});
+
+for (const fail of [false, true]) test(`a committed assignment shows preparation before Pilot settles without starting execution (routing failure: ${fail})`, async t => {
+  const f = await fixture(t), event = await f.admit('检查本地虚构文字。');
+  const handoff = f.route(event, {action: 'create', title: '即时接单状态', role_id: f.role.id});
+  const row = f.host.workers(f.project.id).find(worker => worker.id === handoff.workerId)!;
+  assert.equal(row.activity?.phase, 'queued'); assert.equal(row.activity?.label, '准备处理');
+  assert.equal(row.activity?.sourceMessageId, event.messageId); assert.equal(row.activity?.sourceSessionId, f.router);
+  await f.activate();
+  assert.equal(f.requests.filter(request => request.sessionId === handoff.sessionId).length, 0, 'preparation never bypasses routing');
+  f.settleRouter(fail ? 'synthetic routing failure' : undefined); await f.activate();
+  assert.equal(f.worker(handoff.taskId).state, fail ? 'parked' : 'active');
+  assert.equal(f.requests.filter(request => request.sessionId === handoff.sessionId).length, fail ? 0 : 1);
+  const activity = f.host.workers(f.project.id).find(worker => worker.id === handoff.workerId)?.activity;
+  assert.equal(activity?.phase, fail ? undefined : 'queued');
+  const session = f.store.session(f.router);
+  f.store.put('sessions', session.id, {...session, status:fail ? 'failed' : 'completed'});
+  assert.equal(f.host.decorate(f.store.snapshot(f.router)).pilotWorkPending, fail ? undefined : true);
+});
+
+test('a group keeps its claimed specialist in preparation until execution starts or settles', async t => {
+  const f = await fixture(t);
+  const second = {...f.role,id:'role-notes',roleKey:'notes',name:'记录专员'};
+  f.store.put('superRoles', second.id, second);
+  const group = f.host.conversations.createGroup(f.project.id, {
+    title:'交接验证群',roleIds:[f.role.id,second.id],requestId:'create-handoff-group',
+  });
+  const message = await f.host.sendGroupMessage(f.project.id, group.sessionId, {text:'整理样例清单',requestId:'group-handoff'});
+  assert.ok('id' in message);
+  const event = f.store.list<any>('superInputs').find(input => input.messageId === message.id)!;
+  await f.activate();
+  const handoff = f.internal.route(group.sessionId, {
+    event_id:event.id,part_key:'work',action:'create',role_id:f.role.id,title:'整理样例清单',quote:event.payload,reason:'本轮请求',
+  });
+  const groupSession = f.store.session(group.sessionId);
+  f.store.put('sessions', group.sessionId, {...groupSession,status:'completed'});
+  f.store.put('views', group.sessionId, {...f.store.view(group.sessionId),status:'completed'});
+  f.internal.routerFinished(group.sessionId);
+  const snapshot = () => f.host.decorate(f.store.snapshot(group.sessionId));
+  const activity = () => f.host.workspace(f.project.id).workers.find(worker => worker.id === handoff.workerId)?.activity;
+  assert.equal(snapshot().pilotWorkPending, true);
+  const pilotSession = f.store.session(f.router);
+  f.store.put('sessions', f.router, {...pilotSession,status:'completed'});
+  assert.equal(f.host.decorate(f.store.snapshot(f.router)).pilotWorkPending, undefined, 'group work does not appear in Lake’s main chat');
+  await f.activate();
+  assert.equal(f.worker(handoff.taskId).state, 'active');
+  assert.equal(activity()?.phase, 'queued');
+  assert.equal(activity()?.label, '准备处理');
+  assert.equal(activity()?.sourceMessageId, message.id);
+  assert.equal(snapshot().pilotWorkPending, true);
+  Object.assign(f.agents, {isRunning:()=>true,currentActivity:()=>undefined});
+  assert.equal(activity()?.phase, 'thinking');
+  assert.equal(snapshot().pilotWorkPending, true);
+  await f.read(handoff.taskId);
+  await f.finish(handoff.taskId);
+  f.settleWorker(handoff.taskId);
+  assert.equal(snapshot().pilotWorkPending, undefined);
+  assert.equal(activity(), undefined);
+});
+
+test('Pilot accepts B and C during A, routes their exact sources in order and keeps same-role tasks independent',async t=>{
+ const f=await fixture(t);
+ const send=async(text:string)=>{const message=await f.host.send(f.router,text) as {id:string};return f.store.list<any>('superInputs').find(e=>e.messageId===message.id)!;};
+ const a=await send('A：检查当前项目文件。');await f.activate();
+ const batch=f.internal.batches.get(f.router);
+ const b=await send('B：同一专员另做一项独立目录检查。'),c=await send('C：给 A 补充检查要求。');
+ await f.activate();
+ assert.equal(f.internal.batches.get(f.router),batch,'new inputs never replace the active routing context');
+ assert.equal(f.store.messages(f.router).filter(m=>m.role==='user').length,3);
+ assert.equal(f.requests.filter(r=>r.sessionId===f.router).length,1);
+ assert.deepEqual(batch.eventIds,[a.id]);assert.deepEqual(f.aborted,[]);
+ const first=f.route(a,{action:'create',title:'A 项目文件检查',role_id:f.role.id});
+ f.settleRouter();await f.activate();
+ const original=f.worker(first.taskId),generation=original.generation;
+ assert.equal(original.state,'active');assert.deepEqual(f.internal.batches.get(f.router).eventIds,[b.id]);
+ const second=f.route(b,{action:'create',title:'B 独立目录检查',role_id:f.role.id});
+ f.settleRouter();await f.activate();
+ assert.equal(f.worker(second.taskId).state,'active');
+ assert.notEqual(second.taskId,first.taskId);assert.notEqual(second.sessionId,first.sessionId);
+ assert.equal(f.worker(first.taskId).generation,generation);
+ assert.deepEqual(f.internal.batches.get(f.router).eventIds,[c.id]);
+ f.route(c,{action:'followup',task_id:first.taskId,role_id:f.role.id});f.settleRouter();
+ assert.deepEqual(f.requests.filter(r=>r.sessionId===f.router).map(r=>r.sourceMessageIds),[[a.messageId],[b.messageId],[c.messageId]]);
+ assert.deepEqual(f.worker(first.taskId).inputEventIds,[a.id,c.id]);
+ assert.deepEqual(f.worker(second.taskId).inputEventIds,[b.id],'a supplement to A never enters B even when the role is identical');
+ assert.equal((await f.finish(first.taskId)).completionDeferred,true);
+ f.settleWorker(first.taskId);await f.activate();
+ const continuation=f.requests.filter(r=>r.sessionId===first.sessionId).at(-1)!;
+ assert.deepEqual(continuation.input.followups,[{id:c.id,text:c.payload}]);
+ assert.equal(f.worker(first.taskId).taskId,first.taskId);assert.equal(f.worker(second.taskId).state,'active');
+ assert.deepEqual(f.aborted,[]);assert.equal(f.steering(),0,'a queued SDK acknowledgement is not treated as consumed input');
+});
+
+test('one message can supplement an active task and create joint new work for the same and another specialist',async t=>{
+ const f=await fixture(t),first=await f.start(),original=f.worker(first.taskId);
+ const other={...f.role,id:'role-evidence',roleKey:'evidence',name:'资料专员'};f.store.put('superRoles',other.id,other);
+ const event=await f.admit('给原检查补充日志；并请项目检查员和资料专员共同整理另一份清单。');
+ f.route(event,{part_key:'old-task',action:'followup',task_id:first.taskId,role_id:f.role.id,quote:'给原检查补充日志'});
+ const joint=f.route(event,{part_key:'new-task',action:'create',title:'独立资料清单',role_ids:[f.role.id,other.id],quote:'项目检查员和资料专员共同整理另一份清单',
+  role_instructions:[{role_id:f.role.id,instruction:'整理项目部分'},{role_id:other.id,instruction:'整理资料部分'}]});
+ f.settleRouter();await f.activate();
+ assert.equal(joint.assignments.length,2);assert.notEqual(joint.taskId,first.taskId);
+ assert.equal(f.worker(first.taskId).sessionId,original.sessionId);
+ assert.deepEqual(f.worker(first.taskId).inputEventIds,[first.event.id,event.id]);
+ for(const member of joint.assignments){assert.notEqual(member.workerId,original.id);assert.deepEqual(f.worker(member.executionId).inputEventIds,[event.id]);}
+ assert.equal(f.host.workers(f.project.id).filter(w=>w.roleId===f.role.id).length,2);
+ assert.equal(f.store.list<any>('superWorkers').filter(w=>w.state==='active').length,2,'the existing project capacity still applies');
+ assert.equal((await f.finish(first.taskId)).completionDeferred,true);assert.deepEqual(f.aborted,[]);
+});
+
+test('a shared supplement reaches each selected existing task once without creating or stopping work',async t=>{
+ const f=await fixture(t),a=await f.start(),other={...f.role,id:'role-second',roleKey:'second'};f.store.put('superRoles',other.id,other);
+ const eventB=await f.admit('另一位专员检查独立清单。'),b=f.route(eventB,{action:'create',title:'独立清单',role_id:other.id});
+ f.settleRouter();await f.activate();
+ const supplement=await f.admit('请两位专员给原任务都补充当前日志。');
+ for(const [part,taskId,roleId] of [['first',a.taskId,f.role.id],['second',b.taskId,other.id]])
+  f.route(supplement,{part_key:part,action:'followup',task_id:taskId,role_id:roleId});
+ f.settleRouter();
+ for(const taskId of [a.taskId,b.taskId]){assert.equal((await f.finish(taskId)).completionDeferred,true);f.settleWorker(taskId);}
+ await f.activate();
+ assert.equal(f.store.list('superWorkers').length,2);
+ for(const taskId of [a.taskId,b.taskId]){
+  const worker=f.worker(taskId),request=f.requests.filter(r=>r.sessionId===worker.sessionId).at(-1)!;
+  assert.equal(worker.generation,2);assert.deepEqual(request.input.followups,[{id:supplement.id,text:supplement.payload}]);
+ }
+ assert.deepEqual(f.aborted,[]);
+});
 
 test('specialist report Agent identity stays frozen and legacy projection never rewrites history or crosses bindings',async t=>{
  const f=await fixture(t),work=await f.start(),worker=f.worker(work.taskId);
@@ -88,9 +404,9 @@ test('Pilot shared dialogue runs independent replies and an explicitly requested
   const f=await fixture(t),event=await f.admit('全部干员亲自回应，最后由 Pilot 综合意见。');
   const invite=f.host.profile(f.router)!.tools.find(entry=>entry.metadata.name==='convene_specialists')!;
   const input={event_id:event.id,part_key:'attendance',quote:event.payload,instruction:'请每位干员亲自回应',audience:'all',summarize:true};
-  const round:any=await invite.handler(input,{} as any);
+  const round:any=await invite.handler(input,{abortSignal:new AbortController().signal} as any);
   assert.equal(round.members.length,1);assert.equal(round.members[0].roleId,f.role.id);
-  assert.equal((await invite.handler(input,{} as any) as any).id,round.id);
+  assert.equal((await invite.handler(input,{abortSignal:new AbortController().signal} as any) as any).id,round.id);
   assert.equal(f.requests.length,0);
   f.settleRouter();await f.activate();
   assert.equal(f.requests.length,1);assert.equal(f.requests[0].sessionId,round.members[0].sessionId);
@@ -111,7 +427,7 @@ test('Pilot shared dialogue runs independent replies and an explicitly requested
 test('Pilot stop cancels dialogue speakers and prevents a late response or summary',async t=>{
   const f=await fixture(t),event=await f.admit('全部干员报数！');
   const invite=f.host.profile(f.router)!.tools.find(entry=>entry.metadata.name==='convene_specialists')!;
-  const round:any=await invite.handler({event_id:event.id,part_key:'attendance',quote:event.payload,instruction:'报数',audience:'all'},{} as any);
+  const round:any=await invite.handler({event_id:event.id,part_key:'attendance',quote:event.payload,instruction:'报数',audience:'all'},{abortSignal:new AbortController().signal} as any);
   f.settleRouter();await f.activate();await f.host.stopWorkspace(f.project.id,f.router);
   f.store.put('views',round.members[0].sessionId,{...f.store.view(round.members[0].sessionId),status:'completed'});
   f.host.settled(round.members[0].sessionId,{response:'迟到的报到'});await f.activate();
@@ -133,9 +449,15 @@ test("only current unfinished business work requests a final report, without cha
 test('specialist creation persists a random available model, replays once and preserves frozen Workers on later edits',async t=>{
  const f=await fixture(t),event=await f.admit('创建一个巡检专员，负责检查项目。');
  const input={event_id:event.id,part_key:'create',action:'create',role_key:'new-checker',name:'巡检专员',duties:'检查项目',quote:event.payload};
- const saved=f.internal.manage(f.router,input),binding=saved.execution;
+ const tool=f.internal.routerEntries(f.router).find((entry:any)=>entry.metadata.name==='manage_specialist')!;
+ const {savedExecution,...saved}=await tool.handler(input,{abortSignal:new AbortController().signal});
+ const binding=saved.execution;
  assert.equal(binding.kind,'native');assert.equal(binding.model.providerId,'fixture-models');assert.ok(['model-a','model-b'].includes(binding.model.modelId));
+ assert.deepEqual(savedExecution,{agentName:'Lake 原生',modelName:binding.model.modelId},'the reply can use the saved model name without another tool call');
  const provider=f.store.modelProvider('fixture-models')!;provider.enabled=false;f.store.put('providers',provider.id,provider);
+ (f.agents as any).external={registry:{get:()=>({enabled:true})},status:async()=>{throw Error('replayed creation must not rediscover executors');}};
+ assert.deepEqual(await tool.handler(input,{abortSignal:new AbortController().signal}),{...saved,savedExecution});
+ delete (f.agents as any).external;
  assert.deepEqual(f.internal.manage(f.router,input),saved,'the same creation returns its receipt even if the available pool changes');
  assert.equal(f.store.list('superRoleMutations').length,1);
  const reopened=await LakeStore.open(f.store.home,f.store.data);try{assert.deepEqual(reopened.require<any>('superRoles',saved.id).execution,binding);}finally{reopened.db.close();}
@@ -152,16 +474,89 @@ test('specialist creation persists a random available model, replays once and pr
  assert.equal(f.store.modelSelection(),undefined,'role configuration never changes Pilot selection');
 });
 
+function recordCodexConnection(f:Awaited<ReturnType<typeof fixture>>, revision:number, connection:Pick<CodexConnectionProbe,'authenticated'|'model'>) {
+ const registry=new ExternalAgentRegistry(f.store,{codexHome:join(f.store.home,'codex')});
+ const key=f.project.id+':codex',profile=registry.get(f.project.id,'codex');
+ f.store.put('acpProfiles',key,{...profile,enabled:true,revision});
+ f.store.put<CodexConnectionProbe>('acpProbes',key,{
+   connectionVersion:codexConnectionVersion,revision,authentication:profile.authentication,ready:true,...connection
+ });
+ Object.assign(f.agents,{external:{registry}});
+}
+
 test('model-only specialist creation keeps the requested model and freezes its compatible Codex Agent',async t=>{
- const f=await fixture(t),profile={id:'codex',projectId:f.project.id,revision:7,enabled:true};
- (f.agents as any).external={registry:{get:()=>profile}};
- f.store.put('acpProbes',f.project.id+':codex',{revision:7,authentication:'codex-local',ready:true,authenticated:true,model:'gpt-6.1-sol'});
+ const f=await fixture(t);
+ recordCodexConnection(f,7,{authenticated:true,model:'gpt-6.1-sol'});
  const event=await f.admit('创建专员，使用 gpt-6.1-sol。');
  const saved=f.internal.manage(f.router,{event_id:event.id,part_key:'create',action:'create',role_key:'sol-checker',name:'Sol 检查员',duties:'检查项目',model_id:'gpt-6.1-sol',quote:event.payload});
  assert.deepEqual(saved.execution,{kind:'acp',agent:'codex',model:{modelId:'gpt-6.1-sol'}});
  const work=await f.admit('检查项目。'),task=f.route(work,{action:'create',title:'检查项目',role_id:saved.id});
  assert.deepEqual(f.worker(task.taskId).roleSnapshot.execution,{...saved.execution,revision:7});
  assert.deepEqual(f.internal.listRoles(f.project.id).items.find((role:any)=>role.id===saved.id).execution,saved.execution);
+});
+
+test('Pilot creates a configured specialist and its first assignment atomically, then reuses its identity', async t => {
+  const f = await fixture(t);
+  const route = f.internal.routerEntries(f.router).find((entry: any) => entry.metadata.name === 'route_work');
+  const context = {abortSignal: new AbortController().signal};
+  let probes = 0;
+  (f.agents as any).external = {registry: {get: () => ({enabled: true})}, status: async () => {probes++; return [];}};
+  const event = await f.admit('请建一位名叫云杉的校对，使用原生 model-a，负责中文校对，并让它检查这段文字。');
+  const profile = {name: '云杉', duties: '中文校对', avatar_id: 'beaver', execution: {kind: 'native'}, model_id: 'model-a'};
+  const input = {event_id: event.id, part_key: 'proofread', quote: event.payload, reason: '校对要求', action: 'create',
+    role_key: 'proofreader', new_specialist: profile, title: '检查这段文字'};
+  const [receipt, retry] = await Promise.all([route.handler(input, context), route.handler(input, context)]);
+  assert.equal(retry.taskId, receipt.taskId);
+  assert.equal(receipt.assignments[0].roleName, '云杉');
+  assert.deepEqual(receipt.assignments[0].savedExecution, {agentName: 'Lake 原生', modelName: 'model-a'});
+  const saved = f.store.require<any>('superRoles', receipt.roleId);
+  assert.equal(saved.duties, profile.duties);
+  assert.equal(saved.avatarId, 'beaver');
+  assert.deepEqual(saved.execution, {kind:'native', model:{providerId:'fixture-models', modelId:'model-a'}});
+  assert.deepEqual(f.worker(receipt.taskId).roleSnapshot, saved);
+  assert.equal(f.store.list('superChannels').filter((channel:any) => channel.roleId === saved.id).length, 1);
+  assert.equal(f.store.list('superWorkers').length, 1);
+  f.settleRouter();
+
+  const next = await f.admit('请云杉再校对一段。');
+  const nextInput = {...input, event_id: next.id, quote: next.payload};
+  await assert.rejects(route.handler({...nextInput, new_specialist: {...profile, duties: '其他职责'}}, context), /role_key exists/);
+  const reused = await route.handler({...nextInput, new_specialist: undefined}, context);
+  assert.equal(reused.roleId, saved.id);
+  assert.notEqual(reused.taskId, receipt.taskId);
+  assert.deepEqual(f.store.require('superRoles', saved.id), saved);
+  const supplement = await f.admit('补充对第二段的检查要求。');
+  await route.handler({event_id: supplement.id, quote: supplement.payload, part_key: 'extra', reason: '补充', action: 'followup',
+    task_id: reused.taskId, role_id: saved.id}, context);
+  assert.equal(probes, 0, 'explicit native creation, reuse and followup never wait for Codex');
+
+  const invalid = await f.admit('请再建一个翻译并派单。');
+  await assert.rejects(route.handler({...input, event_id: invalid.id, quote: invalid.payload, role_key: 'translator',
+    resource_ids: ['outside-this-event']}, context), /subset/);
+  assert.equal(f.store.list<any>('superRoles').some(role => role.roleKey === 'translator'), false);
+  assert.equal(f.store.list('superWorkers').length, 2);
+});
+
+test('specialist directory searches full duties with stable pagination and project isolation', async t => {
+  const f = await fixture(t);
+  for (const id of ['a', 'b', 'hidden', 'retired']) f.store.put('superRoles', id, {...f.role, id, roleKey: id, name: '校对',
+    duties: '检查 PostgreSQL 慢查询', ...(id === 'hidden' && {projectId: 'other'}), ...(id === 'retired' && {deletedAt: 'yesterday'})});
+  const search = f.internal.routerEntries(f.router).find((entry: any) => entry.metadata.name === 'list_specialists');
+  const query = {query: 'ＰＯＳＴＧＲＥＳＱＬ', limit: 1};
+  const first = await search.handler(query, {}), next = await search.handler({...query, cursor: first.nextCursor}, {});
+  assert.deepEqual([...first.items, ...next.items].map(role => role.id), ['a', 'b']);
+  assert.equal(next.nextCursor, '');
+  assert.equal(next.items[0].duties, '检查 PostgreSQL 慢查询');
+});
+
+test('Pilot freezes an unbound Worker to the exact local Codex default',async t=>{
+ const f=await fixture(t);
+ recordCodexConnection(f,1,{authenticated:true,model:'gpt-6.2-astra'});
+ const execution={kind:'acp',agent:'codex'};
+ f.store.put('superRoles',f.role.id,{...f.role,execution});
+ const event=await f.admit('检查隔离项目。'),task=f.route(event,{action:'create',title:'检查项目',role_id:f.role.id});
+ assert.deepEqual(f.worker(task.taskId).roleSnapshot.execution,{...execution,revision:1,model:{modelId:'gpt-6.2-astra'}});
+ assert.deepEqual(f.store.require<any>('superRoles',f.role.id).execution,execution);
 });
 
 test('implicit specialist creation saves its default once and an empty model pool cannot create a role',async t=>{
@@ -248,11 +643,11 @@ test('the shared avatar catalog is discoverable by Chinese name, alias and exact
 
 test('Pilot delegation reports a missing local Codex login after a successful connection without creating a task',async t=>{
   const f=await fixture(t);
-  (f.agents as any).external={registry:{get:()=>({id:'codex',projectId:f.project.id,revision:1,enabled:true})}};
+  recordCodexConnection(f,1,{authenticated:false});
   f.store.put('superRoles',f.role.id,{...f.role,execution:{kind:'acp',agent:'codex'}});
-  f.store.put('acpProbes',f.project.id+':codex',{revision:1,ready:true,authentication:'codex-local',authenticated:false});
   const event=await f.admit('检查当前服务器状态');
-  assert.throws(()=>f.route(event,{action:'create',role_id:f.role.id,title:'检查服务器'}),/本机 Codex 尚未登录/);
+  assert.throws(()=>f.route(event,{action:'create',role_id:f.role.id,title:'检查服务器'}),
+    /专员「项目检查员」的本机 Codex 执行配置不可用。本机 Codex 尚未登录/);
   assert.equal(f.store.list('superWorkers').length,0);
   assert.equal(f.store.list('superGoals').length,0);
 });
@@ -479,7 +874,8 @@ test("predecessor is context, cannot reuse an old event, cross scope, waive curr
   assert.throws(() => f.route(event, { action: "create", title: "检查", role_id: other.id, predecessor_task_id: source.id }), /project and specialist/);
   const foreign = f.store.createProject("foreign");
   f.store.put("superGoals", "foreign-goal", { ...f.host.ledger.get(source.id), id: "foreign-goal", projectId: foreign.id });
-  assert.throws(() => f.route(event, { action: "create", title: "检查", role_id: f.role.id, predecessor_task_id: "foreign-goal" }), /project and specialist/);
+  assert.throws(() => f.route(event, { action: "create", title: "检查", role_id: f.role.id, predecessor_task_id: "foreign-goal" }),
+    {status:404,message:"任务不属于当前 Pilot 对话"});
   const options = f.store.session(f.router); options.options.denyLocalExecution = true; f.store.put("sessions", f.router, options);
   const next = f.route(event, { action: "create", title: "重新检查", role_id: f.role.id, predecessor_task_id: source.id });
   f.settleRouter(); await f.activate();
@@ -500,6 +896,7 @@ for (const routerFirst of [false, true]) test(`accepted followup crosses complet
   assert.deepEqual(f.worker().invocationInputIds, [event.id]); assert.equal(f.worker().generation, 2);
   assert.deepEqual(f.requests.at(-1)!.input.followups, [{ id: event.id, text: event.payload }]);
   await f.read(); await f.finish(); f.settleWorker();
+  assert.equal(f.store.messages(f.router).find(message => message.author?.taskId === initial.taskId)?.replyToMessageId, event.messageId);
   const goal = f.host.ledger.get(initial.taskId);
   assert.equal(goal.status, "completed"); assert.equal(goal.deadlineAt, before.deadlineAt); assert.equal(goal.roundLimit, before.roundLimit);
   assert.equal(f.store.list("superGoals").length, 1);
@@ -566,10 +963,35 @@ for(const readOnly of [true,false])test(`stop waits for ${readOnly?'read':'opaqu
  release();await settled;await Promise.all([stopping,duplicate]);
  const report=f.store.messages(f.router).filter(m=>m.author?.taskId===a.taskId);
  assert.equal(report.length,1);assert.equal(report[0]!.text,'已停止这次工作。');
+ assert.equal(report[0]!.replyToMessageId, a.event.messageId);
  assert.equal(f.host.ledger.get(a.taskId).status,'cancelled');
  const op=f.store.list<any>('superOperations').find(o=>o.callId==='in-flight');assert.equal(op.status,readOnly?'failed':'unknown');
  f.settleWorker(a.taskId);assert.equal(f.store.messages(f.router).filter(m=>m.author?.taskId===a.taskId).length,1,'late completion cannot add another stop report');
  await f.finish(b.taskId);f.settleWorker(b.taskId);assert.equal(f.host.ledger.get(b.taskId).acceptanceState,"not_evaluated");
+ assert.equal(f.store.messages(f.router).find(message => message.author?.taskId === b.taskId)?.replyToMessageId, event.messageId);
+});
+
+test('legacy reports recover only an exact single source on projection', async t => {
+  const f = await fixture(t), a = await f.start();
+  await f.host.stopTask(a.taskId);
+  const report = f.store.messages(f.router).find(message => message.author?.taskId === a.taskId)!;
+  const channel = f.store.messages(report.author!.channelSessionId!).find(message => message.author?.taskId === a.taskId)!;
+  assert.equal(channel.replyToMessageId, undefined);
+
+  const {replyToMessageId, ...legacy} = report;
+  f.store.put('messages', report.id, legacy);
+  const restored = () => f.host.decorate(f.store.snapshot(f.router)).messages.find(message => message.id === report.id)!;
+  assert.equal(restored().replyToMessageId, a.event.messageId);
+  assert.equal(f.store.get<typeof report>('messages', report.id)!.replyToMessageId, undefined);
+  assert.equal(f.internal.reportMessage({...legacy, id:'report_unrelated'}).replyToMessageId, undefined);
+  const worker = f.worker(a.taskId);
+  f.store.put('superWorkers', worker.id, {...worker, inputEventIds:[a.event.id, 'another-input']});
+  assert.equal(restored().replyToMessageId, undefined);
+  f.store.put('superWorkers', worker.id, worker);
+  f.store.put('superInputs', a.event.id, {...a.event, projectId:'different-project'});
+  assert.equal(restored().replyToMessageId, undefined);
+  f.store.put('superInputs', a.event.id, {...a.event, sessionId:channel.sessionId});
+  assert.equal(restored().replyToMessageId, undefined);
 });
 
 test('stopping the remaining reply after business acceptance preserves the accepted goal and receipts',async t=>{
@@ -631,6 +1053,28 @@ test("cold restart and unrelated conversation never resume an interrupted worker
     assert.equal(f.worker().state, "parked"); assert.equal(recovered.ledger.get(initial.taskId).status, "paused");
     assert.equal(f.requests.length, 1); assert.equal(f.store.list("superAcceptance").length, 0);
   } finally { await recovered.close(); }
+});
+
+test('a queued legacy Lake Agent assignment is parked and cannot be resumed as Codex', async t => {
+  const f = await fixture(t);
+  const event = await f.admit('检查当前项目文件。');
+  const {taskId} = f.route(event, {action: 'create', title: '检查当前项目文件', role_id: f.role.id});
+  f.settleRouter();
+  const original = f.worker(taskId);
+  await f.host.close();
+
+  const host = new LakeSuperagent(f.store, f.agents as any);
+  try {
+    await (host as any).pump();
+    const goal = host.ledger.get(taskId);
+    assert.equal(goal.status, 'paused');
+    assert.equal(f.worker(taskId).state, 'parked');
+    assert.deepEqual(f.worker(taskId).roleSnapshot, original.roleSnapshot);
+    assert.equal(f.requests.filter(request => request.sessionId === original.sessionId).length, 0);
+    await assert.rejects(host.control(goal.sessionId, {goalId: goal.id, revision: goal.revision, command: 'resume'}), /发起新的 Codex 任务/);
+  } finally {
+    await host.close();
+  }
 });
 
 for (const limit of ["deadline"]) test(`deferred completion preserves the original ${limit} limit and reports it`, async (t) => {
@@ -1150,6 +1594,78 @@ test("snapshot verifies a corrected missing recipient against the original durab
   assert.equal((project([success,failed])[1]!.data as any).routingRecovery,undefined);
   assert.equal((project([failed])[0]!.data as any).routingRecovery,undefined);
   assert.equal(JSON.stringify([failed,success]),before);assert.equal(JSON.stringify(f.store.list('superDecisions')),decisions);
+});
+
+
+async function resourceSelectionRecoveryFixture(t:{after(fn:()=>Promise<void>):void}) {
+  const f=await fixture(t),resource=f.store.catalog().resources.find(item=>item.projectId===f.project.id)!;
+  const original=await f.admit("检查本项目当前文件",{resourceIds:[resource.id],mentions:[],references:[]});
+  const previous=f.route(original,{action:'create',title:'检查当前文件',role_id:f.role.id,resource_ids:[resource.id]});
+  f.settleRouter();await f.activate();await f.read(previous.taskId);await f.finish(previous.taskId);f.settleWorker(previous.taskId);
+  const event=await f.admit('再查一下'),args={event_id:event.id,part_key:'work',action:'create',title:'复查当前文件',role_id:f.role.id,
+    predecessor_task_id:previous.taskId,quote:event.payload,reason:'current human instruction'};
+  const invalid={...args,resource_ids:[resource.id]};
+  let failure='';
+  const goalsBefore=JSON.stringify(f.store.list('superGoals')),decisionsBefore=JSON.stringify(f.store.list('superDecisions'));
+  assert.throws(()=>f.route(event,invalid),(error:any)=>{assert.equal(error.status,400);failure=error.message;return failure==="resource_ids must be a nonempty subset of this human event's selected resource IDs"});
+  assert.equal(JSON.stringify(f.store.list('superGoals')),goalsBefore);assert.equal(JSON.stringify(f.store.list('superDecisions')),decisionsBefore);
+  const receipt=f.route(event,args),root='resource-correction-root';
+  const failed={id:'selection-failure',type:'operation',title:'route_work',status:'failed',at:'2026-11-16T00:00:01Z',content:failure,data:{root_turn_id:root,arguments:invalid}};
+  const success={...failed,id:'selection-success',status:'completed',at:'2026-11-16T00:00:02Z',content:JSON.stringify(receipt),data:{root_turn_id:root,arguments:args}};
+  const project=(cards:any[])=>f.host.routingView(f.router,{...f.store.view(f.router),cards}).cards;
+  return {...f,event,args,invalid,receipt,previous,resource,failed,success,project};
+}
+
+test('copied predecessor resource selection stays rejected until an exact new handoff proves its correction',async t=>{
+  const f=await resourceSelectionRecoveryFixture(t),{failed,success}=f;
+  const cards=JSON.stringify([failed,success]),ledger=JSON.stringify(['superGoals','superOperations','superDecisions','superTaskPredecessors'].map(table=>f.store.list(table)));
+  assert.equal((f.project([failed])[0]!.data as any).routingRecovery,undefined,'no successful handoff means the failure remains');
+  const proof={kind:'corrected_resource_selection',recoveredBy:success.id};
+  assert.deepEqual((f.project([failed,success])[0]!.data as any).routingRecovery,proof);
+  const shown=f.host.decorate({...f.store.snapshot(f.router),ai:{...f.store.view(f.router),cards:[failed,success]}}).ai!.cards;
+  assert.deepEqual((shown[0]!.data as any).routingRecovery,proof);
+  assert.equal(shown[0]!.status,'failed');assert.equal(shown[0]!.content,failed.content,'only the display annotation changes');
+  assert.equal(JSON.stringify([failed,success]),cards);assert.equal(JSON.stringify(['superGoals','superOperations','superDecisions','superTaskPredecessors'].map(table=>f.store.list(table))),ledger);
+  assert.notEqual(f.receipt.taskId,f.previous.taskId);assert.equal(f.host.ledger.get(f.previous.taskId).status,'completed');
+});
+
+test('selection correction cannot cross roots, human inputs, recipients, predecessor targets or other request changes',async t=>{
+  const f=await resourceSelectionRecoveryFixture(t),{failed,success}=f;
+  const negative=(first:any,second:any=success)=>assert.equal((f.project([first,second])[0]!.data as any).routingRecovery,undefined);
+  for(const change of [{event_id:'other'},{part_key:'other'},{role_id:'other'},{predecessor_task_id:'other'},{title:'other'},{quote:'other'},
+    {evidence_task_ids:['other']},{role_instructions:[{role_id:f.role.id,instruction:'other'}]}])
+    negative({...failed,data:{...failed.data,arguments:{...f.invalid,...change}}});
+  negative({...failed,data:{...failed.data,root_turn_id:'other'}});
+  negative({...failed,content:'Permission denied'});negative({...failed,title:'Bash'});
+  for(const resource_ids of [undefined,[],['unrelated'],[f.resource.id,f.resource.id],[''],[1]])
+    negative({...failed,data:{...failed.data,arguments:{...f.invalid,resource_ids}}});
+  negative(failed,{...success,status:'running'});negative(failed,{...success,status:'failed'});
+  negative(failed,{...success,content:JSON.stringify({...f.receipt,id:'not-committed'})});
+  negative(failed,{...success,data:{...success.data,arguments:{...f.args,resource_ids:[]}}});
+  negative(failed,{...success,data:{...success.data,arguments:{...f.args,reason:'different from durable decision'}}});
+  assert.equal((f.project([success,failed])[1]!.data as any).routingRecovery,undefined,'earlier success cannot recover a later failed call');
+});
+
+test('selection recovery requires empty current selection and exact frozen predecessor and new worker ownership',async t=>{
+  const f=await resourceSelectionRecoveryFixture(t),{failed,success}=f;
+  const proof=()=>((f.project([failed,success])[0]!.data as any).routingRecovery);
+  const mutate=(table:string,key:string,changes:Record<string,unknown>)=>{
+    const before=f.store.require<any>(table,key);f.store.put(table,key,{...before,...changes});
+    assert.equal(proof(),undefined,table+JSON.stringify(changes));f.store.put(table,key,before);
+  };
+  mutate('superInputs',f.event.id,{selectedReferences:{resourceIds:[f.resource.id],mentions:[],references:[]}});
+  mutate('superInputs',f.event.id,{projectId:'other'});
+  mutate('superTaskPredecessors',f.receipt.taskId,{resourceIds:['other']});
+  mutate('superTaskPredecessors',f.receipt.taskId,{resourceIds:[f.resource.id,'other']});
+  mutate('superTaskPredecessors',f.receipt.taskId,{roleId:'other'});
+  mutate('superTaskPredecessors',f.receipt.taskId,{taskRef:{id:'other',revision:1,hash:'other'}});
+  mutate('superTaskPredecessors',f.receipt.taskId,{historicalContextOnly:false});
+  const worker=f.worker(f.receipt.taskId);
+  for(const changes of [{sourceEventId:'other'},{projectId:'other'},{taskId:'other'},{roleId:'other'},{sessionId:'other'}])mutate('superWorkers',worker.id,changes);
+  for(const changes of [{sourceEventId:'other'},{projectId:'other'},{workerId:'other'},{roleId:'other'},{sessionId:'other'}])mutate('superGoals',f.receipt.taskId,changes);
+  mutate('superGoals',f.previous.taskId,{status:'failed'});mutate('superGoals',f.previous.taskId,{projectId:'other'});mutate('resources',f.resource.id,{projectId:'other'});
+  const decision=f.store.require<any>('superDecisions',f.receipt.id);f.store.delete('superDecisions',decision.id);assert.equal(proof(),undefined);f.store.put('superDecisions',decision.id,decision);
+  assert.deepEqual(proof(),{kind:'corrected_resource_selection',recoveredBy:success.id});
 });
 
 

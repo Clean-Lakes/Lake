@@ -4,6 +4,7 @@ const { mkdtemp, mkdir, writeFile, readFile, access } = require("node:fs/promise
 const { tmpdir } = require("node:os");
 const { join } = require("node:path");
 const { createServer } = require("node:http");
+const { enableNativeSpecialistFixture } = require('./test-fixtures/native-specialists.cjs');
 process.env.LAKE_TS_IMPORT_ONLY = "1";
 const { startLakeServer, previewLegacyMigration, rollbackMigration, sessionArchiveName, legacySessionArchiveName } = require("../../bin/lake-runtime/server.cjs");
 
@@ -15,7 +16,7 @@ test('the packaged TypeScript version matches the native updater contract withou
  assert.equal(output.trim(),`Lake ${version} TypeScript`);
 });
 
-async function fixture(t, mode = "text", legacyDev = false, nativeSpecialists = true) {
+async function fixture(t, mode = "text", {legacyDev = false, nativeSpecialists = true, allowAutomationOverrides = false} = {}) {
   const home = await mkdtemp(join(tmpdir(), "lake-ts-test-"));
   const web = join(home, "web");
   await require("node:fs/promises").mkdir(web);
@@ -28,6 +29,8 @@ async function fixture(t, mode = "text", legacyDev = false, nativeSpecialists = 
   const backgroundChildGate = new Promise((resolve) => { releaseBackgroundChild = resolve; });
   let releaseWatchdogWorker, holdingWatchdogWorker=false;
   const watchdogGate=new Promise(resolve=>{releaseWatchdogWorker=resolve;});
+  let finishJointSummary;
+  const jointSummaryGate=new Promise(resolve=>{finishJointSummary=resolve;});
   const requests = [];
   const requestAuthorizations = [];
   const target = join(home, "approved.txt");
@@ -99,6 +102,22 @@ async function fixture(t, mode = "text", legacyDev = false, nativeSpecialists = 
     if (mode === "memory-native-error" && nativeMemory && JSON.stringify(request.messages).includes("You are now acting as the memory extraction subagent")) {
       res.writeHead(401,{"Content-Type":"application/json"});res.end(JSON.stringify({error:{message:"synthetic-memory-provider-failure",type:"authentication_error"}}));return;
     }
+    if (mode === 'draft-completion') {
+      const content = request.messages.at(-1).content;
+      const draft = JSON.parse(typeof content === 'string' ? content : content.map(part => part.text).join('')).draft;
+      if (draft === '较早的草稿') {
+        await new Promise(resolve => {
+          const timer = setTimeout(resolve, 1800);
+          res.once('close', () => { clearTimeout(timer); resolve(); });
+        });
+        if (res.destroyed) return;
+      }
+      const suffix = {
+        '输出含凭据': 'synthetic-secret-no-real-credential',
+        '样例服务运行正常吗？': '可以列出核对指标吗？',
+      }[draft] ?? '运行状态和最近一次异常。';
+      delta = {content: JSON.stringify({suffix})};
+    }
     if (request.stream !== true) {
       res.writeHead(200, { "Content-Type": "application/json" });
       res.end(JSON.stringify({id:"fixture",object:"chat.completion",created:1,model:"fixture",choices:[{index:0,
@@ -108,14 +127,17 @@ async function fixture(t, mode = "text", legacyDev = false, nativeSpecialists = 
     }
     res.writeHead(200, { "Content-Type": "text/event-stream" });
     const echo = mode === 'magpie-secret' ? req.headers.authorization?.replace(/^Bearer /, '') : undefined;
+    const streamingJointSummary=mode==='super-joint-contribution'&&delta.content==='甲、乙两个目录均已完成本次核对。';
     const deltas = echo ? [{content: 'prefix ' + echo.slice(0, 13)}, {content: echo.slice(13) + ' suffix'}] :
       mode === "secret"
         ? [{ content: "prefix synthetic-secret-" }, { content: "no-real-credential suffix" }]
-        : [delta];
-    for (const delta of deltas)
+        : streamingJointSummary?[{content:'甲、乙两个目录'},{content:'均已完成本次核对。'}]:[delta];
+    for (const [index, delta] of deltas.entries()){
       res.write(
         `data: ${JSON.stringify({ id: "fixture", object: "chat.completion.chunk", created: 1, model: "fixture", choices: [{ index: 0, delta: { role: "assistant", ...delta }, finish_reason: null }] })}\n\n`,
       );
+      if(streamingJointSummary&&index===0)await jointSummaryGate;
+    }
     res.write(
       `data: ${JSON.stringify({ id: "fixture", object: "chat.completion.chunk", created: 1, model: "fixture", choices: [{ index: 0, delta: {}, finish_reason: tool ? "tool_calls" : "stop" }], usage: { prompt_tokens: 10, completion_tokens: 3, total_tokens: 13 } })}\n\n`,
     );
@@ -125,7 +147,7 @@ async function fixture(t, mode = "text", legacyDev = false, nativeSpecialists = 
   const codexHome=join(home,'local-codex');await mkdir(codexHome,{recursive:true});
   await writeFile(join(codexHome,'config.toml'),'model = "gpt-6.1-sol"\nmodel_reasoning_effort = "max"\n');
   await writeFile(join(codexHome,'auth.json'),JSON.stringify({auth_mode:'chatgpt',tokens:{account_id:'fixture-account',access_token:'synthetic-local-codex-token'}}));
-  const options = { home, codexHome, data: join(home, "data"), port: 0, staticRoot: web, development: legacyDev };
+  const options = { home, codexHome, data: join(home, "data"), port: 0, staticRoot: web, development: legacyDev, allowAutomationOverrides };
   if (legacyDev) {
     const fs = require("node:fs/promises");
     await fs.mkdir(options.data, { mode: 0o700 });
@@ -149,6 +171,7 @@ async function fixture(t, mode = "text", legacyDev = false, nativeSpecialists = 
   let app = await startLakeServer(options),usesCodexFixture=false;
   const explicitNativeRoles=()=>{
     if(!nativeSpecialists)return;
+    enableNativeSpecialistFixture(app.superagent);
     // These existing regression scenarios explicitly exercise native Workers.
     // Dedicated legacy-Codex scenarios opt out and verify compatibility defaults.
     const put=app.store.put.bind(app.store);
@@ -158,6 +181,7 @@ async function fixture(t, mode = "text", legacyDev = false, nativeSpecialists = 
   t.after(async () => {
     releaseBackgroundChild();
     releaseWatchdogWorker();
+    finishJointSummary();
     await app.close();
     await new Promise((resolve) => provider.close(resolve));
   });
@@ -202,6 +226,7 @@ async function fixture(t, mode = "text", legacyDev = false, nativeSpecialists = 
     enableCodexFixture:async()=>{usesCodexFixture=true;await prepareCodexProtocolFixture(app,mode);},
     get holdingWatchdogWorker(){return holdingWatchdogWorker;},
     releaseWatchdogWorker,
+    finishJointSummary,
     requestAuthorizations,
     gatewayURL: `http://127.0.0.1:${provider.address().port}/v1`,
     failWorkerRequests() { failWorkerRequests = true; },
@@ -224,6 +249,37 @@ async function fixture(t, mode = "text", legacyDev = false, nativeSpecialists = 
     },
   };
 }
+
+test('draft completion uses only current text, cancels stale requests, and never submits a message', async t => {
+  const f = await fixture(t, 'draft-completion');
+  const {modelId} = await f.api('/api/bootstrap');
+  const endpoint = `/api/sessions/${f.session.id}/completion`;
+  const complete = (text, expectedModel = modelId) => f.api(endpoint, 'POST', {text, modelId: expectedModel});
+  for (const text of ['', '密码。', 'api_key=synthetic', 'synthetic-secret-no-real-credential', '@数据库'])
+    assert.equal((await complete(text)).suffix, '');
+  assert.equal((await complete('查看样例服务','stale-model')).suffix, '');
+  assert.equal(f.calls, 0, 'ineligible drafts and stale selections never reach the provider');
+
+  const prior = complete('较早的草稿');
+  await until(() => f.calls, count => count === 1);
+  assert.deepEqual(await complete('查看样例服务'), {suffix:'运行状态和最近一次异常。',modelId});
+  assert.equal((await prior).suffix, '', 'a newer draft supersedes the in-flight request');
+  assert.equal((await complete('输出含凭据')).suffix, '');
+  const request = f.requests[1];
+  assert.deepEqual(request.messages.map(message=>message.role), ['system','user']);
+  assert.deepEqual(JSON.parse(request.messages[1].content), {draft:'查看样例服务'});
+  assert.ok(!request.tools?.length);
+  assert.deepEqual(await complete('样例服务运行正常吗？'), {suffix:'可以列出核对指标吗？',modelId});
+  assert.match(f.requests.at(-1).messages[0].content, /follow-up question/);
+  assert.equal((await complete('这是样例结果吗?')).suffix, '', 'a statement is not a follow-up question');
+  const magpie = await writeMagpie(f);
+  const scoped = await f.api(`/api/sessions/${f.session.id}/ai/model`, 'POST', {providerId: 'magpie', modelId: 'magpie-second'});
+  assert.deepEqual(await complete('查看样例服务', scoped.modelId), {suffix: '运行状态和最近一次异常。', modelId: scoped.modelId});
+  assert.equal(f.requests.at(-1).model, 'magpie-second');
+  assert.equal((await f.api('/api/bootstrap')).modelName, 'fixture');
+  assert.equal(JSON.parse(await readFile(join(f.home, 'secrets/magpie-agent.json'), 'utf8')).model, magpie.model);
+  assert.deepEqual(f.app.store.messages(f.session.id), []);
+});
 
 async function writeMagpie(f, updates = {}) {
   const value = {model: 'magpie-first', baseURL: f.gatewayURL, key: 'synthetic-magpie-private-only', contextWindow: 64000, maxOutput: 2048,
@@ -330,7 +386,7 @@ test('Magpie imports an exact legacy selection once and never resurrects it over
 });
 
 test('a fresh Dev import preserves an explicit old Magpie source and its exact native fallback', async t => {
-  const f = await fixture(t, 'legacy-magpie-source', true), config = join(f.home, 'secrets/magpie-agent.json');
+  const f = await fixture(t, 'legacy-magpie-source', {legacyDev:true}), config = join(f.home, 'secrets/magpie-agent.json');
   assert.equal((await f.api('/api/bootstrap')).modelSelection.providerId, 'magpie');
   assert.equal((await f.api('/api/settings/model')).name, 'legacy-magpie');
   await f.api(`/api/sessions/${f.session.id}/messages`, 'POST', {text: 'Use the original selected source', ignoreProjectMemory: true}, 202); await f.wait(['completed']);
@@ -545,10 +601,56 @@ test('referenced-only execution uses the real admitted user selection and cannot
   assert.equal(f.app.store.list('superOperations').length, operations, 'a sibling task cannot inherit an earlier user selection');
 });
 
+async function uploadChatFixture(f, sessionId, name, bytes, mimeType) {
+  const response=await fetch(`${f.app.origin}/api/sessions/${sessionId}/attachments`,{method:'POST',body:bytes,headers:{
+    Authorization:`Bearer ${f.app.token}`,'Content-Type':'application/octet-stream','X-Lake-Filename':encodeURIComponent(name),'X-Lake-File-Type':mimeType,
+  }});
+  assert.equal(response.status,201);
+  return response.json();
+}
+
+test('chat attachments upload mixed binaries, expose safe image previews and follow the source session',async t=>{
+  const f=await fixture(t),project=await f.api(`/api/projects/${f.project.id}/superagent`,'POST',{});
+  const sessionId=project.routerSessionId,base=`/api/sessions/${sessionId}`,headers={Authorization:`Bearer ${f.app.token}`};
+  const png=Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jB9sAAAAASUVORK5CYII=','base64');
+  const video=Buffer.alloc(25*1024*1024,0x41);video[video.length-1]=0x5a;
+  const archive=Buffer.from([0x50,0x4b,0x05,0x06,0,0,0xde,0xad]);
+  const photo=await uploadChatFixture(f,sessionId,'截图.png',png,'image/png');
+  const movie=await uploadChatFixture(f,sessionId,'录像.mov',video,'video/quicktime');
+  const bundle=await uploadChatFixture(f,sessionId,'资料.tar.gz',archive,'application/gzip');
+  const empty=await uploadChatFixture(f,sessionId,'unknown-file',Buffer.alloc(0),'application/octet-stream');
+  assert.equal(movie.sizeBytes,video.length);assert.equal(photo.preview,'image');assert.equal(bundle.preview,undefined);assert.equal(empty.sizeBytes,0);
+  const download=sourceId=>`${f.app.origin}${base}/attachments/${sourceId}`;
+  const thumbnail=await fetch(download(photo.sourceId)+'?preview=1',{headers});
+  assert.equal(thumbnail.status,200);assert.equal(thumbnail.headers.get('content-type'),'image/png');
+  assert.deepEqual(Buffer.from(await thumbnail.arrayBuffer()),png);
+  const file=await fetch(download(movie.sourceId),{headers});
+  assert.equal(file.status,200);assert.equal(file.headers.get('content-type'),'application/octet-stream');
+  assert.match(file.headers.get('content-disposition'),/^attachment; filename\*=UTF-8''%/);
+  assert.deepEqual(Buffer.from(await file.arrayBuffer()),video);
+  const fake=await uploadChatFixture(f,sessionId,'假图片.png',Buffer.from('<html>plain attachment</html>'),'image/png');
+  assert.equal((await fetch(download(fake.sourceId)+'?preview=1',{headers})).status,404);
+  assert.equal((await fetch(download(photo.sourceId))).status,401);
+  const otherPath=`/api/sessions/${f.session.id}`;
+  await f.api(otherPath+'/attachments/'+bundle.sourceId,'GET',undefined,403);
+  await f.api(otherPath+'/messages','POST',{text:'测试越界引用',files:[bundle]},403);
+  await f.api(base+'/messages','POST',{text:'重复文件',files:[bundle,bundle]},400);
+  const saved=await f.api(base+'/messages','POST',{files:[{sourceId:photo.sourceId,name:'伪造名称'},movie,bundle,empty]},202);
+  assert.deepEqual(saved.files,[photo,movie,bundle,empty]);
+  const sent=await until(()=>f.api(base+'/snapshot'),value=>value.messages.some(message=>message.role==='assistant'));
+  assert.deepEqual(sent.messages.find(message=>message.id===saved.id).files,saved.files);
+  assert.ok(f.requests.some(request=>JSON.stringify(request.messages).includes('录像.mov')));
+  assert.ok(f.requests.every(request=>!JSON.stringify(request.messages).includes(png.toString('base64'))));
+  await f.restart();
+  const after=await fetch(download(bundle.sourceId),{headers:{Authorization:`Bearer ${f.app.token}`}});
+  assert.deepEqual(Buffer.from(await after.arrayBuffer()),archive);
+});
+
 test('editable user queues persist pause, edit and ordering with revision checks and dispatch actual messages once after resume', async t => {
   const f = await fixture(t), base = `/api/sessions/${f.session.id}/message-queue`, messages = `/api/sessions/${f.session.id}/messages`;
+  const attachment=await uploadChatFixture(f,f.session.id,'notes.txt',Buffer.from('attachment fixture'),'text/plain');
   await f.api(base, 'POST', {operation: 'pause', revision: 0});
-  const a = await f.api(messages, 'POST', {text: '第一条排队消息', enqueue: true}, 202);
+  const a = await f.api(messages, 'POST', {text: '第一条排队消息', files:[attachment], enqueue: true}, 202);
   const b = await f.api(messages, 'POST', {text: '第二条排队消息', enqueue: true}, 202);
   let queue = await f.api(base); assert.equal(queue.items.length, 2); assert.equal(queue.paused, true);
   assert.equal(queue.pushSupported, false);
@@ -557,12 +659,14 @@ test('editable user queues persist pause, edit and ordering with revision checks
   assert.equal((await f.api(base)).items.length, 2, 'an unsupported supplement preserves the exact pending drafts');
   await f.api(base, 'POST', {operation: 'resume', revision: 0}, 409);
   queue = await f.api(base, 'POST', {operation: 'edit', revision: queue.revision, id: a.queuedMessageId, text: '已编辑的第一条消息', resourceIds: [], mentions: []});
+  assert.deepEqual(queue.items[0].files,[attachment]);
   queue = await f.api(base, 'POST', {operation: 'reorder', revision: queue.revision, ids: [b.queuedMessageId, a.queuedMessageId]});
   await f.restart(); queue = await f.api(base); assert.equal(queue.paused, true); assert.equal(f.calls, 0);
   assert.deepEqual((await f.api(`/api/sessions/${f.session.id}/snapshot`)).messageQueue.items.map(item => item.id), [b.queuedMessageId, a.queuedMessageId]);
   await f.api(base, 'POST', {operation: 'resume', revision: queue.revision});
   await until(() => f.api(base), value => value.items.length === 0); await f.wait(['completed']);
   assert.deepEqual(f.app.store.messages(f.session.id).filter(message => message.role === 'user').map(message => message.text), ['第二条排队消息', '已编辑的第一条消息']);
+  assert.deepEqual(f.app.store.messages(f.session.id).find(message=>message.text==='已编辑的第一条消息').files,[attachment]);
   assert.equal(f.calls, 2); assert.equal(f.app.store.list('messageQueueDispatches').filter(row => row.state === 'accepted').length, 2);
   await f.restart(); assert.equal(f.calls, 2); assert.deepEqual((await f.api(base)).items, []);
 });
@@ -682,11 +786,39 @@ test('Gemini and Ollama catalog and actual SDK model tests reach their correct c
   const before = requests.length; await f.api('/api/settings/model/test', 'POST', {url: base, name: 'fixture', protocol: 'unknown'}, 400); assert.equal(requests.length, before);
 });
 
+test('saving the first enabled provider model selects it for chat without replacing a configured model', async t => {
+  const f = await fixture(t);
+  const path = '/api/settings/providers';
+  const provider = (await f.api(path)).providers[0];
+  await f.api(path + '/' + provider.id, 'DELETE');
+  const model = (id, enabled = true) => ({id, name: id, enabled, supportsImageInput: false});
+  const setup = {...provider, name: 'First provider', selectIfUnconfigured: true};
+  await f.api(path, 'POST', {...setup, models: []});
+  await f.api(path, 'POST', {...setup, enabled: false, models: [model('disabled-provider-model')]});
+  assert.equal((await f.api('/api/bootstrap')).modelConfigured, false);
+
+  const saved = await f.api(path, 'POST', {...setup, models: [model('disabled-model', false), model('first-chat'), model('next-chat')]});
+  assert.equal(saved.activeProviderId, saved.savedProviderId);
+  assert.equal(saved.activeModelId, 'first-chat');
+  assert.equal((await f.api('/api/bootstrap')).modelName, 'first-chat');
+  await f.api(`/api/sessions/${f.session.id}/messages`, 'POST', {text: 'Start with the newly saved model', ignoreProjectMemory: true}, 202);
+  await f.wait(['completed']);
+  assert.equal(f.requests.at(-1).model, 'first-chat');
+
+  const additional = await f.api(path, 'POST', {...setup, name: 'Second provider', models: [model('other-chat')]});
+  assert.equal(additional.activeProviderId, saved.savedProviderId, 'an out-of-date settings window cannot replace the active model');
+  assert.equal(additional.activeModelId, 'first-chat');
+});
+
 test('declared reasoning options persist, reach the actual SDK request and cannot cross model identities or frozen Workers', async t => {
   const f = await fixture(t), catalog = await f.api('/api/settings/providers'), provider = catalog.providers[0], base = `/api/sessions/${f.session.id}/ai/reasoning`;
   provider.models[0].reasoningCapability = {levels: ['low', 'high', 'not-a-real-level'], default: 'high', source: 'provider'};
   await f.api(`/api/settings/providers/${provider.id}`, 'PUT', provider);
   let settings = await f.api(base); assert.deepEqual(settings.levels, ['low', 'high']); assert.equal(settings.effort, '');
+  const initialIdentity = settings.modelId;
+  const bootstrap = await f.api('/api/bootstrap');
+  assert.equal(bootstrap.modelId, initialIdentity);
+  assert.equal(bootstrap.modelSelection.modelId, provider.models[0].id);
   await f.api(`/api/sessions/${f.session.id}/messages`, 'POST', {text: 'Default request'}, 202); await f.wait(['completed']);
   assert.equal(f.requests.at(-1).reasoning_effort, undefined, 'default leaves the provider request unchanged');
   await f.api(base, 'POST', {modelId: settings.modelId, effort: 'max'}, 400);
@@ -700,8 +832,48 @@ test('declared reasoning options persist, reach the actual SDK request and canno
   const changed = {...provider, id: undefined}; const saved = await f.api('/api/settings/providers', 'POST', changed);
   await f.api('/api/settings/model/select', 'POST', {providerId: saved.savedProviderId, modelId: provider.models[0].id});
   settings = await f.api(base); assert.equal(settings.effort, '');
+  const state = await f.api('/api/settings/model/state');
+  assert.equal(state.modelId, settings.modelId);
+  assert.notEqual(state.modelId, initialIdentity);
+  assert.equal(state.available.activeModelId, provider.models[0].id);
+  await f.api(base, 'POST', {modelId: initialIdentity, effort: 'high'}, 409);
   await f.api(`/api/sessions/${f.session.id}/messages`, 'POST', {text: 'New identity default'}, 202); await f.wait(['completed']);
   assert.equal(f.requests.at(-1).reasoning_effort, undefined);
+});
+
+test('ordinary conversation model choices and reasoning survive restart without changing the application default', async t => {
+  const f = await fixture(t);
+  const provider = (await f.api('/api/settings/providers')).providers[0];
+  const alternate = {id: 'alternate', name: 'alternate', enabled: true, reasoningCapability: {levels: ['low', 'high']}};
+  provider.models.push(alternate);
+  await f.api(`/api/settings/providers/${provider.id}`, 'PUT', provider);
+  const other = await f.api(`/api/projects/${f.project.id}/sessions`, 'POST', {});
+  const path = `/api/sessions/${f.session.id}`, otherPath = `/api/sessions/${other.id}`;
+  const choice = {providerId: provider.id, modelId: alternate.id};
+  await f.api(`${path}/ai/model`, 'POST', {...choice, modelId: 'missing'}, 400);
+  const state = await f.api(`${path}/ai/model`, 'POST', choice);
+  assert.equal(state.modelName, alternate.name);
+  assert.equal((await f.api(`${path}/ai/model`, 'POST', choice)).revision, state.revision);
+  await f.api(`${path}/ai/reasoning`, 'POST', {modelId: state.modelId, effort: 'high'});
+  assert.equal((await f.api(`${otherPath}/snapshot`)).model, undefined);
+  assert.equal((await f.api('/api/bootstrap')).modelName, 'fixture');
+  await f.restart();
+  assert.deepEqual((await f.api(`${path}/snapshot`)).model, state);
+  assert.equal((await f.api(`${path}/ai/reasoning`)).effort, 'high');
+  assert.equal((await f.api(`${otherPath}/ai/reasoning`)).effort, '');
+  await f.api(`${path}/messages`, 'POST', {text: 'Which conversation model?', ignoreProjectMemory: true}, 202);
+  await f.wait(['completed']);
+  assert.equal(f.requests.at(-1).model, alternate.name);
+  assert.equal(f.requests.at(-1).reasoning_effort, 'high');
+
+  alternate.enabled = false;
+  await f.api(`/api/settings/providers/${provider.id}`, 'PUT', provider);
+  const sync = await f.api(`/api/settings/model/state?sessionId=${f.session.id}`);
+  assert.equal(sync.modelName, 'fixture');
+  assert.equal(sync.sessionModel.modelConfigured, false);
+  assert.equal(sync.sessionModel.revision, state.revision);
+  await f.api(`${path}/messages`, 'POST', {text: 'Do not use the global fallback'}, 409);
+  assert.equal(f.requests.at(-1).model, alternate.name);
 });
 
 test('the existing exact DeepSeek reasoning registry reaches the wire and explicit empty metadata disables the fallback', async t => {
@@ -718,6 +890,26 @@ test('the existing exact DeepSeek reasoning registry reaches the wire and explic
   assert.deepEqual((await f.api(base)).levels, []);
   delete provider.models[0].reasoningCapability; provider.models[0].name = 'deepseek-flash-unrelated'; await f.api(`/api/settings/providers/${provider.id}`, 'PUT', provider);
   assert.deepEqual((await f.api(base)).levels, [], 'similar names cannot inherit another model version capability');
+});
+
+test('the GPT-6.2 Sol gateway alias exposes API effort levels and keeps the provider default', async t => {
+  const f = await fixture(t);
+  const provider = (await f.api('/api/settings/providers')).providers[0];
+  const base = `/api/sessions/${f.session.id}/ai/reasoning`;
+  provider.models[0].name = 'codex/gpt-6.2-sol';
+  await f.api(`/api/settings/providers/${provider.id}`, 'PUT', provider);
+
+  const settings = await f.api(base);
+  assert.deepEqual(settings.levels, ['low', 'medium', 'high', 'xhigh', 'max']);
+  assert.equal(settings.default, undefined);
+  await f.api(base, 'POST', {modelId: settings.modelId, effort: 'none'}, 400);
+  for (const effort of ['', 'max']) {
+    await f.api(base, 'POST', {modelId: settings.modelId, effort});
+    await f.api(`/api/sessions/${f.session.id}/messages`, 'POST', {text: `Check GPT-6.2 Sol effort ${effort || 'default'}`}, 202);
+    await f.wait(['completed']);
+    assert.equal(f.requests.at(-1).model, 'codex/gpt-6.2-sol');
+    assert.equal(f.requests.at(-1).reasoning_effort, effort || undefined);
+  }
 });
 
 test('extracting a preset makes a real bounded model request and saves a persistent result with its source', async t => {
@@ -889,6 +1081,13 @@ function superReply(request, mode, home) {
     return {content:'已派发给巡检专员。'};
   }
   if (mode === "super-joint-contribution") {
+    if(request.messages.some(message=>message.role==='system'&&content(message).includes('giving the outcome of a joint task'))){
+      assert.equal((request.tools??[]).length,0);
+      const input=request.messages.filter(message=>message.role==='user').map(content).join('\n');
+      assert.match(input,/已检查甲目录/);
+      assert.match(input,/已复核乙目录/);
+      return {content:'甲、乙两个目录均已完成本次核对。'};
+    }
     if (router) {
       const start = request.messages.findLastIndex(m => m.role === "user" && content(m).startsWith("[LAKE ADMITTED HUMAN EVENTS"));
       const event = JSON.parse(content(request.messages[start]).split("\n")[1])[0];
@@ -962,7 +1161,7 @@ function superReply(request, mode, home) {
         assert.ok(!schema.required.includes('name')&&!schema.required.includes('duties'),'an avatar-only update must not force resubmission of other configuration');
         const role=result('list_specialists').items.find(role=>role.name==='牛马专员');
         return call('manage_specialist',{event_id:event.id,part_key:'configuration',action:create?'create':'update',quote:event.text,
-          ...(create?{role_key:'beaver-specialist',name:'牛马专员',duties:'核实当前项目证据',execution:{kind:'native'}}:{role_id:role.id,expected_revision:role.revision}),
+          ...(create?{role_key:'beaver-specialist',name:'牛马专员',duties:'核实当前项目证据'}:{role_id:role.id,expected_revision:role.revision}),
           avatar_id:reset?'auto':result('list_specialist_avatars').items[0].id,
           ...(event.text.includes('Codex')?{execution:{kind:'acp',agent:'codex'}}:{})});
       }
@@ -972,13 +1171,14 @@ function superReply(request, mode, home) {
       const context = JSON.parse(raw.split('[CURRENT CONVERSATION WORKING SET]\n')[1]);
       if (!names.includes("route_work")) return call("route_work", {event_id:event.id, part_key:"host-check", action:"create",
         title:"检查服务器启动状态", quote:event.text, reason:"资源检查默认交给稳定专员",
-        ...(context.specialists.items.length ? {role_id:context.specialists.items[0].id} : {role_key:"服务器运维专员"})});
+        ...(context.specialists.items.length ? {role_id:context.specialists.items.find(role => role.duties.includes("服务器启动状态")).id}
+          : {role_key:"host-operations", new_specialist:{name:"服务器运维专员",duties:"检查服务器启动状态与系统运行情况"}})});
       return {content:"已安排服务器运维专员检查。"};
     }
     // Subagent regression scenarios require a native parent, even when their
     // separate Codex child is enabled in the random specialist pool.
     if (!names.includes("manage_specialist")) return call("manage_specialist", { event_id: event.id, part_key: "specialist", action: "create", role_key: "project-inspector", name: "项目检查员", duties: "检查当前项目工作区，按实际证据报告", quote: event.text,
-      ...(mode.startsWith('super-subagent')?{execution:{kind:'native'}}:{}) });
+      ...(mode.startsWith('super-subagent')?{model_id:'fixture'}:{}) });
     if (mode === "super-meta") return { content: "已创建长期专员，没有创建执行任务。" };
     if (!names.includes("list_specialists")) return call("list_specialists", {});
     const roleId = request.messages.slice(currentStart).filter((message) => message.role === "tool").map(content).join("\n").match(/"id"\s*:\s*"([a-f0-9]{64})"/)?.[1];
@@ -1237,6 +1437,31 @@ test("two specialist channels share one task, retain their own evidence and rece
   assert.notEqual(a.task.executionGoalId,b.task.executionGoalId);
   assert.equal(a.task.collaboration.acceptanceId,undefined);
   assert.deepEqual(a.task.collaboration.participants.map(p=>[p.roleId,p.contributed]),[[a.roleId,true],[b.roleId,false]]);
+  const eventPath=`/api/sessions/${pilot}/events?after=${Number.MAX_SAFE_INTEGER}`;
+  await api(`${eventPath}&worker=${encodeURIComponent(f.session.id)}`,"GET",undefined,404);
+  const eventController=new AbortController();
+  try {
+    const events=await fetch(f.app.origin+eventPath+`&worker=${a.sessionId}&worker=${b.sessionId}`,{
+      headers:{Authorization:`Bearer ${f.app.token}`},signal:AbortSignal.any([eventController.signal,AbortSignal.timeout(5000)]),
+    });
+    assert.equal(events.status,200);
+    const reader=events.body.getReader(),decoder=new TextDecoder();
+    const receive=async(marker)=>{
+      let text='';
+      while(!text.includes(marker)){
+        const {value,done}=await reader.read();
+        assert.equal(done,false);
+        text+=decoder.decode(value,{stream:true});
+      }
+      return text;
+    };
+    await receive('event: worker-subscriptions');
+    const emitted=[f.session.id,a.sessionId,b.sessionId].map(id=>f.app.store.event(id,'session'));
+    for(const event of emitted)f.app.agents.publish(event);
+    const text=await receive(`id: ${emitted[2].seq}\n`);
+    assert.match(text,new RegExp(`id: ${emitted[1].seq}\\n`));
+    assert.doesNotMatch(text,new RegExp(`id: ${emitted[0].seq}\\n`));
+  } finally {eventController.abort();}
   for(const worker of [a,b]) {
     const channel=ws.channels.find(c=>c.roleId===worker.roleId);
     assert.deepEqual((await api("/api/sessions/"+channel.sessionId+"/channel/tasks")).map(w=>[w.task.taskId,w.id]),[[a.task.taskId,worker.id]]);
@@ -1245,10 +1470,46 @@ test("two specialist channels share one task, retain their own evidence and rece
   }
   const question=(await api("/api/sessions/"+b.sessionId+"/ai")).question;
   await api("/api/sessions/"+a.sessionId+"/ai/answer","POST",{id:question.id,answers:{review:["提交"]}},409);
-  await api("/api/sessions/"+b.sessionId+"/ai/answer","POST",{id:question.id,answers:{review:["提交"]}});
+  const summaryStream=new AbortController();
+  const summaryEvents=await fetch(f.app.origin+eventPath,{headers:{Authorization:`Bearer ${f.app.token}`},
+    signal:AbortSignal.any([summaryStream.signal,AbortSignal.timeout(15000)])});
+  let packet;
+  const firstSummary=async()=>{
+    let buffer='';
+    const decoder=new TextDecoder();
+    for await(const chunk of summaryEvents.body){
+      buffer+=decoder.decode(chunk,{stream:true});
+      const frames=buffer.split('\n\n');buffer=frames.pop();
+      for(const frame of frames){
+        const data=frame.split('\n').find(line=>line.startsWith('data: '));
+        const event=data&&JSON.parse(data.slice(6));
+        if(event?.pilotSummaryText)return event;
+      }
+    }
+  };
+  try{
+    await api("/api/sessions/"+b.sessionId+"/ai/answer","POST",{id:question.id,answers:{review:["提交"]}});
+    packet=await firstSummary();
+    assert.equal(packet.sessionId,pilot);
+    assert.equal(packet.conversationProgress,true);
+    assert.equal(packet.pilotSummaryText.text,'甲、乙两个目录');
+    const during=await api(path),round=during.conversations.find(item=>item.id===packet.pilotSummaryText.roundId);
+    assert.equal(round.state,'summarizing');
+    assert.deepEqual(round.summary.preview,{seq:packet.seq,text:packet.pilotSummaryText.text});
+    assert.equal((await api('/api/sessions/'+pilot+'/snapshot')).messages.some(message=>message.jointReport?.kind==='summary'),false);
+  }finally{summaryStream.abort();f.finishJointSummary();}
   const completed=await until(()=>api(path), s=>s.workers.every(w=>w.task.collaboration?.state==="completed" && w.assignmentState==="parked"));
   const receipt=completed.workers[0].task.collaboration.reportId;
   assert.ok(receipt);
+  const finalized=await until(()=>api('/api/sessions/'+pilot+'/snapshot'),snapshot=>snapshot.messages.some(message=>message.jointReport?.kind==='summary'));
+  const conclusion=finalized.messages.find(message=>message.jointReport?.kind==='summary');
+  const done=(await api(path)).conversations.find(round=>round.id===packet.pilotSummaryText.roundId);
+  assert.equal(done.summary.id,conclusion.id);
+  assert.equal(done.summary.preview,undefined);
+  assert.deepEqual(conclusion.jointReport,{taskId:a.task.taskId,reportId:receipt,kind:'summary'});
+  assert.equal(conclusion.replyToMessageId,finalized.messages.find(message=>message.role==='user').id);
+  assert.equal(conclusion.text,'甲、乙两个目录均已完成本次核对。');
+  assert.equal(finalized.messages.filter(message=>message.author?.kind==='specialist'&&message.replyToMessageId===conclusion.replyToMessageId).length,2);
   const goalReceipts=f.app.store.list("superAcceptance").filter(row=>row.scope==="goal");
   assert.deepEqual(goalReceipts,[]);
   const ops=f.app.store.list("superOperations").filter(op=>op.tool==="list_project_files");
@@ -1260,12 +1521,56 @@ test("two specialist channels share one task, retain their own evidence and rece
     assert.deepEqual([...new Set(page.entries.flatMap(e=>e.message?.author?[e.message.author.roleId]:[]))],[channel.roleId]);
   }
   const pilotHistory=(await api("/api/sessions/"+pilot+"/snapshot")).messages;
-  assert.deepEqual(pilotHistory.filter(m=>m.jointReport).map(m=>m.jointReport.reportId),[receipt]);
+  assert.deepEqual(pilotHistory.filter(m=>m.jointReport&&!m.jointReport.kind).map(m=>m.jointReport.reportId),[receipt]);
+  assert.deepEqual(pilotHistory.filter(m=>m.jointReport?.kind==='summary').map(m=>m.id),[conclusion.id]);
   assert.deepEqual(new Set(pilotHistory.filter(m=>m.author?.taskId===a.task.taskId).map(m=>m.author.roleId)),new Set([a.roleId,b.roleId]));
 });
 
+test("application defaults apply to saved and new projects without overwriting Memory or Watchdog records", async t => {
+  const f = await fixture(t);
+  const projectId = f.project.id;
+  const scope = f.app.memory.scope('project', projectId);
+  const user = f.app.memory.scope('user');
+  const savedMemory = {useEnabled:true, extractionEnabled:true, revision:7};
+  const savedUserMemory = {useEnabled:true, extractionEnabled:false, revision:2};
+  const savedWatchdog = {mode:'guide', revision:3};
+  f.app.store.put('memorySettings', scope.key, savedMemory);
+  f.app.store.put('memorySettings', user.key, savedUserMemory);
+  f.app.store.put('superWatchdogPolicy', projectId, savedWatchdog);
+  await f.app.memory.remember(scope, {title:'已保存的项目知识', body:'PREVIOUS_MEMORY_FIXTURE', expectedRevision:0});
+  const finding = f.app.superagent.watchdog.recordIncident({
+    projectId, workerId:'previous-worker', sessionId:f.session.id, executionId:'previous-execution', taskId:'previous-task', generation:1,
+  }, '已有的巡检记录');
+
+  await f.restart();
+  const other = await f.api('/api/projects', 'POST', {name:'无自定义配置的项目'});
+  const watchdog = `/api/projects/${projectId}/watchdog`;
+  const memory = `/api/memory/scopes/${scope.key}`;
+  const projectQuery = `?projectId=${projectId}`;
+  assert.deepEqual(await f.api(watchdog), {mode:'observe'});
+  assert.deepEqual(await f.api(`/api/projects/${other.id}/watchdog`), {mode:'observe'});
+  await f.api(watchdog, 'PUT', {mode:'guide'}, 405);
+  assert.deepEqual(await f.api(watchdog, 'PUT', {mode:'observe'}), {mode:'observe'});
+  const view = await f.api(memory + projectQuery);
+  assert.deepEqual(view.settings, {useEnabled:false, extractionEnabled:false, revision:7});
+  assert.equal(view.items[0].body, 'PREVIOUS_MEMORY_FIXTURE');
+  assert.deepEqual((await f.api(`/api/memory/scopes/${user.key}`)).settings, {useEnabled:false, extractionEnabled:false, revision:2});
+  assert.deepEqual(f.app.memory.settings(f.app.memory.scope('project', other.id)), {useEnabled:false, extractionEnabled:false, revision:0});
+  await f.api(memory + '/settings' + projectQuery, 'PATCH', {useEnabled:true, extractionEnabled:true, expectedRevision:7}, 405);
+  assert.deepEqual(await f.api(memory + '/settings' + projectQuery, 'PATCH', {useEnabled:false, extractionEnabled:false, expectedRevision:7}), view.settings);
+
+  await f.api(`/api/sessions/${f.session.id}/messages`, 'POST', {text:'以后先给结论。'}, 202);
+  await f.wait(['completed']);
+  assert.ok(f.requests.every(request => !JSON.stringify(request.messages).includes('PREVIOUS_MEMORY_FIXTURE')));
+  assert.equal(f.app.store.list('memoryJobs').length, 0);
+  assert.deepEqual(f.app.store.get('memorySettings', scope.key), savedMemory);
+  assert.deepEqual(f.app.store.get('memorySettings', user.key), savedUserMemory);
+  assert.deepEqual(f.app.store.get('superWatchdogPolicy', projectId), savedWatchdog);
+  assert.deepEqual(f.app.superagent.watchdog.records(projectId), [finding]);
+});
+
 test("timed Watchdog reviews a live SDK Worker and queues one guide; an actual result still settles the task", {timeout:20_000}, async t=>{
-  const f=await fixture(t,"super-watchdog-guide"), project="/api/projects/"+f.project.id;
+  const f=await fixture(t,"super-watchdog-guide",{allowAutomationOverrides:true}), project="/api/projects/"+f.project.id;
   const {routerSessionId}=await f.api(project+"/superagent","POST",{});
   const settings=project+"/watchdog";
   assert.deepEqual(await f.api(settings),{mode:"observe"});
@@ -1291,8 +1596,33 @@ test("timed Watchdog reviews a live SDK Worker and queues one guide; an actual r
   } finally {f.releaseWatchdogWorker();}
 });
 
+test('a native Worker reaches the task deadline while waiting for the model and returns its receipts',{timeout:20000},async t=>{
+ const f=await fixture(t,"super-watchdog-guide"),project="/api/projects/"+f.project.id;
+ const {routerSessionId}=await f.api(project+"/superagent","POST",{});
+ const send=f.app.agents.send.bind(f.app.agents);
+ f.app.agents.send=(sessionId,...args)=>{
+   const worker=f.app.store.list('superWorkers').find(worker=>worker.sessionId===sessionId&&!worker.inline);
+   if(worker){
+     const goal=f.app.store.require('superGoals',worker.taskId);
+     goal.deadlineAt=new Date(Date.now()+2000).toISOString();
+     f.app.store.put('superGoals',goal.id,goal);
+   }
+   return send(sessionId,...args);
+ };
+ await f.api("/api/sessions/"+routerSessionId+"/messages","POST",{text:"让项目检查员检查本项目目录，并报告结果。"},202);
+ await until(async()=>f.holdingWatchdogWorker,Boolean);
+ const {workers:[worker]}=await settledSubagentTask(f);
+ f.releaseWatchdogWorker();
+ assert.equal(worker.task.state,"paused");assert.equal(worker.task.summary,"deadline_reached");
+ const pilot=await f.api(`/api/sessions/${routerSessionId}/snapshot`);
+ const reply=pilot.messages.find(message=>message.author?.workerId===worker.id);
+ assert.match(reply.text,/已到截止时间/);
+ assert.match(reply.text,/条成功返回的工具回执/);
+ assert.ok(reply.author.durationMs>=1000&&reply.author.durationMs<5000);
+});
+
 test("Watchdog identifies a real provider 503 and retries the same SDK assignment after the service recovers", {timeout:30_000}, async t=>{
-  const f=await fixture(t,"super-watchdog-outage"), project="/api/projects/"+f.project.id;
+  const f=await fixture(t,"super-watchdog-outage",{allowAutomationOverrides:true}), project="/api/projects/"+f.project.id;
   const {routerSessionId}=await f.api(project+"/superagent","POST",{});
   await f.api(project+"/watchdog","PUT",{mode:"guide"});
   f.failWorkerRequests();
@@ -1313,20 +1643,19 @@ test("Watchdog identifies a real provider 503 and retries the same SDK assignmen
 
 async function prepareCodexProtocolFixture(app,mode){
  const fs=require('node:fs/promises'),registry=app.agents.external.registry;
- const root=registry.adapterRoot();await fs.mkdir(join(root,'node_modules/@agentclientprotocol/codex-acp/dist'),{recursive:true});
- await fs.writeFile(join(root,'node_modules/@agentclientprotocol/codex-acp/package.json'),JSON.stringify({version:'2.2.2'}));
- await fs.writeFile(registry.adapterEntry(),'// owned protocol fixture; launch is overridden below');
- await fs.mkdir(join(root,'node_modules/@openai/codex'),{recursive:true});
- await fs.writeFile(join(root,'node_modules/@openai/codex/package.json'),JSON.stringify({version:'0.160.1'}));
+ const root=registry.runtimeRoot();await fs.mkdir(join(root,'node_modules/@openai/codex/bin'),{recursive:true});
+ await fs.writeFile(registry.engineEntry(),'// owned protocol fixture; launch is overridden below');
+ await fs.writeFile(join(root,'node_modules/@openai/codex/package.json'),JSON.stringify({version:'0.170.0'}));
  app.agents.external.launch=async(_profile,directory,_signal,mcp)=>{
   const source=registry.local.current(),auth=JSON.parse(await fs.readFile(join(source.home,'auth.json'),'utf8'));
-  return {executable:process.execPath,args:[join(__dirname,'test-fixtures/codex-acp.cjs')],cwd:directory,env:{LAKE_TEST_ACP_SCENARIO:mode,LAKE_TEST_ACP_SOCKET:mcp?.args.at(-1)},
+  return {executable:process.execPath,args:[join(__dirname,'test-fixtures/codex-app-server.cjs')],cwd:directory,env:{LAKE_TEST_ACP_SCENARIO:mode,LAKE_TEST_ACP_SOCKET:mcp?.args.at(-1),
+    ...(mode==='super-acp-public-text-finish-gate'&&{LAKE_TEST_ACP_RELEASE_FILE:join(app.store.home,'release-specialist-finish')})},
     observed:{model:'gpt-6.1-sol',modelProvider:'openai',reasoningEffort:'max',authenticated:!!auth.tokens?.access_token,authMode:auth.tokens?.access_token?'chatgpt':'none'}};
  };
 }
 
 async function startSubagentTask(t, mode, memory = false, legacyMaxSteps = 24, permissions = {}) {
-  const f = await fixture(t, mode);
+  const f = await fixture(t, mode, {allowAutomationOverrides:memory});
   if(mode.includes('acp')){await f.enableCodexFixture();await f.api(`/api/projects/${f.project.id}/external-agents/codex`,'PUT',{enabled:true,expectedRevision:0});await f.api(`/api/projects/${f.project.id}/external-agents/codex/probe`,'POST',{});}
   const project = await f.api(`/api/projects/${f.project.id}/superagent`, "POST", {});
   await f.api(`/api/sessions/${project.routerSessionId}/ai/configure`, "POST", { maxSteps: legacyMaxSteps, ...permissions });
@@ -1566,47 +1895,56 @@ for(const mode of ['model-error-http','model-error-stream'])test(`Pilot retains 
   assert.equal(f.app.store.list('superInputs').find(item=>item.id===input.id).disposition,'blocked','a fresh request does not replay the blocked input');
 });
 
-test("session tags and icons preserve project scope, revisions, activity and restart state", async (t) => {
+test("retired workspace tags stay in storage while session icons remain editable", async (t) => {
   const f = await fixture(t);
-  const other = await f.api("/api/projects", "POST", { name: "Other" });
-  const create = (project, name) => f.api(`/api/projects/${project}/tags`, "POST", { name, color: "purple" }, 201);
-  const tag = await create(f.project.id, "Database");
-  const foreign = await create(other.id, "External");
-  const path = `/api/sessions/${f.session.id}/presentation`;
+  const sessionPath = `/api/sessions/${f.session.id}`;
+  const path = `${sessionPath}/presentation`;
   const save = (data, status = 200) => f.api(path, "PUT", data, status);
-  const before = (await f.api(`/api/sessions/${f.session.id}/snapshot`)).session;
-  await save({ icon: "database", tagIds: [foreign.id], revision: 0 }, 404);
-  await save({ icon: "javascript:alert(1)", tagIds: [], revision: 0 }, 400);
-  await save({ icon: "database", tagIds: [tag.id, tag.id], revision: 0 }, 400);
-  await save({ icon: "database", tagIds: [], revision: "0" }, 400);
-  await save({ icon: "database", tagIds: [], revision: -1 }, 400);
+  const tag = { id: "old-tag", projectId: f.project.id, name: "Database", color: "purple" };
+  const legacy = { ...f.app.store.session(f.session.id), tags: [tag] };
+  f.app.store.put("tags", tag.id, tag);
+  f.app.store.put("sessions", f.session.id, legacy);
+  f.app.store.put("sessionPresentation", f.session.id, { icon: "chat", revision: 0, tagIds: [tag.id] });
+  const before = (await f.api(`${sessionPath}/snapshot`)).session;
+  const catalog = await f.api("/api/catalog");
+  assert.ok(!("tags" in before));
+  assert.ok(!("tags" in catalog));
+  assert.ok(!("tags" in catalog.sessions.find(({ id }) => id === f.session.id)));
+  await f.api(`/api/projects/${f.project.id}/tags`, "POST", { name: "New tag", color: "blue" }, 404);
+  await f.api(`/api/tags/${tag.id}`, "PUT", { name: "Data", color: "blue" }, 404);
+  await f.api(`/api/tags/${tag.id}`, "DELETE", undefined, 404);
+  await save({ icon: "database", tagIds: [], revision: 0 }, 410);
+  await save({ icon: "javascript:alert(1)", revision: 0 }, 400);
+  await save({ icon: "database", revision: "0" }, 400);
+  await save({ icon: "database", revision: -1 }, 400);
   assert.equal(f.app.store.cursor(f.session.id), 0, "rejected edits must not emit events");
-  let saved = await save({ icon: "database", tagIds: [tag.id], revision: 0 });
-  assert.deepEqual(saved.tags, [tag]);
+  let saved = await save({ icon: "database", revision: 0 });
+  assert.ok(!("tags" in saved));
   assert.equal(saved.icon, "database");
   assert.equal(saved.presentationRevision, 1);
   assert.equal(saved.updatedAt, before.updatedAt);
   assert.equal(saved.status, before.status);
-  await save({ icon: "chat", tagIds: [], revision: 0 }, 409);
-  await f.restart();
-  saved = (await f.api(`/api/sessions/${f.session.id}/snapshot`)).session;
-  assert.deepEqual(saved.tags, [tag]);
-  assert.equal(saved.presentationRevision, 1);
-  const edited = await f.api(`/api/tags/${tag.id}`, "PUT", { name: "Data", color: "blue" });
-  assert.deepEqual((await f.api(`/api/sessions/${f.session.id}/snapshot`)).session.tags, [edited]);
+  await save({ icon: "chat", revision: 0 }, 409);
   // A model update holding an older session snapshot cannot overwrite metadata.
-  f.app.store.put("sessions", before.id, { ...before, options: f.app.store.session(before.id).options });
+  f.app.store.put("sessions", before.id, legacy);
   assert.equal(f.app.store.session(before.id).icon, "database");
-  await f.api(`/api/tags/${tag.id}`, "DELETE");
-  saved = (await f.api(`/api/sessions/${f.session.id}/snapshot`)).session;
-  assert.deepEqual(saved.tags, []);
+  await f.restart();
+  saved = (await f.api(`${sessionPath}/snapshot`)).session;
+  assert.ok(!("tags" in saved));
+  assert.equal(saved.icon, "database");
   assert.equal(saved.presentationRevision, 1);
-  await save({ icon: "chat", tagIds: [tag.id], revision: 1 }, 404);
-  await f.api(`/api/projects/${other.id}/tags`, "POST", { name: "External", color: "red" }, 409);
-  await f.api(`/api/projects/${other.id}/tags`, "POST", { name: "Invalid", color: "url(evil)" }, 400);
-  await f.api(`/api/projects/${other.id}/tags`, "POST", { name: " ".repeat(41) + "x", color: "blue" }, 400);
-  assert.equal((await f.api("/api/catalog")).tags.length, 1);
-  assert.equal(f.app.store.events(f.session.id, 0).length, 3);
+  assert.deepEqual(f.app.store.get("tags", tag.id), tag);
+  assert.deepEqual(f.app.store.get("sessionPresentation", f.session.id).tagIds, [tag.id]);
+  assert.equal(f.app.store.events(f.session.id, 0).length, 1);
+});
+
+test("retired workspace schedule routes are unavailable", async (t) => {
+  const f = await fixture(t);
+  const path = `/api/projects/${f.project.id}/schedules`;
+  await f.api(path, "GET", undefined, 404);
+  await f.api(`${path}/old-schedule`, "GET", undefined, 404);
+  await f.api(`${path}/old-schedule`, "PATCH", { enabled: true, expectedRevision: 1 }, 404);
+  await f.api(`${path}/old-schedule/grant`, "POST", {}, 404);
 });
 
 test("session pinning and ordering preserve activity, enforce group scope and reject stale concurrent moves", async (t) => {
@@ -1661,25 +1999,26 @@ test("session pinning and ordering preserve activity, enforce group scope and re
 
 test("invalid JSON bodies cannot enter persistent navigation mutations", async (t) => {
   const f = await fixture(t);
+  const url = `${f.app.origin}/api/sessions/${f.session.id}/presentation`;
   for (const body of ["null", "[]", "true", "", "{oops"]) {
-    const response = await fetch(`${f.app.origin}/api/projects/${f.project.id}/tags`, {
-      method: "POST",
+    const response = await fetch(url, {
+      method: "PUT",
       headers: { Authorization: `Bearer ${f.app.token}`, "Content-Type": "application/json" },
       body,
     });
     assert.equal(response.status, 400);
   }
-  const response = await fetch(`${f.app.origin}/api/projects/${f.project.id}/tags`, {
-    method: "POST",
+  const response = await fetch(url, {
+    method: "PUT",
     headers: { Authorization: `Bearer ${f.app.token}`, "Content-Type": "text/plain" },
-    body: JSON.stringify({ name: "Wrong content type", color: "blue" }),
+    body: JSON.stringify({ icon: "database", revision: 0 }),
   });
   assert.equal(response.status, 415);
-  assert.deepEqual((await f.api("/api/catalog")).tags, []);
+  assert.equal(f.app.store.session(f.session.id).presentationRevision, 0);
 });
 
 test("explicit TS Dev imports model configuration once without copying credentials or touching the Go database", async (t) => {
-  const f = await fixture(t, "text", true);
+  const f = await fixture(t, "text", {legacyDev:true});
   const catalogFile = join(f.options.data, "providers.json");
   const oldCatalog = await readFile(catalogFile);
   const legacyKey = join(f.home, "secrets/provider-fixture.key");
@@ -1744,7 +2083,7 @@ test('import-only preparation does not start task, queue or memory runtimes',asy
 });
 
 test('Dev provider import preserves declared modality and reasoning metadata without probing or importing arbitrary fields', async t => {
-  const f = await fixture(t, 'legacy-rich-model-flags', true), model = (await f.api('/api/settings/providers')).providers[0].models[0];
+  const f = await fixture(t, 'legacy-rich-model-flags', {legacyDev:true}), model = (await f.api('/api/settings/providers')).providers[0].models[0];
   for (const key of ['supportsVideoInput', 'supportsAudioInput', 'supportsPdfInput', 'supportsNativeWebSearch', 'imageInputDetected']) assert.equal(model[key], true);
   assert.equal(model.imageInputMode, 'on'); assert.deepEqual(model.reasoningCapability, {levels: ['low', 'high'], default: 'high', source: 'saved-settings'});
   assert.equal(model.ignoredPrivateField, undefined); assert.equal(f.calls, 0);
@@ -2584,7 +2923,7 @@ test("a failed proven read obtains a fresh attempt without replaying the failure
 });
 
 for(const entrance of ["followup","predecessor"]) test(`real SDK invalid-memory ${entrance} uses a fresh scoped readonly context, preserving source unknowns`, async t=>{
-  const f=await fixture(t,"super-memory-recheck"+(entrance==="predecessor"?"-predecessor":"")),project=await f.api(`/api/projects/${f.project.id}/superagent`,"POST",{});
+  const f=await fixture(t,"super-memory-recheck"+(entrance==="predecessor"?"-predecessor":""),{allowAutomationOverrides:true}),project=await f.api(`/api/projects/${f.project.id}/superagent`,"POST",{});
   const resource=(await f.api("/api/catalog")).resources.find(r=>r.projectId===f.project.id);
   await f.api(`/api/sessions/${project.routerSessionId}/ai/configure`,"POST",{silentReadFiles:true,silentWriteFiles:true});
   const scope=f.app.memory.scope("project",f.project.id);
@@ -3192,7 +3531,7 @@ test('SSH authentication failure is distinct from availability and never exposes
 });
 
 test('native Memory extracts after real user input, publishes scoped files, recalls across sessions and honors forget',async t=>{
- const f=await fixture(t,'memory-native');
+ const f=await fixture(t,'memory-native',{allowAutomationOverrides:true});
  const catalog=await f.api(`/api/memory?projectId=${f.project.id}`),scope=catalog.scopes.find(scope=>scope.kind==='project');
  assert.equal(catalog.engine,'typescript');
  await f.api(`/api/memory/scopes/${scope.key}/settings?projectId=${f.project.id}`,'PATCH',{useEnabled:true,extractionEnabled:true,expectedRevision:0});
@@ -3220,7 +3559,7 @@ test('native Memory extracts after real user input, publishes scoped files, reca
 });
 
 test('native Memory records a legitimate no-change extraction without claiming a published note', async t => {
-  const f = await fixture(t, 'memory-native-nochange');
+  const f = await fixture(t, 'memory-native-nochange', {allowAutomationOverrides:true});
   const catalog = await f.api(`/api/memory?projectId=${f.project.id}`), scope = catalog.scopes.find(scope => scope.kind === 'project');
   await f.api(`/api/memory/scopes/${scope.key}/settings?projectId=${f.project.id}`, 'PATCH', {useEnabled: true, extractionEnabled: true, expectedRevision: 0});
   await f.api(`/api/sessions/${f.session.id}/messages`, 'POST', {text: '这次仅查看临时输出，不包含新的长期偏好。'}, 202);
@@ -3250,7 +3589,7 @@ test('native child evidence flows into stable role Memory and a new Worker reads
 });
 
 test('single-message ignore prevents native Memory reads and source capture; explicit global notes do not auto-share to Workers',async t=>{
- const f=await fixture(t,'memory-native'),scope=f.app.memory.scope('project',f.project.id);
+ const f=await fixture(t,'memory-native',{allowAutomationOverrides:true}),scope=f.app.memory.scope('project',f.project.id);
  f.app.memory.setSettings(scope,{useEnabled:true,extractionEnabled:true,expectedRevision:0});
  await f.app.memory.remember(scope,{title:'Only scoped knowledge',body:'MANUAL_PRIVATE_MEMORY',expectedRevision:0});
  await f.api(`/api/sessions/${f.session.id}/messages`,'POST',{text:'本轮请只检查，不使用或积累记忆。',ignoreProjectMemory:true},202);await f.wait(['completed']);await f.app.memory.wait();
@@ -3261,7 +3600,7 @@ test('single-message ignore prevents native Memory reads and source capture; exp
 });
 
 test('native background extraction failure cannot be reported as a published success or retried at restart',async t=>{
- const f=await fixture(t,'memory-native-error'),scope=f.app.memory.scope('project',f.project.id);
+ const f=await fixture(t,'memory-native-error',{allowAutomationOverrides:true}),scope=f.app.memory.scope('project',f.project.id);
  f.app.memory.setSettings(scope,{useEnabled:true,extractionEnabled:true,expectedRevision:0});
  await f.api(`/api/sessions/${f.session.id}/messages`,'POST',{text:'以后请先给结论再给依据。'},202);await f.wait(['completed']);await f.app.memory.wait();
  const view=f.app.memory.view(scope);assert.equal(view.items.length,0);assert.equal(view.jobs[0].state,'failed');assert.equal(view.jobs[0].nativeExtraction,undefined);
@@ -3962,7 +4301,7 @@ for(const entrance of ['child','segment'])test(`Codex ACP ${entrance} returns re
 
 test('Codex settings reuse local login without storing credentials and probe without inference',async t=>{
  const f=await fixture(t),path=`/api/projects/${f.project.id}/external-agents`;
- const initial=await f.api(path);assert.deepEqual(initial.agents.map(agent=>agent.id),['codex']);assert.equal(initial.agents[0].enabled,false);
+ const initial=await f.api(path);assert.deepEqual(initial.agents.map(agent=>agent.id),['codex','claude-code','antigravity']);assert.equal(initial.agents[0].enabled,false);
  await f.enableCodexFixture();
  await f.api(path+'/codex','PUT',{expectedRevision:0,enabled:true});
  await f.api(path+'/codex','PUT',{expectedRevision:0,enabled:false},409);
@@ -3995,14 +4334,14 @@ test('enabling Codex prepares its runtime, installs only when missing and probes
  const again=await f.api(path,'POST',{expectedRevision:1,enabled:true});
  assert.equal(again.agents[0].revision,2);assert.equal(again.agents[0].assignmentReady,true);
  assert.equal(installations,1);assert.equal(f.calls,0);
- await writeFile(join(f.app.agents.external.registry.adapterRoot(),'node_modules/@openai/codex/package.json'),JSON.stringify({version:'0.1.0'}));
+ await writeFile(join(f.app.agents.external.registry.runtimeRoot(),'node_modules/@openai/codex/package.json'),JSON.stringify({version:'0.1.0'}));
  const repaired=await f.api(path,'POST',{expectedRevision:2,enabled:true});
  assert.equal(repaired.agents[0].assignmentReady,true);assert.equal(installations,2);assert.equal(f.calls,0);
  await f.api(path,'POST',{expectedRevision:0,enabled:true},409);
 });
 
-async function specialistAssignmentFixture(t,permissions={}){
- const f=await fixture(t,'super-acp-worker'),path=`/api/projects/${f.project.id}`;
+async function specialistAssignmentFixture(t,permissions={},mode='super-acp-worker'){
+ const f=await fixture(t,mode),path=`/api/projects/${f.project.id}`;
  const project=await f.api(path+'/superagent','POST',{});
  const role={id:'e'.repeat(64),projectId:f.project.id,roleKey:'project-inspector',name:'项目检查员',duties:'检查项目并收集实际结果',revision:1};
  f.app.store.put('superRoles',role.id,role);
@@ -4024,12 +4363,16 @@ test('explicit specialist assignment dispatches the chosen ACP Worker without a 
  assert.equal(f.requests.length,0,'Codex dispatch and inference never call the Lake routing model');
  assert.equal(run.purpose,'worker');assert.equal(run.state,'completed');assert.equal(run.dispatchPhase,'answered');
  assert.equal(worker.execution.backend.agent,'codex');assert.equal(worker.execution.source,'task_assignment');
+ assert.equal(run.runtimeKind,'codex-app-server');assert.equal(worker.execution.runs[0].runtimeKind,run.runtimeKind);
  assert.equal(worker.execution.runs[0].id,run.id);assert.ok(worker.execution.runs[0].summary.includes('独立 ACP Worker'));
  const page=await f.api(`/api/sessions/${channel.sessionId}/channel`),snapshot=await f.api(`/api/sessions/${worker.sessionId}/snapshot`);
  assert.deepEqual(page.workers[0].execution,worker.execution);assert.deepEqual(snapshot.superagent.execution,worker.execution);
+ const runCard=snapshot.ai.cards.find(card=>card.id===run.id);
+ assert.equal(runCard.title,'Codex · CLI');assert.equal(runCard.data.external_runtime_kind,run.runtimeKind);
  const replies=page.entries.filter(entry=>entry.reply?.state==='settled');
  assert.equal(replies.length,1,'ACP progress and the delivered report are one exact invocation reply');
  assert.match(replies[0].reply.turnId,/^acp_turn_/);assert.equal(page.entries.filter(entry=>entry.card?.type==='message'||entry.message?.role==='assistant').length,1);
+ assert.equal(replies[0].message.author.durationMs,Date.parse(run.updatedAt)-Date.parse(run.createdAt));
  assert.equal(page.channel.execution.kind,'native','one task assignment does not change the specialist default');
  const operation=f.app.store.list('superOperations')[0];assert.equal(operation.externalRunId,run.id);assert.equal(operation.status,'succeeded');
  const count=f.calls,again=await f.api(`/api/sessions/${channel.sessionId}/messages`,'POST',body,202);
@@ -4037,6 +4380,132 @@ test('explicit specialist assignment dispatches the chosen ACP Worker without a 
  await f.api(`/api/sessions/${channel.sessionId}/messages`,'POST',{...body,text:'不同的交付内容'},409);
  await f.restart();const replay=await f.api(`/api/sessions/${channel.sessionId}/messages`,'POST',body,202);
  assert.equal(replay.assignment.workerId,receipt.assignment.workerId);assert.equal(f.calls,count);assert.equal(f.app.store.list('acpRuns').length,1);
+});
+
+test('the real Worker deadline delivers known partial results to Pilot and the specialist channel',{timeout:30000},async t=>{
+ const {f,path,project,channel,body}=await specialistAssignmentFixture(t,{},'super-acp-deadline');
+ await f.enableCodexFixture();
+ await f.api(path+'/external-agents/codex','PUT',{enabled:true,expectedRevision:0});
+ await f.api(path+'/external-agents/codex/probe','POST',{});
+ const workspace=await f.app.store.workspace(f.project.id);
+ await writeFile(join(workspace,'deadline-evidence.txt'),'SYNTHETIC_DEADLINE_EVIDENCE');
+ await writeFile(join(workspace,'child-evidence-a.txt'),'SYNTHETIC_COMPLETED_CHILD_FINDING');
+ const external=f.app.agents.external,runExternal=external.run.bind(external);
+ external.run=(agent,input,key,actor,prior)=>{
+   if(actor.purpose==='worker'){
+     const goal=f.app.store.require('superGoals',actor.taskId);
+     goal.deadlineAt=new Date(Date.now()+2500).toISOString();
+     f.app.store.put('superGoals',goal.id,goal);
+   }
+   return runExternal(agent,input,key,actor,prior);
+ };
+ const receipt=await f.api(`/api/sessions/${channel.sessionId}/messages`,'POST',body,202);
+ const {workers:[worker]}=await settledSubagentTask(f);
+ const run=f.app.store.list('acpRuns').find(run=>run.purpose==='worker');
+ const operation=f.app.store.list('superOperations').find(operation=>operation.tool==='list_project_files');
+ assert.equal(run.stopReason,'deadline_reached');assert.equal(run.state,'unknown');
+ assert.equal(run.dispatchPhase,'sent');assert.equal(worker.task.state,'paused');
+ assert.equal(worker.task.summary,'deadline_reached');
+ assert.equal(operation.status,'succeeded');assert.equal(operation.externalRunId,run.id);
+ assert.match(JSON.stringify(operation.output),/deadline-evidence\.txt/);
+ assert.equal(f.app.store.list('superDeliveries').length,0,'a reached deadline is not an explicit final report');
+ const pilot=await f.api(`/api/sessions/${project.routerSessionId}/snapshot`);
+ const page=await f.api(`/api/sessions/${channel.sessionId}/channel`);
+ const settled=page.entries.filter(entry=>entry.reply?.state==='settled');
+ assert.equal(settled.length,1);
+ const reply=settled[0].message,paired=pilot.messages.find(message=>message.author?.workerId===receipt.assignment.workerId);
+ assert.equal(reply.text,paired.text);
+ assert.match(reply.text,/已到截止时间/);
+ assert.match(reply.text,/已取得样本 A。/);
+ assert.match(reply.text,/第二项仍在核对。/);
+ assert.match(reply.text,/已完成的子任务结果/);
+ assert.match(reply.text,/SYNTHETIC_COMPLETED_CHILD_FINDING/);
+ assert.match(reply.text,/2 条成功返回的工具回执/);
+ assert.equal(reply.author.durationMs,Date.parse(run.updatedAt)-Date.parse(run.createdAt));
+ assert.equal(reply.author.rootTurnId,run.rootTurnId);
+ assert.equal(paired.author.durationMs,reply.author.durationMs);
+ await f.restart();
+ const restored=await f.api(`/api/sessions/${project.routerSessionId}/snapshot`);
+ assert.deepEqual(restored.messages.filter(message=>message.author?.workerId===receipt.assignment.workerId),[paired]);
+});
+
+for(const legacy of [false,true])test(`direct ACP Worker ${legacy?'legacy cumulative':'message-scoped'} public prose survives tools and completion without changing its audit`,{timeout:30000},async t=>{
+ const {f,path,channel,body}=await specialistAssignmentFixture(t,{},legacy?'super-acp-public-text-legacy':'super-acp-public-text');
+ await f.enableCodexFixture();
+ await f.api(path+'/external-agents/codex','PUT',{enabled:true,expectedRevision:0});
+ await f.api(path+'/external-agents/codex/probe','POST',{});
+ const receipt=await f.api(`/api/sessions/${channel.sessionId}/messages`,'POST',body,202);
+ await settledSubagentTask(f);await f.app.agents.wait(receipt.assignment.sessionId);
+ const run=f.app.store.list('acpRuns')[0],snapshot=await f.api(`/api/sessions/${receipt.assignment.sessionId}/snapshot`);
+ const texts=run.events.filter(event=>event.kind==='text'),first=texts[0],last=texts.at(-1);
+ const report='已由独立 ACP Worker 读取实际项目文件。',audit='先读取项目。继续核对。'+report;
+ assert.equal(run.summary,audit);
+ assert.equal(texts[1].publicTextId,first.publicTextId);assert.equal(texts[1].publicText,'先读取项目。继续核对。');
+ assert.equal(last.publicTextId===first.publicTextId,legacy);
+ assert.equal(last.publicText,legacy?audit:report);
+ assert.ok(run.events.some(event=>event.kind==='tool'));
+ const operation=snapshot.ai.cards.find(card=>card.id===run.id),message=snapshot.ai.cards.filter(card=>card.type==='message').at(-1);
+ assert.equal(operation.content,audit);
+ assert.deepEqual(operation.data.external_reply,{id:last.publicTextId,content:last.publicText});
+ assert.equal(operation.status,'completed','the late terminal event preserves the public message metadata');
+ assert.equal(message.content,legacy?audit:report,'the synthetic final message cannot append earlier progress again');
+ const packets=f.app.store.events(receipt.assignment.sessionId,0);
+ const tools=packets.flatMap(packet=>packet.externalToolUpdate?[packet.externalToolUpdate]:[]);
+ assert.deepEqual(tools[0],{id:run.id,taskId:run.taskId,rootTurnId:run.rootTurnId,progress:{total:1,running:1,failed:0}});
+ assert.ok(tools.some(update=>update.progress.total===1&&update.progress.running===0));
+ assert.deepEqual(operation.data.external_tool_progress,tools.at(-1).progress);
+ const updates=packets.filter(event=>event.textUpdate);
+ assert.deepEqual(updates.at(-1).textUpdate.externalReply,{id:last.publicTextId,content:last.publicText});
+ assert.equal(updates.at(-1).textUpdate.content,audit);
+ const page=await f.api(`/api/sessions/${channel.sessionId}/channel`);
+ assert.equal(page.entries.filter(entry=>entry.reply?.state==='settled').length,1);
+ assert.equal(page.entries.find(entry=>entry.reply?.state==='settled').message.text,report,'work_finish remains the frozen task report authority');
+});
+
+test('Pilot report handoff spans work_finish, Codex settlement and durable chat delivery',{timeout:30000},async t=>{
+ const {f,path,project,channel,body}=await specialistAssignmentFixture(t,{},'super-acp-public-text-finish-gate');
+ await f.enableCodexFixture();
+ await f.api(path+'/external-agents/codex','PUT',{enabled:true,expectedRevision:0});
+ await f.api(path+'/external-agents/codex/probe','POST',{});
+ const receipt=await f.api(`/api/sessions/${channel.sessionId}/messages`,'POST',body,202);
+ const readWorker=async()=>(await f.api(path+'/superagent')).workers.find(item=>item.sessionId===receipt.assignment.sessionId);
+ const readPilot=()=>f.api(`/api/sessions/${project.routerSessionId}/snapshot`);
+ const submitted=await until(readWorker,worker=>worker?.task.state==='completed');
+ assert.equal(submitted.assignmentState,'active');
+ assert.equal(submitted.pilotReport.executionSettled,false);
+ const id=submitted.pilotReport.messageId;
+ assert.ok(id);
+ assert.ok(!(await readPilot()).messages.some(message=>message.id===id),'a submitted task is not a delivered reply');
+ await writeFile(join(f.home,'release-specialist-finish'),'');
+ const finished=await until(readWorker,worker=>worker?.assignmentState==='parked');
+ assert.deepEqual(finished.pilotReport,{messageId:id,executionSettled:true});
+ const reply=(await readPilot()).messages.find(message=>message.id===id);
+ assert.equal(reply.author.workerId,finished.id);
+ assert.equal(reply.text,finished.task.summary);
+ const calls=reply.codexActivity.filter(item=>item.kind!=='text');
+ assert.deepEqual(calls.map(item=>[item.kind,item.text,item.status]),[['integration','list_project_files','completed']]);
+ assert.equal(reply.codexActivity[0].text,'先读取项目。继续核对。');
+ const channelPage=await f.api(`/api/sessions/${channel.sessionId}/channel`);
+ const channelReport=channelPage.entries.find(entry=>entry.reply?.state==='settled')?.message;
+ assert.deepEqual(channelReport.codexActivity,reply.codexActivity,'both destinations retain the same recorded work');
+});
+
+for(const reported of [true,false])test(`direct ACP Worker empty final message ${reported?'preserves the submitted report':'cannot promote progress into a report'}`,{timeout:30000},async t=>{
+ const {f,path,channel,body}=await specialistAssignmentFixture(t,{},reported?'super-acp-public-text-empty':'super-acp-public-text-unreported');
+ await f.enableCodexFixture();
+ await f.api(path+'/external-agents/codex','PUT',{enabled:true,expectedRevision:0});
+ await f.api(path+'/external-agents/codex/probe','POST',{});
+ const receipt=await f.api(`/api/sessions/${channel.sessionId}/messages`,'POST',body,202);
+ await settledSubagentTask(f);await f.app.agents.wait(receipt.assignment.sessionId);
+ const run=f.app.store.list('acpRuns')[0],snapshot=await f.api(`/api/sessions/${receipt.assignment.sessionId}/snapshot`);
+ assert.equal(run.summary,'先读取项目。继续核对。','the original cumulative audit remains available');
+ assert.equal(run.events.findLast(event=>event.kind==='text').publicText,'');
+ assert.equal(snapshot.ai.cards.filter(card=>card.type==='message').length,0,'an empty last message never falls back to earlier progress');
+ const page=await f.api(`/api/sessions/${channel.sessionId}/channel`),reply=page.entries.find(entry=>entry.reply?.state==='settled');
+ assert.ok(reply?.message?.text);assert.ok(!reply.message.text.includes('先读取项目'));
+ assert.equal(snapshot.superagent.task.state,reported?'completed':'paused');
+ if(reported)assert.equal(reply.message.text,'已由独立 ACP Worker 读取实际项目文件。');
+ else assert.match(reply.message.text,/尚未提交最终结论|尚未完成|还没完成/);
 });
 
 test('explicit assignment rejects missing setup, stale revisions and wrong entrances before recording a message or task',async t=>{
@@ -4179,17 +4648,22 @@ test('disabling the project ACP profile revokes a pending bridge write without a
  assert.equal(f.app.store.list('superAcceptance').length,0);
 });
 
-test('legacy specialists without an override retain Codex and never silently create an unconfigured native task',{timeout:30000},async t=>{
- const f=await fixture(t,'super-acp-worker',false,false),path=`/api/projects/${f.project.id}`;
+test('a legacy Lake Agent specialist routes new work to Codex and rejects native assignment',{timeout:30000},async t=>{
+ const f=await fixture(t,'super-acp-worker',{nativeSpecialists:false}),path=`/api/projects/${f.project.id}`;
  const project=await f.api(path+'/superagent','POST',{});
- const role={id:'e'.repeat(64),projectId:f.project.id,roleKey:'project-inspector',name:'项目检查员',duties:'检查实际项目',revision:1};
+ const role={id:'e'.repeat(64),projectId:f.project.id,roleKey:'project-inspector',name:'项目检查员',duties:'检查实际项目',revision:1,
+   execution:{kind:'native',model:{providerId:'legacy-provider',modelId:'legacy-model'}}};
  f.app.store.put('superRoles',role.id,role);f.app.superagent.ensureChannel(role);
  const channel=(await f.api(path+'/superagent')).channels[0];assert.equal(channel.execution.agent,'codex');
+ assert.equal(channel.execution.model,undefined);
+ await f.api(path+`/superagent/specialists/${role.id}/execution`,'PUT',{expectedRevision:1,execution:{kind:'native'}},400);
+ await f.api(`/api/sessions/${channel.sessionId}/messages`,'POST',{text:'检查项目',assignment:{requestId:'reject-native-specialist',roleRevision:1,execution:{kind:'native'}}},400);
  await f.api(`/api/sessions/${channel.sessionId}/messages`,'POST',{text:'检查项目',assignment:{requestId:'default-codex-unready',roleRevision:1,execution:channel.execution}},409);
  assert.equal(f.app.store.list('superWorkers').length,0);
  await f.enableCodexFixture();await f.api(path+'/external-agents/codex','PUT',{enabled:true,expectedRevision:0});await f.api(path+'/external-agents/codex/probe','POST',{});
  await f.api(`/api/sessions/${project.routerSessionId}/messages`,'POST',{text:'请让项目检查员读取实际项目工作区。'},202);
  const result=await settledSubagentTask(f);assert.equal(result.workers[0].execution.backend.agent,'codex');assert.equal(result.workers[0].task.acceptanceState,"not_evaluated");
+ assert.deepEqual(f.app.store.get('superRoles',role.id).execution,role.execution);
  await f.api(path+'/external-agents/codex','PUT',{enabled:false,expectedRevision:1});
  assert.equal(f.app.store.list('superWorkers')[0].roleSnapshot.execution.revision,1,'new defaults cannot modify an existing frozen Worker');
 });
@@ -4208,7 +4682,7 @@ test('removed external backend rejects new configuration and preserves historica
 });
 
 test('local login auto-detection refreshes on account changes and no login blocks a new task',async t=>{
- const f=await fixture(t,'super-acp-worker',false,false),path=`/api/projects/${f.project.id}`;
+ const f=await fixture(t,'super-acp-worker',{nativeSpecialists:false}),path=`/api/projects/${f.project.id}`;
  await f.enableCodexFixture();await f.api(path+'/external-agents/codex','PUT',{expectedRevision:0,enabled:true});
  let status=(await f.api(path+'/external-agents')).agents[0];assert.equal(status.assignmentReady,true);assert.equal(status.authMode,'chatgpt');assert.equal(f.calls,0);
  const project=await f.api(path+'/superagent','POST',{}),role={id:'f'.repeat(64),projectId:f.project.id,roleKey:'local-login',name:'本机登录检查专员',duties:'检查项目',revision:1};

@@ -8,6 +8,7 @@ export const resourceTypeOptions = [
   ["apisix", "APISIX"],
   ["prometheus", "Prometheus"],
   ["victoriametrics", "VictoriaMetrics (VM 时序库)"],
+  ["grafana", "Grafana"],
 ] as const;
 export type ResourceInputType = (typeof resourceTypeOptions)[number][0];
 export type ServiceDraft = {
@@ -64,7 +65,7 @@ export function serviceResourceType(
   )
     return resource.settings!.driver as "mysql" | "postgres";
   if (
-    ["redis", "apisix", "prometheus", "victoriametrics"].includes(resource.kind)
+    ["redis", "apisix", "prometheus", "victoriametrics", "kubernetes", "grafana"].includes(resource.kind)
   )
     return resource.kind as ResourceInputType;
 }
@@ -77,6 +78,13 @@ export function serviceDraftFromResource(resource: Resource): ServiceDraft {
   for (const key of ["port", "db"] as const)
     if (typeof settings[key] === "number") draft[key] = settings[key];
   if (typeof settings.tls === "boolean") draft.tls = settings.tls;
+  if (type === "kubernetes") {
+    draft.kubeAuthMethod = settings.authMethod === "kubeconfig" ? "kubeconfig" : "token";
+    draft.context = typeof settings.context === "string" ? settings.context : "";
+    draft.namespace = typeof settings.namespace === "string" ? settings.namespace : "";
+    if (typeof settings.requestTimeout === "number") draft.requestTimeout = settings.requestTimeout;
+    if (["config", "verify", "skip"].includes(String(settings.tlsMode))) draft.tlsMode = settings.tlsMode as ServiceDraft["tlsMode"];
+  }
   draft.serviceAuth = ["none", "basic", "bearer"].includes(
     String(settings.authMethod),
   )
@@ -94,6 +102,8 @@ export function serviceResourceInput(
   nativeConnections = true,
 ) {
   if (type === "ssh") throw new Error("SSH uses its own form");
+  if (type === "grafana")
+    return {kind: type, settings: {endpoint:v.endpoint.trim(), token:v.token.trim()}};
   const credential = {
     ...(v.clearCredential && nativeConnections
       ? { clearCredential: true }
@@ -136,6 +146,7 @@ export function serviceResourceInput(
         namespace: v.namespace.trim(),
         requestTimeout: v.requestTimeout,
         tlsMode: v.tlsMode,
+        ...credential,
         ...(v.kubeAuthMethod === "kubeconfig"
           ? { kubeconfig: v.kubeconfig }
           : { endpoint: v.endpoint.trim(), token: v.token }),
@@ -179,11 +190,13 @@ export function resourceTypeLabel(
   return {
     local: "本机资源",
     ssh: "SSH 主机",
+    jumpserver: "JumpServer 资产",
     docker: "Docker",
     redis: "Redis",
     kubernetes: "Kubernetes (K8s)",
     apisix: "APISIX",
     prometheus: "Prometheus",
     victoriametrics: "VictoriaMetrics (VM 时序库)",
+    grafana: "Grafana",
   }[resource.kind];
 }

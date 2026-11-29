@@ -1,7 +1,7 @@
 import type {MCPServerConfig,MCPToolCatalog,SkillConfig,SkillCatalog} from "../../shared/contracts";
 import {displayAiError} from "./aiErrors";
 import type { CommandPolicy } from "../../shared/command-policy";
-import type { WorkspaceTag } from "../../shared/contracts";
+import type {LakeAvatarName} from '../../shared/specialist-avatars';
 import type { LayeredMemoryScope, LayeredMemorySettings, LayeredMemoryView } from "../../shared/contracts";
 import type {
   SSHConnectionInput,
@@ -10,8 +10,11 @@ import type {
   AIView,
   AIPreset,
   AvailableModels,
-  AvailableModelEntry,
   Catalog,
+  ChatGroup,
+  FirstProjectInput,
+  FirstProjectSetup,
+  SpecialistChannelInfo,
   WorkflowCatalog,
   WorkflowInput,
   WorkflowTemplate,
@@ -20,6 +23,7 @@ import type {
   QueueOperation,
   SendMessageResult,
   NavigationTrashItem,
+  ModelDisplayState,
   ModelSettings,
   ProviderCatalog,
   ProviderInput,
@@ -32,6 +36,8 @@ import type {
   Resource,
   ResourceTreeNode,
   SessionSnapshot,
+  SessionModelInput,
+  SessionModelState,
   ReasoningSettings,
   TerminalHistory,
   TerminalSession,
@@ -84,38 +90,61 @@ function post<T>(path: string, body: object): Promise<T> {
   return request<T>(path, { method: "POST", body: JSON.stringify(body) });
 }
 
-export type Bootstrap = {
+export type Bootstrap = ModelDisplayState & {
   authenticated: boolean;
-  modelConfigured: boolean;
-  modelName: string | null;
-  modelId?: string | null;
-  modelSelection?: AvailableModelEntry | null;
   terminalMode: "command" | "pty";
-  supportsImageInput?: boolean;
   aiRuntime?: "typescript" | "go" | "legacy";
   backendRuntime?: "typescript" | "go";
   memoryEngine?: "layered";
 };
 
-export type ModelSyncState = Pick<Bootstrap,"modelConfigured"|"modelName"|"modelId"|"modelSelection"|"supportsImageInput"> & {
+export type ModelSyncState = ModelDisplayState & {
   available: AvailableModels | null;
   providers: ProviderCatalog;
   settings: ModelSettings;
+  sessionModel?: SessionModelState;
 };
 
 export const api = {
+  jumpServerBinding: (project: string) => request<{binding: import("../../shared/contracts").JumpServerBinding | null}>(`/api/projects/${encodeURIComponent(project)}/jumpserver`),
+  previewJumpServer: (project: string, data: import("../../shared/contracts").JumpServerLogin) => post<import("../../shared/contracts").JumpServerPreview>(`/api/projects/${encodeURIComponent(project)}/jumpserver/preview`, data),
+  saveJumpServer: (project: string, data: import("../../shared/contracts").JumpServerMount) => request<import("../../shared/contracts").JumpServerBinding>(`/api/projects/${encodeURIComponent(project)}/jumpserver`,{method:"PUT",body:JSON.stringify(data)}),
+  updateJumpServerEndpoint: (project: string, data: import("../../shared/contracts").JumpServerEndpoint) => request<import("../../shared/contracts").JumpServerBinding>(`/api/projects/${encodeURIComponent(project)}/jumpserver`,{method:"PATCH",body:JSON.stringify(data)}),
+  syncJumpServer: (project: string) => post<import("../../shared/contracts").JumpServerBinding>(`/api/projects/${encodeURIComponent(project)}/jumpserver/sync`,{}),
+  removeJumpServer: (project: string, id:string, revision:number) => request(`/api/projects/${encodeURIComponent(project)}/jumpserver`,{method:"DELETE",body:JSON.stringify({id,revision})}),
+  jumpServerAccounts: (resource: string) => request<{accounts:{id:string;name:string;alias:string}[]}>(`/api/resources/${encodeURIComponent(resource)}/jumpserver-accounts`),
+  chooseJumpServerAccount: (resource: string, accountId:string) => request(`/api/resources/${encodeURIComponent(resource)}/jumpserver-accounts`,{method:"PUT",body:JSON.stringify({accountId})}),
   externalAgents:(project:string,signal?:AbortSignal)=>request<{agents:import('../../shared/external-agents').ExternalAgentStatus[]}>(`/api/projects/${encodeURIComponent(project)}/external-agents`,{signal}),
   saveExternalAgent:(project:string,agent:string,data:Record<string,unknown>)=>request(`/api/projects/${encodeURIComponent(project)}/external-agents/${encodeURIComponent(agent)}`,{method:'PUT',body:JSON.stringify(data)}),
   probeExternalAgent:(project:string,agent:string)=>post(`/api/projects/${encodeURIComponent(project)}/external-agents/${encodeURIComponent(agent)}/probe`,{}),
   installExternalAgent:(project:string,agent:string,npmPath:string)=>post(`/api/projects/${encodeURIComponent(project)}/external-agents/${encodeURIComponent(agent)}/install`,{npmPath}),
   setRoleExecution:(project:string,role:string,expectedRevision:number,execution:import('../../shared/external-agents').AgentBackendRef)=>request<{revision:number;execution:import('../../shared/external-agents').AgentBackendRef}>(`/api/projects/${encodeURIComponent(project)}/superagent/specialists/${encodeURIComponent(role)}/execution`,{method:'PUT',body:JSON.stringify({expectedRevision,execution})}),
-  prepareExternalAgent:(project:string,data:Record<string,unknown>)=>post<{agents:import('../../shared/external-agents').ExternalAgentStatus[]}>(`/api/projects/${encodeURIComponent(project)}/external-agents/codex/prepare`,data),
+  prepareExternalAgent:(project:string,agent:import('../../shared/external-agents').ExternalAgentId,data:Record<string,unknown>)=>post<{agents:import('../../shared/external-agents').ExternalAgentStatus[]}>(`/api/projects/${encodeURIComponent(project)}/external-agents/${encodeURIComponent(agent)}/prepare`,data),
+  startAntigravityGoogleLogin:(project:string,expectedRevision:number,signal:AbortSignal)=>
+    request<import('../../shared/external-agents').AntigravityGoogleAuthorization>(
+      `/api/projects/${encodeURIComponent(project)}/external-agents/antigravity/google-login`,
+      {method:'POST',body:JSON.stringify({expectedRevision}),signal}),
+  completeAntigravityGoogleLogin:(project:string,id:string,code:string)=>
+    post<{agents:import('../../shared/external-agents').ExternalAgentStatus[]}>(
+      `/api/projects/${encodeURIComponent(project)}/external-agents/antigravity/google-login/${encodeURIComponent(id)}`,{code}),
+  cancelAntigravityGoogleLogin:(project:string,id:string)=>
+    request(`/api/projects/${encodeURIComponent(project)}/external-agents/antigravity/google-login/${encodeURIComponent(id)}`,{method:'DELETE'}),
   memoryScopes: (projectId = "", signal?: AbortSignal) => request<{engine: "typescript"; scopes: LayeredMemoryScope[]}>(`/api/memory?projectId=${encodeURIComponent(projectId)}`, {signal}),
   memoryView: (key: string, projectId = "", signal?: AbortSignal) => request<LayeredMemoryView>(`/api/memory/scopes/${encodeURIComponent(key)}?projectId=${encodeURIComponent(projectId)}`, {signal}),
   memorySettings: (key: string, projectId: string, data: LayeredMemorySettings) => request<LayeredMemorySettings>(`/api/memory/scopes/${encodeURIComponent(key)}/settings?projectId=${encodeURIComponent(projectId)}`, {method: "PATCH", body: JSON.stringify({useEnabled: data.useEnabled, extractionEnabled: data.extractionEnabled, expectedRevision: data.revision})}),
   saveMemory: (key: string, projectId: string, data: {title: string; body: string; expectedRevision: number}, entryId?: string) => request<LayeredMemoryView>(`/api/memory/scopes/${encodeURIComponent(key)}/entries${entryId ? "/"+encodeURIComponent(entryId) : ""}?projectId=${encodeURIComponent(projectId)}`, {method: entryId ? "PUT" : "POST", body: JSON.stringify(data)}),
   forgetMemory: (key: string, projectId: string, entryId: string, expectedRevision: number) => request<LayeredMemoryView>(`/api/memory/scopes/${encodeURIComponent(key)}/entries/${encodeURIComponent(entryId)}?projectId=${encodeURIComponent(projectId)}`, {method: "DELETE", body: JSON.stringify({expectedRevision})}),
 	superWorkspace:(project:string,signal?:AbortSignal)=>request<import('../../shared/contracts').SuperWorkspace>(`/api/projects/${encodeURIComponent(project)}/superagent`,{signal}),
+  createSpecialist:(project:string,input:{name:string;duties:string;avatarId:LakeAvatarName;requestId:string})=>
+    post<SpecialistChannelInfo>(`/api/projects/${encodeURIComponent(project)}/superagent/specialists`,input),
+  updateSpecialist:(project:string,role:string,input:{name?:string;duties?:string;expectedRevision:number})=>
+    request<SpecialistChannelInfo>(`/api/projects/${encodeURIComponent(project)}/superagent/specialists/${encodeURIComponent(role)}`,{
+      method:'PATCH',body:JSON.stringify(input),
+    }),
+  createChatGroup:(project:string,input:{title:string;roleIds:string[];requestId:string})=>
+    post<ChatGroup>(`/api/projects/${encodeURIComponent(project)}/superagent/groups`,input),
+  updateChatGroup:(project:string,sessionId:string,input:{expectedRevision:number;title?:string;description?:string;roleIds?:string[]})=>
+    request<ChatGroup>(`/api/projects/${encodeURIComponent(project)}/superagent/groups/${encodeURIComponent(sessionId)}`,{method:'PATCH',body:JSON.stringify(input)}),
   operationReview: (sessionId: string, operationId: string, signal?: AbortSignal) =>
     request<OperationReview>(`/api/sessions/${encodeURIComponent(sessionId)}/operation-reconciliation/${encodeURIComponent(operationId)}`, {signal}),
   confirmOperationReview: (sessionId: string, operationId: string, confirmation: OperationReviewConfirmation) =>
@@ -141,9 +170,6 @@ export const api = {
  plans:(session:string)=>request<{plans:import('../../shared/contracts').ProposedPlan[]}>(`/api/sessions/${encodeURIComponent(session)}/ai/plans`),
  setConversationMode:(session:string,mode:import('../../shared/contracts').ConversationMode)=>post<import('../../shared/contracts').ConversationModeUpdate>(`/api/sessions/${encodeURIComponent(session)}/ai/mode`,{mode}),
  executePlan:(session:string,planId:string)=>post<SendMessageResult>(`/api/sessions/${encodeURIComponent(session)}/ai/executePlan`,{planId}),
- schedules:(project:string,signal?:AbortSignal)=>request<{items:import('../../shared/contracts').ScheduledTask[]}>(`/api/projects/${encodeURIComponent(project)}/schedules`,{signal}),
- schedule:(project:string,id:string,signal?:AbortSignal)=>request<import('../../shared/contracts').ScheduledTask>(`/api/projects/${encodeURIComponent(project)}/schedules/${encodeURIComponent(id)}`,{signal}),
- setScheduleEnabled:(project:string,id:string,enabled:boolean,expectedRevision:number)=>request<import('../../shared/contracts').ScheduledTask>(`/api/projects/${encodeURIComponent(project)}/schedules/${encodeURIComponent(id)}`,{method:'PATCH',body:JSON.stringify({enabled,expectedRevision})}),
 	getSREEnabled:(project:string,signal?:AbortSignal)=>request<{enabled:boolean}>(`/api/projects/${encodeURIComponent(project)}/sre`,{signal}),
 	getPilotSettings:(project:string,signal?:AbortSignal)=>request<import('../../shared/contracts').PilotSettings>(`/api/projects/${encodeURIComponent(project)}/pilot`,{signal}),
 	setPilotSettings:(project:string,updates:{enabled?:boolean;autoAdvance?:boolean;expectedRevision:number})=>request<import('../../shared/contracts').PilotSettings>(`/api/projects/${encodeURIComponent(project)}/pilot`,{method:'PUT',body:JSON.stringify(updates)}),
@@ -155,6 +181,29 @@ export const api = {
 	sreEvidence:(session:string,task:string,evidence:string,offset=0)=>request<{source:string;nextCursor:number|null;sourceTruncated:boolean;sourceBytes:number;collectedAt:string}>(`/api/sessions/${encodeURIComponent(session)}/sre/tasks/${encodeURIComponent(task)}/evidence/${encodeURIComponent(evidence)}?offset=${offset}`),
 	sreExport:(session:string,task:string)=>request<{name:string;content:string}>(`/api/sessions/${encodeURIComponent(session)}/sre/tasks/${encodeURIComponent(task)}/export`),
   mcpServers:()=>request<{servers:MCPServerConfig[]}>("/api/settings/mcp"),
+  specialistMcp:(projectId:string,roleId:string,signal?:AbortSignal)=>request<import('../../shared/contracts').SpecialistMcpState>(`/api/projects/${encodeURIComponent(projectId)}/superagent/specialists/${encodeURIComponent(roleId)}/mcp`,{signal}),
+  saveSpecialistMcpGrants:(projectId:string,roleId:string,value:{resourceGrants:import('../../shared/contracts').GatewayResourceGrant[];enabled?:boolean;expectedUpdatedAt?:string})=>request<import('../../shared/contracts').SpecialistMcpState>(`/api/projects/${encodeURIComponent(projectId)}/superagent/specialists/${encodeURIComponent(roleId)}/mcp/grants`,{method:"PUT",body:JSON.stringify(value)}),
+  createSpecialistMcpInvite:(projectId:string,roleId:string,value:{name?:string;recipient?:string;ttlMinutes?:number})=>request<{invite:import('../../shared/contracts').GatewayInviteView;state:import('../../shared/contracts').SpecialistMcpState}>(`/api/projects/${encodeURIComponent(projectId)}/superagent/specialists/${encodeURIComponent(roleId)}/mcp/invites`,{method:"POST",body:JSON.stringify(value)}),
+  revokeSpecialistMcpInvite:(projectId:string,roleId:string,inviteId:string)=>request<import('../../shared/contracts').SpecialistMcpState>(`/api/projects/${encodeURIComponent(projectId)}/superagent/specialists/${encodeURIComponent(roleId)}/mcp/invites/${encodeURIComponent(inviteId)}`,{method:"DELETE"}),
+  disconnectSpecialistMcp:(projectId:string,roleId:string)=>request<import('../../shared/contracts').SpecialistMcpState>(`/api/projects/${encodeURIComponent(projectId)}/superagent/specialists/${encodeURIComponent(roleId)}/mcp/disconnect`,{method:"POST",body:"{}"}),
+  grafanaResourceWebhook: (id: string, signal?: AbortSignal) =>
+    request<{source: import('../../shared/contracts').LakeEventSource | null}>(`/api/resources/${encodeURIComponent(id)}/grafana-webhook`, {signal}),
+  createGrafanaResourceWebhook: (id: string) =>
+    post<import('../../shared/contracts').LakeEventSourceResult>(`/api/resources/${encodeURIComponent(id)}/grafana-webhook`, {}),
+  injectGrafanaResourceWebhook: (id: string, input: import('../../shared/contracts').GrafanaWebhookInjectionInput) =>
+    post<import('../../shared/contracts').LakeEventSourceResult>(`/api/resources/${encodeURIComponent(id)}/grafana-webhook/inject`, input),
+  revealGrafanaToken: (id: string, revision: number, signal: AbortSignal) =>
+    request<{token: string}>(`/api/resources/${encodeURIComponent(id)}/grafana-token`,
+      {method: 'POST', body: JSON.stringify({revision}), signal}),
+  grafanaRead: (id: string, revision: number, input: import('../../shared/contracts').GrafanaReadInput, signal?: AbortSignal) =>
+    request<import('../../shared/contracts').GrafanaReadResult>(`/api/resources/${encodeURIComponent(id)}/grafana-read`,
+      {method:'POST',body:JSON.stringify({...input,revision}),signal}),
+  updateEventSource: (id: string, value: import('../../shared/contracts').LakeEventSourceUpdate) =>
+    request<import('../../shared/contracts').LakeEventSourceResult>(`/api/settings/event-sources/${encodeURIComponent(id)}`, {method: 'PATCH', body: JSON.stringify(value)}),
+  eventDeliveries: (id: string, cursor?: string, signal?: AbortSignal) =>
+    request<import('../../shared/contracts').GrafanaDeliveryPage>(`/api/settings/event-sources/${encodeURIComponent(id)}/deliveries?limit=20${cursor ? `&cursor=${encodeURIComponent(cursor)}` : ''}`, {signal}),
+  eventDelivery: (id: string, deliveryId: string, signal?: AbortSignal) =>
+    request<import('../../shared/contracts').GrafanaDeliveryDetail>(`/api/settings/event-sources/${encodeURIComponent(id)}/deliveries/${encodeURIComponent(deliveryId)}`, {signal}),
   importMCP:(value:unknown)=>request<{servers:MCPServerConfig[]}>("/api/settings/mcp/import",{method:"POST",body:JSON.stringify(value)}),
   saveMCP:(value:Record<string,unknown>)=>request<MCPServerConfig>(`/api/settings/mcp${value.id?`/${encodeURIComponent(String(value.id))}`:""}`,{method:value.id?"PUT":"POST",body:JSON.stringify(value)}),
   deleteMCP:(id:string)=>request(`/api/settings/mcp/${encodeURIComponent(id)}`,{method:"DELETE"}),
@@ -163,10 +212,7 @@ export const api = {
   skill:(name:string)=>request<{skill:SkillConfig;content:string}>(`/api/settings/skills/${encodeURIComponent(name)}`),
   saveSkill:(name:string,value:{content?:string;enabled?:boolean;create?:boolean})=>request(`/api/settings/skills/${encodeURIComponent(name)}`,{method:"PUT",body:JSON.stringify(value)}),
   skillRoot:(path:string,remove=false)=>request("/api/settings/skills/roots",{method:remove?"DELETE":"POST",body:JSON.stringify({path})}),
-  createTag: (project:string,data:{name:string;color:string}) => post<WorkspaceTag>(`/api/projects/${encodeURIComponent(project)}/tags`,data),
-  updateTag: (id:string,data:{name:string;color:string}) => request<WorkspaceTag>(`/api/tags/${encodeURIComponent(id)}`,{method:"PUT",body:JSON.stringify(data)}),
-  deleteTag: (id:string) => request(`/api/tags/${encodeURIComponent(id)}`,{method:"DELETE"}),
-  saveSessionPresentation: (session:WorkSession,icon:string,tagIds:string[]) => request<WorkSession>(`/api/sessions/${encodeURIComponent(session.id)}/presentation`,{method:"PUT",body:JSON.stringify({icon,tagIds,revision:session.presentationRevision??0})}),
+  saveSessionPresentation: (session:WorkSession,icon:string) => request<WorkSession>(`/api/sessions/${encodeURIComponent(session.id)}/presentation`,{method:"PUT",body:JSON.stringify({icon,revision:session.presentationRevision??0})}),
  commandPolicy: (command:string) => post<CommandPolicy>("/api/commands/policy",{command}),
   bootstrap: (token?: string) =>
     request<Bootstrap>("/api/bootstrap", token ? { headers: { Authorization: `Bearer ${token}` } } : {}),
@@ -178,6 +224,9 @@ export const api = {
   navigationTrash: () => request<{items:NavigationTrashItem[]}>("/api/navigation-trash"),
   deleteNavigation: (kind:"project" | "resource",id:string) => post<{items:NavigationTrashItem[]}>("/api/navigation-delete",{kind,id}),
   restoreNavigation: (kind:NavigationTrashItem["kind"],id:string) => post<{items:NavigationTrashItem[]}>("/api/navigation-trash",{kind,id}),
+  completeDraft: (session: string, text: string, modelId: string, signal: AbortSignal) =>
+    request<{suffix: string; modelId?: string}>(`/api/sessions/${encodeURIComponent(session)}/completion`,
+      {method: "POST", body: JSON.stringify({text, modelId}), signal}),
   catalog: (signal?: AbortSignal) => request<Catalog>("/api/catalog", { signal }),
   modelCapacity: () => request<{modelId?: string; limit: number; source?: string}>("/api/settings/model/capacity"),
   providers: () => request<ProviderCatalog>("/api/settings/providers"),
@@ -201,8 +250,10 @@ export const api = {
       body: JSON.stringify({ url, name, protocol, ...(supportsImageInput === undefined ? {} : { supportsImageInput }), ...(supportsImageOutput === undefined ? {} : { supportsImageOutput }), ...(apiKey === undefined ? {} : { apiKey }) }),
     }),
   availableModels: (signal?: AbortSignal) => request<AvailableModels>("/api/settings/model/available", { signal }),
-  modelState: (signal?: AbortSignal) => request<ModelSyncState>("/api/settings/model/state", { signal }),
+  modelState: (signal?: AbortSignal, sessionId?: string | null) => request<ModelSyncState>(`/api/settings/model/state${sessionId ? `?sessionId=${encodeURIComponent(sessionId)}` : ""}`, { signal }),
   createProject: (name: string) => post<Project>("/api/projects", { name }),
+  createFirstProject: (input: FirstProjectInput) => post<FirstProjectSetup>("/api/projects/onboarding", input),
+  renameProject: (id: string, name: string) => request<Project>(`/api/projects/${encodeURIComponent(id)}`, { method: "PATCH", body: JSON.stringify({ name }) }),
   projectMemories: (projectId: string, query = "", includeExpired = false, includeDeleted = false, offset = 0, signal?: AbortSignal) => request<ProjectMemoryList>(`/api/projects/${encodeURIComponent(projectId)}/memory?query=${encodeURIComponent(query)}&includeExpired=${includeExpired}&includeDeleted=${includeDeleted}&offset=${offset}&limit=50`, {signal}),
   projectMemory: (projectId: string, key: string, includeDeleted = false, signal?: AbortSignal) => request<ProjectMemoryEntry>(`/api/projects/${encodeURIComponent(projectId)}/memory/${encodeURIComponent(key)}${includeDeleted ? "?includeDeleted=true" : ""}`, {signal}),
   saveProjectMemory: (projectId: string, key: string, data: {type: ProjectMemoryEntry["type"]; description: string; body: string; expectedRevision: number; validUntil?: string; restoreDeleted?: boolean}) => request<{revision:number}>(`/api/projects/${encodeURIComponent(projectId)}/memory/${encodeURIComponent(key)}`, {method:"PUT", body:JSON.stringify(data)}),
@@ -217,19 +268,20 @@ export const api = {
     post<Resource>(`/api/projects/${encodeURIComponent(projectId)}/resources`, { kind: "ssh", name, ssh, ...(parentId ? { parentId } : {}) }),
   editTerminalResource: (id: string, data: {name: string; ssh?: SSHConnectionInput; settings?: {shell: string}}) => request<Resource>(`/api/resources/${encodeURIComponent(id)}`, {method: "PATCH", body: JSON.stringify(data)}),
   editServiceResource:(id:string,data:{name:string;settings:object})=>request<Resource>(`/api/resources/${encodeURIComponent(id)}`,{method:'PATCH',body:JSON.stringify(data)}),
-  testKubernetesResource: (projectId:string,settings:object,signal?:AbortSignal) => request<{success:boolean;message:string;version:string;endpoint:string;context?:string;namespace?:string}>(`/api/projects/${encodeURIComponent(projectId)}/resources/test`,{method:'POST',body:JSON.stringify({kind:'kubernetes',settings}),signal}),
+  testKubernetesResource: (projectId:string,settings:object,signal?:AbortSignal,existing?:Pick<Resource,'id'|'configurationRevision'>) => request<{success:boolean;message:string;version:string;endpoint:string;context?:string;namespace?:string}>(`/api/projects/${encodeURIComponent(projectId)}/resources/test`,{method:'POST',body:JSON.stringify({kind:'kubernetes',settings,...(existing?{resourceId:existing.id,revision:existing.configurationRevision??1}:{})}),signal}),
   createServiceResource: (projectId: string, name: string, kind: string, settings: object, parentId?: string | null) => post<Resource>(`/api/projects/${encodeURIComponent(projectId)}/resources`, { name, kind, settings, ...(parentId ? { parentId } : {}) }),
   testServiceResource: (projectId:string,input:object,signal?:AbortSignal)=>request<{message:string;protocol:string;testedAt:string}>(`/api/projects/${encodeURIComponent(projectId)}/resources/test`,{method:'POST',body:JSON.stringify(input),signal}),
   previewResourceImport: (projectId: string, name: string, text: string) => post<ResourceImportPreview>(`/api/projects/${encodeURIComponent(projectId)}/resource-import-preview`, {name, text}),
   previewHexhubImport: (projectId: string) => post<ResourceImportPreview>(`/api/projects/${encodeURIComponent(projectId)}/resource-import-preview`, {hexhub: true}),
   importResources: (projectId: string, planId: string, indexes: number[]) => post<{createdCount: number; skippedCount: number; updatedCount: number}>(`/api/projects/${encodeURIComponent(projectId)}/resource-import`, {planId, indexes}),
-  uploadAttachment: (sessionId: string, file: File) => request<TextFileAttachment>(`/api/sessions/${encodeURIComponent(sessionId)}/attachments`, {method:"POST",body:file,headers:{"Content-Type":"application/octet-stream","X-Lake-Filename":encodeURIComponent(file.name)}}),
+  uploadAttachment: (sessionId: string, file: File) => request<TextFileAttachment>(`/api/sessions/${encodeURIComponent(sessionId)}/attachments`, {method:"POST",body:file,headers:{"Content-Type":"application/octet-stream","X-Lake-Filename":encodeURIComponent(file.name),...(file.type&&{"X-Lake-File-Type":file.type})}}),
   uploadTextFile: (sessionId: string, name: string, text: string) => post<TextFileAttachment>(`/api/sessions/${encodeURIComponent(sessionId)}/text-files`, {name, text}),
   aiCards: (session: string, before: number) => request<AIView>(`/api/sessions/${encodeURIComponent(session)}/ai/snapshot?before=${before}`),
   aiView: (session: string) => request<AIView>(`/api/sessions/${encodeURIComponent(session)}/ai`),
   aiOptions: (session: string) => request<Record<string, unknown>>(`/api/sessions/${encodeURIComponent(session)}/ai/options`),
   reasoning: (session: string) => request<ReasoningSettings>(`/api/sessions/${encodeURIComponent(session)}/ai/reasoning`),
   setReasoning: (session: string, modelId: string, effort: string) => post<ReasoningSettings>(`/api/sessions/${encodeURIComponent(session)}/ai/reasoning`, { modelId, effort }),
+  selectSessionModel: (session: string, input: SessionModelInput) => post<SessionModelState>(`/api/sessions/${encodeURIComponent(session)}/ai/model`, input),
   aiOperation: <T = unknown>(session: string, operation: string, data: object = {}) => post<T>(`/api/sessions/${encodeURIComponent(session)}/ai/${operation}`, data),
   aiPresets: () => request<AIPreset[]>("/api/ai/presets"),
   saveAIPreset: (preset: { id?: string; title: string; content: string }) => post<unknown>("/api/ai/presets", preset),
@@ -241,8 +293,8 @@ export const api = {
   renameSession: (sessionId: string, title: string) => request<WorkSession>(`/api/sessions/${encodeURIComponent(sessionId)}`, {method: "PATCH", body: JSON.stringify({title})}),
   deleteSession: (sessionId: string) =>
     request<void>(`/api/sessions/${encodeURIComponent(sessionId)}`, { method: "DELETE" }),
-  sendMessage: (sessionId: string, text: string, resourceIds: string[] = [], images: AIImage[] = [], references: Record<string, unknown>[] = [], terminalReuse?: {terminalId: string; generation: string}, files: TextFileAttachment[] = [], enqueue = false, ignoreProjectMemory = false, mentions: MessageMention[] = [], assignment?:import('../../shared/external-agents').SpecialistAgentAssignment) =>
-    post<SendMessageResult>(`/api/sessions/${encodeURIComponent(sessionId)}/messages`, { text, mentions, ...(assignment?{assignment}:{}), ...(ignoreProjectMemory ? {ignoreProjectMemory:true} : {}), ...(enqueue ? {enqueue:true} : {}), ...(files.length ? {files} : {}), ...(terminalReuse ? {terminalReuse} : {}), ...(references.length ? { references } : {}), ...(images.length ? { images } : {}), ...(resourceIds.length ? { resourceIds } : {}) }),
+  sendMessage: (sessionId: string, text: string, resourceIds: string[] = [], images: AIImage[] = [], references: Record<string, unknown>[] = [], terminalReuse?: {terminalId: string; generation: string}, files: TextFileAttachment[] = [], enqueue = false, ignoreProjectMemory = false, mentions: MessageMention[] = [], assignment?:import('../../shared/external-agents').SpecialistAgentAssignment, taskId?:string) =>
+    post<SendMessageResult>(`/api/sessions/${encodeURIComponent(sessionId)}/messages`, { text, mentions, ...(taskId?{taskId}:{}), ...(assignment?{assignment}:{}), ...(ignoreProjectMemory ? {ignoreProjectMemory:true} : {}), ...(enqueue ? {enqueue:true} : {}), ...(files.length ? {files} : {}), ...(terminalReuse ? {terminalReuse} : {}), ...(references.length ? { references } : {}), ...(images.length ? { images } : {}), ...(resourceIds.length ? { resourceIds } : {}) }),
   messageQueue: (sessionId: string) => request<MessageQueue>(`/api/sessions/${encodeURIComponent(sessionId)}/message-queue`),
   updateMessageQueue: (sessionId: string, data: QueueOperation) => post<MessageQueue>(`/api/sessions/${encodeURIComponent(sessionId)}/message-queue`, data),
   decide: (actionId: string, decision: "approve" | "reject", confirmation?: string) =>
@@ -286,8 +338,11 @@ export const api = {
     post<unknown>(`/api/sessions/${encodeURIComponent(sessionId)}/terminals/${encodeURIComponent(terminalId)}/resize`, { cols, rows }),
   terminalDisconnect: (sessionId: string, terminalId: string) =>
     post<unknown>(`/api/sessions/${encodeURIComponent(sessionId)}/terminals/${encodeURIComponent(terminalId)}/disconnect`, {}),
-  eventsUrl: (sessionId: string, cursor: number) =>
-    `/api/sessions/${encodeURIComponent(sessionId)}/events?after=${encodeURIComponent(String(cursor))}`,
+  eventsUrl: (sessionId: string, cursor: number, workers:readonly string[]=[]) => {
+    const query=new URLSearchParams({after:String(cursor)});
+    for(const worker of workers)query.append('worker',worker);
+    return `/api/sessions/${encodeURIComponent(sessionId)}/events?${query}`;
+  },
 };
 
 export function readableError(error: unknown): string {

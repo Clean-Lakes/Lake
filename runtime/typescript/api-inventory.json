@@ -85,6 +85,15 @@
       ]
     },
     {
+      "name": "cancelAntigravityGoogleLogin",
+      "routes": [
+        {
+          "method": "DELETE",
+          "path": "`/api/projects/${encodeURIComponent(project)}/external-agents/antigravity/google-login/${encodeURIComponent(id)}`"
+        }
+      ]
+    },
+    {
       "name": "cancelWorkflow",
       "routes": [
         {
@@ -99,6 +108,15 @@
         {
           "method": "GET",
           "path": "\"/api/catalog\""
+        }
+      ]
+    },
+    {
+      "name": "chooseJumpServerAccount",
+      "routes": [
+        {
+          "method": "PUT",
+          "path": "`/api/resources/${encodeURIComponent(resource)}/jumpserver-accounts`"
         }
       ]
     },
@@ -130,6 +148,24 @@
       ]
     },
     {
+      "name": "completeAntigravityGoogleLogin",
+      "routes": [
+        {
+          "method": "POST",
+          "path": "`/api/projects/${encodeURIComponent(project)}/external-agents/antigravity/google-login/${encodeURIComponent(id)}`"
+        }
+      ]
+    },
+    {
+      "name": "completeDraft",
+      "routes": [
+        {
+          "method": "POST",
+          "path": "`/api/sessions/${encodeURIComponent(session)}/completion`"
+        }
+      ]
+    },
+    {
       "name": "confirmOperationReview",
       "routes": [
         {
@@ -144,6 +180,33 @@
         {
           "method": "POST",
           "path": "`/api/sessions/${encodeURIComponent(sessionId)}/operator-effect-review/${encodeURIComponent(operationId)}`"
+        }
+      ]
+    },
+    {
+      "name": "createChatGroup",
+      "routes": [
+        {
+          "method": "POST",
+          "path": "`/api/projects/${encodeURIComponent(project)}/superagent/groups`"
+        }
+      ]
+    },
+    {
+      "name": "createFirstProject",
+      "routes": [
+        {
+          "method": "POST",
+          "path": "\"/api/projects/onboarding\""
+        }
+      ]
+    },
+    {
+      "name": "createGrafanaResourceWebhook",
+      "routes": [
+        {
+          "method": "POST",
+          "path": "`/api/resources/${encodeURIComponent(id)}/grafana-webhook`"
         }
       ]
     },
@@ -175,20 +238,29 @@
       ]
     },
     {
+      "name": "createSpecialist",
+      "routes": [
+        {
+          "method": "POST",
+          "path": "`/api/projects/${encodeURIComponent(project)}/superagent/specialists`"
+        }
+      ]
+    },
+    {
+      "name": "createSpecialistMcpInvite",
+      "routes": [
+        {
+          "method": "POST",
+          "path": "`/api/projects/${encodeURIComponent(projectId)}/superagent/specialists/${encodeURIComponent(roleId)}/mcp/invites`"
+        }
+      ]
+    },
+    {
       "name": "createSshResource",
       "routes": [
         {
           "method": "POST",
           "path": "`/api/projects/${encodeURIComponent(projectId)}/resources`"
-        }
-      ]
-    },
-    {
-      "name": "createTag",
-      "routes": [
-        {
-          "method": "POST",
-          "path": "`/api/projects/${encodeURIComponent(project)}/tags`"
         }
       ]
     },
@@ -265,15 +337,6 @@
       ]
     },
     {
-      "name": "deleteTag",
-      "routes": [
-        {
-          "method": "DELETE",
-          "path": "`/api/tags/${encodeURIComponent(id)}`"
-        }
-      ]
-    },
-    {
       "name": "deleteWorkflow",
       "routes": [
         {
@@ -288,6 +351,15 @@
         {
           "method": "POST",
           "path": "`/api/settings/providers/${encodeURIComponent(id)}/detect-capabilities`"
+        }
+      ]
+    },
+    {
+      "name": "disconnectSpecialistMcp",
+      "routes": [
+        {
+          "method": "POST",
+          "path": "`/api/projects/${encodeURIComponent(projectId)}/superagent/specialists/${encodeURIComponent(roleId)}/mcp/disconnect`"
         }
       ]
     },
@@ -337,6 +409,24 @@
       ]
     },
     {
+      "name": "eventDeliveries",
+      "routes": [
+        {
+          "method": "GET",
+          "path": "`/api/settings/event-sources/${encodeURIComponent(id)}/deliveries?limit=20${cursor ? `&cursor=${encodeURIComponent(cursor)}` : ''}`"
+        }
+      ]
+    },
+    {
+      "name": "eventDelivery",
+      "routes": [
+        {
+          "method": "GET",
+          "path": "`/api/settings/event-sources/${encodeURIComponent(id)}/deliveries/${encodeURIComponent(deliveryId)}`"
+        }
+      ]
+    },
+    {
       "name": "eventsUrl",
       "routes": [
         {
@@ -351,6 +441,15 @@
         {
           "method": "POST",
           "path": "`/api/sessions/${encodeURIComponent(session)}/ai/executePlan`"
+        }
+      ]
+    },
+    {
+      "name": "externalAgents",
+      "routes": [
+        {
+          "method": "GET",
+          "path": "`/api/projects/${encodeURIComponent(project)}/external-agents`"
         }
       ]
     },
@@ -391,6 +490,24 @@
       ]
     },
     {
+      "name": "grafanaRead",
+      "routes": [
+        {
+          "method": "POST",
+          "path": "`/api/resources/${encodeURIComponent(id)}/grafana-read`"
+        }
+      ]
+    },
+    {
+      "name": "grafanaResourceWebhook",
+      "routes": [
+        {
+          "method": "GET",
+          "path": "`/api/resources/${encodeURIComponent(id)}/grafana-webhook`"
+        }
+      ]
+    },
+    {
       "name": "hostKeyDecision",
       "routes": [
         {
@@ -418,11 +535,47 @@
       ]
     },
     {
+      "name": "injectGrafanaResourceWebhook",
+      "routes": [
+        {
+          "method": "POST",
+          "path": "`/api/resources/${encodeURIComponent(id)}/grafana-webhook/inject`"
+        }
+      ]
+    },
+    {
+      "name": "installExternalAgent",
+      "routes": [
+        {
+          "method": "POST",
+          "path": "`/api/projects/${encodeURIComponent(project)}/external-agents/${encodeURIComponent(agent)}/install`"
+        }
+      ]
+    },
+    {
       "name": "interruptExecution",
       "routes": [
         {
           "method": "POST",
           "path": "`/api/sessions/${encodeURIComponent(session)}/executions/${encodeURIComponent(execution)}/interrupt`"
+        }
+      ]
+    },
+    {
+      "name": "jumpServerAccounts",
+      "routes": [
+        {
+          "method": "GET",
+          "path": "`/api/resources/${encodeURIComponent(resource)}/jumpserver-accounts`"
+        }
+      ]
+    },
+    {
+      "name": "jumpServerBinding",
+      "routes": [
+        {
+          "method": "GET",
+          "path": "`/api/projects/${encodeURIComponent(project)}/jumpserver`"
         }
       ]
     },
@@ -494,7 +647,7 @@
       "routes": [
         {
           "method": "GET",
-          "path": "\"/api/settings/model/state\""
+          "path": "`/api/settings/model/state${sessionId ? `?sessionId=${encodeURIComponent(sessionId)}` : \"\"}`"
         }
       ]
     },
@@ -544,6 +697,15 @@
       ]
     },
     {
+      "name": "prepareExternalAgent",
+      "routes": [
+        {
+          "method": "POST",
+          "path": "`/api/projects/${encodeURIComponent(project)}/external-agents/${encodeURIComponent(agent)}/prepare`"
+        }
+      ]
+    },
+    {
       "name": "previewHexhubImport",
       "routes": [
         {
@@ -553,11 +715,29 @@
       ]
     },
     {
+      "name": "previewJumpServer",
+      "routes": [
+        {
+          "method": "POST",
+          "path": "`/api/projects/${encodeURIComponent(project)}/jumpserver/preview`"
+        }
+      ]
+    },
+    {
       "name": "previewResourceImport",
       "routes": [
         {
           "method": "POST",
           "path": "`/api/projects/${encodeURIComponent(projectId)}/resource-import-preview`"
+        }
+      ]
+    },
+    {
+      "name": "probeExternalAgent",
+      "routes": [
+        {
+          "method": "POST",
+          "path": "`/api/projects/${encodeURIComponent(project)}/external-agents/${encodeURIComponent(agent)}/probe`"
         }
       ]
     },
@@ -652,6 +832,24 @@
       ]
     },
     {
+      "name": "removeJumpServer",
+      "routes": [
+        {
+          "method": "DELETE",
+          "path": "`/api/projects/${encodeURIComponent(project)}/jumpserver`"
+        }
+      ]
+    },
+    {
+      "name": "renameProject",
+      "routes": [
+        {
+          "method": "PATCH",
+          "path": "`/api/projects/${encodeURIComponent(id)}`"
+        }
+      ]
+    },
+    {
       "name": "renameSession",
       "routes": [
         {
@@ -697,6 +895,24 @@
       ]
     },
     {
+      "name": "revealGrafanaToken",
+      "routes": [
+        {
+          "method": "POST",
+          "path": "`/api/resources/${encodeURIComponent(id)}/grafana-token`"
+        }
+      ]
+    },
+    {
+      "name": "revokeSpecialistMcpInvite",
+      "routes": [
+        {
+          "method": "DELETE",
+          "path": "`/api/projects/${encodeURIComponent(projectId)}/superagent/specialists/${encodeURIComponent(roleId)}/mcp/invites/${encodeURIComponent(inviteId)}`"
+        }
+      ]
+    },
+    {
       "name": "runWorkflow",
       "routes": [
         {
@@ -711,6 +927,24 @@
         {
           "method": "POST",
           "path": "\"/api/ai/presets\""
+        }
+      ]
+    },
+    {
+      "name": "saveExternalAgent",
+      "routes": [
+        {
+          "method": "PUT",
+          "path": "`/api/projects/${encodeURIComponent(project)}/external-agents/${encodeURIComponent(agent)}`"
+        }
+      ]
+    },
+    {
+      "name": "saveJumpServer",
+      "routes": [
+        {
+          "method": "PUT",
+          "path": "`/api/projects/${encodeURIComponent(project)}/jumpserver`"
         }
       ]
     },
@@ -778,6 +1012,15 @@
       ]
     },
     {
+      "name": "saveSpecialistMcpGrants",
+      "routes": [
+        {
+          "method": "PUT",
+          "path": "`/api/projects/${encodeURIComponent(projectId)}/superagent/specialists/${encodeURIComponent(roleId)}/mcp/grants`"
+        }
+      ]
+    },
+    {
       "name": "saveWorkflow",
       "routes": [
         {
@@ -791,29 +1034,20 @@
       ]
     },
     {
-      "name": "schedule",
-      "routes": [
-        {
-          "method": "GET",
-          "path": "`/api/projects/${encodeURIComponent(project)}/schedules/${encodeURIComponent(id)}`"
-        }
-      ]
-    },
-    {
-      "name": "schedules",
-      "routes": [
-        {
-          "method": "GET",
-          "path": "`/api/projects/${encodeURIComponent(project)}/schedules`"
-        }
-      ]
-    },
-    {
       "name": "selectProviderModel",
       "routes": [
         {
           "method": "POST",
           "path": "\"/api/settings/model/select\""
+        }
+      ]
+    },
+    {
+      "name": "selectSessionModel",
+      "routes": [
+        {
+          "method": "POST",
+          "path": "`/api/sessions/${encodeURIComponent(session)}/ai/model`"
         }
       ]
     },
@@ -863,11 +1097,11 @@
       ]
     },
     {
-      "name": "setScheduleEnabled",
+      "name": "setRoleExecution",
       "routes": [
         {
-          "method": "PATCH",
-          "path": "`/api/projects/${encodeURIComponent(project)}/schedules/${encodeURIComponent(id)}`"
+          "method": "PUT",
+          "path": "`/api/projects/${encodeURIComponent(project)}/superagent/specialists/${encodeURIComponent(role)}/execution`"
         }
       ]
     },
@@ -931,6 +1165,15 @@
         {
           "method": "GET",
           "path": "`/api/sessions/${encodeURIComponent(session)}/channel${cursor?`?cursor=${encodeURIComponent(cursor)}`:''}`"
+        }
+      ]
+    },
+    {
+      "name": "specialistMcp",
+      "routes": [
+        {
+          "method": "GET",
+          "path": "`/api/projects/${encodeURIComponent(projectId)}/superagent/specialists/${encodeURIComponent(roleId)}/mcp`"
         }
       ]
     },
@@ -1007,6 +1250,15 @@
       ]
     },
     {
+      "name": "startAntigravityGoogleLogin",
+      "routes": [
+        {
+          "method": "POST",
+          "path": "`/api/projects/${encodeURIComponent(project)}/external-agents/antigravity/google-login`"
+        }
+      ]
+    },
+    {
       "name": "stopSpecialistChannel",
       "routes": [
         {
@@ -1030,6 +1282,15 @@
         {
           "method": "GET",
           "path": "`/api/projects/${encodeURIComponent(project)}/superagent`"
+        }
+      ]
+    },
+    {
+      "name": "syncJumpServer",
+      "routes": [
+        {
+          "method": "POST",
+          "path": "`/api/projects/${encodeURIComponent(project)}/jumpserver/sync`"
         }
       ]
     },
@@ -1160,6 +1421,33 @@
       ]
     },
     {
+      "name": "updateChatGroup",
+      "routes": [
+        {
+          "method": "PATCH",
+          "path": "`/api/projects/${encodeURIComponent(project)}/superagent/groups/${encodeURIComponent(sessionId)}`"
+        }
+      ]
+    },
+    {
+      "name": "updateEventSource",
+      "routes": [
+        {
+          "method": "PATCH",
+          "path": "`/api/settings/event-sources/${encodeURIComponent(id)}`"
+        }
+      ]
+    },
+    {
+      "name": "updateJumpServerEndpoint",
+      "routes": [
+        {
+          "method": "PATCH",
+          "path": "`/api/projects/${encodeURIComponent(project)}/jumpserver`"
+        }
+      ]
+    },
+    {
       "name": "updateMessageQueue",
       "routes": [
         {
@@ -1169,11 +1457,11 @@
       ]
     },
     {
-      "name": "updateTag",
+      "name": "updateSpecialist",
       "routes": [
         {
-          "method": "PUT",
-          "path": "`/api/tags/${encodeURIComponent(id)}`"
+          "method": "PATCH",
+          "path": "`/api/projects/${encodeURIComponent(project)}/superagent/specialists/${encodeURIComponent(role)}`"
         }
       ]
     },
@@ -1192,6 +1480,15 @@
         {
           "method": "POST",
           "path": "`/api/sessions/${encodeURIComponent(sessionId)}/text-files`"
+        }
+      ]
+    },
+    {
+      "name": "watchdogMode",
+      "routes": [
+        {
+          "method": "GET",
+          "path": "`/api/projects/${encodeURIComponent(projectId)}/watchdog`"
         }
       ]
     },

@@ -1,17 +1,19 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { atConversationTail, conversationCanScroll, pausesConversationFollow, followsConversationScroll, FollowScroll, observeConversationGrowth } from "../src/followScroll";
+import { atConversationTail, bindConversationFollow, conversationCanScroll, pausesConversationFollow, followsConversationScroll, FollowScroll, observeConversationGrowth } from "../src/followScroll";
 import { sameCard } from "../src/cardEquality";
 
 function fixture(reduced = false) {
-  let following = true; let next = 0;
+  let following = true; let next = 0; let now = 0;
   const callbacks = new Map<number, FrameRequestCallback>();
   const box = {scrollTop: 0, scrollHeight: 1000, clientHeight: 500};
   const follower = new FollowScroll(box, () => following, {
     request(callback) { callbacks.set(++next, callback); return next; },
     cancel(id) { callbacks.delete(id); },
+    now() { return now; },
   }, reduced);
   return {box, follower, callbacks, pause() {following = false;}, frame(time: number) {
+    now = time;
     const entries = [...callbacks]; callbacks.clear(); entries.forEach(([, callback]) => callback(time));
   }};
 }
@@ -26,6 +28,16 @@ test('gestures without room to scroll never strand following; upward reading sti
  assert.equal(pausesConversationFollow(box,-1),true);
  box.scrollTop=200;
  assert.equal(pausesConversationFollow(box,1),true,'manual reading remains in control until reaching tail');
+});
+
+test("following advances the same distance in the same time at 60 and 120 Hz", () => {
+  function positionAt100ms(hertz: number) {
+    const f = fixture();
+    f.follower.request();
+    for (let index = 1; index <= hertz / 10; index++) f.frame(index * 1000 / hertz);
+    return f.box.scrollTop;
+  }
+  assert.ok(Math.abs(positionAt100ms(60) - positionAt100ms(120)) < 0.01);
 });
 
 test('content crossing from empty space into overflow follows and stops at the new tail',()=>{
@@ -63,6 +75,24 @@ test("reduced motion and initial session placement reach the bottom without anim
   assert.equal(f.box.scrollTop, 500); assert.equal(f.callbacks.size, 0);
   const initial = fixture(); initial.follower.jump();
   assert.equal(initial.box.scrollTop, 500); assert.equal(initial.callbacks.size, 0);
+});
+
+test("changing motion preference stops live easing and preserves paused reading", () => {
+  const f = fixture();
+  f.follower.request(); f.frame(0);
+  assert.equal(f.follower.animating, true);
+  f.follower.setReducedMotion(true);
+  assert.equal(f.box.scrollTop, 500);
+  assert.equal(f.callbacks.size, 0);
+  f.follower.setReducedMotion(false);
+  f.box.scrollHeight += 200;
+  f.follower.request(); f.frame(16.67);
+  assert.ok(f.box.scrollTop > 500 && f.box.scrollTop < 700);
+  f.pause();
+  const position = f.box.scrollTop;
+  f.follower.setReducedMotion(true);
+  assert.equal(f.box.scrollTop, position);
+  assert.equal(f.callbacks.size, 0);
 });
 
 test("device-pixel rounding still reaches the exact tail and stops scheduling frames", () => {
@@ -110,6 +140,8 @@ test("reading just above the tail does not resume following until the reader rea
   assert.equal(atConversationTail(box), true);
   box.scrollTop = 500;
   assert.equal(atConversationTail(box), true);
+  box.scrollTop = 506;
+  assert.equal(atConversationTail(box), true, 'WebKit rubber-band overscroll is still at the tail');
   assert.equal(atConversationTail({scrollTop: 0, scrollHeight: 300, clientHeight: 500}), true);
 });
 
@@ -124,19 +156,26 @@ test("unchanged historical cards reuse Markdown, while streamed content and tool
 
 test('conversation observes actual growth, not same-height metadata or content shrink',()=>{
  const previousResize=globalThis.ResizeObserver,previousMutation=globalThis.MutationObserver;
- let resize=()=>{},replace=()=>{},disconnected=0,requests=0;
- globalThis.ResizeObserver=class {constructor(callback:()=>void){resize=callback}observe(){}unobserve(){}disconnect(){disconnected++}} as unknown as typeof ResizeObserver;
+ let resize=()=>{},replace=()=>{},disconnected=0;
+ const requests:boolean[]=[];
+ const observed=new Set<Element>();
+ globalThis.ResizeObserver=class {constructor(callback:()=>void){resize=callback}observe(node:Element){observed.add(node)}unobserve(node:Element){observed.delete(node)}disconnect(){disconnected++}} as unknown as typeof ResizeObserver;
  globalThis.MutationObserver=class {constructor(callback:()=>void){replace=callback}observe(){}disconnect(){disconnected++}} as unknown as typeof MutationObserver;
  try {
-  const container={scrollHeight:900,clientHeight:400,clientWidth:700,firstElementChild:{}} as unknown as HTMLElement;
-  const stop=observeConversationGrowth(container,()=>requests++);
-  for(let i=0;i<100;i++)resize();assert.equal(requests,0);
-  Object.assign(container,{scrollHeight:940});resize();assert.equal(requests,1);
-  Object.assign(container,{scrollHeight:900});resize();assert.equal(requests,1);
-  Object.assign(container,{firstElementChild:{}});replace();assert.equal(requests,1);
-  Object.assign(container,{scrollHeight:920});resize();assert.equal(requests,2,'growth uses the post-collapse baseline');
-  Object.assign(container,{clientWidth:600});resize();assert.equal(requests,3);
-  Object.assign(container,{clientHeight:350});resize();assert.equal(requests,4);
+  const container={scrollHeight:900,clientHeight:400,clientWidth:700,children:[]} as unknown as HTMLElement;
+  const stop=observeConversationGrowth(container,viewportChanged=>requests.push(viewportChanged));
+  for(let i=0;i<100;i++)resize();assert.deepEqual(requests,[]);
+  Object.assign(container,{scrollHeight:940});resize();assert.deepEqual(requests,[false]);
+  Object.assign(container,{scrollHeight:900});resize();assert.deepEqual(requests,[false]);
+  const first={parentElement:container as HTMLElement|null}, second={parentElement:container};
+  Object.assign(container,{children:[first,second]});replace();assert.deepEqual(requests,[false]);
+  assert.deepEqual([...observed],[container,first,second]);
+  first.parentElement=null;
+  Object.assign(container,{children:[second]});replace();
+  assert.deepEqual([...observed],[container,second]);assert.deepEqual(requests,[false]);
+  Object.assign(container,{scrollHeight:920});resize();assert.deepEqual(requests,[false,false],'growth uses the post-collapse baseline');
+  Object.assign(container,{clientWidth:600});resize();assert.deepEqual(requests,[false,false,true]);
+  Object.assign(container,{clientHeight:350});resize();assert.deepEqual(requests,[false,false,true,true]);
   stop();assert.equal(disconnected,2);
  } finally {globalThis.ResizeObserver=previousResize;globalThis.MutationObserver=previousMutation}
 });
@@ -155,6 +194,59 @@ test('layout scroll events cannot cancel line-growth following, but reader gestu
  assert.equal(f.callbacks.size,0);assert.equal(followsConversationScroll(f.box,false),false);
  f.box.scrollTop=f.box.scrollHeight-f.box.clientHeight;
  assert.equal(followsConversationScroll(f.box,false),true,'manually reaching the tail resumes following');
+});
+
+test('following survives input at the old tail that did not scroll, while actual upward reading holds its position',()=>{
+ const previous={Element:globalThis.Element,window:globalThis.window,ResizeObserver:globalThis.ResizeObserver,MutationObserver:globalThis.MutationObserver};
+ class ScrollBox extends EventTarget {
+  scrollHeight=1000;
+  clientHeight=500;
+  clientWidth=700;
+  scrollTop=500;
+  dataset:Record<string,string>={};
+  children:Element[]=[];
+  closest(){return this;}
+ }
+ let measure=()=>{},nextFrame=0,now=0;
+ const frames=new Map<number,FrameRequestCallback>();
+ Object.assign(globalThis,{
+  Element:ScrollBox,
+  window:{matchMedia:()=>Object.assign(new EventTarget(),{matches:false}),requestAnimationFrame(callback:FrameRequestCallback){frames.set(++nextFrame,callback);return nextFrame;},cancelAnimationFrame(id:number){frames.delete(id);}},
+  ResizeObserver:class {constructor(callback:()=>void){measure=callback;}observe(){}disconnect(){}},
+  MutationObserver:class {observe(){}disconnect(){}},
+ });
+ const box=new ScrollBox(),state={following:true};
+ const wheel=(deltaY:number,deltaX=0)=>box.dispatchEvent(Object.assign(new Event('wheel'),{deltaX,deltaY}));
+ const grow=()=>{box.scrollHeight+=80;measure();};
+ const drain=()=>{for(let frame=0;frames.size&&frame<80;frame++){
+  const pending=[...frames.values()];frames.clear();now+=16.67;pending.forEach(callback=>callback(performance.now()+now));
+ }};
+ try {
+  const control=bindConversationFollow(box as unknown as HTMLElement,state);
+  wheel(-0.4,100);
+  assert.equal(state.following,true,'a horizontal gesture keeps the vertical follower engaged');
+
+  wheel(-8);
+  grow();
+  box.scrollTop-=26;
+  box.dispatchEvent(new Event('scroll'));
+  drain();
+  assert.equal(state.following,true,'a gesture that left the viewport at the old tail does not strand future content');
+  assert.equal(box.scrollTop,580);
+
+  wheel(-80);
+  box.scrollTop=450;
+  box.dispatchEvent(new Event('scroll'));
+  grow();drain();
+  assert.equal(state.following,false);
+  assert.equal(box.scrollTop,450,'actual upward reading stays at the reader’s position');
+
+  box.scrollTop=box.scrollHeight-box.clientHeight;
+  control.setFollowing(false);
+  wheel(80);
+  assert.equal(state.following,true,'downward input at the tail resumes even without a scroll event');
+  control.dispose();
+ } finally {Object.assign(globalThis,previous);}
 });
 
 test('completion relocation keeps the latest reply visible without pulling a history reader',()=>{
