@@ -13,10 +13,10 @@
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/images/lake-specialists-dark.webp">
   <source media="(prefers-color-scheme: light)" srcset="docs/images/lake-specialists-light.webp">
-  <img alt="Lake 的三位专员并行核对发布状态，展示任务分派、待办状态、工具输出和专员报告" src="docs/images/lake-specialists-light.webp" width="1200">
+  <img alt="Lake 的三位专员核对发布状态，展示任务分派、文件读取和各自的报告" src="docs/images/lake-specialists-light.webp" width="1200">
 </picture>
 
-<p align="center"><sub>三位专员并行核对发布状态，从任务分派到工具回执和结论 · 虚构演示数据</sub></p>
+<p align="center"><sub>Lake v0.3.34 macOS 实录 · 本地演示数据 · <a href="docs/images/lake-specialists-light.mp4?raw=true">浅色 MP4</a> · <a href="docs/images/lake-specialists-dark.mp4?raw=true">深色 MP4</a></sub></p>
 
 ## 开始使用
 
