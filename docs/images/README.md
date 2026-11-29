@@ -4,9 +4,13 @@
 
 ## Specialist collaboration animation
 
-`lake-specialists-light.webp` and `lake-specialists-dark.webp` show the React workbench handling a fictional release check in an 11.34-second loop. Three specialists work in parallel, report their findings, and appear in the report group beneath the summary. The animation finishes by opening those reports.
+`lake-specialists-light.webp` and `lake-specialists-dark.webp` show a fictional release check in the React workbench in a 20.69-second loop. Three specialists receive tasks and work in parallel. The animation follows the operations specialist's to-do through a Kubernetes check, opens the release tool result, and shows how each specialist reports back. It ends by reopening the Kubernetes tool's inputs and result from the completed task.
 
-Use the Vite command below and open `/test/fixtures/readme-macos.html?theme=light&session=readme-release-group&replay=specialists` or the matching dark URL. Set the viewport to **1200 × 840** at device scale 1 and resize the sidebar to 340 pixels. Call `window.lakeReadmeCapture.advanceReplay(1)` through `advanceReplay(5)` in order to replay the status and replies as the application renders them. Open the three specialist reports once the summary appears. Record directly from the viewport and encode the frames with `img2webp`.
+Use the Vite command below and open `/test/fixtures/readme-macos.html?theme=light&session=readme-release-group&replay=specialists` or the matching dark URL. Set the viewport to **1200 × 840** at device scale 1 and resize the sidebar to 340 pixels. Record directly from the viewport and encode the frames with `img2webp`.
+
+1. Call `window.lakeReadmeCapture.advanceReplay(1)` through `advanceReplay(3)` to assign the tasks, start them, and issue the tools. Expand the operations specialist's live tool group at step 3.
+2. Advance to step 4 to show the deployment result and completed to-do. At step 5, expand the release specialist's tool result while the operations report is visible. Advance through steps 6 and 7 to finish the reports and show the summary.
+3. Expand the three specialist reports. Collapse the sidebar, open the operations specialist's execution details, and scroll the expanded tool call into view to show its saved inputs and result.
 
 The fixture serves fictional records and events from memory and accepts only read requests.
 

@@ -13,10 +13,10 @@ Ask Pilot to investigate an incident or prepare a change. Specialists share thei
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/images/lake-specialists-dark.webp">
   <source media="(prefers-color-scheme: light)" srcset="docs/images/lake-specialists-light.webp">
-  <img alt="Three Lake specialists check service health, release records, and database connections in parallel" src="docs/images/lake-specialists-light.webp" width="1200">
+  <img alt="Three Lake specialists review a release in parallel, showing assignments, tool output, and individual reports" src="docs/images/lake-specialists-light.webp" width="1200">
 </picture>
 
-<p align="center"><sub>Three specialists review a release · Fictional demonstration data</sub></p>
+<p align="center"><sub>A release check from task assignment to tool results and reports · Fictional demonstration data</sub></p>
 
 ## Getting started
 

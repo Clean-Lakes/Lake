@@ -11,7 +11,8 @@ import '../../src/composerCompletion.css';
 import '../../src/agentQuestion.css';
 import '../../src/sreCollaboration.css';
 import './readme-macos.css';
-import type {ChatGroup,Message,Resource,ResourceTreeNode,SessionEvent,SessionSnapshot,SpecialistChannelInfo,SpecialistChannelPage,SuperWorker,WorkSession} from '../../../shared/contracts';
+import type {AICard,ChatGroup,Message,Resource,ResourceTreeNode,SessionEvent,SessionSnapshot,SpecialistChannelInfo,SpecialistChannelPage,SuperWorker,WorkGoal,WorkSession} from '../../../shared/contracts';
+import type {CodexActivityItem} from '../../../shared/codex-activity';
 
 const options=new URLSearchParams(location.search);
 const replay=options.get('replay')==='specialists';
@@ -65,55 +66,144 @@ const messages:Message[]=[
  ...reports.map((text,index)=>({id:`readme-report-${index}`,sessionId:discussion,role:'assistant' as const,text,createdAt:new Date(Date.parse(at)+(index+1)*10_000).toISOString(),author:{kind:'specialist' as const,name:channels[index].roleName,roleId:channels[index].roleId,workerId:workers[index].id,sessionId:workers[index].sessionId,taskId:workers[index].task.taskId,channelSessionId:channels[index].sessionId,rootTurnId:'readme-turn',execution:channels[index].execution,avatarId:channels[index].avatarId}})),
 ];
 
-// Advance the source records explicitly so each theme can capture the same round.
-let replayStage=0;
-const finishedCount=()=>Math.max(0,replayStage-2);
-const progressLabels=['核对服务实例状态','查阅发布记录','检查数据库连接'];
-const replaySummaries=[
- '订单服务 3 个实例均在线，近 15 分钟无重启。',
- '发布记录显示 v2.8.1 已完成，当前没有发布任务。',
- '数据库连接 28 / 200，未发现锁等待或长事务。',
+// Advance the same fictional assignments and receipts in both themes.
+const stages={assigned:1,started:2,calling:3,firstReceipt:4,firstReport:5,lastReport:7};
+const replayChecks=[
+ {
+  title:'核对订单服务实例',
+  tool:'get_deployment',
+  target:'Kubernetes · orders/order-api',
+  input:{namespace:'orders',name:'order-api'},
+  output:'就绪 3 / 3 · 可用 3 · 滚动更新已完成',
+  summary:'订单服务 3 个实例均已就绪，滚动更新已完成。',
+ },
+ {
+  title:'查阅最近发布记录',
+  tool:'get_latest_release',
+  target:'发布记录 · order-api',
+  input:{service:'order-api'},
+  output:'v2.8.1 · 已完成 · 运行中的发布 0',
+  summary:'发布 v2.8.1 已完成，当前没有正在执行的发布。',
+ },
+ {
+  title:'核对数据库连接与锁等待',
+  tool:'get_connection_metrics',
+  target:'订单数据库 · PostgreSQL',
+  input:{database:'orders'},
+  output:'连接 28 / 200 · 锁等待 0 · 长事务 0',
+  summary:'数据库连接 28 / 200，未发现锁等待或长事务。',
+ },
 ];
+let replayStage=0;
+const stageTimes=[at];
+const replayTime=(stage:number)=>stageTimes[stage]??at;
+const finishedCount=()=>Math.max(0,replayStage-stages.firstReport+1);
+
 function playbackChannels():SpecialistChannelInfo[] {
- return replay?channels.slice(0,3).map((channel,index)=>({...channel,running:replayStage>0&&index>=finishedCount()})):channels;
+ if(!replay)return channels;
+ return channels.slice(0,replayChecks.length).map((channel,index)=>({
+  ...channel,preparing:replayStage===stages.assigned,
+  running:replayStage>=stages.started&&index>=finishedCount(),
+ }));
 }
+
 function playbackWorkers():SuperWorker[] {
  if(!replay)return workers;
  if(replayStage===0)return [];
- return workers.slice(0,3).map((worker,index)=>{
-  const updatedAt=new Date().toISOString();
-  const assigned={...worker,pilotSessionId:groupId};
-  if(index<finishedCount())return {...assigned,task:{...worker.task,summary:replaySummaries[index],updatedAt},
-   pilotReport:{messageId:messages[index+2].id,executionSettled:true}};
+ return workers.slice(0,replayChecks.length).map((worker,index)=>{
+  const check=replayChecks[index]!;
+  const complete=index<finishedCount();
+  const queued=replayStage===stages.assigned;
+  const updatedAt=replayTime(complete?stages.firstReport+index:replayStage);
+  const task:SuperWorker['task']={...worker.task,title:check.title,updatedAt,
+   state:complete?'completed':queued?'queued':'running',summary:complete?check.summary:undefined};
   const execution=worker.execution!;
-  return {...assigned,assignmentState:'active',
-   task:{...worker.task,state:'running',updatedAt,summary:undefined},
-   execution:{...execution,runs:execution.runs.map(run=>({...run,state:'running',dispatchPhase:'sent',updatedAt}))},
-   activity:{phase:replayStage===1?'thinking':'tool',label:replayStage===1?'正在核对':progressLabels[index],updatedAt,
-    sourceSessionId:discussion,sourceMessageId:messages[0].id}};
+  const activeRun=execution.runs.map(run=>({...run,state:'running' as const,dispatchPhase:'sent' as const,
+   createdAt:replayTime(stages.started),updatedAt}));
+  const assigned:SuperWorker={...worker,task,pilotSessionId:groupId,
+   assignmentState:complete?'parked':queued?'queued':'active',
+   execution:{...execution,assignedAt:replayTime(stages.assigned),
+    runs:complete?execution.runs.map(run=>({...run,createdAt:replayTime(stages.started),updatedAt})):queued?[]:activeRun,
+    totalRuns:queued?0:execution.totalRuns}};
+  if(complete)return {...assigned,pilotReport:{messageId:messages[index+2]!.id,executionSettled:true}};
+  const calling=replayStage>=stages.calling&&replayStage<stages.firstReceipt+index;
+  return {...assigned,activity:{
+   phase:queued?'queued':calling?'tool':'thinking',
+   label:queued?'等待开始':check.title,updatedAt,sourceSessionId:discussion,sourceMessageId:messages[0]!.id,
+  }};
  });
 }
+
+function playbackCards(worker:SuperWorker,index:number):AICard[] {
+ const run=worker.execution?.runs[0];
+ if(!run||(index!==0&&replayStage<stages.calling))return [];
+ const check=replayChecks[index]!;
+ const taskId=worker.task.taskId;
+ const receiptStage=stages.firstReceipt+index;
+ const received=replayStage>=receiptStage;
+ const startedAt=replayTime(stages.started);
+ const items:CodexActivityItem[]=index===0?[
+  {id:`${taskId}-added`,kind:'task',text:check.title,status:'completed',at:startedAt,createdTask:true,taskState:'pending'},
+  {id:`${taskId}-started`,kind:'task',text:check.title,status:'completed',at:startedAt,taskState:'in_progress'},
+ ]:[];
+ const call:CodexActivityItem={
+  id:`${taskId}-call`,kind:'integration',text:`${check.tool} · ${check.target}`,
+  status:received?'completed':'running',at:replayTime(stages.calling),
+  ...(received&&{output:check.output,endedAt:replayTime(receiptStage)}),
+ };
+ if(replayStage>=stages.calling)items.push(call);
+ if(index===0&&received)items.push({
+  id:`${taskId}-done`,kind:'task',text:check.title,status:'completed',at:replayTime(receiptStage),taskState:'completed',
+ });
+ const root_turn_id=worker.task.originRootTurnId;
+ const runCard:AICard={id:run.id,type:'operation',title:'Codex',status:run.state,at:startedAt,
+  data:{source:'external_agent',external_agent:'codex',external_run_id:run.id,taskId,root_turn_id,codex_activity:items}};
+ if(replayStage<stages.calling)return [runCard];
+ const receipt:AICard={id:call.id,type:'operation',title:'call_mcp_tool',status:call.status,at:call.at,content:call.output,
+  data:{taskId,root_turn_id,target:check.target,operation_id:call.id,
+   arguments:{server_id:'readme-observability',tool:check.tool,arguments:check.input}}};
+ return [runCard,receipt];
+}
+
 function playbackMessages():Message[] {
  if(!replay)return messages;
  if(replayStage===0)return messages.slice(0,1);
- const replies=messages.slice(2,2+finishedCount()).map((report,index)=>({...report,text:replaySummaries[index],replyToMessageId:messages[0].id,
-  createdAt:new Date(Date.parse(at)+(index+1)*1000).toISOString()}));
- return [...messages.slice(0,2),...replies,...(replayStage===5?[{
+ const replies=messages.slice(2,2+finishedCount()).map((report,index)=>{
+  const createdAt=replayTime(stages.firstReport+index);
+  return {...report,text:replayChecks[index]!.summary,replyToMessageId:messages[0]!.id,createdAt,
+   // The group report carries the conclusion. The saved Worker retains the receipt.
+   codexActivity:[],author:{...report.author!,rootTurnId:workers[index]!.task.originRootTurnId,
+    durationMs:Date.parse(createdAt)-Date.parse(replayTime(stages.started))}};
+ });
+ return [...messages.slice(0,2),...replies,...(replayStage===stages.lastReport?[{
   id:'readme-summary',sessionId:discussion,role:'assistant' as const,replyToMessageId:messages[0].id,
-  createdAt:new Date(Date.parse(at)+4000).toISOString(),
-  text:'三项核对均已完成。订单服务运行平稳，发布 v2.8.1 已结束，数据库无锁等待。',
+  createdAt:replayTime(stages.lastReport),
+  text:'三项核对均已完成。订单服务 3 个实例就绪，发布 v2.8.1 已结束，数据库无锁等待。',
  }]:[])];
 }
+
 function snapshot(session:WorkSession):SessionSnapshot{
  const worker=playbackWorkers().find(worker=>worker.sessionId===session.id);
- const running=worker?.task.state==='running';
+ const task=worker?.task;
+ const running=task?.state==='running';
+ const queued=task?.state==='queued';
+ const cards=replay&&worker?playbackCards(worker,workers.findIndex(row=>row.id===worker.id)):[];
+ const goal:WorkGoal|undefined=replay&&task?{
+  id:task.taskId,sessionId:session.id,originRootTurnId:task.originRootTurnId,title:task.title,status:task.state,
+  revision:task.revision,items:[{id:`${task.taskId}-check`,title:task.title,status:queued?'pending':task.state}],
+  modelRounds:queued?0:1,deadlineAt:task.deadlineAt,
+  updatedAt:task.updatedAt??at,summary:task.summary,
+ }:undefined;
  const transcript:Message[]=worker?.task.summary?[{id:`${worker.id}-report`,sessionId:worker.sessionId,role:'assistant',text:worker.task.summary,createdAt:worker.createdAt!}]:[];
- const groupStatus:WorkSession['status']=replayStage===5?'completed':replayStage?'investigating':'idle';
- const current=session.id===groupId?{...session,status:groupStatus}:running?{...session,status:'investigating' as const}:session;
+ const groupStatus:WorkSession['status']=replayStage===stages.lastReport?'completed':replayStage?'investigating':'idle';
+ const current=session.id===groupId?{...session,status:groupStatus}:running||queued?{...session,status:running?'investigating' as const:'idle' as const}:session;
  return {session:current,resources,resourceTree,messages:session.id===discussion?playbackMessages():transcript,specialists:[],evidence:[],actions:[],terminals:[],cursor:1+replayStage,
-  ...(worker?{superagent:{task:worker.task,roleId:worker.roleId,execution:worker.execution}}:{}),
+  ...(worker?{superagent:{task:worker.task,goal,roleId:worker.roleId,execution:worker.execution}}:{}),
   messageQueue:{paused:false,revision:0,lastError:'',items:[]},sre:{featureVersion:1,enabled:false,tasks:[]},
-  ai:{session:session.id,profile:'core',status:running?'running':'completed',turns:1,rootTurnId:worker?.task.originRootTurnId??'readme-turn',turnStartedAt:at,turnFinishedAt:running?undefined:replay?new Date(Date.parse(at)+replayStage*1000).toISOString():'2026-11-13T02:10:30Z',cards:[],cardsOffset:0,totalCards:0,agentRuns:[],usage:{known:false,input:0,output:0,total:0}}};
+  ai:{session:session.id,profile:'core',status:running?'running':queued?'queued':'completed',turns:1,
+   rootTurnId:task?.originRootTurnId??'readme-turn',turnStartedAt:replay&&worker?replayTime(stages.started):at,
+   turnFinishedAt:running||queued?undefined:replay?task?.updatedAt??replayTime(replayStage):'2026-11-13T02:10:30Z',
+   cards,cardsOffset:0,totalCards:cards.length,agentRuns:[],usage:{known:false,input:0,output:0,total:0}}};
 }
 const json=(value:unknown,status=200)=>new Response(JSON.stringify(value),{status,headers:{'Content-Type':'application/json'}});
 const requests:string[]=[],rejectedWrites:string[]=[];
@@ -150,18 +240,25 @@ window.fetch=async(input,init)=>{
 };
 const openStreams=new Set<ReadmeEvents>();
 function advanceReplay(next:number){
- if(!replay||next!==replayStage+1||next>5)throw new Error('Invalid README replay stage');
+ if(!replay||next!==replayStage+1||next>stages.lastReport)throw new Error('Invalid README replay stage');
  replayStage=next;
- const event:SessionEvent={seq:1+next,sessionId:discussion,type:'message',createdAt:new Date().toISOString()};
- for(const stream of openStreams)if(stream.sessionId===discussion)stream.dispatchEvent(new MessageEvent('message',{data:JSON.stringify(event)}));
+ stageTimes[next]=new Date().toISOString();
+ for(const stream of openStreams)for(const sessionId of stream.subscriptions){
+  const event:SessionEvent={seq:1+next,sessionId,type:'message',createdAt:replayTime(next)};
+  const packet=new MessageEvent('message',{data:JSON.stringify(event)});
+  stream.onmessage?.(packet);
+  stream.dispatchEvent(packet);
+ }
 }
 class ReadmeEvents extends EventTarget{
  static CONNECTING=0;static OPEN=1;static CLOSED=2;readyState=1;
  onopen:((event:Event)=>void)|null=null;onerror:((event:Event)=>void)|null=null;onmessage:((event:MessageEvent<string>)=>void)|null=null;
- readonly sessionId?:string;
+ readonly subscriptions:string[];
  constructor(input:string|URL){
   super();
-  this.sessionId=new URL(input,location.href).pathname.match(/^\/api\/sessions\/([^/]+)\/events$/)?.[1];
+  const url=new URL(input,location.href);
+  const sessionId=url.pathname.match(/^\/api\/sessions\/([^/]+)\/events$/)?.[1];
+  this.subscriptions=sessionId?[sessionId,...url.searchParams.getAll('worker')]:[];
   if(replay)openStreams.add(this);
   queueMicrotask(()=>{
    if(this.readyState!==1)return;
