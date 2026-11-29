@@ -373,6 +373,7 @@ export class SpecialistConversations {
     try {
       await this.expire();
       for(const snapshot of this.activeRounds().sort((a,b)=>a.createdAt.localeCompare(b.createdAt))){
+        if(this.closed)return;
         let round=this.store.require<Round>('superConversations',snapshot.id);
         if(round.kind!=='group'){
           const source=this.store.require<any>('superInputs',round.eventId);
@@ -390,6 +391,7 @@ export class SpecialistConversations {
             self:{roleId:member.roleId,name:member.roleName,number:round.members.findIndex(item=>item.id===member.id)+1},
             recipients:round.members.map(({roleId,roleName},index)=>({roleId,name:roleName,number:index+1}))});
           await this.send(member.sessionId,input);
+          if(this.closed)return;
         }
         round=this.store.require<Round>('superConversations',round.id);
         if(!open(round)||round.state==='summarizing'||round.members.some(waiting))continue;

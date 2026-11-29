@@ -534,3 +534,31 @@ test('HTTP Pilot stop cancels active/queued dialogue and late SDK output cannot 
  assert.ok(state.conversations[0].members.every(member=>member.state==='cancelled'));
  assert.equal(f.app.store.messages(f.pilot.routerSessionId).filter(message=>message.conversation?.id===running.conversations[0].id).length,0);
 });
+
+test('shutdown waits for a cancelled conversation whose dispatch is still starting',async t=>{
+ const f=await fixture(t,{count:2});
+ const send=f.app.agents.send.bind(f.app.agents), release=Promise.withResolvers();
+ let launches=0,closed=false;
+ t.mock.method(f.app.agents,'send',async(sessionId,text,options)=>{
+  if(text!=='[Lake shared conversation]')return send(sessionId,text,options);
+  launches++;
+  await release.promise;
+  throw new Error('synthetic startup failure after cancellation');
+ });
+ let closing;
+ try{
+  await f.start();
+  await until(()=>launches,count=>count===1);
+  await f.api(f.path+'/stop','POST',{routerSessionId:f.pilot.routerSessionId});
+  closing=f.app.superagent.close().then(()=>{closed=true;});
+  await new Promise(resolve=>setImmediate(resolve));
+  assert.equal(closed,false,'the host must keep the store available until dispatch returns');
+ }finally{
+  release.resolve();
+  await closing;
+ }
+ const state=await f.api(f.path);
+ assert.equal(state.conversations[0].state,'cancelled');
+ assert.equal(launches,1);
+ assert.equal(f.app.store.messages(f.pilot.routerSessionId).filter(message=>message.conversation).length,0);
+});

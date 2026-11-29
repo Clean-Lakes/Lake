@@ -159,6 +159,7 @@ export class LakeSuperagent implements AgentHost {
   private interactions = new Map<string, Interaction>();
   private closed = false;
   private scheduled = false;
+  private readonly pendingPumps = new Set<Promise<void>>();
   private lastProject = "";
   private businessQueues = new Map<string, Promise<void>>();
   private taskStops = new Map<string, Promise<void>>();
@@ -1605,7 +1606,9 @@ export class LakeSuperagent implements AgentHost {
     // the next routing context on the same event loop.
     setImmediate(() => {
       this.scheduled = false;
-      void this.pump();
+      if (this.closed) return;
+      const pending: Promise<void> = this.pump().finally(() => { this.pendingPumps.delete(pending); });
+      this.pendingPumps.add(pending);
     });
   }
   messageQueueBusy(sessionId: string) {
@@ -1725,9 +1728,11 @@ export class LakeSuperagent implements AgentHost {
         this.batches.set(project.routerSessionId, { eventIds, complete, input });
         try { await this.agents.send(project.routerSessionId, events.filter((event) => eventIds.includes(event.id)).map((event) => event.payload).join("\n"), { input, recordUser: false,sourceMessageIds:events.filter(event=>eventIds.includes(event.id)).map(event=>event.messageId), ignoreMemory: events.some(event => event.ignoreMemory) }); }
         catch (error) { this.routerFinished(project.routerSessionId, String(error)); }
+        if (this.closed) return;
       }
     }
     await this.conversations.pump();
+    if (this.closed) return;
     const retries=this.dueWatchdogRetries();
     const queued = this.store.list<Worker>("superWorkers").filter((worker) => !worker.inline&&!this.stoppingProjects.has(worker.projectId)&& !this.active.has(worker.id) &&
       (worker.state === "queued" && this.dispatchReady(worker) || retries.has(worker.id)));
@@ -1799,6 +1804,7 @@ export class LakeSuperagent implements AgentHost {
       try { await this.agents.send(worker.sessionId, "[Task assignment] " + goal.title, { input, recordUser: false, recordAssistant: false,
         ignoreMemory: !!goal.readOnlyRecoveryOf || worker.invocationInputIds.some(eventId => this.store.get<InputEvent>("superInputs", eventId)?.ignoreMemory === true) }); }
       catch (error) { this.workerFinished(worker.sessionId, {error:String(error)}); }
+      if (this.closed) return;
     }
   }
   private contextActor(worker:Worker):TaskContextActor{return {projectId:worker.projectId,roleId:worker.roleId,taskId:worker.taskId,sessionId:worker.sessionId};}
@@ -3808,5 +3814,7 @@ export class LakeSuperagent implements AgentHost {
     await this.watchdog.close();
     for (const interaction of this.interactions.values()) interaction.reject(new HttpError(409, "Lake 正在退出"));
     await Promise.allSettled([...this.active].map((workerId) => this.agents.abort(this.store.require<Worker>("superWorkers", workerId).sessionId)));
+    // Dispatch can still be starting a session after its cancellation has been recorded.
+    await Promise.allSettled(this.pendingPumps);
   }
 }

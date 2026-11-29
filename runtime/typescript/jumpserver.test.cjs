@@ -67,13 +67,28 @@ async function fixture(t) {
 test("HTTPS accepts an imported server certificate and still verifies the peer name before sending credentials", async t => {
   const f = await fixture(t);
   const openssl = args => execFileSync("openssl", args, {cwd: f.home, stdio: "ignore", timeout: 15000});
-  openssl(["req", "-x509", "-newkey", "rsa:2048", "-nodes", "-days", "1", "-subj", "/CN=Test CA",
-    "-addext", "basicConstraints=critical,CA:TRUE", "-keyout", "ca.key", "-out", "ca.pem"]);
-  openssl(["req", "-new", "-newkey", "rsa:2048", "-nodes", "-subj", "/CN=127.0.0.1",
+  // Use explicit extensions so the certificate chain does not depend on the runner's OpenSSL configuration.
+  await fs.writeFile(join(f.home, "fixture.cnf"), `[req]
+distinguished_name = subject
+[subject]
+[ca]
+basicConstraints = critical,CA:TRUE
+keyUsage = critical,keyCertSign,cRLSign
+subjectKeyIdentifier = hash
+[server]
+basicConstraints = critical,CA:FALSE
+keyUsage = critical,digitalSignature,keyEncipherment
+extendedKeyUsage = serverAuth
+subjectAltName = IP:127.0.0.1
+authorityKeyIdentifier = keyid:always
+`);
+  openssl(["req", "-config", "fixture.cnf", "-x509", "-newkey", "rsa:2048", "-nodes", "-days", "1", "-subj", "/CN=Test CA",
+    "-extensions", "ca", "-keyout", "ca.key", "-out", "ca.pem"]);
+  openssl(["req", "-config", "fixture.cnf", "-new", "-newkey", "rsa:2048", "-nodes", "-subj", "/CN=127.0.0.1",
     "-keyout", "server.key", "-out", "server.csr"]);
-  await fs.writeFile(join(f.home, "extensions"), "basicConstraints=critical,CA:FALSE\nextendedKeyUsage=serverAuth\nsubjectAltName=IP:127.0.0.1\n");
   openssl(["x509", "-req", "-in", "server.csr", "-CA", "ca.pem", "-CAkey", "ca.key", "-set_serial", "1", "-days", "1",
-    "-extfile", "extensions", "-out", "server.pem"]);
+    "-extfile", "fixture.cnf", "-extensions", "server", "-out", "server.pem"]);
+  openssl(["verify", "-CAfile", "ca.pem", "server.pem"]);
 
   const [key, cert, ca] = await Promise.all(["server.key", "server.pem", "ca.pem"].map(name => fs.readFile(join(f.home, name), "utf8")));
   let requests = 0;
