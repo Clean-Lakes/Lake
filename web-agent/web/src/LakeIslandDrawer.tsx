@@ -1,5 +1,6 @@
 import {useEffect, useState} from 'react';
 import type {SpecialistChannelInfo} from '../../shared/contracts';
+import type {ExternalAgentStatus} from '../../shared/external-agents';
 import {SuperRoleAvatar} from './SuperRoleAvatar';
 import type {PilotParticipant} from './superPilotActivity';
 
@@ -53,6 +54,8 @@ export type LakeIslandDrawerProps = {
   waiting?: boolean;
   participants: readonly PilotParticipant[];
   channels?: readonly SpecialistChannelInfo[];
+  agentStatuses?: readonly ExternalAgentStatus[];
+  checkingExecutors?: boolean;
   inspectorAvailable?: boolean;
   inspectorOpen?: boolean;
   stoppable?: boolean;
@@ -60,6 +63,7 @@ export type LakeIslandDrawerProps = {
   onToggleInspector?: () => void;
   onStop?: () => void;
   onOpenSpecialist?: (roleId: string) => void;
+  onConfigureSpecialist?: (channel: SpecialistChannelInfo) => void;
   onClose: () => void;
 };
 
@@ -75,7 +79,9 @@ export function LakeIslandDrawer({
   running = false,
   waiting = false,
   participants,
-  channels,
+  channels = [],
+  agentStatuses,
+  checkingExecutors = false,
   inspectorAvailable = false,
   inspectorOpen = false,
   stoppable = false,
@@ -83,11 +89,21 @@ export function LakeIslandDrawer({
   onToggleInspector,
   onStop,
   onOpenSpecialist,
+  onConfigureSpecialist,
   onClose,
 }: LakeIslandDrawerProps) {
   const liveElapsed = useIslandElapsed(running, sessionKey);
   const displayElapsed = elapsedLabel ?? (running ? liveElapsed : undefined);
-  const readyChannels = channels?.slice(0, 5) ?? [];
+  const executors = channels.map(channel => {
+    const execution = channel.execution;
+    const status = execution?.kind === 'acp' ? agentStatuses?.find(agent => agent.projectId === channel.projectId &&
+      agent.id === execution.agent && (execution.revision === undefined || agent.revision === execution.revision)) : undefined;
+    return {channel, status};
+  });
+  const readyCount = executors.filter(({status}) => status?.assignmentReady === true).length;
+  const allReady = channels.length > 0 && readyCount === channels.length;
+  const needsSetup = !running && !waiting && !checkingExecutors && executors.find(({status}) => status?.assignmentReady !== true);
+  const readinessLabel = checkingExecutors ? '检测中' : !agentStatuses ? '待确认' : `${readyCount}/${channels.length} 就绪`;
   const movingCount = participants.filter(person => person.moving).length;
   const headline = running && participants.length > 0
     ? `${title} · ${movingCount || participants.length} 位专员协作中`
@@ -100,9 +116,11 @@ export function LakeIslandDrawer({
     ? (displayElapsed ? `本次排查已持续 ${displayElapsed}` : statusLabel || '正在协作处理')
     : waiting
       ? '等待你的操作授权'
-      : readyChannels.length > 0
-        ? '所有专员已就绪，随时可发起协作'
-        : (statusLabel || '当前会话已就绪');
+      : channels.length === 0 ? statusLabel
+        : checkingExecutors ? '正在读取专员执行器状态'
+          : !agentStatuses ? '暂时无法确认专员连接'
+            : allReady ? '所有专员已就绪，随时可发起协作'
+              : readyCount ? `${channels.length-readyCount} 位专员的执行器需要检查` : '专员执行器尚未就绪';
 
   return <section className="lake-island-drawer" data-tone={tone} aria-label={`${title} 实时协同`}>
     <header className="lake-island-drawer-head">
@@ -117,11 +135,16 @@ export function LakeIslandDrawer({
       </div>
       {running ? <span className="lake-island-dots" role="img" aria-label="处理中"><i/><i/><i/></span>
         : waiting ? <span className="lake-island-wait-pill"><span className="lake-island-wait-dot" aria-hidden="true"/>需确认</span>
-        : <span className="lake-island-idle-pill"><span className="lake-island-idle-dot" aria-hidden="true"/>{readyChannels.length ? `${channels?.length ?? readyChannels.length} 位在线` : statusLabel}</span>}
+        : <span className="lake-island-idle-pill"><span className="lake-island-idle-dot" data-ready={allReady || undefined} aria-hidden="true"/>{channels.length ? readinessLabel : statusLabel}</span>}
     </header>
 
     {participants.length > 0 ? <ul className="lake-island-participants" aria-label="协同专员">
-      {participants.map(person => <li key={person.key}>
+      {participants.map(person => {
+        const executor = executors.find(({channel}) => channel.roleId === person.roleId);
+        const label = person.moving ? '执行中' : person.detail === '已移除' ? '已移除'
+          : executor?.status?.assignmentReady ? '就绪'
+            : executor?.status ? '待连接' : checkingExecutors ? '检测中' : '待确认';
+        return <li key={person.key}>
         <button
           type="button"
           className="lake-island-participant-row"
@@ -136,13 +159,14 @@ export function LakeIslandDrawer({
         >
           <SuperRoleAvatar roleId={person.roleId} name={person.name} avatarId={person.avatarId} size={20} motion={person.moving ? 'working' : 'still'}/>
           <strong className="lake-island-participant-name">{person.name}</strong>
-          <span className="lake-island-participant-detail">{person.detail || '待命中'}</span>
-          <span className="lake-island-participant-state" data-moving={person.moving || undefined}>{person.moving ? '执行中' : '待命'}</span>
+          <span className="lake-island-participant-detail">{person.detail}</span>
+          <span className="lake-island-participant-state" data-moving={person.moving || undefined}>{label}</span>
         </button>
-      </li>)}
-    </ul> : readyChannels.length > 0 ? <div className="lake-island-ready-strip">
+      </li>;
+      })}
+    </ul> : channels.length > 0 && <div className="lake-island-ready-strip">
       <div className="lake-island-ready-avatars">
-        {readyChannels.map(channel => <button
+        {channels.slice(0, 5).map(channel => <button
           key={channel.roleId}
           type="button"
           className="lake-island-ready-chip"
@@ -159,14 +183,20 @@ export function LakeIslandDrawer({
           <SuperRoleAvatar roleId={channel.roleId} name={channel.roleName} avatarId={channel.avatarId} size={17} motion="still"/>
         </button>)}
       </div>
-      <span className="lake-island-ready-copy">{channels?.length ?? readyChannels.length} 位专员就绪</span>
-    </div> : <p className="lake-island-empty-note">当前会话已就绪，输入指令即可开始协作。</p>}
+      <span className="lake-island-ready-copy">{channels.length} 位专员</span>
+    </div>}
 
     <footer className="lake-island-drawer-actions">
       <button type="button" className="lake-island-collapse-pill" onClick={onClose}>
         收起小岛
       </button>
       <div className="lake-island-footer-right">
+        {needsSetup && onConfigureSpecialist && <button type="button" className="lake-island-secondary-pill"
+          title={needsSetup.status?.assignmentBlocker}
+          aria-label={`配置 ${needsSetup.channel.roleName} 的执行器`}
+          onClick={() => {onClose();onConfigureSpecialist(needsSetup.channel);}}>
+          连接执行器
+        </button>}
         {inspectorAvailable && <button type="button" className="lake-island-secondary-pill" onClick={() => {
           onToggleInspector?.();
           onClose();

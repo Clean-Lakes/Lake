@@ -448,8 +448,9 @@ html.lake-windows-chrome .app-shell.has-workbench-island .terminal-session .xter
   width:7px;
   height:7px;
   border-radius:50%;
-  background:var(--success);
+  background:var(--text-muted);
 }
+.lake-island-idle-dot[data-ready="true"] { background:var(--success); }
 .lake-island-participants {
   list-style:none;
   margin:0;
@@ -528,8 +529,7 @@ html.lake-windows-chrome .app-shell.has-workbench-island .terminal-session .xter
 .lake-island-ready-chip + .lake-island-ready-chip { margin-inline-start:-5px; }
 .lake-island-ready-chip:not(:disabled):hover { background:var(--surface-hover); }
 .lake-island-ready-chip:disabled { cursor:default; }
-.lake-island-ready-copy,
-.lake-island-empty-note {
+.lake-island-ready-copy {
   margin:0;
   font-size:var(--font-size-toolbar);
   color:var(--text-muted);

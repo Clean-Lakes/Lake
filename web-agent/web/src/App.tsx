@@ -1961,6 +1961,10 @@ function AppContent() {
       detail:member.unavailable?'已移除':active?.detail||member.duties||'',moving:!!active?.moving};
   });
   const pilotParticipants=sessionHeader&&selectedSuperPilot?(groupParticipants??pilotHeaderActivity?.participants??[]):undefined;
+  const islandChannels=selectedSuperPilot&&pilotWorkspace.workspace?.project.projectId===selectedSession?.projectId
+    ? pilotWorkspace.workspace?.channels?.filter(channel=>!isChatGroup||
+      selectedChatGroup?.members.some(member=>member.roleId===channel.roleId&&!member.unavailable))
+    : undefined;
   const showPilotParticipants=isChatGroup||pilotHeaderActivity?.phase!=='summarizing';
   const roleRunningCount=specialistTaskActivity(roleWorkers).runningCount;
   const superHeaderPresentation=pilotHeaderActivity??(selectedSuperChannel&&roleReplyActivity?.sessionId===sessionId&&roleReplyActivity.state!=='idle'
@@ -2211,6 +2215,7 @@ function AppContent() {
             commitNavigation({sessionId:pilotRouterSession.id,resourceId:null,view:'settings'},channel.projectId,true);
         }}/>:<ModelSettings key={settingsVisit.id} navigationGuard={settingsNavigation} tab={activeSettingsTab} onBusyChange={setSettingsBusy}
         completionEnabled={completionEnabled} onCompletionEnabledChange={setCompletionEnabled} capabilityDetectionEnabled={bootstrap?.backendRuntime==='go'}
+        selectFirstModelOnSave={typescriptBackend}
         onChanged={refreshBootstrap} sendShortcut={sendShortcut} onShortcutChange={setSendShortcut}
         onSessionConfig={activeSnapshot?.ai && !selectedResource ? () => {commitNavigation({sessionId,resourceId:null});setAgentOptionsOpen(true);} : undefined}
       />):route.view==='workspace'?<WorkspacePage project={sidebarProject} projects={projectList} resources={catalog.resources}
@@ -2360,7 +2365,9 @@ function AppContent() {
         running={pilotHeaderActivity?.animated??(avatarActivity?.state==='running')}
         waiting={(superHeaderPresentation?.status??selectedSession.status)==='waiting_approval'}
         participants={pilotParticipants??[]}
-        channels={pilotWorkspace.workspace?.channels}
+        channels={islandChannels}
+        agentStatuses={connected?specialistModel.agents:undefined}
+        checkingExecutors={connected&&specialistModel.loading}
         inspectorAvailable={!!inspectorAvailable}
         inspectorOpen={inspectorOpen}
         stoppable={executionStoppable}
@@ -2368,6 +2375,7 @@ function AppContent() {
         onToggleInspector={()=>inspectorOpen?inspector.close():reopenInspector()}
         onStop={()=>void stopCurrentTurn()}
         onOpenSpecialist={roleId=>{const channel=pilotWorkspace.workspace?.channels?.find(row=>row.roleId===roleId);if(channel)openSpecialistTaskList(channel);}}
+        onConfigureSpecialist={typescriptBackend&&connected?channel=>openCodexConfiguration(channel.projectId,undefined,channel):undefined}
         onClose={close}
       />:undefined}/>}
     {(dockedConversation||specialistTaskPage)&&<div className={`workbench-conversation-surface${specialistTaskPage?" is-specialist-task-surface":""}`} aria-hidden="true"/>}

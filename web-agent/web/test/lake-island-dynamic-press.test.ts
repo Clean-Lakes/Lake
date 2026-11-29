@@ -5,6 +5,7 @@ import test from 'node:test';
 import {createElement} from 'react';
 import {renderToStaticMarkup} from 'react-dom/server';
 import type {SpecialistChannelInfo} from '../../shared/contracts';
+import type {ExternalAgentStatus} from '../../shared/external-agents';
 import {LakeIslandCompactLive, LakeIslandDrawer} from '../src/LakeIslandDrawer';
 import {
   centeredIslandLeft,
@@ -57,9 +58,14 @@ test('LakeIslandDrawer matches unified Dynamic Island card layout across running
     {key: 'owl', roleId: 'owl', name: '应用专员', detail: '比对 Inspector 指标', moving: false},
   ];
   const channels: SpecialistChannelInfo[] = [
-    {id: 'c1', projectId: 'p', roleId: 'obs', roleName: '发布专员', sessionId: 's1', revision: 1, createdAt: ''},
-    {id: 'c2', projectId: 'p', roleId: 'owl', roleName: '应用专员', sessionId: 's2', revision: 1, createdAt: ''},
+    {id: 'c1', projectId: 'p', roleId: 'obs', roleName: '发布专员', sessionId: 's1', revision: 1, createdAt: '',
+      execution: {kind:'acp',agent:'codex',revision:1}},
+    {id: 'c2', projectId: 'p', roleId: 'owl', roleName: '应用专员', sessionId: 's2', revision: 1, createdAt: '',
+      execution: {kind:'acp',agent:'claude-code',revision:2}},
   ];
+  const codex:ExternalAgentStatus={id:'codex',name:'Codex',projectId:'p',revision:1,enabled:true,installed:true,
+    transportReady:true,assignmentReady:true,updatedAt:''};
+  const claude:ExternalAgentStatus={...codex,id:'claude-code',name:'Claude Code',revision:2};
 
   const runningHtml = renderToStaticMarkup(createElement(LakeIslandDrawer, {
     title: '可观测群',
@@ -95,19 +101,38 @@ test('LakeIslandDrawer matches unified Dynamic Island card layout across running
   assert.match(waitingHtml, /class="lake-island-wait-pill"/);
   assert.doesNotMatch(waitingHtml, /class="lake-island-dots"/);
 
-  const idleHtml = renderToStaticMarkup(createElement(LakeIslandDrawer, {
+  const idle = {
     title: 'Lake',
     projectName: 'Zmy项目组',
     statusLabel: '待命',
     participants: [],
     channels,
     onClose() {},
-  }));
+  };
+  const idleHtml = renderToStaticMarkup(createElement(LakeIslandDrawer, {...idle,agentStatuses:[codex,claude]}));
   assert.match(idleHtml, /Lake · Zmy项目组/);
-  assert.match(idleHtml, /class="lake-island-idle-dot"/);
-  assert.match(idleHtml, /2 位专员就绪/);
+  assert.match(idleHtml, /class="lake-island-idle-dot" data-ready="true"/);
+  assert.match(idleHtml, /2\/2 就绪/);
   assert.match(idleHtml, /收起小岛/);
   assert.doesNotMatch(idleHtml, /停止全部任务/);
+
+  const unconnected = renderToStaticMarkup(createElement(LakeIslandDrawer, {...idle,
+    agentStatuses:[{...codex,assignmentReady:false,assignmentBlocker:'请先登录 Codex'},claude],
+    onConfigureSpecialist() {},
+  }));
+  assert.match(unconnected, /1\/2 就绪/);
+  assert.match(unconnected, /title="请先登录 Codex" aria-label="配置 发布专员 的执行器"/);
+  assert.doesNotMatch(unconnected, /所有专员已就绪|位在线|data-ready/);
+
+  const stale = renderToStaticMarkup(createElement(LakeIslandDrawer, {...idle,
+    agentStatuses:[{...codex,projectId:'different-project'},{...claude,revision:1}],
+  }));
+  assert.match(stale, /0\/2 就绪/);
+  assert.doesNotMatch(stale, /所有专员已就绪|data-ready/);
+
+  const checking = renderToStaticMarkup(createElement(LakeIslandDrawer, {...idle,checkingExecutors:true}));
+  assert.match(checking, /正在读取专员执行器状态/);
+  assert.doesNotMatch(checking, /所有专员已就绪|data-ready/);
 });
 
 test('WorkbenchIsland exposes Style 3 interactive press attributes only when expandedPanel is wired', () => {

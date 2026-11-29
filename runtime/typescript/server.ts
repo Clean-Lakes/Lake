@@ -497,7 +497,7 @@ export async function startLakeServer(options: ServerOptions) {
           providerConnection(provider.protocol, provider.baseURL);
           if (data.apiKey !== undefined)
             provider.keyConfigured = !!(await store.secret(providerId, data.apiKey));
-          store.put("providers", providerId, provider);
+          store.saveModelProvider(provider, data.selectIfUnconfigured === true);
           result = { ...catalog(), savedProviderId: providerId };
         } else throw new HttpError(405, "不支持此模型供应商请求");
       } else if (path[1] === "settings" && path[2] === "model") {

@@ -85,14 +85,26 @@ export class LakeStore {
       return this.event(sessionId, 'session');
     });
   }
+  private selectNativeModel(choice: ModelChoice) {
+    this.put('settings', 'nativeModelSelection', choice);
+    this.put('settings', 'modelSelection', choice);
+  }
+  saveModelProvider(provider: ModelProvider, selectIfUnconfigured: boolean) {
+    this.transaction(() => {
+      const hadModel = selectIfUnconfigured && !!this.resolveModel(this.modelSelection()).model;
+      this.put('providers', provider.id, provider);
+      if (!selectIfUnconfigured || hadModel || !provider.enabled || this.resolveModel(this.modelSelection()).model) return;
+      const model = provider.models.find(model => model.enabled);
+      if (model) this.selectNativeModel({providerId: provider.id, modelId: model.id});
+    });
+  }
   selectModel(providerId: string, modelId: string) {
     if (!this.resolveModel({providerId, modelId}).model) throw new HttpError(400, '模型不可用');
     this.transaction(() => {
+      if (providerId !== 'magpie') return this.selectNativeModel({providerId, modelId});
       const previous = this.modelSelection();
-      if (providerId === 'magpie') {
-        if (previous && previous.providerId !== 'magpie') this.put('settings', 'nativeModelSelection', previous);
-        this.magpie!.select(modelId);
-      } else this.put('settings', 'nativeModelSelection', {providerId, modelId});
+      if (previous && previous.providerId !== 'magpie') this.put('settings', 'nativeModelSelection', previous);
+      this.magpie!.select(modelId);
       this.put('settings', 'modelSelection', {providerId, modelId});
     });
   }

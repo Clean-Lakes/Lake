@@ -10,6 +10,7 @@ import { memoryContextUnavailable, memoryContextUnavailableNotice } from "./memo
 import {digest} from "./tasks";
 import {HttpError} from "./store";
 import {ExternalAgentRegistry} from './acp/registry';
+import {codexConnectionVersion,type CodexConnectionProbe} from './acp/types';
 const {enableNativeSpecialistFixture}=require('./test-fixtures/native-specialists.cjs');
 
 // Exercise the actual host and SQLite ledger with a controlled SDK boundary.
@@ -473,11 +474,19 @@ test('specialist creation persists a random available model, replays once and pr
  assert.equal(f.store.modelSelection(),undefined,'role configuration never changes Pilot selection');
 });
 
-test('model-only specialist creation keeps the requested model and freezes its compatible Codex Agent',async t=>{
- const f=await fixture(t),profile={id:'codex',projectId:f.project.id,revision:7,enabled:true};
+function recordCodexConnection(f:Awaited<ReturnType<typeof fixture>>, revision:number, connection:Pick<CodexConnectionProbe,'authenticated'|'model'>) {
  const registry=new ExternalAgentRegistry(f.store,{codexHome:join(f.store.home,'codex')});
- (f.agents as any).external={registry:Object.assign(registry,{get:()=>profile})};
- f.store.put('acpProbes',f.project.id+':codex',{revision:7,authentication:'codex-local',ready:true,authenticated:true,model:'gpt-6.1-sol'});
+ const key=f.project.id+':codex',profile=registry.get(f.project.id,'codex');
+ f.store.put('acpProfiles',key,{...profile,enabled:true,revision});
+ f.store.put<CodexConnectionProbe>('acpProbes',key,{
+   connectionVersion:codexConnectionVersion,revision,authentication:profile.authentication,ready:true,...connection
+ });
+ Object.assign(f.agents,{external:{registry}});
+}
+
+test('model-only specialist creation keeps the requested model and freezes its compatible Codex Agent',async t=>{
+ const f=await fixture(t);
+ recordCodexConnection(f,7,{authenticated:true,model:'gpt-6.1-sol'});
  const event=await f.admit('创建专员，使用 gpt-6.1-sol。');
  const saved=f.internal.manage(f.router,{event_id:event.id,part_key:'create',action:'create',role_key:'sol-checker',name:'Sol 检查员',duties:'检查项目',model_id:'gpt-6.1-sol',quote:event.payload});
  assert.deepEqual(saved.execution,{kind:'acp',agent:'codex',model:{modelId:'gpt-6.1-sol'}});
@@ -541,12 +550,10 @@ test('specialist directory searches full duties with stable pagination and proje
 });
 
 test('Pilot freezes an unbound Worker to the exact local Codex default',async t=>{
- const f=await fixture(t),profile={id:'codex',projectId:f.project.id,revision:1,enabled:true};
- const registry=new ExternalAgentRegistry(f.store,{codexHome:join(f.store.home,'codex')});
- (f.agents as any).external={registry:Object.assign(registry,{get:()=>profile})};
+ const f=await fixture(t);
+ recordCodexConnection(f,1,{authenticated:true,model:'gpt-6.2-astra'});
  const execution={kind:'acp',agent:'codex'};
  f.store.put('superRoles',f.role.id,{...f.role,execution});
- f.store.put('acpProbes',f.project.id+':codex',{connectionVersion:1,revision:1,authentication:'codex-local',ready:true,authenticated:true,model:'gpt-6.2-astra'});
  const event=await f.admit('检查隔离项目。'),task=f.route(event,{action:'create',title:'检查项目',role_id:f.role.id});
  assert.deepEqual(f.worker(task.taskId).roleSnapshot.execution,{...execution,revision:1,model:{modelId:'gpt-6.2-astra'}});
  assert.deepEqual(f.store.require<any>('superRoles',f.role.id).execution,execution);
@@ -636,10 +643,8 @@ test('the shared avatar catalog is discoverable by Chinese name, alias and exact
 
 test('Pilot delegation reports a missing local Codex login after a successful connection without creating a task',async t=>{
   const f=await fixture(t);
-  const registry=new ExternalAgentRegistry(f.store,{codexHome:join(f.store.home,'codex')});
-  (f.agents as any).external={registry:Object.assign(registry,{get:()=>({id:'codex',projectId:f.project.id,revision:1,enabled:true})})};
+  recordCodexConnection(f,1,{authenticated:false});
   f.store.put('superRoles',f.role.id,{...f.role,execution:{kind:'acp',agent:'codex'}});
-  f.store.put('acpProbes',f.project.id+':codex',{revision:1,ready:true,authentication:'codex-local',authenticated:false});
   const event=await f.admit('检查当前服务器状态');
   assert.throws(()=>f.route(event,{action:'create',role_id:f.role.id,title:'检查服务器'}),
     /专员「项目检查员」的本机 Codex 执行配置不可用。本机 Codex 尚未登录/);
@@ -869,7 +874,8 @@ test("predecessor is context, cannot reuse an old event, cross scope, waive curr
   assert.throws(() => f.route(event, { action: "create", title: "检查", role_id: other.id, predecessor_task_id: source.id }), /project and specialist/);
   const foreign = f.store.createProject("foreign");
   f.store.put("superGoals", "foreign-goal", { ...f.host.ledger.get(source.id), id: "foreign-goal", projectId: foreign.id });
-  assert.throws(() => f.route(event, { action: "create", title: "检查", role_id: f.role.id, predecessor_task_id: "foreign-goal" }), /project and specialist/);
+  assert.throws(() => f.route(event, { action: "create", title: "检查", role_id: f.role.id, predecessor_task_id: "foreign-goal" }),
+    {status:404,message:"任务不属于当前 Pilot 对话"});
   const options = f.store.session(f.router); options.options.denyLocalExecution = true; f.store.put("sessions", f.router, options);
   const next = f.route(event, { action: "create", title: "重新检查", role_id: f.role.id, predecessor_task_id: source.id });
   f.settleRouter(); await f.activate();
