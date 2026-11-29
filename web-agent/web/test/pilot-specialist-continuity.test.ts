@@ -164,11 +164,12 @@ test('a reopened conversation retains an exact failed external run instead of tr
  assert.doesNotMatch(rendered,/这是真实公开进度/);
  assert.deepEqual(advance([],workspace([{...failed,sourceSessionId:'other-group'}])),[]);
  const delivered={...report(row),replyToMessageId:user.id,text:'这次处理遇到错误，尚未完成。'};
- const reopened=advance([],workspace([failed]),[user,delivered])[0]!;
- assert.equal(reopened.finalReport,delivered);
- const settled=html(reopened);
+ const settledRow=advance([row],workspace([failed]),[user,delivered])[0]!;
+ assert.equal(settledRow.finalReport,delivered);
+ const settled=html(settledRow);
  assert.match(settled,/这次处理遇到错误，尚未完成/);
  assert.doesNotMatch(settled,/执行器未完成本轮/,'the durable result replaces the temporary notice in place');
+ assert.deepEqual(advance([],workspace([failed]),[user,delivered]),[],'reopen leaves the saved reply in chronological order');
 });
 
 test('gap labels preserve current approval and error feedback while remaining still',()=>{

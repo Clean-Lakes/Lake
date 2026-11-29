@@ -95,7 +95,11 @@ export function continuousPilotDispatchRows(previous:PilotSpecialistRow[],worksp
     activity:{phase:'updating',label:worker.assignmentState==='stopped'?'已停止':labels[worker.task.state]??'进度暂未更新',updatedAt:worker.task.updatedAt??old.activity.updatedAt,sourceSessionId:sessionId,sourceMessageId:old.sourceMessageId}};
   }
   const observedRootTurnId=observedRoots.get(pilotSpecialistBinding(row));
-  return [{...row,observedRootTurnId,finalReport:workerFinalReport(row,sessionId,messages,observedRootTurnId)}];
+  const finalReport=workerFinalReport(row,sessionId,messages,observedRootTurnId);
+  // On reopen, a durable failure reply belongs to the same historical stack
+  // as its peers. Only an already-rendered live slot needs the handoff.
+  if(finalReport&&pilotWorkerFailure(worker)&&!prior.has(worker.id))return [];
+  return [{...row,observedRootTurnId,finalReport}];
  });
 }
 
