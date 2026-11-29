@@ -65,6 +65,8 @@
   corner-shape:var(--corner-window);
   background:var(--surface-selected);
 }
+.composer-mentions .mention-categories:has(> .tab-selection-indicator[data-ready]) > button[aria-pressed="true"],
+.composer-mentions .mention-categories:has(> .tab-selection-indicator[data-ready]) > button[aria-pressed="true"]:hover,
 .mention-categories:has(> .tab-selection-indicator[data-ready]) > button[aria-pressed="true"],
 .mention-categories:has(> .tab-selection-indicator[data-ready]) > button[aria-pressed="true"]:hover {
   background:transparent;

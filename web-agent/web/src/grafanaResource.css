@@ -25,7 +25,7 @@
   border-radius:var(--radius-settings-control);
   corner-shape:var(--corner-window);
   background:var(--surface-muted);
-  font-size:12px;
+  font-size:var(--font-size-toolbar);
   line-height:1.6;
 }
 .gateway-load-more {margin-bottom:18px}

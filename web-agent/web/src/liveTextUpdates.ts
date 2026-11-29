@@ -1,7 +1,6 @@
 import {updateCodexActivity,type CodexActivityItem} from '../../shared/codex-activity';
-import {isExternalAgentId} from '../../shared/external-agents';
 import type {SessionEvent,SessionSnapshot} from '../../shared/contracts';
-import {directExternalOperationData,isExternalToolProgress} from '../../shared/external-agents';
+import {directExternalOperationData,isExternalAgentId,isExternalToolProgress} from '../../shared/external-agents';
 
 // Live events address one item. They carry its received prefix, making replay,
 // dropped packets and Unicode boundaries independent of network chunking.
@@ -46,6 +45,7 @@ export function applyExternalToolUpdate(previous:SessionSnapshot|null,event:Sess
  const card=ai.cards[index],data=directExternalOperationData(card,update.rootTurnId);
  if(card?.status!=='running'||data?.taskId!==update.taskId)return null;
  const cards=ai.cards.slice();
- cards[index]={...card,data:{...data,external_tool_progress:update.progress}};
+ const detailed=event.textUpdate?.codexItem?applyLiveText(previous,event)?.ai?.cards[index]:undefined;
+ cards[index]={...(detailed??card),data:{...data,...(detailed?.data as object|undefined),external_tool_progress:update.progress}};
  return {...previous,cursor:event.seq,ai:{...ai,cards}};
 }

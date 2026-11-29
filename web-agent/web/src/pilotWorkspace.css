@@ -25,6 +25,7 @@
 .specialist-context-menu > .navigation-menu-separator { margin:3px 5px; }
 @media (pointer:coarse) { .navigation-context-menu.specialist-context-menu > button { min-height:44px; } }
 .sidebar.workspace-navigation .pilot-workspace .nav-row {
+ --window-corner-min-height:50px;
  min-height:50px;
  margin-bottom:2px;
  padding:6px var(--sidebar-row-inset);
@@ -33,6 +34,7 @@
  corner-shape:var(--corner-window);
 }
 .sidebar.workspace-navigation .pilot-workspace .sidebar-pilot-entry {
+ --window-corner-min-height:48px;
  min-height:48px;
  padding-block:8px;
 }

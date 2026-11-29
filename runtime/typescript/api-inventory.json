@@ -85,6 +85,15 @@
       ]
     },
     {
+      "name": "cancelAntigravityGoogleLogin",
+      "routes": [
+        {
+          "method": "DELETE",
+          "path": "`/api/projects/${encodeURIComponent(project)}/external-agents/antigravity/google-login/${encodeURIComponent(id)}`"
+        }
+      ]
+    },
+    {
       "name": "cancelWorkflow",
       "routes": [
         {
@@ -139,6 +148,15 @@
       ]
     },
     {
+      "name": "completeAntigravityGoogleLogin",
+      "routes": [
+        {
+          "method": "POST",
+          "path": "`/api/projects/${encodeURIComponent(project)}/external-agents/antigravity/google-login/${encodeURIComponent(id)}`"
+        }
+      ]
+    },
+    {
       "name": "completeDraft",
       "routes": [
         {
@@ -180,24 +198,6 @@
         {
           "method": "POST",
           "path": "\"/api/projects/onboarding\""
-        }
-      ]
-    },
-    {
-      "name": "createGatewayConnection",
-      "routes": [
-        {
-          "method": "POST",
-          "path": "\"/api/settings/gateway/connections\""
-        }
-      ]
-    },
-    {
-      "name": "createGatewayToken",
-      "routes": [
-        {
-          "method": "POST",
-          "path": "\"/api/settings/gateway/tokens\""
         }
       ]
     },
@@ -288,24 +288,6 @@
         {
           "method": "DELETE",
           "path": "\"/api/ai/presets\""
-        }
-      ]
-    },
-    {
-      "name": "deleteGatewayConnection",
-      "routes": [
-        {
-          "method": "DELETE",
-          "path": "`/api/settings/gateway/connections/${encodeURIComponent(id)}`"
-        }
-      ]
-    },
-    {
-      "name": "deleteGatewayToken",
-      "routes": [
-        {
-          "method": "DELETE",
-          "path": "`/api/settings/gateway/tokens/${encodeURIComponent(id)}`"
         }
       ]
     },
@@ -486,42 +468,6 @@
         {
           "method": "DELETE",
           "path": "`/api/projects/${encodeURIComponent(projectId)}/memory/${encodeURIComponent(key)}`"
-        }
-      ]
-    },
-    {
-      "name": "gatewayConnections",
-      "routes": [
-        {
-          "method": "GET",
-          "path": "\"/api/settings/gateway/connections\""
-        }
-      ]
-    },
-    {
-      "name": "gatewayMessages",
-      "routes": [
-        {
-          "method": "GET",
-          "path": "`/api/settings/gateway/connections/${encodeURIComponent(id)}/messages?limit=20${cursor?`&cursor=${encodeURIComponent(cursor)}`:''}`"
-        }
-      ]
-    },
-    {
-      "name": "gatewaySpecialists",
-      "routes": [
-        {
-          "method": "GET",
-          "path": "\"/api/settings/gateway/specialists\""
-        }
-      ]
-    },
-    {
-      "name": "gatewayTokens",
-      "routes": [
-        {
-          "method": "GET",
-          "path": "\"/api/settings/gateway/tokens\""
         }
       ]
     },
@@ -755,7 +701,7 @@
       "routes": [
         {
           "method": "POST",
-          "path": "`/api/projects/${encodeURIComponent(project)}/external-agents/codex/prepare`"
+          "path": "`/api/projects/${encodeURIComponent(project)}/external-agents/${encodeURIComponent(agent)}/prepare`"
         }
       ]
     },
@@ -1304,6 +1250,15 @@
       ]
     },
     {
+      "name": "startAntigravityGoogleLogin",
+      "routes": [
+        {
+          "method": "POST",
+          "path": "`/api/projects/${encodeURIComponent(project)}/external-agents/antigravity/google-login`"
+        }
+      ]
+    },
+    {
       "name": "stopSpecialistChannel",
       "routes": [
         {
@@ -1421,15 +1376,6 @@
       ]
     },
     {
-      "name": "testGatewayConnection",
-      "routes": [
-        {
-          "method": "POST",
-          "path": "`/api/settings/gateway/connections/${encodeURIComponent(id)}/test`"
-        }
-      ]
-    },
-    {
       "name": "testKubernetesResource",
       "routes": [
         {
@@ -1489,15 +1435,6 @@
         {
           "method": "PATCH",
           "path": "`/api/settings/event-sources/${encodeURIComponent(id)}`"
-        }
-      ]
-    },
-    {
-      "name": "updateGatewayConnection",
-      "routes": [
-        {
-          "method": "PATCH",
-          "path": "`/api/settings/gateway/connections/${encodeURIComponent(id)}`"
         }
       ]
     },
