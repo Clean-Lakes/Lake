@@ -4740,7 +4740,11 @@ test('removed external backend rejects new configuration and preserves historica
  const receipt=await f.api(`/api/sessions/${channel.sessionId}/messages`,'POST',body,202);await settledSubagentTask(f);
  for(const action of ['prepare','probe'])await f.api(path+'/external-agents/runtime-acp/'+action,'POST',{enabled:true,expectedRevision:0},409);
  await f.api(path+'/external-agents/runtime-acp','PUT',{enabled:true,expectedRevision:0},409);
- const worker=f.app.store.list('superWorkers')[0];worker.roleSnapshot.execution={kind:'acp',agent:'runtime-acp',revision:3};f.app.store.put('superWorkers',worker.id,worker);
+ const worker=f.app.store.list('superWorkers')[0];
+ // This persisted Worker predates per-invocation execution bindings.
+ delete worker.execution;
+ worker.roleSnapshot.execution={kind:'acp',agent:'runtime-acp',revision:3};
+ f.app.store.put('superWorkers',worker.id,worker);
  const old={schemaVersion:1,id:'retired-actual-run',agent:'runtime-acp',profileRevision:3,projectId:f.project.id,taskId:worker.taskId,workerId:worker.id,sessionId:worker.sessionId,generation:worker.generation,scopeHash:'historical',contextId:'historical',requestKey:'historical',inputHash:'historical',state:'unknown',dispatchPhase:'sent',createdAt:worker.createdAt,updatedAt:worker.createdAt,events:[],usage:null};
  f.app.store.put('acpRuns',old.id,old);await f.restart();
  const snapshot=await f.api(`/api/sessions/${receipt.assignment.sessionId}/snapshot`);
