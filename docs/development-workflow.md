@@ -87,7 +87,7 @@ develop 的保护必须取消 required_status_checks，保留必须 PR、禁止�
 
 1. 从 `origin/develop` 创建发布准备分支，经普通 PR 将 `VERSION`、对应平台发布说明、累计变更和最终验收材料合入 `develop`。
 2. 用户明确授权后创建 **本仓库 `develop -> master`** 发布 PR，记录最终候选 SHA、平台结果、已知问题、迁移和回退。冻结候选期间不再合入新功能；若 `develop` 更新，重新验收并更新 PR。
-3. 发布 PR 必须通过分支策略和必需 CI，并取得至少一位合格独立评审（保护启用后强制）。用户明确授权生产合并后使用 **merge commit**，保留开发分支祖先关系；发布 PR 禁止 squash/rebase。
+3. 发布 PR 必须通过 `branch-policy` 和 `workbench`，并解决所有讨论。用户明确授权生产合并后使用 **merge commit**，保留开发分支祖先关系。发布 PR 禁止 squash/rebase。
 4. 合并不自动发布。取得本次版本的发布授权后，将本地 `master` 快进到 `origin/master`，从干净工作区使用签名构建和现有发布脚本。只从生产提交创建正式标签/Release；Dev 构建不能上传成稳定包。客户端稳定渠道继续使用 `target_commitish=master`。
 5. 若生产合并历史需回同步，从 `develop` 创建 `sync/<version>`，在该分支合入 `origin/master`，通过 PR 回到 `develop`。此 PR 使用 merge commit 保留生产合并提交的祖先关系，不直接推送长期分支。
 
@@ -109,7 +109,7 @@ develop 的保护必须取消 required_status_checks，保留必须 PR、禁止�
 | 管理员也受约束 | 是 | 是 |
 | 强推/删除 | 禁止 | 禁止 |
 | 未解决讨论 | 必须解决 | 必须解决 |
-| 最少批准数 | 0（仍必须 PR/本地验证，AI 合并须用户授权） | 1，撤销过期审批，最新推送者不能批准 |
+| 最少批准数 | 0（仍必须 PR/本地验证，AI 合并须用户授权） | 0（仍必须 PR 并通过两项必需检查） |
 
 可按团队人数提高 develop 批准数。Windows/ADK 仅在生产提升 PR 按改动运行，不能设为所有 PR 必需，否则未触发的检查可能一直等待。GitHub 无法识别本地聊天授权；AI 的合并/发布授权由 `AGENTS.md` 约束，评审通过不等于用户授权。
 

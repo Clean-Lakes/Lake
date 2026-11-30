@@ -36,6 +36,6 @@ sequenceDiagram
 
 验证：`swift run --package-path client/macos --build-system native LakeUpdateTests`、`python3 scripts/test_lake_macos_installer.py`、`go test -race ./...` 和前端测试。Swift 独立测试可执行文件可在不含 XCTest 的 Xcode Command Line Tools 环境运行。
 
-发布：先经授权的 `develop -> master` 发布 PR、自动验证及独立评审，合并后将本地 master 快进至 origin/master，再从干净生产提交构建 arm64 并运行 `scripts/publish_lake_macos.sh`。脚本校验摘要/签名和 HEAD=origin/master；有 GitHub CLI 登录时直接上传，否则通过 SSH Git 推送临时资产标签，由流水线以 `--target master` 发布，成功后自动删除临时标签，不创建发布分支。二进制资产不进入 master 的文件树。未来版本必须使用相同持久签名证书，不能每次临时生成证书，证书轮换须单独设计迁移。当前本地证书未公证；已有 Electron 版本应首次手动安装。
+发布前，确认经授权的 `develop -> master` PR 已通过 `branch-policy` 和 `workbench`，并解决所有讨论。合并后将本地 master 快进至 origin/master，再从干净生产提交构建 arm64 并运行 `scripts/publish_lake_macos.sh`。脚本校验摘要/签名和 HEAD=origin/master；有 GitHub CLI 登录时直接上传，否则通过 SSH Git 推送临时资产标签，由流水线以 `--target master` 发布，成功后自动删除临时标签，不创建发布分支。二进制资产不进入 master 的文件树。未来版本必须使用相同持久签名证书，不能每次临时生成证书，证书轮换须单独设计迁移。当前本地证书未公证；已有 Electron 版本应首次手动安装。
 
 从 0.3.27 或更早客户端自动更新时，执行的是旧客户端携带的安装器，仍受原 45 秒总就绪窗口约束，不能提前获得新版的 120 秒准备阶段。若首次迁移较大导致旧安装器回退，请保留备份并改用本版 ZIP/DMG 手动安装；本版安装器的单独准备与回退测试仅证明从本版开始的后续更新路径。
