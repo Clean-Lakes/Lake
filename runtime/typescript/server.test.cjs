@@ -1060,7 +1060,8 @@ function superReply(request, mode, home) {
     return {content:"本次结果已提交。"};
   }
   if(mode.startsWith("super-full-")){const response=fullAgentReply(request,mode,home);if(response)return response;}
-  if (mode === "super-host-retry") return hostRetryReply(request);
+  if (mode === "super-host-retry" || mode === "super-host-retry-predecessor")
+    return hostRetryReply(request, mode.endsWith("predecessor") ? "predecessor" : "followup");
   let names = request.messages.flatMap((message) => (message.tool_calls ?? []).map((call) => call.function.name));
   const exposes = (name) => request.tools?.some((tool) => tool.function?.name === name);
   const content = (message) => typeof message.content === "string" ? message.content : (message.content ?? []).map((part) => part.text ?? "").join("");
@@ -1393,7 +1394,7 @@ function hostRetryReply(request, entrance = "followup", withdrawnContext = false
     if (workingSet.focus.length) {
       const focus = workingSet.focus[0];
       if (!names.includes("route_work")) return call("route_work", {
-        event_id: event.id, part_key: "retry", ...(entrance === "predecessor" || focus.state === "completed" && !withdrawnContext
+        event_id: event.id, part_key: "retry", ...(entrance === "predecessor" || focus.state === "completed" && !focus.canContinuePartial && !withdrawnContext
           ? {action:"create",predecessor_task_id:focus.task.id,role_id:focus.roleId,title:"继续只读复查"}
           : {action:"followup",task_id:focus.task.id}),
         quote: event.text, reason: "继续最近对话中的同一主机检查，重新读取当前连接情况。",
@@ -1413,7 +1414,9 @@ function hostRetryReply(request, entrance = "followup", withdrawnContext = false
     return { content: "我先检查这台服务器。" };
   }
   const assignment = JSON.parse(raw), suffix = assignment.followups.at(-1)?.id ?? "original";
+  const firstSample = assignment.originalRequirement.includes("续办夹具") && !assignment.previousExecution && !assignment.predecessor;
   assert.ok(!request.tools.some((tool) => ["work_begin", "work_update"].includes(tool.function.name)), "ordinary work must not require model-written ledger transitions");
+  if (assignment.previousExecution && !names.includes("work_read")) return call("work_read", {}, `history-${suffix}`);
   if (!names.includes("list_assets")) return call("list_assets", {}, `catalog-${suffix}`);
   const asset = result("list_assets").assets.find((item) => item.kind === "ssh");
   if (asset.status !== "available" || !asset.configuration_revision) {
@@ -1421,10 +1424,11 @@ function hostRetryReply(request, entrance = "followup", withdrawnContext = false
     return { content: "暂时没有查到实时指标。" };
   }
   if (!names.includes("inspect_host")) return call("inspect_host", {
-    asset_ref: asset.id, configuration_revision: asset.configuration_revision, metric: "system",
+    asset_ref: asset.id, configuration_revision: asset.configuration_revision, metric: assignment.previousExecution ? "disks" : "system",
   }, `inspect-${suffix}`);
   if (!names.includes("work_finish")) return call("work_finish", {
-    outcome: "completed", summary: "已重新连上服务器，并取得本次系统指标。",
+    outcome: firstSample ? "partial" : "completed",
+    summary: firstSample ? "已取得系统指标，磁盘指标仍待采样。" : "已重新连上服务器，并取得本次系统指标。",
   }, `finish-${suffix}`);
   return { content: "本次检查完成。" };
 }
@@ -3491,40 +3495,98 @@ test('independent Worker uses an exact approved SSH diagnostic profile and accep
  const operation=f.app.store.list('superOperations').find(o=>o.tool==='inspect_host');assert.equal(operation.status,'succeeded');assert.equal(operation.resourceId,resource.id);assert.equal(operation.output.exitCode,0);assert.ok(operation.output.hostFingerprint);assert.equal(operation.readOnly,true);
 });
 
-test('a short retry after a partial report opens one fresh check with current SSH approval and keeps original history',{skip:process.platform!=='darwin'},async t=>{
- const f=await fixture(t,'super-host-retry'),server=await sshFixture(t),resource=await sshResource(f,server);
- const terminal=await openSSHTerminal(f,resource);await until(()=>f.api(terminal.base+'/history'),h=>h.terminal.status==='ready');await f.api(terminal.base+'/disconnect','POST',{});
- const authenticated=server.auths;
- f.app.store.put('resources',resource.id,{...f.app.store.get('resources',resource.id),status:'unavailable'});
- const project=await f.api(`/api/projects/${f.project.id}/superagent`,'POST',{});
- await f.api(`/api/sessions/${project.routerSessionId}/ai/configure`,'POST',{silentCommands:false});
- const original='分析 SSH fixture 服务器的当前系统指标。';
- await f.api(`/api/sessions/${project.routerSessionId}/messages`,'POST',{text:original},202);
- const first=await until(()=>f.api(`/api/projects/${f.project.id}/superagent`),s=>s.workers[0]?.assignmentState==='parked');
- const worker=first.workers[0],goalBefore=structuredClone(f.app.store.list('superGoals')[0]);
- assert.equal(goalBefore.status,'completed');assert.equal(goalBefore.reportedOutcome,'partial');assert.notEqual(goalBefore.acceptanceState,'pass');
- assert.equal(first.channels[0].needsConfirmation,false);assert.equal(worker.activity,undefined);assert.equal(server.auths,authenticated);
- const oldReport=f.app.store.messages(project.routerSessionId).find(m=>m.author?.taskId===goalBefore.id);assert.match(oldReport.text,/SSH 连接还不可用/);
- await until(()=>f.api(`/api/sessions/${project.routerSessionId}/ai`),v=>v.status==='completed');
- await f.api(`/api/resources/${resource.id}`,'PATCH',{ssh:{shell:'sh'}});const offset=f.requests.length;
- await f.api(`/api/sessions/${project.routerSessionId}/messages`,'POST',{text:'再试试'},202);
- const waiting=await until(()=>f.api(`/api/projects/${f.project.id}/superagent`),s=>s.workers.length===2&&s.channels[0]?.needsConfirmation);
- const fresh=waiting.workers.find(w=>w.id!==worker.id);assert.ok(fresh);assert.equal(fresh.roleId,worker.roleId);assert.notEqual(fresh.sessionId,worker.sessionId);
- const event=f.app.store.list('superInputs').find(e=>e.payload==='再试试'),decision=f.app.store.list('superDecisions').find(d=>d.eventId===event.id);
- assert.equal(decision.action,'create');assert.equal(decision.quote,'再试试');assert.equal(f.app.store.require('superTaskPredecessors',fresh.task.taskId).taskRef.id,goalBefore.id);
- const plain=m=>typeof m.content==='string'?m.content:(m.content??[]).map(p=>p.text??'').join('');
- const router=f.requests.slice(offset).find(r=>r.tools.some(tool=>tool.function.name==='route_work'));
- const raw=router.messages.filter(m=>m.role==='user').map(plain).findLast(text=>text.startsWith('[LAKE ADMITTED HUMAN EVENTS'));
- const context=JSON.parse(raw.split('[CURRENT CONVERSATION WORKING SET]\n')[1]);
- assert.equal(context.focus[0].task.id,goalBefore.id);assert.ok(context.dialogue.some(m=>m.text===original));
- assert.ok(context.capabilities.workerTools.includes('inspect_host'));assert.equal(context.capabilities.relevantResources.find(r=>r.id===resource.id).configurationStatus,'available');
- const pending=(await f.api(`/api/sessions/${fresh.sessionId}/ai`)).pending;assert.equal(pending.call.name,'inspect_host');assert.equal(JSON.parse(pending.call.arguments).asset_ref,resource.id);assert.equal(server.auths,authenticated);
- await f.api(`/api/sessions/${fresh.sessionId}/ai/decision`,'POST',{id:pending.id,accept:true});
- await until(()=>f.api(`/api/projects/${f.project.id}/superagent`),s=>s.workers.find(w=>w.id===fresh.id)?.task.state==='completed');
- assert.deepEqual(f.app.store.require('superGoals',goalBefore.id),goalBefore);
- const op=f.app.store.list('superOperations').find(o=>o.goalId===fresh.task.taskId&&o.tool==='inspect_host');assert.equal(op.status,'succeeded');assert.equal(op.resourceId,resource.id);assert.ok(op.output.hostFingerprint);assert.ok(server.auths>authenticated);
- assert.equal(f.app.store.list('superAcceptance').length,0);assert.equal(f.app.store.messages(project.routerSessionId).filter(m=>m.author?.taskId===fresh.task.taskId&&m.text.includes('已重新连上服务器')).length,1);
-});
+for (const entrance of ['followup','predecessor']) {
+ test(`a short retry after a partial report uses the original Worker via ${entrance}`, {skip:process.platform!=='darwin'}, async t=>{
+  const mode=entrance==='followup'?'super-host-retry':'super-host-retry-predecessor';
+  const f=await fixture(t,mode),server=await sshFixture(t),resource=await sshResource(f,server);
+  const terminal=await openSSHTerminal(f,resource);
+  await until(()=>f.api(terminal.base+'/history'),h=>h.terminal.status==='ready');
+  await f.api(terminal.base+'/disconnect','POST',{});
+  const workspace=`/api/projects/${f.project.id}/superagent`;
+  const project=await f.api(workspace,'POST',{}),pilot=project.routerSessionId,messages=`/api/sessions/${pilot}/messages`;
+  await f.api(`/api/sessions/${pilot}/ai/configure`,'POST',{silentCommands:false});
+  const original='分析 SSH fixture 的系统和磁盘指标，续办夹具。';
+  const firstInput=await f.api(messages,'POST',{text:original},202);
+  const first=await until(()=>f.api(workspace),s=>s.workers.length===1&&s.channels[0]?.needsConfirmation);
+  const worker=first.workers[0],workerAI=`/api/sessions/${worker.sessionId}/ai`,taskId=worker.task.taskId;
+  const approval=(await f.api(workerAI)).pending;
+  await f.api(workerAI+'/decision','POST',{id:approval.id,accept:true});
+  const readReport=sourceId=>f.app.store.messages(pilot).find(m=>m.author?.taskId===taskId&&m.replyToMessageId===sourceId);
+  const firstReport=await until(()=>readReport(firstInput.id),Boolean);
+  const goalBefore=f.app.store.require('superGoals',taskId);
+  const workerBefore=f.app.store.require('superWorkers',worker.id);
+  const deliveryBefore=f.app.store.require('superDeliveries',goalBefore.completionReportId);
+  const oldOperation=f.app.store.list('superOperations').find(op=>op.goalId===taskId&&op.tool==='inspect_host');
+  assert.equal(goalBefore.status,'completed');
+  assert.equal(goalBefore.reportedOutcome,'partial');
+  assert.match(firstReport.text,/磁盘指标仍待采样/);
+  assert.equal(oldOperation.status,'succeeded');
+  const oldAttempt=f.app.store.require('superAttempts',oldOperation.attemptId);
+  await until(()=>f.api(`/api/sessions/${pilot}/ai`),v=>v.status==='completed');
+  if(entrance==='followup')await f.restart();
+  await f.api(`/api/resources/${resource.id}`,'PATCH',{ssh:{shell:'sh'}});
+  const offset=f.requests.length,authenticated=server.auths,executions=server.requests.length;
+  const retry=await f.api(messages,'POST',{text:'再试试'},202);
+  const waiting=await until(()=>f.api(workspace),s=>s.channels[0]?.needsConfirmation);
+  assert.equal(waiting.workers.length,1);
+  assert.equal(waiting.workers[0].id,worker.id);
+  assert.equal(waiting.workers[0].sessionId,worker.sessionId);
+  assert.equal(waiting.workers[0].task.taskId,taskId);
+  const active=f.app.store.require('superWorkers',worker.id);
+  assert.equal(active.generation,workerBefore.generation+1);
+  const goal=f.app.store.require('superGoals',taskId);
+  assert.equal(goal.sourceEventId,goalBefore.sourceEventId);
+  assert.equal(goal.deadlineAt,goalBefore.deadlineAt);
+  const event=f.app.store.list('superInputs').find(e=>e.messageId===retry.id);
+  const decision=f.app.store.list('superDecisions').find(d=>d.eventId===event.id);
+  assert.equal(decision.action,'followup');
+  assert.equal(decision.taskId,taskId);
+  assert.deepEqual(active.invocationInputIds,[event.id]);
+  assert.equal(f.app.store.list('superTaskPredecessors').length,0);
+  const plain=m=>typeof m.content==='string'?m.content:(m.content??[]).map(p=>p.text??'').join('');
+  const requests=f.requests.slice(offset);
+  const raw=requests.find(r=>r.tools.some(tool=>tool.function.name==='route_work')).messages
+    .map(plain).findLast(text=>text.startsWith('[LAKE ADMITTED HUMAN EVENTS'));
+  const context=JSON.parse(raw.split('[CURRENT CONVERSATION WORKING SET]\n')[1]);
+  assert.equal(context.focus[0].task.id,taskId);
+  assert.equal(context.focus[0].canContinuePartial,true);
+  const work=requests.filter(isIndependentWorkerRequest);
+  const current=JSON.parse(work[0].messages.map(plain).findLast(text=>text.startsWith('{')&&text.includes('"assignment"')));
+  assert.equal(current.previousExecution.reportId,goalBefore.completionReportId);
+  assert.equal(current.previousExecution.summary,goalBefore.summary);
+  assert.ok(current.previousExecution.operations.some(op=>op.operationId===oldOperation.id&&op.status==='succeeded'));
+  assert.ok(work.some(turn=>turn.messages.some(message=>message.role==='tool'&&plain(message).includes(oldOperation.id))));
+  assert.deepEqual(current.followups.map(input=>input.text),['再试试']);
+  const pending=(await f.api(workerAI)).pending;
+  assert.equal(pending.call.name,'inspect_host');
+  const args=JSON.parse(pending.call.arguments);
+  assert.equal(args.asset_ref,resource.id);
+  assert.equal(args.metric,'disks');
+  assert.equal(server.auths,authenticated);
+  assert.equal(server.requests.length,executions);
+  await f.api(workerAI+'/decision','POST',{id:pending.id,accept:true});
+  const resumedReport=await until(()=>readReport(retry.id),Boolean);
+  assert.notEqual(resumedReport.id,firstReport.id);
+  assert.equal(resumedReport.author.workerId,worker.id);
+  assert.deepEqual(readReport(firstInput.id),firstReport);
+  assert.deepEqual(f.app.store.require('superDeliveries',goalBefore.completionReportId),deliveryBefore);
+  assert.deepEqual(f.app.store.require('superOperations',oldOperation.id),oldOperation);
+  assert.deepEqual(f.app.store.require('superAttempts',oldAttempt.id),oldAttempt);
+  assert.equal(f.app.store.list('superOperations').filter(op=>op.goalId===taskId&&op.tool==='inspect_host').length,2);
+  assert.equal(server.requests.length,executions+1,'only the missing observation is executed');
+
+  if(entrance==='followup'){
+   const complete=f.app.store.require('superGoals',taskId);
+   assert.equal(complete.reportedOutcome,'completed');
+   await f.api(messages,'POST',{text:'再采样一次当前的系统指标。'},202);
+   const fresh=await until(()=>f.api(workspace),s=>s.workers.length===2&&s.channels[0]?.needsConfirmation);
+   const newWorker=fresh.workers.find(w=>w.id!==worker.id);
+   assert.notEqual(newWorker.sessionId,worker.sessionId);
+   assert.equal(f.app.store.require('superTaskPredecessors',newWorker.task.taskId).taskRef.id,taskId);
+   assert.deepEqual(f.app.store.require('superGoals',taskId),complete);
+  }
+ });
+}
 
 test('legacy SSH references supplement an already imported v1 catalog without touching source data or replaying work',async(t)=>{
  const f=await fixture(t),source=await seedLegacyCatalog(f),fs=require('node:fs/promises');f.options.development=true;f.options.importLegacy=true;await f.restart();

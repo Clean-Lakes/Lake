@@ -30,6 +30,7 @@ import {chooseSpecialistExecution,isExternalModelId,specialistExecutionOptions,t
 import { LakeAgents } from "./agent";
 import { HttpError, id, LakeStore, now, type StoredSession } from "./store";
 import { canonical, digest, TaskLedger, terminal, text, type Goal, type Operation } from "./tasks";
+import { hasReportedExecution } from "./joint-tasks";
 import { finalSummaryGuidance, superRouterPrompt, superWorkerPrompt } from "./super-prompts";
 import { buildRouterContext, normalizeSpecialistText, projectRouterHistory, type RouterMessage } from "./router-context";
 import {messageReferences, type MessageInput, type MessageReferences} from './message-input';
@@ -1321,6 +1322,42 @@ export class LakeSuperagent implements AgentHost {
     fresh.deadlineAt = goal.deadlineAt; fresh.readOnlyRecoveryOf = goal.id; this.ledger.save(fresh);
     return freshWorker;
   }
+  private canContinuePartialReport(goal: Goal, worker: Worker) {
+    return !worker.inline && worker.state !== "stopped" && worker.taskId === goal.id &&
+      worker.projectId === goal.projectId && worker.roleId === goal.roleId && worker.sessionId === goal.sessionId &&
+      goal.reportedOutcome === "partial" && !goal.sharedTaskId && !goal.readOnlyRecoveryOf &&
+      this.ledger.isHostManaged(goal) && hasReportedExecution(this.store, goal);
+  }
+  private recordFollowup(sessionId: string, event: InputEvent, goal: Goal, worker: Worker) {
+    if (!worker.inline) this.requireSpecialistExecution(this.workerBackend(worker), 409);
+    if ((terminal(goal.status) || worker.inline) && Date.parse(goal.deadlineAt) <= Date.now())
+      throw new HttpError(409, "原任务处理上限禁止继续");
+    // Legacy parked workers may predate the separate input-consumption record.
+    worker.settledInputIds ??= worker.state === "parked" ? [...new Set([...(worker.deliveredInputIds ?? []), ...(worker.invocationInputIds ?? [])])] : [];
+    if (!worker.inputEventIds.includes(event.id)) worker.inputEventIds.push(event.id);
+    if (worker.inline) {
+      const actor = this.pilotActors.get(sessionId);
+      if (!actor) throw new HttpError(409, "Pilot 当前请求缺少任务绑定");
+      if (this.store.get("superWorkers", actor.id) && actor.id !== worker.id) throw new HttpError(409, "本轮 Pilot 已在执行另一个任务，请分配独立 Worker");
+      const admittedRounds = actor.preTaskModelRounds ?? 0;
+      Object.assign(actor, worker, {preTaskModelRounds: 0, generation: worker.generation + 1, state: "active", owner: this.owner,
+        leaseUntil: Date.now() + 45000, policyHash: this.policy(worker.projectId), invocationInputIds: this.batches.get(sessionId)!.eventIds});
+      goal.modelRounds += admittedRounds;
+      goal.status = "running";
+      this.ledger.save(goal);
+      this.store.put("superWorkers", actor.id, actor);
+      this.active.add(actor.id);
+      return;
+    }
+    // Keep the report settled until its invocation has published it and the
+    // router has succeeded in accepting the new input.
+    if (!terminal(goal.status) && worker.state !== "active" && Date.parse(goal.deadlineAt) > Date.now()) {
+      worker.state = "queued";
+      goal.status = "running";
+      this.ledger.save(goal);
+    }
+    this.store.put("superWorkers", worker.id, worker);
+  }
   private route(sessionId: string, input: Record<string, any>,available?:SpecialistExecutionOption[]) {
     const action = text(input.action, "action", 32), reason = text(input.reason, "reason", 2048);
     if (!["create", "assign", "followup", "context_only", "stop", "ask", "respond"].includes(action)) throw new HttpError(400, "Invalid routing action");
@@ -1358,7 +1395,7 @@ export class LakeSuperagent implements AgentHost {
       const decision: Decision = { id: key, projectId: event.projectId, eventId: event.id, partKey: part, action, quote, hash };
       // An exact retry under a fresh part key can reuse the original receipt.
       // The full input (including recipient, scope and instructions) must agree.
-      const alias = parts.find(old => (old.action === action || action === "followup" && old.recoveryOfTaskId === input.task_id) && old.quote === quote &&
+      const alias = parts.find(old => old.quote === quote &&
         old.hash === digest({ ...input, part_key: old.partKey, reason: old.reason ?? reason }));
       if (alias) return this.replayDecision(event.projectId, input, alias);
       if (parts.length >= 16) throw new HttpError(400, "Event decision limit exceeded");
@@ -1407,6 +1444,18 @@ export class LakeSuperagent implements AgentHost {
           const linked = input.predecessor_task_id == null ? undefined : this.predecessorSource(event,role,input.predecessor_task_id);
           const linkedWorker = linked && this.store.require<Worker>("superWorkers", linked.workerId);
           const withdrawnContext = linkedWorker && !linkedWorker.inline && this.agents.memory?.needsFreshContext({kind:"worker",projectId:linkedWorker.projectId,roleId:linkedWorker.roleId,sessionId:linkedWorker.sessionId});
+          if (linked && linkedWorker && !withdrawnContext && roles.length === 1 && !input.new_specialist && !refs.length && !instructions.size &&
+              this.canContinuePartialReport(linked, linkedWorker)) {
+            const requested = targetResourceIds ?? event.selectedReferences?.resourceIds ?? [];
+            const original = linkedWorker.targetResourceIds ?? [];
+            if (!requested.length || requested.length === original.length && requested.every(id => original.includes(id))) {
+              if (parts.some(old => old.action === "followup" && old.taskId === linked.id && old.quote === quote))
+                throw new HttpError(409, "Use the previously committed part_key for this specialist");
+              this.recordFollowup(sessionId, event, linked, linkedWorker);
+              decision.action = "followup";
+              return this.assignment(linkedWorker);
+            }
+          }
           if (linked && (!terminal(linked.status) || withdrawnContext)) {
             if (roles.length !== 1 || refs.length) throw new HttpError(409,"独立只读复查仅关联原专员，不导入旧执行证据或创建共同任务");
             const worker = this.readonlyRecheck(event,sessionId,linked,targetResourceIds);
@@ -1435,7 +1484,7 @@ export class LakeSuperagent implements AgentHost {
           throw new HttpError(409, "Use the previously committed part_key for this specialist");
         if (action === "followup") {
           const withdrawnContext = !worker.inline && this.agents.memory?.needsFreshContext({kind:"worker",projectId:worker.projectId,roleId:worker.roleId,sessionId:worker.sessionId});
-          if (terminal(goal.status) && !withdrawnContext) throw new HttpError(409, "Closed tasks remain unchanged. " + canonical({ code: "task_closed",
+          if (terminal(goal.status) && !withdrawnContext && !this.canContinuePartialReport(goal, worker)) throw new HttpError(409, "Closed tasks remain unchanged. " + canonical({ code: "task_closed",
             taskRef: { id: taskId, role_id: worker.roleId, revision: goal.revision, hash: digest(goal) }, role_id: worker.roleId,
             state: goal.status, acceptanceState: goal.acceptanceState,
             recovery: goal.status === "completed"
@@ -1446,25 +1495,7 @@ export class LakeSuperagent implements AgentHost {
             worker = this.readonlyRecheck(event,sessionId,goal);
             Object.assign(decision,{action:"create",recoveryOfTaskId:taskId});
           } else {
-            if (!worker.inline) this.requireSpecialistExecution(this.workerBackend(worker),409);
-            // Old parked invocations are already historical. New workers track
-            // actual invocation inputs separately from merely queued SDK steering.
-            worker.settledInputIds ??= worker.state === "parked" ? [...new Set([...(worker.deliveredInputIds ?? []), ...(worker.invocationInputIds ?? [])])] : [];
-            worker.inputEventIds.push(event.id);
-            if(worker.inline){
-              const actor=this.pilotActors.get(sessionId);if(!actor)throw new HttpError(409,'Pilot 当前请求缺少任务绑定');
-              if(this.store.get('superWorkers',actor.id)&&actor.id!==worker.id)throw new HttpError(409,'本轮 Pilot 已在执行另一个任务，请分配独立 Worker');
-              const admittedRounds=actor.preTaskModelRounds??0;
-              Object.assign(actor,worker,{preTaskModelRounds:0,generation:worker.generation+1,state:'active',owner:this.owner,leaseUntil:Date.now()+45000,policyHash:this.policy(worker.projectId),invocationInputIds:this.batches.get(sessionId)!.eventIds});
-              if(Date.parse(goal.deadlineAt)<=Date.now())throw new HttpError(409,'原任务处理上限禁止继续');
-              goal.modelRounds+=admittedRounds;
-              goal.status='running';this.ledger.save(goal);this.store.put('superWorkers',actor.id,actor);this.active.add(actor.id);
-            }else{
-              if (worker.state !== "active" && Date.parse(goal.deadlineAt) > Date.now()) {
-                worker.state = "queued"; goal.status = "running"; this.ledger.save(goal);
-              }
-              this.store.put("superWorkers", worker.id, worker);
-            }
+            this.recordFollowup(sessionId, event, goal, worker);
           }
         }
         Object.assign(decision, { taskId: decision.recoveryOfTaskId ? worker.taskId : taskId, workerId: worker.id, sessionId: worker.sessionId, roleId: worker.roleId, assignments: [this.assignment(worker)] });
@@ -1474,8 +1505,8 @@ export class LakeSuperagent implements AgentHost {
           const worker = this.store.require<Worker>("superWorkers", assignment.workerId);
           if (worker.inline) continue;
           const channel = this.store.require<Channel>("superChannels", worker.roleId);
-          const forward = action === "followup" && !decision.recoveryOfTaskId ? "followup" : "create";
-          const instruction = decision.recoveryOfTaskId ? this.ledger.get(worker.taskId).title : assignment.instruction ?? (action === "create" ? String(input.title) : quote);
+          const forward = decision.action === "followup" ? "followup" : "create";
+          const instruction = decision.recoveryOfTaskId ? this.ledger.get(worker.taskId).title : assignment.instruction ?? (decision.action === "create" ? String(input.title) : quote);
           const dispatch: Message = { id: "pilot_dispatch_" + digest([key, worker.id]), sessionId, role: "assistant", createdAt: now(),
             text: "@" + worker.roleSnapshot.name + (forward === "create" ? "，请去做一下：" : "，请继续处理：") + instruction,
             dispatch: { id: key, sourceMessageId: event.messageId, workerId: worker.id, sessionId: worker.sessionId, taskId: decision.taskId!,
@@ -1794,8 +1825,10 @@ export class LakeSuperagent implements AgentHost {
               pilotReply:this.store.get<GatewayReply>('superGatewayReplies',parent.id)?.text}}) };}), messages,
           tasks: this.workers(project.projectId).filter(worker=>worker.pilotSessionId===group?.sessionId&&(!external||threadWorkerIds.has(worker.id))).map((worker) => {
             const goal = this.store.get<Goal>("superGoals", worker.task.executionGoalId ?? worker.task.taskId) ?? this.store.require<any>("legacyGoals", worker.task.taskId);
+            const owner = goal.reportedOutcome === "partial" ? this.store.get<Worker>("superWorkers", worker.id) : undefined;
             return { ...worker.task, jointState: worker.task.collaboration?.state, jointAcceptanceState: worker.task.collaboration?.acceptanceState, projectId: project.projectId, sessionId: worker.sessionId, revision: goal.revision,
               roleId: worker.roleId!, hash: digest(goal), updatedAt: goal.updatedAt ?? worker.createdAt ?? "", createdAt: worker.createdAt,
+              canContinuePartial: !!owner && Date.parse(goal.deadlineAt) > Date.now() && this.canContinuePartialReport(goal, owner),
               summary: this.agents.redact(worker.task.summary ?? ""), archived: worker.assignmentState === "archived",
               pendingApproval: this.pendingInteraction(worker.sessionId),
               unresolvedOperations: unresolvedByGoal.get(goal.id) ?? 0,
@@ -1828,7 +1861,9 @@ export class LakeSuperagent implements AgentHost {
         [...this.active].filter(id=>this.store.require<Worker>("superWorkers",id).projectId===worker.projectId).length<2;
       if(!ready())continue;
       let goal = this.ledger.get(worker.taskId);
-      if (terminal(goal.status) || Date.parse(goal.deadlineAt) <= Date.now()) continue;
+      const canDispatch = () => Date.parse(goal.deadlineAt) > Date.now() &&
+        (!terminal(goal.status) || this.canContinuePartialReport(goal, worker));
+      if (!canDispatch()) continue;
       let role:Role;
       try { role=this.dispatchRole(worker,this.role(worker.projectId,worker.roleId)); } catch { continue; }
       let backend:AgentBackendRef;
@@ -1845,7 +1880,7 @@ export class LakeSuperagent implements AgentHost {
             if(this.closed)return;
             worker=this.store.require<Worker>("superWorkers",candidate.id);
             goal=this.ledger.get(worker.taskId);
-            if(!ready()||terminal(goal.status)||Date.parse(goal.deadlineAt)<=Date.now())continue;
+            if (!ready() || !canDispatch()) continue;
             if(this.active.size>=4)break;
             role=this.dispatchRole(worker,this.role(worker.projectId,worker.roleId));
             const latest=this.roleExecution(role);
@@ -1859,12 +1894,16 @@ export class LakeSuperagent implements AgentHost {
         if(this.closed)return;
         worker=this.store.require<Worker>("superWorkers",candidate.id);
         goal=this.ledger.get(worker.taskId);
-        if(!ready()||terminal(goal.status))continue;
+        if (!ready() || !canDispatch()) continue;
         this.store.transaction(()=>{
           worker.state="parked";
           this.store.put("superWorkers",worker.id,worker);
           this.store.delete("superWatchdogRetry",worker.id);
-          goal.status="paused";goal.summary=error instanceof Error?this.agents.redact(error.message):legacySpecialistExecution;this.ledger.save(goal);
+          if (!this.canContinuePartialReport(goal, worker)) {
+            goal.status = "paused";
+            goal.summary = error instanceof Error ? this.agents.redact(error.message) : legacySpecialistExecution;
+            this.ledger.save(goal);
+          }
         });
         this.changed(worker.sessionId);
         continue;
@@ -1881,6 +1920,16 @@ export class LakeSuperagent implements AgentHost {
           goal.status="running";this.ledger.save(goal);
         });
       }
+      const continuingReport = this.canContinuePartialReport(goal, worker);
+      const previousExecution = continuingReport ? {
+        reportId: goal.completionReportId, at: goal.updatedAt, summary: clip(this.agents.redact(goal.summary ?? ""), 4096),
+        operations: this.store.db.prepare(`SELECT id AS operationId, json_extract(value,'$.tool') AS tool,
+          json_extract(value,'$.status') AS status, json_extract(value,'$.resourceId') AS resourceId,
+          coalesce(json_extract(value,'$.completedAt'),json_extract(value,'$.at')) AS observedAt
+          FROM records WHERE kind='superOperations' AND json_extract(value,'$.goalId')=?
+            AND json_extract(value,'$.sessionId')=? AND json_extract(value,'$.projectId')=?
+          ORDER BY observedAt DESC, id DESC LIMIT 8`).all(goal.id, worker.sessionId, worker.projectId),
+      } : undefined;
       worker.state = "active"; worker.generation++; worker.owner = this.owner; worker.leaseUntil = Date.now() + 45000; worker.policyHash = this.policy(worker.projectId);
       worker.execution={backend,generation:worker.generation};
       worker.lastInvocation=undefined;
@@ -1896,7 +1945,16 @@ export class LakeSuperagent implements AgentHost {
           attempt.generation = worker.generation; this.store.put("superAttempts", attempt.id, attempt);
         }
       }
-      this.store.put("superWorkers", worker.id, worker); this.active.add(worker.id); this.lastProject = worker.projectId;
+      this.store.transaction(() => {
+        if (continuingReport) {
+          goal.status = "running";
+          delete goal.completionReportId;
+          delete goal.reportedOutcome;
+          this.ledger.save(goal);
+        }
+        this.store.put("superWorkers", worker.id, worker);
+      });
+      this.active.add(worker.id); this.lastProject = worker.projectId;
       const origin = this.store.require<InputEvent>("superInputs", goal.sourceEventId);
       const decision = this.sourceDecision(worker)!;
       const instruction = this.decisionAssignments(decision).find(member => member.workerId === worker.id)?.instruction;
@@ -1915,6 +1973,7 @@ export class LakeSuperagent implements AgentHost {
         assignedDeliverable: instruction ?? (targets || decision.action === "assign" ? goal.title : decision.quote), goal: this.publicGoal(goal),
         predecessor: this.store.get<TaskPredecessor>("superTaskPredecessors", worker.taskId),
         taskContext:this.recallContext(worker),
+        previousExecution,
         humanControl: resume ? { command: resume.command, at: resume.at } : undefined,
         followups: followups.map((event) => ({ id: event.id, text: event.payload, attachmentMetadata: event.attachmentMetadata })) });
       try { await this.agents.send(worker.sessionId, "[Task assignment] " + goal.title, { input, recordUser: false, recordAssistant: false,
@@ -2575,7 +2634,7 @@ export class LakeSuperagent implements AgentHost {
             const label = selecting && (this.store.require<RoleMutation>("superRoleMutations", key).savedExecution ?? this.savedExecutionLabel(saved));
             return label ? {...saved, savedExecution: label} : saved;
           }),
-      this.entry("route_work", "Commit one exact admitted event part. Copy role_id verbatim from the current specialists catalog or list_specialists; never reconstruct IDs. If specialist_not_found, refresh the catalog and correct the same event/part, without changing its deliverable or scope. resource_ids may contain only IDs explicitly selected on this exact admitted event in selectedReferences.resourceIds. If that list is absent or empty, omit resource_ids entirely, including for a fresh check; never copy it from predecessor tasks, prior messages, resource metadata or memory. Use predecessor_task_id for historical target context, not as a new selection or permission. For an event selecting multiple resources, create must set resource_ids to its exact subset of selected IDs. Independent per-resource tasks may quote the same request if subsets are disjoint; for a single comparison include both IDs. Create requires title, quote and one recipient selector: role_id, role_key plus new_specialist for a missing role, or role_ids for one shared task. new_specialist saves a display name, reusable duties and explicitly requested avatar/Agent/model together with the assignment. Specify role_instructions for each contributor. Omit task_id for create; for assign supply the existing public task_id and additional roles. Followup, context_only and stop target the exact task and recipient role_id, using the public ID for a shared task. Use predecessor_task_id to link an earlier task. A finished source supplies historical context, including any partial findings. An unfinished ordinary source creates an independent read-only recheck for the same specialist, original explicit resource scope and deadline; it preserves original records and cannot replay original operation IDs. Invalid-memory followup uses the same safe recheck path. Inspect assignments in the receipt for the exact recipients. ask/respond omit task_id.",
+      this.entry("route_work", "Commit one exact admitted event part. Copy role_id verbatim from the current specialists catalog or list_specialists; never reconstruct IDs. If specialist_not_found, refresh the catalog and correct the same event/part, without changing its deliverable or scope. resource_ids may contain only IDs explicitly selected on this exact admitted event in selectedReferences.resourceIds. If that list is absent or empty, omit resource_ids entirely, including for a fresh check; never copy it from predecessor tasks, prior messages, resource metadata or memory. Use predecessor_task_id for historical target context, not as a new selection or permission. For an event selecting multiple resources, create must set resource_ids to its exact subset of selected IDs. Independent per-resource tasks may quote the same request if subsets are disjoint; for a single comparison include both IDs. Create requires title, quote and one recipient selector: role_id, role_key plus new_specialist for a missing role, or role_ids for one shared task. new_specialist saves a display name, reusable duties and explicitly requested avatar/Agent/model together with the assignment. Specify role_instructions for each contributor. Omit task_id for create; for assign supply the existing public task_id and additional roles. Followup, context_only and stop target the exact task and recipient role_id, using the public ID for a shared task. Use followup to continue an eligible partial report in the original worker. Use predecessor_task_id for a separate recheck after a complete report. An unfinished ordinary source creates an independent read-only recheck for the same specialist, original explicit resource scope and deadline; it preserves original records and cannot replay original operation IDs. Invalid-memory followup uses the same safe recheck path. Inspect assignments in the receipt for the exact recipients. ask/respond omit task_id.",
         objectSchema({ event_id: str, part_key: str, action: { type: "string", enum: ["create", "assign", "followup", "context_only", "stop", "ask", "respond"] },
           task_id: str, predecessor_task_id: str, title: str, role_id: str, role_key: str, role_ids: array(str), resource_ids:array(str),
           new_specialist: objectSchema(specialistProfileFields, ["name", "duties"]),
@@ -3256,13 +3315,22 @@ export class LakeSuperagent implements AgentHost {
     if (this.closed || worker.inline || worker.state !== "parked") return false;
     if (!this.routedInputs(worker).length) return false;
     const goal = this.ledger.get(worker.taskId);
-    if (terminal(goal.status) || this.pendingInteraction(worker.sessionId)) return false;
+    const continuingReport = this.canContinuePartialReport(goal, worker);
+    if ((terminal(goal.status) && !continuingReport) || this.pendingInteraction(worker.sessionId)) return false;
     if (Date.parse(goal.deadlineAt) <= Date.now()) {
-      goal.status = "paused"; goal.summary = "deadline_reached";
-      this.ledger.save(goal); return false;
+      if (!continuingReport) {
+        goal.status = "paused"; goal.summary = "deadline_reached";
+        this.ledger.save(goal);
+      }
+      return false;
     }
-    worker.state = "queued"; goal.status = "running";
-    this.ledger.save(goal); this.store.put("superWorkers", worker.id, worker); return true;
+    worker.state = "queued";
+    if (!continuingReport) {
+      goal.status = "running";
+      this.ledger.save(goal);
+    }
+    this.store.put("superWorkers", worker.id, worker);
+    return true;
   }
   private followupDelivery(worker:Worker,eventId:string):InputDelivery|undefined {
     return this.store.get<InputDelivery>('superInputDeliveries',this.followupId(worker,eventId));
@@ -3558,7 +3626,8 @@ export class LakeSuperagent implements AgentHost {
     const goal = this.ledger.get(taskId), worker = this.store.require<Worker>("superWorkers", goal.workerId);
     const alreadyTerminal=terminal(goal.status);
     const running=this.agents.isRunning(worker.sessionId);
-    if (alreadyTerminal&&!this.active.has(worker.id)&&!running) return;
+    const queuedContinuation = worker.state === "queued" && this.canContinuePartialReport(goal, worker);
+    if (alreadyTerminal&&!this.active.has(worker.id)&&!running&&!queuedContinuation) return;
     const sourceEventId = this.reportSourceEventId(worker, worker.state === 'queued' ? this.routedInputs(worker) : worker.invocationInputIds);
     const resume = this.resumeControl(worker);
     if (resume && worker.resumeControlId) this.store.put("superHumanControls", worker.resumeControlId, { ...resume, revokedAt: now() });

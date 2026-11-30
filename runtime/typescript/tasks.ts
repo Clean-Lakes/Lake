@@ -148,7 +148,7 @@ export class TaskLedger {
       }
       // New observations get a new attempt. An unresolved predecessor is kept
       // untouched; a read does not reconcile or replay its possible side effect.
-      if (previous && previous.state !== "unknown" && operations.length &&
+      if (previous?.state === "running" && operations.length &&
           operations.every((operation) => operation.readOnly === true && ["succeeded", "failed"].includes(operation.status) ||
             operation.status === "failed" && this.rejectedBeforeDispatch(operation))) {
         previous.state = operations.some((operation) => operation.status === "failed") ? "failed" : "succeeded";
