@@ -1,3 +1,4 @@
+import { privateFileAccess } from "./private-files";
 import {redactModelValue} from "./model-errors";
 import { permissionDefaults } from "../../web-agent/shared/execution-preferences";
 import {acknowledgeConversation} from "./conversation-reads";
@@ -67,7 +68,7 @@ export { LakeMemory } from "./memory";
 export {sessionArchiveName, legacySessionArchiveName} from "./session-archive";
 
 declare const __LAKE_VERSION__:string;
-export type ServerOptions = { codexHome?:string; home: string; data: string; port: number; staticRoot: string; development?: boolean; production?:boolean; importLegacy?: boolean; importOnly?:boolean; resourceImport?:HexHubImportOptions; grafanaReceiverBase?:string;
+export type ServerOptions = { codexHome?:string; home: string; data: string; port: number; staticRoot: string; development?: boolean; production?:boolean; importLegacy?: boolean; importOnly?:boolean; desktopOwner?: boolean; resourceImport?:HexHubImportOptions; grafanaReceiverBase?:string;
   /** Exercise stored automation settings in isolated compatibility fixtures. */
   allowAutomationOverrides?: boolean;
 };
@@ -126,9 +127,10 @@ export async function startLakeServer(options: ServerOptions) {
   await privateDirectory(options.home);
   await privateDirectory(options.data);
   try {
-    if ((await lstat(join(options.data, "runtime.json"))).isSymbolicLink())
-      throw new Error("运行记录不能是符号链接");
-    const runtime = JSON.parse(await readFile(join(options.data, "runtime.json"), "utf8")) as {
+    const runtimePath = join(options.data, "runtime.json"), info = await lstat(runtimePath);
+    if (!info.isFile() || !privateFileAccess(runtimePath, info) || info.size > 4096)
+      throw new Error("运行记录必须是当前用户的私有文件");
+    const runtime = JSON.parse(await readFile(runtimePath, "utf8")) as {
       pid: number;
     };
     if (!Number.isSafeInteger(runtime.pid) || runtime.pid <= 0)
@@ -439,6 +441,8 @@ export async function startLakeServer(options: ServerOptions) {
           home: options.home,
           dataDirectory: options.data,
           draining,
+          development: options.development === true,
+          production: options.production === true,
           backendRuntime: "typescript",
         };
         if (method === "POST") {
@@ -1338,6 +1342,7 @@ export async function startLakeServer(options: ServerOptions) {
     store?.close();
     await unlink(join(options.data, "runtime.json")).catch(() => {});
     await unlink(lockPath).catch(() => {});
+    if (options.desktopOwner) process.stdin.destroy();
   };
   try {
     store = await LakeStore.open(options.home, options.data);
@@ -1456,7 +1461,8 @@ async function main() {
   const port = Number(option("--port") ?? 4182);
   if (!Number.isInteger(port) || port < 0 || port > 65535) throw new Error("无效的端口");
   const root = isSea() ? join(dirname(process.execPath), "lake-runtime") : __dirname;
-  const app = await startLakeServer({ home, data, port, staticRoot: join(root, "web"), development: args.includes("--dev"), production:args.includes('--production'), importLegacy: args.includes("--migrate-legacy"),importOnly:args.includes('--import-only'),
+  const desktopOwner = process.platform === "win32" && args.includes("--desktop-owner");
+  const app = await startLakeServer({ home, data, port, staticRoot: join(root, "web"), development: args.includes("--dev"), production:args.includes('--production'), importLegacy: args.includes("--migrate-legacy"),importOnly:args.includes('--import-only'), desktopOwner,
     grafanaReceiverBase: process.env.LAKE_GRAFANA_RECEIVER_BASE_URL });
   if (args.includes("--import-only")) {
     console.log("Lake legacy catalog migration completed; original Go databases and execution ledgers retained");
@@ -1465,6 +1471,13 @@ async function main() {
   const shutdown = () => void app.close();
   process.once("SIGINT", shutdown);
   process.once("SIGTERM", shutdown);
+  if (desktopOwner) {
+    // The app holds the private stdin pipe open. Closing it drains the
+    // backend even when Windows terminates the window process during logoff.
+    process.stdin.once("end", shutdown);
+    process.stdin.once("error", shutdown);
+    process.stdin.resume();
+  }
   console.log(`Lake TypeScript backend listening at ${app.origin}`);
 }
 if (process.env.LAKE_TS_IMPORT_ONLY !== "1")

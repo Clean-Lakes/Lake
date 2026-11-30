@@ -1,3 +1,4 @@
+import { privateFileAccess } from "./private-files";
 import {directoryStateCommand, directoryStateRoot, validateDirectoryState} from "./directory-state";
 import type {SSHTarget} from "./ssh-target";
 import {networkProbe, networkProbeProgram, networkProbeShell} from "./network-probe";
@@ -30,6 +31,13 @@ const profiles={
  processes:"case $(command -p uname -s) in Linux) command -p ps -eo pid,ppid,pcpu,pmem,comm --sort=-pcpu | command -p head -n 21;; Darwin) command -p ps -axo pid,ppid,pcpu,pmem,comm | command -p head -n 21;; *) printf 'Unsupported process profile\\n'; exit 64;; esac",
 } as const;
 
+function ordinaryPasswordPrompt(prompt: string) {
+ const value = prompt.trim().toLowerCase();
+ const bare = value.replace(/^\([^\s()]+@[^\s()]+\)\s*/, '');
+ return ['password:', '密码:', '密码：'].includes(bare) ||
+  /^[^\s()]+@[^\s()]+'s password:$/.test(bare);
+}
+
 /** SSH uses saved Dev credentials and exact host pins; model text never supplies authentication or commands. */
 export class LakeSSH {
  private prompts=new Map<string,Prompt>();
@@ -43,8 +51,8 @@ export class LakeSSH {
  private privateFile(value:string,maximum=1024*1024) {
   const root=join(this.store.home,'secrets'),path=isAbsolute(value)?value:resolve(root,value);
   const parent=lstatSync(root),info=lstatSync(path);
-  if(!inside(root,path)||!inside(realpathSync(root),realpathSync(path))||parent.isSymbolicLink()||!parent.isDirectory()||parent.mode&0o077||
-   !info.isFile()||info.isSymbolicLink()||info.mode&0o077||info.size>maximum||process.platform!=='win32'&&(parent.uid!==process.getuid?.()||info.uid!==process.getuid?.()))
+  if(!inside(root,path)||!inside(realpathSync(root),realpathSync(path))||!parent.isDirectory()||!privateFileAccess(root,parent)||
+   !info.isFile()||!privateFileAccess(path,info)||info.size>maximum)
    throw new HttpError(409,'SSH 凭据或主机记录须为此 Dev Home 内的私有文件');
   return path;
  }
@@ -61,7 +69,7 @@ export class LakeSSH {
  }
  private atomic(path:string,value:string|Buffer) {
   const root=join(this.store.home,'secrets');mkdirSync(root,{recursive:true,mode:0o700});
-  const info=lstatSync(root);if(!info.isDirectory()||info.isSymbolicLink()||info.mode&0o077||process.platform!=='win32'&&info.uid!==process.getuid?.())throw new HttpError(409,'Dev 凭据目录权限无效');
+  const info=lstatSync(root);if(!info.isDirectory()||!privateFileAccess(root,info))throw new HttpError(409,'Dev 凭据目录权限无效');
   if(existsSync(path))this.privateFile(path);
   const temporary=join(root,'.ssh-'+id()),file=openSync(temporary,'wx',0o600);
   try{writeFileSync(file,value);fsyncSync(file);}finally{closeSync(file);}renameSync(temporary,path);
@@ -148,8 +156,9 @@ export class LakeSSH {
     public:{id:id(),resourceId:resource.id,host:config.host,port:config.port,algorithm:parsed.type,fingerprint:fingerprint(key),previousFingerprints:pins.map(pin=>fingerprint(pin.key)),changed:pins.length>0,scope:'lake'},resolve:accept=>finish(accept)};
    this.prompts.set(session,prompt);signal.addEventListener('abort',abort,{once:true});
    if(signal.aborted)abort();
-   else if(!resource.jumpServer || !pins.length){
-    // Keep the desktop trust preference for direct SSH. A changed bastion key awaits explicit confirmation.
+   else if(process.platform !== 'win32' && (!resource.jumpServer || !pins.length)){
+    // Preserve the existing macOS default. Windows retains explicit
+    // confirmation before trusting a first or changed host key.
     // Persist through the same fenced accept path before authentication.
     try{this.decide(session,{id:prompt.public.id,fingerprint:prompt.public.fingerprint,accept:true});}
     catch(error){finish(false,error as Error);}
@@ -215,8 +224,24 @@ export class LakeSSH {
    const algorithms=pins.length?{serverHostKey:{prepend:[...new Set(pins.flatMap(pin=>pin.algorithm==='ssh-rsa'?['rsa-sha2-512','rsa-sha2-256','ssh-rsa']:[pin.algorithm]))]} as any}:undefined;
    const privateKey=config.authMethod==='key'?readFileSync(this.privateFile(config.identityFile!)):undefined;
    if(privateKey){this.secrets.add(privateKey.toString('utf8'));this.registerSecret?.(privateKey.toString('utf8'));}
+   const usePassword = config.authMethod === 'password';
+   let answered = false;
+   conn.on('keyboard-interactive', (_name, _instructions, _language, prompts, finish) => {
+    if (!usePassword || !secret || answered || ended || signal.aborted || prompts.length !== 1 ||
+        prompts[0].echo || !ordinaryPasswordPrompt(prompts[0].prompt)) {
+     fail(new HttpError(403, 'SSH 登录需要独立的交互验证'));
+     return;
+    }
+    try {
+     this.security.check();
+     if (this.revision(this.store.require<Resource>('resources', resource.id)) !== revision)
+      throw new HttpError(409, 'SSH 配置已变化');
+     answered = true;
+     finish([secret]);
+    } catch (error) { fail(error); }
+   });
    conn.connect({host:config.host,port:config.port,username:gateway?.username ?? config.username,readyTimeout:135000,keepaliveInterval:15000,keepaliveCountMax:2,algorithms,
-    authHandler:config.authMethod==='password'?['password']:['publickey'],password:config.authMethod==='password'?secret:undefined,
+    tryKeyboard:usePassword,authHandler:usePassword?['password','keyboard-interactive']:['publickey'],password:usePassword?secret:undefined,
     privateKey,passphrase:config.authMethod==='key'?secret:undefined,
     hostVerifier:(key:Buffer,callback:(accepted:boolean)=>void)=>{clearTimeout(timer);void Promise.resolve().then(()=>this.authorize(session,resource,key,verificationSignal)).then(accepted=>{
      if(ended)return; // Cancellation already closed this protocol and invalidated its callback.

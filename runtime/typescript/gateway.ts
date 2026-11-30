@@ -1,3 +1,4 @@
+import { privateFileAccess } from "./private-files";
 import { existsSync, lstatSync, mkdirSync, openSync, writeFileSync, fsyncSync, closeSync, renameSync, readFileSync } from "node:fs";
 import { randomBytes, timingSafeEqual } from "node:crypto";
 import { dirname, join } from "node:path";
@@ -26,9 +27,8 @@ const maximum = 4000000;
 const empty = (): GatewayConfig => ({ version: 1, tokens: [] });
 function privateFile(path: string) {
   const info = lstatSync(path), parent = lstatSync(dirname(path));
-  if (!info.isFile() || info.isSymbolicLink() || (info.mode & 0o077) !== 0 || info.size > maximum ||
-    !parent.isDirectory() || parent.isSymbolicLink() || (parent.mode & 0o077) !== 0 ||
-    process.platform !== "win32" && (info.uid !== process.getuid?.() || parent.uid !== process.getuid?.()))
+  if (!info.isFile() || !privateFileAccess(path, info) || info.size > maximum ||
+    !parent.isDirectory() || !privateFileAccess(dirname(path), parent))
     throw new HttpError(409, "网关凭据须为当前用户的私有文件");
 }
 function equal(left: string, right: string) {
@@ -150,7 +150,7 @@ export class LakeGateway {
   private write(config: GatewayConfig) {
     const directory = dirname(this.path); mkdirSync(directory, { recursive: true, mode: 0o700 });
     const info = lstatSync(directory);
-    if (!info.isDirectory() || info.isSymbolicLink() || (info.mode & 0o077) !== 0 || process.platform !== "win32" && info.uid !== process.getuid?.())
+    if (!info.isDirectory() || !privateFileAccess(directory, info))
       throw new HttpError(409, "网关凭据目录无效");
     const body = JSON.stringify(config, null, 2);
     if (Buffer.byteLength(body) >= maximum) throw new HttpError(413, "网关凭据超过大小限制");

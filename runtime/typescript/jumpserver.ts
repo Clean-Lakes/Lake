@@ -1,3 +1,4 @@
+import { privateFileAccess } from "./private-files";
 import { createHash } from "node:crypto";
 import { constants } from "node:fs";
 import { open, unlink } from "node:fs/promises";
@@ -59,10 +60,11 @@ export class LakeJumpServer {
     return join(dir,"jumpserver-" + key + ".json");
   }
   private async client(b: Binding) {
-    const file = await open(await this.secretPath(b.credentialId), constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0));
+    const path = await this.secretPath(b.credentialId);
+    const file = await open(path, constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0));
     try {
       const st = await file.stat();
-      if (!st.isFile() || st.size > 90000 || st.mode & 0o077 || process.platform !== "win32" && st.uid !== process.getuid?.()) throw stopped();
+      if (!st.isFile() || st.size > 90000 || !privateFileAccess(path, st)) throw stopped();
       const config = loginConfiguration(JSON.parse(await file.readFile("utf8")));
       if (config.origin !== b.origin || config.orgId !== b.orgId) throw stopped();
       this.registerSecret(config.secret);

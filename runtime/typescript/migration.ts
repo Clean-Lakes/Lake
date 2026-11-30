@@ -1,3 +1,4 @@
+import { privateFileAccess } from "./private-files";
 import { DatabaseSync } from "node:sqlite";
 import { createHash } from "node:crypto";
 import { lstat, readFile, realpath } from "node:fs/promises";
@@ -29,7 +30,7 @@ async function fingerprint(path: string) {
 async function openLegacy(path: string, home?: string) {
   try {
     const info = await lstat(path);
-    if (!info.isFile() || info.isSymbolicLink() || (info.mode & 0o077) !== 0 || (process.platform !== "win32" && info.uid !== process.getuid?.()))
+    if (!info.isFile() || !privateFileAccess(path, info))
       throw new HttpError(403, "旧 Dev 数据库必须是当前用户的私有普通文件");
     if (home && !(await realpath(path)).startsWith((await realpath(home)) + sep)) throw new HttpError(403, "旧数据库不能指向 Home 之外");
   } catch (error) { if ((error as NodeJS.ErrnoException).code === "ENOENT") return; throw error; }
@@ -322,8 +323,7 @@ export async function loadLegacyView(store: LakeStore, sessionId: string, redact
   let state: any;
   try {
     const info = await lstat(ref.viewPath);
-    if (!info.isFile() || info.isSymbolicLink() || (info.mode & 0o077) !== 0 || info.size > 64 * 1024 * 1024 ||
-        process.platform !== "win32" && info.uid !== process.getuid?.() || !(await realpath(ref.viewPath)).startsWith((await realpath(store.home)) + sep))
+    if (!info.isFile() || !privateFileAccess(ref.viewPath, info) || info.size > 64 * 1024 * 1024 || !(await realpath(ref.viewPath)).startsWith((await realpath(store.home)) + sep))
       throw new HttpError(409, "旧会话快照需单独校验，原文件已保留");
     state = JSON.parse(await readFile(ref.viewPath, "utf8"));
   } catch (error) { if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error; }

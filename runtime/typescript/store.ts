@@ -1,3 +1,4 @@
+import { prepareWindowsDirectoryProtection, privateFileAccess } from "./private-files";
 import {isNativeAgentSource,isNativeControlSource} from "../../web-agent/shared/runtime-compat";
 import { DatabaseSync } from "node:sqlite";
 import { chmod, lstat, mkdir, open, readFile, realpath, rename, unlink } from "node:fs/promises";
@@ -35,15 +36,17 @@ type ModelChoice = {providerId: string; modelId: string};
 type SessionModelChoice = ModelChoice & {revision: number};
 
 export async function privateDirectory(path: string) {
+  const protect = process.platform === "win32" ? prepareWindowsDirectoryProtection() : undefined;
   await mkdir(path, { recursive: true, mode: 0o700 });
   const info = await lstat(path);
   if (
     !info.isDirectory() ||
     info.isSymbolicLink() ||
-    (info.uid !== process.getuid?.() && process.platform !== "win32")
+    (process.platform !== "win32" && info.uid !== process.getuid?.())
   )
     throw new Error("Lake private directory is not owned by the current user");
-  await chmod(path, 0o700);
+  if (protect) protect(path);
+  else await chmod(path, 0o700);
 }
 
 // Deleted messages remain addressable by ID for stored input receipts.
@@ -120,8 +123,10 @@ export class LakeStore {
     await privateDirectory(data);
     const file = join(data, "lake-typescript.sqlite");
     try {
-      if ((await lstat(file)).isSymbolicLink())
-        throw new Error("Lake database must not be a symlink");
+      const existing = await lstat(file);
+      if (!existing.isFile() || existing.isSymbolicLink() ||
+          process.platform === "win32" && !privateFileAccess(file, existing))
+        throw new Error("Lake database must be a private regular file");
     } catch (error) {
       if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
     }
@@ -241,7 +246,7 @@ export class LakeStore {
       projectId: project.id,
       name: "本机",
       kind: "local",
-      settings: { shell: "zsh" },
+      settings: { shell: process.platform === "win32" ? "bash" : "zsh" },
       description: "",
       status: "available",
     };
@@ -437,7 +442,7 @@ export class LakeStore {
     }
     try {
       const info = await lstat(file);
-      if (!info.isFile() || info.isSymbolicLink() || (info.mode & 0o077) !== 0)
+      if (!info.isFile() || !privateFileAccess(file, info))
         throw new Error("Model secret permissions are invalid");
       return String(JSON.parse(await readFile(file, "utf8")).apiKey ?? "");
     } catch (error) {
@@ -448,8 +453,7 @@ export class LakeStore {
           throw new Error("Model credential reference is invalid");
         const legacyFile = join(directory, ref);
         const info = await lstat(legacyFile);
-        if (!info.isFile() || info.isSymbolicLink() || (info.mode & 0o077) !== 0 ||
-            (process.platform !== "win32" && info.uid !== process.getuid?.()) || info.size > 4096)
+        if (!info.isFile() || !privateFileAccess(legacyFile, info) || info.size > 4096)
           throw new Error("Model credential permissions are invalid");
         return readFile(legacyFile, "utf8");
       }

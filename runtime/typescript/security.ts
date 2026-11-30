@@ -1,3 +1,4 @@
+import { privateFileAccess } from "./private-files";
 import { DatabaseSync } from "node:sqlite";
 import { existsSync, lstatSync, readFileSync, realpathSync } from "node:fs";
 import { join, sep } from "node:path";
@@ -15,8 +16,7 @@ export class LakeSecurity {
   constructor(readonly store: LakeStore) {}
   private ownedFile(path: string, maximum = 4 * 1024 * 1024) {
     const info = lstatSync(path);
-    if (!info.isFile() || info.isSymbolicLink() || (info.mode & 0o077) !== 0 || info.size > maximum ||
-        process.platform !== "win32" && info.uid !== process.getuid?.() || !realpathSync(path).startsWith(realpathSync(this.store.home) + sep))
+    if (!info.isFile() || !privateFileAccess(path, info) || info.size > maximum || !realpathSync(path).startsWith(realpathSync(this.store.home) + sep))
       throw new HttpError(409, "安全状态文件无效，需要核实后恢复执行");
   }
   check() {

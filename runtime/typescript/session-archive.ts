@@ -1,3 +1,4 @@
+import { privateFileAccess } from "./private-files";
 import {DatabaseSync,backup} from 'node:sqlite';
 import {createHash} from 'node:crypto';
 import {chmod,link,lstat,mkdtemp,open,readFile,rm} from 'node:fs/promises';
@@ -12,7 +13,8 @@ const hash = (value:string) => createHash('sha256').update(value).digest('hex');
 async function regular(path:string){
  try {
   const stat=await lstat(path);
-  if(!stat.isFile()||stat.isSymbolicLink()||process.platform!=='win32'&&stat.uid!==process.getuid?.())throw new HttpError(409,'会话档案必须是当前用户的普通文件');
+  if(!stat.isFile()||stat.isSymbolicLink()||
+      (process.platform==='win32'?!privateFileAccess(path,stat):stat.uid!==process.getuid?.()))throw new HttpError(409,'会话档案必须是当前用户的普通文件');
   return true;
  }catch(error){if((error as NodeJS.ErrnoException).code==='ENOENT')return false;throw error;}
 }
