@@ -1,3 +1,4 @@
+import { privateFileAccess } from "./private-files";
 import { lstat, readFile } from "node:fs/promises";
 import { join } from "node:path";
 import type { ModelProvider, ProviderModel } from "../../web-agent/shared/contracts";
@@ -16,8 +17,7 @@ export async function importLegacyModelSettings(store: LakeStore) {
   let raw: Record<string, any>;
   try {
     const info = await lstat(file);
-    if (!info.isFile() || info.isSymbolicLink() || (info.mode & 0o077) !== 0 ||
-        (process.platform !== "win32" && info.uid !== process.getuid?.()) || info.size > 4 * 1024 * 1024)
+    if (!info.isFile() || !privateFileAccess(file, info) || info.size > 4 * 1024 * 1024)
       throw new Error("当前实例模型供应商配置权限或大小无效");
     raw = JSON.parse(await readFile(file, "utf8"));
   } catch (error) {

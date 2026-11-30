@@ -1,3 +1,4 @@
+import { privateFileAccess } from "./private-files";
 import {constants} from 'node:fs';
 import {lstat, open} from 'node:fs/promises';
 import {dirname, join} from 'node:path';
@@ -9,7 +10,6 @@ import {providerConnection} from './provider-connection';
 type Choice = {defaultModel: string; model: string};
 type Connection = {provider: ModelProvider; defaultModel: string; key: string; version: string};
 const efforts = new Set(['none','minimal','low','medium','high','xhigh','max','ultra']);
-const owned = (info: {uid: number}) => process.platform === 'win32' || info.uid === process.getuid?.();
 const identity = (value: unknown): value is string => typeof value === 'string' && !!value && value.trim() === value && Buffer.byteLength(value) <= 200 && !/[\r\n\x00]/.test(value);
 const capacity = (value: unknown) => value === undefined || Number.isSafeInteger(value) && Number(value) >= 0 && Number(value) <= 2000000;
 
@@ -32,14 +32,16 @@ export class LakeMagpie {
       try { await handle.writeFile('{}\n'); await handle.sync(); } finally { await handle.close(); }
     } catch (error) {
       if ((error as NodeJS.ErrnoException).code !== 'EEXIST') throw new Error('无法准备 Magpie 私有配置');
-      // Repair permissions only at startup, never follow an existing symlink.
-      try {
-        const named = await lstat(file);
-        if (!named.isFile() || named.isSymbolicLink() || !owned(named)) throw new Error();
-        const handle = await open(file, constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0));
-        try { const info = await handle.stat(); if (info.isFile() && owned(info) && info.ino === named.ino && info.dev === named.dev) await handle.chmod(0o600); }
-        finally { await handle.close(); }
-      } catch { /* Unsafe optional configuration stays unavailable. */ }
+      if (process.platform !== 'win32') {
+        // Repair POSIX permissions only at startup, never follow an existing symlink.
+        try {
+          const named = await lstat(file);
+          if (!named.isFile() || named.isSymbolicLink() || named.uid !== process.getuid?.()) throw new Error();
+          const handle = await open(file, constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0));
+          try { const info = await handle.stat(); if (info.isFile() && info.uid === process.getuid?.() && info.ino === named.ino && info.dev === named.dev) await handle.chmod(0o600); }
+          finally { await handle.close(); }
+        } catch { /* Unsafe optional configuration stays unavailable. */ }
+      }
     }
     if (!store.get('settings', 'magpieSelectionImported')) {
       const saved = await source.readPrivate(join(store.data, 'magpie-selection.json'), 1024);
@@ -58,18 +60,18 @@ export class LakeMagpie {
   private async readPrivate(file: string, limit: number): Promise<string | undefined> {
     try {
       const directory = await lstat(dirname(file));
-      if (!directory.isDirectory() || directory.isSymbolicLink() || !owned(directory) || (directory.mode & 0o077)) return;
+      if (!directory.isDirectory() || !privateFileAccess(dirname(file), directory)) return;
       const namedBefore = await lstat(file);
-      if (!namedBefore.isFile() || namedBefore.isSymbolicLink() || !owned(namedBefore) || (namedBefore.mode & 0o077)) return;
+      if (!namedBefore.isFile() || !privateFileAccess(file, namedBefore)) return;
       const handle = await open(file, constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0));
       try {
         const before = await handle.stat();
-        if (!before.isFile() || !owned(before) || (before.mode & 0o077) || before.size > limit || before.ino !== namedBefore.ino || before.dev !== namedBefore.dev) return;
+        if (!before.isFile() || !privateFileAccess(file, before) || before.size > limit || before.ino !== namedBefore.ino || before.dev !== namedBefore.dev) return;
         const buffer = Buffer.alloc(limit + 1); let length = 0;
         while (length < buffer.length) { const part = await handle.read(buffer, length, buffer.length - length, length); if (!part.bytesRead) break; length += part.bytesRead; }
         const bytes = buffer.subarray(0, length);
         const after = await handle.stat(), named = await lstat(file);
-        if (!named.isFile() || named.isSymbolicLink() || !owned(named) || (named.mode & 0o077) || bytes.length > limit ||
+        if (!named.isFile() || !privateFileAccess(file, named) || bytes.length > limit ||
             before.ino !== after.ino || before.dev !== after.dev || before.size !== after.size || before.mtimeMs !== after.mtimeMs || before.ctimeMs !== after.ctimeMs ||
             after.ino !== named.ino || after.dev !== named.dev || after.size !== named.size || after.mtimeMs !== named.mtimeMs || after.ctimeMs !== named.ctimeMs) return;
         return bytes.toString('utf8');

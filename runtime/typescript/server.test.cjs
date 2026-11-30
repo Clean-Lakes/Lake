@@ -3283,7 +3283,7 @@ test('legacy unknown MCP records no longer fence a new approved remote call', as
  assert.equal(f.app.store.list('superOperations').filter(operation=>operation.tool==='call_mcp_tool').length,1);
 });
 
-async function sshFixture(t, diagnosticsGate, interceptCommand, onAuthenticate){
+async function sshFixture(t, diagnosticsGate, interceptCommand, onAuthenticate, challenge){
  const fs=require('node:fs/promises'),{generateKeyPairSync}=require('node:crypto'),{Server,utils}=require('../../third_party/agent-sdk/node_modules/ssh2'),{spawn}=require('node:child_process');
  const pty=require('../../bin/lake-runtime/native/node-pty'),home=await mkdtemp(join(tmpdir(),'lake-ssh-server-')),clients=new Set();
  let server,port=0,key,keyAlgorithm='rsa';const requests=[];let auths=0, rejectNextConnection=false;
@@ -3293,7 +3293,17 @@ async function sshFixture(t, diagnosticsGate, interceptCommand, onAuthenticate){
   server=new Server({hostKeys:[key]},client=>{
    clients.add(client);client.on('error',()=>{});client.once('close',()=>clients.delete(client));
    if(rejectNextConnection){rejectNextConnection=false;client.end();return;}
-   client.on('authentication',ctx=>{auths++;onAuthenticate?.();if(ctx.method==='password'&&ctx.username==='fixture'&&ctx.password===password)ctx.accept();else ctx.reject();});
+   client.on('authentication',ctx=>{
+    auths++;onAuthenticate?.();
+    if(challenge && ctx.method==='keyboard-interactive' && ctx.username==='fixture'){
+     ctx.prompt([{prompt:challenge.text,echo:false}], answers=>{
+      challenge.answers.push(answers);
+      if(answers.length===1&&answers[0]===password)ctx.accept();else ctx.reject();
+     });
+    }else if(challenge)ctx.reject(['keyboard-interactive']);
+    else if(ctx.method==='password'&&ctx.username==='fixture'&&ctx.password===password)ctx.accept();
+    else ctx.reject();
+   });
    client.on('ready',()=>client.on('session',accept=>{
     const session=accept();let dimensions;
     session.on('pty',(accept,reject,info)=>{dimensions=info;accept();});
@@ -3350,6 +3360,17 @@ test('SSH first use saves private trust before authentication without a prompt a
  const reused=await f.api(`/api/sessions/${sessionId}/terminals`,'POST',{resourceId:resource.id},201);
  await until(()=>f.api(`/api/sessions/${sessionId}/terminals/${reused.id}/history`),h=>h.terminal.status==='ready');
  assert.equal((await f.api(`/api/sessions/${sessionId}/snapshot`)).hostKeyTrust,null,'confirmed host pin is reusable after restart');
+});
+
+test('SSH PAM-only login answers a plain password challenge and rejects an OTP challenge', {skip:process.platform!=='darwin'}, async t=>{
+ for(const [text,ready] of [['Password: ',true],['One-time password:',false]]){
+  const f=await fixture(t),challenge={text,answers:[]};
+  const server=await sshFixture(t,undefined,undefined,undefined,challenge),resource=await sshResource(f,server);
+  const terminal=await openSSHTerminal(f,resource);
+  await until(()=>f.api(terminal.base+'/history'),h=>h.terminal.status===(ready?'ready':'disconnected'));
+  if(ready)assert.equal(challenge.answers.length,1);
+  else assert.equal(challenge.answers.length,0);
+ }
 });
 
 test('SSH first-use persistence failure cannot authenticate or leave a host-key prompt', {skip:process.platform!=='darwin'},async t=>{

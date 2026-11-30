@@ -1,3 +1,4 @@
+import { privateFileAccess } from "./private-files";
 import {
   lstatSync,
   realpathSync,
@@ -112,17 +113,13 @@ export class LakeServiceResources {
       const dir = lstatSync(root),
         file = lstatSync(path);
       if (
-        dir.isSymbolicLink() ||
         !dir.isDirectory() ||
-        dir.mode & 0o077 ||
-        file.isSymbolicLink() ||
+        !privateFileAccess(root, dir) ||
         !file.isFile() ||
-        file.mode & 0o077 ||
+        !privateFileAccess(path, file) ||
         file.size > 6 * kubeconfigLimit ||
         !path.startsWith(root + sep) ||
-        !realpathSync(path).startsWith(realpathSync(root) + sep) ||
-        (process.platform !== "win32" &&
-          (dir.uid !== process.getuid?.() || file.uid !== process.getuid?.()))
+        !realpathSync(path).startsWith(realpathSync(root) + sep)
       )
         throw new Error();
       return path;
@@ -361,10 +358,7 @@ export class LakeServiceResources {
         mkdirSync(root, { recursive: true, mode: 0o700 });
         const dir = lstatSync(root);
         if (
-          dir.isSymbolicLink() ||
-          !dir.isDirectory() ||
-          dir.mode & 0o077 ||
-          (process.platform !== "win32" && dir.uid !== process.getuid?.())
+          !dir.isDirectory() || !privateFileAccess(root, dir)
         )
           throw new HttpError(409, "Lake 凭据目录权限无效");
         const ref = "service-" + id() + ".json";

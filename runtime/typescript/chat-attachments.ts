@@ -1,3 +1,4 @@
+import { privateFileAccess } from "./private-files";
 import {createHash, randomBytes} from 'node:crypto';
 import {constants, closeSync, fstatSync, lstatSync, openSync, readFileSync} from 'node:fs';
 import {open, rename, rm} from 'node:fs/promises';
@@ -26,10 +27,6 @@ function rasterType(sample: Buffer) {
   if (sample.toString('ascii', 0, 4) === 'RIFF' && sample.toString('ascii', 8, 12) === 'WEBP') return 'image/webp';
 }
 
-function privateOwner(info: {mode: number; uid: number}) {
-  return process.platform === 'win32' || (info.mode & 0o077) === 0 && info.uid === process.getuid?.();
-}
-
 function attachmentRoot(store: LakeStore) { return join(store.data, 'attachments'); }
 
 // Match the existing Lake blob and receipt format so previously saved binary
@@ -42,11 +39,12 @@ function readRecord(store: LakeStore, sessionId: string, sourceId: string) {
   let record: AttachmentRecord;
   try {
     const directory = lstatSync(root);
-    if (!directory.isDirectory() || !privateOwner(directory)) throw Error();
-    const receipt = openSync(join(root, `${sourceId}.json`), constants.O_RDONLY | noFollow);
+    if (!directory.isDirectory() || !privateFileAccess(root, directory)) throw Error();
+    const receiptPath = join(root, `${sourceId}.json`);
+    const receipt = openSync(receiptPath, constants.O_RDONLY | noFollow);
     try {
       const info = fstatSync(receipt);
-      if (!info.isFile() || !privateOwner(info) || info.size > 4096) throw Error();
+      if (!info.isFile() || !privateFileAccess(receiptPath, info) || info.size > 4096) throw Error();
       record = JSON.parse(readFileSync(receipt, 'utf8')) as AttachmentRecord;
     } finally { closeSync(receipt); }
   } catch {
@@ -60,7 +58,7 @@ function readRecord(store: LakeStore, sessionId: string, sourceId: string) {
     throw new HttpError(403, '只能访问当前项目和会话的附件');
   const filename = join(root, `${sourceId}.blob`);
   const info = lstatSync(filename, {throwIfNoEntry: false});
-  if (!info?.isFile() || !privateOwner(info) || info.size !== record.sizeBytes)
+  if (!info?.isFile() || !privateFileAccess(filename, info) || info.size !== record.sizeBytes)
     throw new HttpError(409, '附件原件已变化，请重新上传');
   const file: Attachment = {sourceId, name: record.name, kind: 'file', sizeBytes: record.sizeBytes,
     sha256: record.sha256, mimeType: record.mimeType, ...(record.preview === 'image' && {preview: 'image'})};
@@ -136,7 +134,7 @@ export async function serveChatAttachment(store: LakeStore, sessionId: string, s
   const handle = await open(filename, constants.O_RDONLY | noFollow);
   try {
     const info = await handle.stat();
-    if (!info.isFile() || !privateOwner(info) || info.size !== file.sizeBytes)
+    if (!info.isFile() || !privateFileAccess(filename, info) || info.size !== file.sizeBytes)
       throw new HttpError(409, '附件原件已变化，请重新上传');
     let type = 'application/octet-stream';
     if (preview) {

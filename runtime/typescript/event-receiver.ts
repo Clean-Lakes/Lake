@@ -1,3 +1,4 @@
+import { privateFileAccess } from "./private-files";
 import { createHash, createHmac, randomBytes, timingSafeEqual } from 'node:crypto';
 import { lstatSync, readFileSync, writeFileSync } from 'node:fs';
 import type { IncomingMessage } from 'node:http';
@@ -183,8 +184,7 @@ export class LakeEventReceiver {
     const info = lstatSync(keyPath, {throwIfNoEntry: false});
     if (!info && existing?.injectedCredentialHash) throw new HttpError(409, 'Lake 的注入密钥缺失，请先恢复凭据');
     if (!info) writeFileSync(keyPath, randomBytes(32), {mode: 0o600, flag: 'wx'});
-    if (info && (!info.isFile() || (info.mode & 0o077) !== 0 || info.size !== 32 ||
-        (process.getuid && info.uid !== process.getuid())))
+    if (info && (!info.isFile() || !privateFileAccess(keyPath, info) || info.size !== 32))
       throw new HttpError(409, 'Lake 的注入密钥格式或权限无效');
     // Keep the credential stable across retries, even if Grafana committed a
     // write before the response was interrupted.

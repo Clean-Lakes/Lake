@@ -63,6 +63,10 @@ Magpie 与手动供应商共存。明确选择手动模型后保持该选择；�
 
 最初 24 项隔离集成验证与真实 Dev 目录副本演练见[Super-agent 验证记录](../../docs/validation/typescript-candidate/superagent.md)。该批是已有迁移候选的增量，不代表全量功能切换。
 
+### Windows 构建路径
+
+Windows 打包通过 `scripts/build_lake_windows.py` 构建 .NET/WebView2 客户端，并将共同的 `server.cjs`、Node x64、ConPTY 与 Windows ACL 适配器装入资源目录。启动和退出使用与 macOS 共同的本机生命周期接口，Dev 使用独立的 `.lake-dev`。旧 Windows SQLite 通过现有只读迁移进入独立的 TypeScript 数据库。Windows 包校验会拒绝携带 Go 可执行文件的产物。实际 WebView2、终端、历史迁移和安装更新需要 Windows 验收，见 [Windows 开发说明](../../client/windows/README.md)。
+
 ### 验证和切换门槛
 
 ```sh

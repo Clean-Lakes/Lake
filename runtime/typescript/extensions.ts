@@ -1,3 +1,4 @@
+import { privateFileAccess } from "./private-files";
 import {redactModelValue} from "./model-errors";
 import { Client, SSEClientTransport, StreamableHTTPClientTransport, type Transport } from "@modelcontextprotocol/client";
 import { StdioClientTransport } from "@modelcontextprotocol/client/stdio";
@@ -21,9 +22,8 @@ const inside = (root: string, path: string) => path === root || path.startsWith(
 const empty = (): Config => ({ version: 1, servers: [], skillRoots: [], disabledSkills: [] });
 function privateFile(path: string, maximum = 1000000) {
   const info = lstatSync(path), parent = lstatSync(dirname(path));
-  if (!info.isFile() || info.isSymbolicLink() || (info.mode & 0o077) !== 0 || info.size > maximum ||
-      !parent.isDirectory() || parent.isSymbolicLink() || (parent.mode & 0o077) !== 0 ||
-      process.platform !== "win32" && (info.uid !== process.getuid?.() || parent.uid !== process.getuid?.()))
+  if (!info.isFile() || !privateFileAccess(path, info) || info.size > maximum ||
+      !parent.isDirectory() || !privateFileAccess(dirname(path), parent))
     throw new HttpError(409, "扩展配置须为当前用户的私有文件");
 }
 function readConfig(path: string): Config {
@@ -84,7 +84,7 @@ export class LakeExtensions {
   private write(config: Config) {
     const directory = dirname(this.path); mkdirSync(directory, { recursive: true, mode: 0o700 });
     const info = lstatSync(directory);
-    if (!info.isDirectory() || info.isSymbolicLink() || (info.mode & 0o077) !== 0 || process.platform !== "win32" && info.uid !== process.getuid?.()) throw new HttpError(409, "扩展凭据目录无效");
+    if (!info.isDirectory() || !privateFileAccess(directory, info)) throw new HttpError(409, "扩展凭据目录无效");
     const body = JSON.stringify(config, null, 2);
     if (Buffer.byteLength(body) >= 1000000) throw new HttpError(413, "扩展配置超过 1 MB");
     const temporary = join(directory, ".extensions-ts-" + id());
@@ -391,7 +391,7 @@ export class LakeExtensions {
       const info=lstatSync(path);if(!info.isDirectory()||info.isSymbolicLink()||process.platform!=='win32'&&info.uid!==process.getuid?.())throw new HttpError(409,'Skill 目录身份已变化');
     }
     mkdirSync(trash,{recursive:true,mode:0o700});const info=lstatSync(trash);
-    if(!info.isDirectory()||info.isSymbolicLink()||info.mode&0o077||process.platform!=='win32'&&info.uid!==process.getuid?.())throw new HttpError(409,'Skill 回收目录必须私有');
+    if(!info.isDirectory()||!privateFileAccess(trash,info))throw new HttpError(409,'Skill 回收目录必须私有');
     // Persist hiding first so a crash cannot activate a same-named imported Skill.
     this.write(config);const key=id();renameSync(directory,join(trash,key));
     this.store.put('skillTrash',key,{name,at:now()});

@@ -1,3 +1,4 @@
+import { privateFileAccess } from "../private-files";
 import { chmod,lstat,mkdtemp,readFile,rm } from 'node:fs/promises';
 import { randomUUID } from 'node:crypto';
 import { join } from 'node:path';
@@ -214,8 +215,13 @@ export class LakeExternalAgents {
     // Current agy and earlier ACP builds use different names for the private token file.
     for(const name of ['antigravity-oauth-token','acp_token.json']){
       const file=join(directory,name),info=await lstat(file).catch(()=>undefined);
-      if(!info?.isFile()||info.uid!==process.getuid?.())continue;
-      if(info.mode&0o077)await chmod(file,0o600);
+      if(!info?.isFile()||info.isSymbolicLink())continue;
+      if(process.platform==='win32'){
+        if(!privateFileAccess(file,info))continue;
+      }else{
+        if(info.uid!==process.getuid?.())continue;
+        if(info.mode&0o077)await chmod(file,0o600);
+      }
       return;
     }
     throw new HttpError(409,'Antigravity 未生成独立的 Google 登录凭据，请重新授权');
