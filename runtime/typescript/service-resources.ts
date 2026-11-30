@@ -394,6 +394,19 @@ export class LakeServiceResources {
     if (settings.credentialRef) config.credentialRef = settings.credentialRef;
     return config;
   }
+  postgresConnection(resource: Resource) {
+    if (resource.kind !== "database" || resource.status !== "available" || resource.settings?.driver !== "postgres")
+      throw new HttpError(409, "PostgreSQL 连接配置不可用");
+    const {config, secrets} = this.parse("database", {}, resource.settings);
+    return {
+      host: String(config.host).replace(/^\[|\]$/g, ""),
+      port: Number(config.port),
+      user: String(config.username),
+      database: String(config.database || config.username),
+      tls: config.tls === true,
+      password: secrets.password ?? "",
+    };
+  }
   create(projectId: string, input: any) {
     this.security.resourceConfiguration(projectId);
     this.store.project(projectId);

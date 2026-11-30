@@ -33,6 +33,8 @@ async function handle(message){
    turnId=randomUUID();cancelled=false;
    send({id:message.id,result:{turn:{id:turnId,status:'inProgress'}}});
    notify('turn/started',{turn:{id:turnId,status:'inProgress'}});
+   if(mode==='super-acp-model-switch')notify('thread/tokenUsage/updated',{
+    tokenUsage:{last:{inputTokens:3200,outputTokens:96},modelContextWindow:Number(process.env.LAKE_TEST_ACP_WINDOW)}});
    let report;
    if(mode==='conversation'){
     if(socket||Object.keys(servers).length)throw new Error('Text-only conversation must not have an MCP transport');

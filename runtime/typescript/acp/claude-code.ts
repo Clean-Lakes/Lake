@@ -3,6 +3,7 @@ import {createHash,randomUUID} from 'node:crypto';
 import {join} from 'node:path';
 import {promisify} from 'node:util';
 import type {AgentActivity,AgentConnection,AgentLaunch,AgentTurnResult,ObserveAgentModel,ScopedStdioMcp} from './client';
+import {contextMeasurement,tokenCount,type ContextMeasurement} from '../context-usage';
 import {isCliModelId,isCliReasoningEffort} from './cli-profile';
 import {privateFile} from './private';
 import {JsonLineProcess} from './process';
@@ -111,6 +112,16 @@ export class ClaudeCode implements AgentConnection {
     if(!this.session||this.process)throw new Error('Claude Code 会话当前不可用');
     const session=this.session;
     let messageId='',messageText='',hasText=false,providerError=false;
+    let context:ContextMeasurement|undefined,contextModel:string|undefined;
+    const captureContext=(message:any,includeOutput=false)=>{
+      const usage=message?.usage;
+      const input=usage?.input_tokens,read=usage?.cache_read_input_tokens??0,write=usage?.cache_creation_input_tokens??0;
+      if(!tokenCount(input)||!tokenCount(read)||!tokenCount(write))return;
+      const measured=contextMeasurement('input',input+read+write,undefined,includeOutput?usage.output_tokens:undefined);
+      if(!measured)return;
+      context=measured;contextModel=isCliModelId(message.model)?message.model:undefined;
+      this.publish({kind:'context',context});
+    };
     const publishText=(id:string,body:string,delta:string)=>{
       hasText=true;
       this.publish({kind:'text',messageId:id,messageText:body,text:delta});
@@ -125,6 +136,7 @@ export class ClaudeCode implements AgentConnection {
           const event=frame.event;
           if(event?.type==='message_start'&&typeof event.message?.id==='string'){
             messageId=event.message.id;messageText='';
+            captureContext(event.message);
           }else if(event?.type==='content_block_delta'&&event.delta?.type==='text_delta'&&messageId&&typeof event.delta.text==='string'){
             const delta=event.delta.text.slice(0,Math.max(0,textLimit-messageText.length));
             if(delta){messageText+=delta;publishText(messageId,messageText,delta);}
@@ -133,6 +145,7 @@ export class ClaudeCode implements AgentConnection {
           providerError=true;
         }else if(frame.type==='assistant'&&typeof frame.message?.id==='string'&&Array.isArray(frame.message.content)){
           const id=frame.message.id;
+          captureContext(frame.message,true);
           const body=frame.message.content.filter((part:any)=>part?.type==='text'&&typeof part.text==='string')
             .map((part:any)=>part.text).join('').slice(0,textLimit);
           if(body&&(id!==messageId||body!==messageText))publishText(id,body,id===messageId&&body.startsWith(messageText)?body.slice(messageText.length):body);
@@ -141,6 +154,11 @@ export class ClaudeCode implements AgentConnection {
           const input=frame.usage?.input_tokens,output=frame.usage?.output_tokens;
           if(Number.isSafeInteger(input)&&input>=0&&Number.isSafeInteger(output)&&output>=0)
             this.publish({kind:'usage',usage:{inputTokens:input,outputTokens:output}});
+          const models=frame.modelUsage;
+          if(context&&contextModel&&models&&typeof models==='object'&&Object.hasOwn(models,contextModel)){
+            const window=models[contextModel]?.contextWindow;
+            if(tokenCount(window)&&window>0)this.publish({kind:'context',context:{...context,windowTokens:window}});
+          }
           if(providerError||frame.subtype!=='success'||frame.is_error===true){resolve({stopReason:'failed',error:'Claude Code 未完成本轮，请检查账户、模型和工具连接'});return;}
           if(!hasText&&typeof frame.result==='string'&&frame.result)publishText(session.id,frame.result.slice(0,textLimit),frame.result.slice(0,textLimit));
           resolve({stopReason:'end_turn'});

@@ -1,6 +1,7 @@
 import type {AgentActivity,AgentConnection,AgentLaunch,AgentTurnResult} from './client';
 import {CodexChecklist,codexToolDetail,CodexOutputBuffer,outputLine,readCodexChecklist,type CodexChecklistSnapshot,type CodexDetail} from './codex-activity';
 import {JsonRpcProcess} from './process';
+import {contextMeasurement} from '../context-usage';
 
 type Tokens={inputTokens:number;outputTokens:number};
 type Turn={id?:string;done:boolean;resolve:(result:AgentTurnResult)=>void;reject:(error:Error)=>void;
@@ -221,6 +222,9 @@ export class CodexAppServer implements AgentConnection {
           status,...detail});
       }
     }else if(method==='thread/tokenUsage/updated') {
+      const last=params.tokenUsage?.last;
+      const context=contextMeasurement('input',last?.inputTokens,params.tokenUsage?.modelContextWindow,last?.outputTokens);
+      if(context)this.activity({kind:'context',context});
       const total=tokens(params.tokenUsage?.total);if(!total)return;
       this.totalTokens=total;
       if(turn.baseline&&total.inputTokens>=turn.baseline.inputTokens&&total.outputTokens>=turn.baseline.outputTokens)

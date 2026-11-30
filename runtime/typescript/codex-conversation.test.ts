@@ -42,7 +42,7 @@ test('anonymous Antigravity text preserves the last progress once a report is su
 test('Codex wire appends commentary in place around concrete calls and streams complete output lines',async t=>{
  const card=operation(), seen:string[]=[];
  const adapter=new CodexAppServer({executable:process.execPath,args:[join(__dirname,'test-fixtures/codex-app-server-wire.cjs')],cwd:process.cwd(),env:{LAKE_WIRE_SCENARIO:'inline-activity'}},update=>{
-   if(update.kind==='usage'||update.kind==='input')return;
+   if(update.kind==='usage'||update.kind==='context'||update.kind==='input')return;
    const event:ExternalEvent=update.kind==='text'?{kind:'text',publicText:update.messageText,publicTextId:update.messageId,sequence:1,at}:{...update,sequence:1,at};
    const item=captureSpecialistActivity(run,event,card)?.codexItem;
    if(item&&item.kind!=='text'&&item.output)seen.push(item.status+' '+item.output);
@@ -72,7 +72,7 @@ test('successful checklist snapshots record additions and explicit completions o
  const card=operation();
  const adapter=new CodexAppServer({executable:process.execPath,args:[join(__dirname,'test-fixtures/codex-app-server-wire.cjs')],
   cwd:process.cwd(),env:{LAKE_WIRE_SCENARIO:'inline-checklist'}},update=>{
-  if(update.kind==='usage'||update.kind==='input')return;
+   if(update.kind==='usage'||update.kind==='context'||update.kind==='input')return;
   const event:ExternalEvent=update.kind==='text'?{kind:'text',publicText:update.messageText,publicTextId:update.messageId,sequence:1,at}:{...update,sequence:1,at};
   captureSpecialistActivity(run,event,card);
  });

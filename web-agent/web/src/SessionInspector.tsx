@@ -18,6 +18,7 @@ import {inspectorExitMs,retainConversation,sessionInspectorId,useSessionInspecto
 import {TabSelectionIndicator} from "./TabSelectionIndicator";
 import {AppSelect} from './AppSelect';
 import {SpecialistTaskSteps} from './SpecialistTaskList';
+import {WorkerContextDetails} from './WorkerContextUsage';
 
 export function ReplyProcessSelect({sessionId,onSpecialist,onPilot}:{sessionId?:string;onSpecialist:InspectSpecialist;onPilot?:()=>void}){
  const inspector=useSessionInspector();
@@ -70,6 +71,7 @@ export function SessionInspector({snapshot,connected,onUpdated,worker,readOnly=f
  const plan=task?.plans?.at(-1);
  const canonical=target?inspectedCanonicalTask(snapshot,target):undefined;
  const goal=canonical?inspectorGoal(snapshot,target?.canonicalGoalId):undefined;
+ const taskExecution=canonical?snapshot.superagent?.execution??(worker?.sessionId===snapshot.session.id&&worker.task.taskId===canonical.taskId?worker.execution:undefined):undefined;
  const hasPlan=!!plan||!!goal?.items?.length;
  const selected=task?inspectedAttempt(task,target?.attemptId):undefined;
  useLayoutEffect(()=>{
@@ -94,7 +96,9 @@ export function SessionInspector({snapshot,connected,onUpdated,worker,readOnly=f
   <ObjectReferencesProvider resources={snapshot.resources} tasks={snapshot.ai?.agentRuns}>
    <div className="session-inspector-scroll">
     {taskNavigation}
-    {goal&&canonical&&<><SuperTaskInspector task={canonical} goal={goal} worker={worker} summaryOnly hideStatus={taskPage}/>{taskMetadata}{taskControls}{tabs}</>}
+    {goal&&canonical&&<><SuperTaskInspector task={canonical} goal={goal} worker={worker} summaryOnly hideStatus={taskPage}/>{taskMetadata}</>}
+    {canonical&&<WorkerContextDetails key={canonical.taskId} execution={taskExecution}/>}
+    {goal&&canonical&&<>{taskControls}{tabs}</>}
     {(!goal||!canonical)&&taskControls}
     {task&&activeTab==='plan'&&<InspectorTaskSummary task={task} title={snapshot.session.title} runs={snapshot.ai?.agentRuns}/>}
     <div role="tabpanel" id="inspector-plan-panel" aria-labelledby="inspector-plan-tab" hidden={activeTab!=='plan'}>

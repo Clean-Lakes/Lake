@@ -440,7 +440,7 @@ test('group Pilot runs Codex work for a member and keeps the task, events and re
  assert.equal(followup.taskReference.taskId,worker.task.taskId);
 });
 
-test('group retries wait for the partial report to settle and carry its findings to the same external Worker',async t=>{
+test('group retries wait for the partial report and continue the same external Worker with the newly configured model',async t=>{
  const f=await fixture(t,{count:2,acp:true,acpScenario:'group-partial-continuation',pilotReply:({event,reply,context})=>{
   if(reply.some(message=>message.role==='tool'))return {content:'已处理本轮请求。'};
   const current={event_id:event.id,part_key:'inspect',role_id:'role-0',quote:event.text,reason:'核对同一个项目目录'};
@@ -458,6 +458,9 @@ test('group retries wait for the partial report to settle and carry its findings
  const oldWorker=f.app.store.require('superWorkers',goal.workerId);
  const oldReport=f.app.store.require('superDeliveries',goal.completionReportId);
  assert.equal(oldWorker.state,'active');
+ const updated=await f.api(`/api/projects/${f.project.id}/external-agents/codex/prepare`,'POST',
+  {enabled:true,expectedRevision:1,modelOverride:'gpt-6.2-sol'});
+ assert.equal(updated.agents.find(agent=>agent.id==='codex').assignmentReady,true);
  const retry=await f.api(path+'/messages','POST',{text:'再试试'},202);
  const event=await until(()=>f.app.store.list('superInputs').find(row=>row.messageId===retry.id),row=>row?.disposition==='routed');
  const resolution=f.app.store.list('superDecisions').find(decision=>decision.eventId===event.id);
@@ -473,11 +476,12 @@ test('group retries wait for the partial report to settle and carry its findings
  const reports=view.messages.filter(message=>message.author?.kind==='specialist');
  assert.deepEqual(reports.map(report=>report.replyToMessageId),[first.id,retry.id]);
  assert.ok(reports.every(report=>report.author.workerId===oldWorker.id&&report.author.taskId===goal.id&&report.author.sessionId===oldWorker.sessionId));
+ assert.deepEqual(reports.map(report=>report.author.execution.model.modelId),['gpt-6.1-sol','gpt-6.2-sol']);
  assert.match(reports[1].text,/沿用上次清单并完成内容核对/);
  assert.equal(f.app.store.require('superGoals',goal.id).reportedOutcome,'completed');
  assert.equal(f.app.store.list('superWorkers').length,1);
  assert.deepEqual(f.app.store.require('superDeliveries',goal.completionReportId),oldReport);
- assert.equal(f.launches.filter(launch=>launch.mcp).length,2);
+ assert.deepEqual(f.launches.filter(launch=>launch.mcp).map(launch=>launch.model),['gpt-6.1-sol','gpt-6.2-sol']);
 });
 
 test('stopping a group leaves another group involving the same specialist active',async t=>{

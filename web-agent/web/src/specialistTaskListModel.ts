@@ -1,5 +1,5 @@
 import type {AICard,ChatGroup,Resource,ResourceTreeNode,SessionSnapshot,SpecialistChannelEntry,SuperWorker,TaskCollaboration} from '../../shared/contracts';
-import {agentBackendName} from '../../shared/external-agents';
+import {agentBackendName,type WorkerContextUsage} from '../../shared/external-agents';
 import {turnTodos} from './TaskProgress';
 
 export type SpecialistTaskMember={key:string;roleId?:string;name:string;moving:boolean};
@@ -7,7 +7,7 @@ export type SpecialistTaskSource={key:string;kind:'lake'|'group'|'external'|'spe
 export type SpecialistTaskSources={projectId:string;lakeSessionId?:string;groups:readonly ChatGroup[];specialistSessionIds:readonly string[]};
 export type SpecialistTaskFilters={query:string;source:string};
 export type SpecialistTaskRow={worker:SuperWorker;members:SpecialistTaskMember[];moving:boolean;needsConfirmation:boolean;paths:string[];
- source:SpecialistTaskSource;agent:string;preview?:string;updatedAt?:string;progress?:{completed:number;total:number}};
+ source:SpecialistTaskSource;agent:string;context?:WorkerContextUsage;preview?:string;updatedAt?:string;progress?:{completed:number;total:number}};
 const time=(value?:string)=>Date.parse(value??'')||0;
 
 export function groupTaskSource(group:ChatGroup):SpecialistTaskSource{
@@ -88,9 +88,10 @@ export function specialistTaskRows({workers,entries=[],active=[],resources,resou
   const summary=worker.task.summary?.trim();
   const preview=(moving||needsConfirmation?worker.activity?.label:summary)||summary;
   const visiblePaths=[...new Set([...ids].flatMap(id=>paths.has(id)?[paths.get(id)!]:[]))];
+  const execution=snapshot?.superagent?.execution??worker.execution;
   return {worker,moving,needsConfirmation,members:specialistTaskMembers(worker,moving,snapshot?.superagent?.task.collaboration),
    source:specialistTaskSource(worker,projectId,sources),paths:visiblePaths,
-   agent:agentBackendName(worker.execution?.backend??{kind:'native'}),preview,updatedAt:updated,progress};
+   agent:agentBackendName(worker.execution?.backend??{kind:'native'}),context:execution?.context,preview,updatedAt:updated,progress};
  }).sort((a,b)=>{
   // Keep task positions stable during streaming; new assignments enter first.
   return time(b.worker.createdAt)-time(a.worker.createdAt)||b.worker.id.localeCompare(a.worker.id);

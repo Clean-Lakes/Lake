@@ -1,10 +1,11 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const {createServer} = require('node:http');
-const {chmod,mkdtemp,mkdir,realpath,rm,writeFile} = require('node:fs/promises');
+const {mkdtemp,mkdir,rm,writeFile} = require('node:fs/promises');
 const {DatabaseSync} = require('node:sqlite');
 const {tmpdir} = require('node:os');
 const {join} = require('node:path');
+const {seedInheritedCatalog} = require('./test-fixtures/inherited-catalog.cjs');
 process.env.LAKE_TS_IMPORT_ONLY = '1';
 const {startLakeServer} = require('../../bin/lake-runtime/server.cjs');
 
@@ -221,36 +222,10 @@ test('adding API configuration to an existing Grafana receiver preserves its ing
 test('Grafana reads follow a migrated host-managed catalog only while the exact original authority still matches', async t => {
   const f = await fixture(t), {store,services} = f.app;
   const projectId = f.project.id;
-  const adk = join(store.data,'adk');
-  await mkdir(adk,{recursive:true,mode:0o700});
-  await mkdir(join(f.home,'security'),{recursive:true,mode:0o700});
-  const storeID = 'a'.repeat(64), recoveryEpoch = 'b'.repeat(64);
-  await writeFile(join(f.home,'security/control.json'),JSON.stringify({
-    formatVersion:1,storeID,recoveryEpoch,gate:'open',storeReady:true,runtimeRoot:await realpath(adk),
-  }),{mode:0o600});
-  const dbPath = join(adk,'sessions.sqlite'), db = new DatabaseSync(dbPath);
+  const {archived,path} = await seedInheritedCatalog(f,['resource.manage','resource.resolve','network.fetch']);
+  const policy = archived.data;
+  const db = new DatabaseSync(path);
   try {
-    await chmod(dbPath,0o600);
-    db.exec(`
-      CREATE TABLE security_schema_meta (id INTEGER, schema_version INTEGER,
-        minimum_reader_version INTEGER, store_id TEXT, recovery_epoch TEXT, migration_state TEXT);
-      CREATE TABLE security_project_policies (project_id TEXT PRIMARY KEY, revision INTEGER,
-        store_id TEXT, recovery_epoch TEXT, mode TEXT, confirmed INTEGER, data TEXT);
-      CREATE TABLE security_authority_events (project_id TEXT, object_id TEXT, kind TEXT, actor_id TEXT,
-        action_id TEXT, store_id TEXT, recovery_epoch TEXT, before_revision INTEGER, after_revision INTEGER, result TEXT);
-    `);
-    db.prepare("INSERT INTO security_schema_meta VALUES(1,1,3,?,?,'ready')").run(storeID,recoveryEpoch);
-    const policy = {
-      SchemaVersion:1,Confirmed:true,ProjectID:projectId,Mode:'legacy',Revision:1,StoreID:storeID,RecoveryEpoch:recoveryEpoch,
-      ResourceIDs:store.catalog().resources.filter(resource=>resource.projectId===projectId).map(resource=>resource.id),
-      Rules:['resource.manage','resource.resolve','network.fetch'].map(Capability=>({Capability,Effect:'allow'})),
-    };
-    const archived = {projectId,revision:1,mode:'legacy',readOnly:true,data:policy};
-    store.put('legacyProjectPolicies',projectId,archived);
-    db.prepare("INSERT INTO security_project_policies VALUES(?,1,?,?,'legacy',1,?)")
-      .run(projectId,storeID,recoveryEpoch,JSON.stringify(policy));
-    db.prepare("INSERT INTO security_authority_events VALUES(?,?,'policy.put','host',?,?,?,0,1,?)")
-      .run(projectId,projectId,`superagent-catalog:${projectId}:1`,storeID,recoveryEpoch,JSON.stringify(policy));
 
     const resource = await f.create();
     assert.ok(!policy.ResourceIDs.includes(resource.id));
@@ -258,7 +233,7 @@ test('Grafana reads follow a migrated host-managed catalog only while the exact 
       {operation:'dashboards'},undefined,()=>services.security.network(projectId,f.settings.endpoint,resource.id));
     assert.equal((await read()).items[0].uid,'ops');
     assert.deepEqual(store.get('legacyProjectPolicies',projectId),archived);
-    assert.throws(()=>services.security.network(projectId,f.endpoint+'/redirect',resource.id),/原项目策略未授权此资源/);
+    assert.throws(()=>services.security.network(projectId,f.endpoint+'/redirect',resource.id),/地址与当前项目配置的 Grafana 资源不匹配/);
 
     const count = f.requests.length;
     db.prepare("UPDATE security_authority_events SET actor_id='local-user'").run();
