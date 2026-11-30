@@ -105,6 +105,42 @@ def smoke(package, app_root, development, version):
             assert value["origin"].startswith("http://localhost:")
             return value
 
+        def wait_for_backend(desktop, reason):
+            def running_record():
+                if desktop.poll() is not None:
+                    raise AssertionError(f"Lake desktop exited with status {desktop.returncode}")
+                return record()
+
+            try:
+                return wait_for(running_record, reason, seconds=60)
+            except AssertionError as failure:
+                # Check the same packaged backend in another empty profile.
+                # Only report fixed startup errors and exit status to CI.
+                probe = root / "backend-probe"
+                probe_env = dict(env)
+                for name in ("NODE_OPTIONS", "NODE_PATH", "LAKE_WEB_TOKEN", "LAKE_WEB_DEV_ORIGIN", "LAKE_TS_IMPORT_ONLY"):
+                    probe_env.pop(name, None)
+                try:
+                    result = subprocess.run(
+                        [node, runtime, "web", "--home", probe, "--data", probe / "web-agent", "--port", "0",
+                         "--dev" if development else "--production", "--migrate-legacy", "--import-only"],
+                        cwd=node.parent, env=probe_env, timeout=30, capture_output=True,
+                    )
+                except subprocess.TimeoutExpired:
+                    raise AssertionError(f"{failure}. Isolated backend initialization also timed out") from None
+                messages = {
+                    "无法读取 Windows 当前用户令牌", "Windows 当前用户令牌无效", "Windows 当前用户 SID 无效",
+                    "无法将当前 Windows 用户设为新建 Lake 文件的所有者", "Lake Windows 数据目录必须归当前用户所有",
+                    "无法生成 Lake Windows 私有目录权限", "无法保护 Lake Windows 私有目录",
+                }
+                error_lines = result.stderr.decode("utf-8", errors="replace").splitlines()
+                detail = next((line for line in error_lines if line in messages), None)
+                status = f"0x{result.returncode & 0xffffffff:08x}"
+                diagnostic = f"Isolated backend initialization exited with {status}"
+                if detail:
+                    diagnostic += f" ({detail})"
+                raise AssertionError(f"{failure}. {diagnostic}") from None
+
         def api(path, method="GET", value=None):
             active = record()
             assert active is not None, "The packaged backend exited"
@@ -124,7 +160,7 @@ def smoke(package, app_root, development, version):
 
         desktop = start()
         try:
-            ready = wait_for(record, "TypeScript backend did not produce its runtime record", seconds=60)
+            ready = wait_for_backend(desktop, "TypeScript backend did not produce its runtime record")
             wait_for(lambda: windows_window_visible(desktop.pid), "WebView2 workbench did not become visible", seconds=45)
             state = api("/api/superagent/lifecycle")
             assert state["backendRuntime"] == "typescript" and state["development"] == development
@@ -166,7 +202,7 @@ def smoke(package, app_root, development, version):
         original = digest(legacy)
         desktop = start()
         try:
-            wait_for(record, "The packaged backend did not restart", seconds=60)
+            wait_for_backend(desktop, "The packaged backend did not restart")
             projects = {item["id"] for item in api("/api/catalog")["projects"]}
             assert {project["id"], "old-project"}.issubset(projects)
             assert (data / "lake-typescript.sqlite").is_file() and (data / "agent-sessions.sqlite").is_file()

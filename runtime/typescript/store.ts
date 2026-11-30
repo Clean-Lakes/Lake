@@ -1,4 +1,4 @@
-import { privateFileAccess, protectWindowsDirectory } from "./private-files";
+import { prepareWindowsDirectoryProtection, privateFileAccess } from "./private-files";
 import {isNativeAgentSource,isNativeControlSource} from "../../web-agent/shared/runtime-compat";
 import { DatabaseSync } from "node:sqlite";
 import { chmod, lstat, mkdir, open, readFile, realpath, rename, unlink } from "node:fs/promises";
@@ -36,6 +36,7 @@ type ModelChoice = {providerId: string; modelId: string};
 type SessionModelChoice = ModelChoice & {revision: number};
 
 export async function privateDirectory(path: string) {
+  const protect = process.platform === "win32" ? prepareWindowsDirectoryProtection() : undefined;
   await mkdir(path, { recursive: true, mode: 0o700 });
   const info = await lstat(path);
   if (
@@ -44,7 +45,7 @@ export async function privateDirectory(path: string) {
     (process.platform !== "win32" && info.uid !== process.getuid?.())
   )
     throw new Error("Lake private directory is not owned by the current user");
-  if (process.platform === "win32") protectWindowsDirectory(path);
+  if (protect) protect(path);
   else await chmod(path, 0o700);
 }
 
