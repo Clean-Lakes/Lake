@@ -152,6 +152,13 @@ test('task list and detail display context from the exact Worker, including miss
  assert.match(unknownWindow,/窗口未回传/);
  assert.doesNotMatch(unknownWindow,/任务上下文占用|窗口余量/);
  assert.match(unknownUsage,/模型上下文 <span>暂无实测/);
+ const resumed=detail({...measured,execution:{...liveExecution,context:undefined,contextHistory:[
+  {id:'old-run',agent:'codex',model:'previous-model',context:{basis:'input',usedTokens:3200,windowTokens:64000}},
+ ]}});
+ assert.match(resumed,/历史上下文/);
+ assert.match(resumed,/Codex · previous-model/);
+ assert.match(resumed,/3,200[^<]*64,000 tokens/);
+ assert.doesNotMatch(resumed,/role="progressbar"/);
 });
 
 test('directory search uses only visible project metadata and tolerates broken legacy parents',()=>{

@@ -64,6 +64,10 @@ export type WorkerContextUsage = {
  /** Latest request input, or current window occupancy when reported by the agent. */
  basis:'input'|'window';usedTokens:number;windowTokens?:number;outputTokens?:number;measuredAt?:string;
 };
-export type AgentExecutionSummary = {backend:AgentBackendRef;source:'task_assignment'|'specialist_default';assignedAt:string;runs:ExternalAgentRunSummary[];totalRuns:number;context?:WorkerContextUsage};
+export type AgentExecutionSummary = {
+ backend:AgentBackendRef;source:'task_assignment'|'specialist_default';assignedAt:string;runs:ExternalAgentRunSummary[];totalRuns:number;
+ context?:WorkerContextUsage;
+ contextHistory?:{id:string;agent:StoredExternalAgentId;model?:string;context:WorkerContextUsage}[];
+};
 
 export function agentBackendName(backend:AgentBackendRef){return backend.kind==='native'?'Lake Worker':externalAgentName(backend.agent);}

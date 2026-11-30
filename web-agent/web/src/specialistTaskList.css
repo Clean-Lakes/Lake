@@ -138,6 +138,11 @@
 .worker-context-metrics { display:flex; flex-wrap:wrap; gap:8px 24px; margin:8px 0; }
 .worker-context-metrics dd { margin:2px 0 0; color:var(--foreground); font-variant-numeric:tabular-nums; }
 .worker-context-time { font-size:var(--font-size-caption); }
+.worker-context-history { margin:8px 0 0; border-top:1px solid var(--border); }
+.worker-context-history h4 { margin:8px 0; font:inherit; color:var(--text-secondary); }
+.worker-context-history ul { list-style:none; margin:0; padding:0; }
+.worker-context-history li { display:flex; flex-wrap:wrap; gap:2px 12px; padding:4px 0; overflow-wrap:anywhere; font-variant-numeric:tabular-nums; }
+.worker-context-history li > :first-child { color:var(--text-secondary); }
 .specialist-task-chevron { grid-area:1 / 4 / 3; display:flex; align-items:center; color:var(--text-muted); opacity:.45; }
 .specialist-task-record:is(:hover,:focus-within) .specialist-task-chevron { opacity:1; }
 .specialist-task-list-count { display:flex; align-items:center; gap:8px; margin:16px 11px 0; color:var(--text-muted); font-size:var(--font-size-toolbar); }

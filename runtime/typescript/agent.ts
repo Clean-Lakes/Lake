@@ -182,6 +182,7 @@ export class LakeAgents {
       generation:worker.generation,rootTurnId:purpose==='worker'?this.store.view(sessionId).rootTurnId:undefined,
       get deadlineAt(){return profile.taskDeadline?.()??goal.deadlineAt;},scopeHash:digest([worker.id,worker.generation,worker.policyHash,child?.sessionId]),workspace:'',
       ...(profile.execution?.kind==='acp'&&profile.execution.model?{model:profile.execution.model.modelId}:{}),
+      configuration:profile.externalConfiguration,
       signal:AbortSignal.any([controller.signal,context.abortSignal]),guard,tools,purpose,systemPrompt:purpose==='worker'?profile.systemPrompt+'\n'+lakeCommunicationPrompt:undefined,
       executeTool:async(name,input,callId,signal)=>{
         guard();const run=this.store.require<ExternalRun>('acpRuns',callId.split(':',1)[0]);
@@ -902,7 +903,15 @@ export class LakeAgents {
   async runtime(sessionId: string) {
     const session = this.store.session(sessionId);
     const profile = this.host?.profile(sessionId);
-    if(profile?.execution?.kind==='acp'&&!isExternalAgentId(profile.execution.agent))throw new HttpError(409,'该任务的外部 Agent 已移除，不能切换或重放旧执行');
+    if(profile?.execution?.kind==='acp'){
+      const selected=profile.execution;
+      if(!isExternalAgentId(selected.agent))throw new HttpError(409,'该任务的外部 Agent 已移除，不能切换或重放旧执行');
+      // Capture preferences before asynchronous runtime setup. The live
+      // invocation, including its children, keeps this exact launch choice.
+      profile.externalConfiguration=this.external.registry.executionConfiguration(session.projectId,selected.agent);
+      if(selected.revision!==undefined&&selected.revision!==profile.externalConfiguration.profile.revision)
+        throw new HttpError(409,'专员冻结的外部 Agent 配置已变化，请重新选择专员的新任务后端');
+    }
     await this.store.refreshModels();
     const modelSession = profile?.modelSessionId ? this.store.session(profile.modelSessionId) : session;
     const modelOptions = modelSession === session ? session.options : {...session.options,
@@ -1123,8 +1132,7 @@ export class LakeAgents {
       } } : undefined;
     let activeRuntime:Live['runtime']=runtime;
     if(profile?.execution?.kind==='acp'){
-      const selected=profile.execution,configuration=this.external.registry.get(session.projectId,selected.agent);
-      if(selected.revision!==undefined&&selected.revision!==configuration.revision)throw new HttpError(409,'专员冻结的外部 Agent 配置已变化，请重新选择专员的新任务后端');
+      const selected=profile.execution;
       activeRuntime={close:()=>runtime.close(),removePendingInputById:options=>runtime.removePendingInputById(options),steerTurn:input=>this.external.steer(sessionId,input.input,input.pendingInputId),executeTurn:async(input,_unused,options)=>{
         // ACP has no local SDK turn_started event. Give this actual invocation
         // its own host identity so its progress and delivered report share one
