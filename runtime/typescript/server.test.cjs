@@ -3679,10 +3679,13 @@ test('changing saved MySQL credentials invalidates an already displayed Worker a
  assert.doesNotMatch(JSON.stringify(f.requests),/original-private-mysql|updated-private-mysql/);
 });
 
-async function postgresWorker(t, mode, affectedRows) {
+async function postgresWorker(t, mode, affectedRows, inheritCatalog = false) {
   const {postgresServer} = require("./postgres-fixture.cjs");
   const wire = await postgresServer(t, affectedRows);
   const f = await fixture(t, mode);
+  const inherited = inheritCatalog
+    ? await require("./test-fixtures/inherited-catalog.cjs").seedInheritedCatalog(f, ["resource.manage","resource.resolve","db.read","db.write"])
+    : undefined;
   const asset = await f.api(`/api/projects/${f.project.id}/resources`, "POST", {
     kind:"database", name:"fixture PostgreSQL", settings:{driver:"postgres", host:"127.0.0.1", port:wire.port,
       username:"fixture", database:"orders", password:"private-fixture-postgres", tls:false},
@@ -3696,11 +3699,11 @@ async function postgresWorker(t, mode, affectedRows) {
   }, 202);
   const workspace = () => f.api(`/api/projects/${f.project.id}/superagent`);
   const operations = taskId => f.app.store.list("superOperations").filter(op => op.goalId === taskId);
-  return {f, wire, asset, workspace, operations};
+  return {f, wire, asset, workspace, operations, inherited};
 }
 
-test("a Worker queries the referenced PostgreSQL resource with its saved credential", async t => {
-  const {f, wire, asset, workspace, operations} = await postgresWorker(t, "super-postgres-read");
+test("a Worker queries a PostgreSQL resource added after its migrated project policy was generated", async t => {
+  const {f, wire, asset, workspace, operations, inherited} = await postgresWorker(t, "super-postgres-read", undefined, true);
   const state = await until(workspace, value => value.workers[0]?.task.state === "completed");
   const query = operations(state.workers[0].task.taskId).find(op => op.tool === "read_db_table");
   assert.equal(query?.resourceId, asset.id);
@@ -3710,10 +3713,18 @@ test("a Worker queries the referenced PostgreSQL resource with its saved credent
   assert.deepEqual(wire.statements, ["BEGIN READ ONLY",'SELECT count(*) AS row_count FROM "public"."sample"', "ROLLBACK"]);
   assert.deepEqual(wire.passwords, ["private-fixture-postgres"]);
   assert.doesNotMatch(JSON.stringify(f.requests) + JSON.stringify(query), /private-fixture-postgres/);
+  assert.ok(!inherited.archived.data.ResourceIDs.includes(asset.id));
+  assert.deepEqual(f.app.store.get("legacyProjectPolicies", f.project.id), inherited.archived);
+  assert.doesNotThrow(() => f.app.superagent.ledger.revalidate(query));
+  const authority = new (require("node:sqlite").DatabaseSync)(inherited.path);
+  try {
+    authority.prepare("UPDATE security_authority_events SET actor_id='local-user'").run();
+    assert.throws(() => f.app.superagent.ledger.revalidate(query), /原项目策略不允许此数据库范围/);
+  } finally { authority.close(); }
 });
 
 for (const affectedRows of [1, 2]) test(`PostgreSQL write requires approval and ${affectedRows === 1 ? "commits only the approved change" : "rolls back when the row bound is exceeded"}`, async t => {
-  const {f, wire, asset, workspace, operations} = await postgresWorker(t, "super-postgres-write", affectedRows);
+  const {f, wire, asset, workspace, operations} = await postgresWorker(t, "super-postgres-write", affectedRows, true);
   const state = await until(workspace, value => value.channels.some(channel => channel.needsConfirmation));
   const worker = state.workers[0];
   const session = `/api/sessions/${worker.sessionId}/ai`;

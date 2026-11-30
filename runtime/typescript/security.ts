@@ -213,8 +213,16 @@ export class LakeSecurity {
     let decision:'allow'|'ask'='allow',maxRows=scope.maxRows,maxDurationMS=scope.maxDurationMS;
     const legacy=this.store.get<any>('legacyProjectPolicies',projectId);if(!legacy)return {decision,maxRows,maxDurationMS};
     const policy=legacy.data;
-    if(!policy||policy.SchemaVersion!==1||!policy.Confirmed||policy.ProjectID!==projectId||!['legacy','restricted','compatible'].includes(policy.Mode)||!Number.isSafeInteger(policy.Revision)||policy.Revision<1||!Array.isArray(policy.Rules)||!Array.isArray(policy.ResourceIDs)||!policy.ResourceIDs.includes(resourceId))throw new HttpError(403,'原项目策略不允许此数据库范围');
-    const path=join(this.store.home,'security/control.json');if(existsSync(path)){const control=JSON.parse(readFileSync(path,'utf8'));if(policy.StoreID!==control.storeID||policy.RecoveryEpoch!==control.recoveryEpoch)throw new HttpError(409,'原项目安全身份已失效');}
+    if(!policy||policy.SchemaVersion!==1||!policy.Confirmed||policy.ProjectID!==projectId||!['legacy','restricted','compatible'].includes(policy.Mode)||!Number.isSafeInteger(policy.Revision)||policy.Revision<1||!Array.isArray(policy.Rules)||!Array.isArray(policy.ResourceIDs))throw new HttpError(403,'原项目策略不允许此数据库范围');
+    const path=join(this.store.home,'security/control.json');
+    const control=existsSync(path)?JSON.parse(readFileSync(path,'utf8')):undefined;
+    if(control&&(policy.StoreID!==control.storeID||policy.RecoveryEpoch!==control.recoveryEpoch))throw new HttpError(409,'原项目安全身份已失效');
+    if(!policy.ResourceIDs.includes(resourceId)){
+      this.store.project(projectId);
+      // Only the original host-managed policy follows the current project catalog.
+      if(driver!=='postgres'||!this.followsLegacyCatalog(projectId,policy,control))
+        throw new HttpError(403,'原项目策略不允许此数据库范围');
+    }
     const operation = capability === 'db.write' ? '写入' : '读取';
     for(const permission of ['resource.resolve',capability]){
       const applicable=policy.Rules.filter((r:any)=>r.Capability===permission&&(!r.ResourceIDs?.length||r.ResourceIDs.includes(resourceId)));
