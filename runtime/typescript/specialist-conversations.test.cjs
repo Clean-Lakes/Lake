@@ -75,7 +75,8 @@ async function fixture(t,{count=6,failRole,hold=false,acp=false,acpScenario='con
   await writeFile(join(root,'node_modules/@openai/codex/package.json'),JSON.stringify({version:'0.170.0'}));
   app.agents.external.launch=async(_profile,directory,_signal,mcp,model)=>{
    launches.push({mcp,model});
-   return {executable:process.execPath,args:[join(__dirname,'test-fixtures/codex-app-server.cjs')],cwd:directory,env:{LAKE_TEST_ACP_SCENARIO:acpScenario,LAKE_TEST_ACP_SOCKET:mcp?.args.at(-1)},observed:{model:model??'gpt-6.1-sol',modelProvider:'fixture',reasoningEffort:'max',authenticated:true,authMode:'chatgpt'}};
+   return {executable:process.execPath,args:[join(__dirname,'test-fixtures/codex-app-server.cjs')],cwd:directory,env:{LAKE_TEST_ACP_SCENARIO:acpScenario,LAKE_TEST_ACP_SOCKET:mcp?.args.at(-1),
+    ...(acpScenario==='group-partial-continuation'&&{LAKE_TEST_ACP_RELEASE_FILE:join(home,'release-first-report')})},observed:{model:model??'gpt-6.1-sol',modelProvider:'fixture',reasoningEffort:'max',authenticated:true,authMode:'chatgpt'}};
   };
   await registry.save(project.id,'codex',{enabled:true,expectedRevision:0,nodePath:process.execPath});
   await app.agents.external.probe(project.id,'codex',AbortSignal.timeout(5000));
@@ -437,6 +438,46 @@ test('group Pilot runs Codex work for a member and keeps the task, events and re
  } finally {controller.abort();}
  const followup=await f.api(path+'/messages','POST',{text:'继续已有任务',taskId:worker.task.taskId},202);
  assert.equal(followup.taskReference.taskId,worker.task.taskId);
+});
+
+test('group retries wait for the partial report to settle and carry its findings to the same external Worker',async t=>{
+ const f=await fixture(t,{count:2,acp:true,acpScenario:'group-partial-continuation',pilotReply:({event,reply,context})=>{
+  if(reply.some(message=>message.role==='tool'))return {content:'已处理本轮请求。'};
+  const current={event_id:event.id,part_key:'inspect',role_id:'role-0',quote:event.text,reason:'核对同一个项目目录'};
+  if(event.text!=='再试试')return toolCall('route_work',{...current,action:'create',title:'核对项目文件'},'dispatch-'+event.id);
+  const focus=context.focus.find(task=>task.canContinuePartial);
+  if(focus)return toolCall('route_work',{...current,action:'followup',task_id:focus.task.id},'retry-'+event.id);
+  return {content:'没有找到正在续办的任务。'};
+ }});
+ const group=await f.api(f.path+'/groups','POST',{title:'排查讨论',roleIds:['role-0','role-1'],requestId:'partial-retry'},201);
+ const path=`/api/sessions/${group.sessionId}`;
+ await f.api(`/api/sessions/${f.pilot.routerSessionId}/ai/configure`,'POST',{silentReadFiles:true});
+ await writeFile(join(await f.app.store.workspace(f.project.id),'continue-evidence.txt'),'synthetic continuation evidence');
+ const first=await f.api(path+'/messages','POST',{text:'核对项目文件清单和内容'},202);
+ const goal=await until(()=>f.app.store.list('superGoals')[0],row=>row?.reportedOutcome==='partial');
+ const oldWorker=f.app.store.require('superWorkers',goal.workerId);
+ const oldReport=f.app.store.require('superDeliveries',goal.completionReportId);
+ assert.equal(oldWorker.state,'active');
+ const retry=await f.api(path+'/messages','POST',{text:'再试试'},202);
+ const event=await until(()=>f.app.store.list('superInputs').find(row=>row.messageId===retry.id),row=>row?.disposition==='routed');
+ const resolution=f.app.store.list('superDecisions').find(decision=>decision.eventId===event.id);
+ assert.equal(resolution.action,'followup');
+ assert.equal(resolution.workerId,oldWorker.id);
+ assert.equal(f.app.store.require('superWorkers',oldWorker.id).generation,oldWorker.generation);
+ assert.equal(f.app.store.require('superGoals',goal.id).completionReportId,goal.completionReportId);
+ assert.equal(f.launches.filter(launch=>launch.mcp).length,1);
+ assert.equal(f.app.store.messages(group.sessionId).filter(message=>message.author?.kind==='specialist').length,0);
+
+ await writeFile(join(f.app.store.home,'release-first-report'),'settled');
+ const view=await until(()=>f.api(path+'/snapshot'),result=>result.messages.some(message=>message.author?.kind==='specialist'&&message.replyToMessageId===retry.id));
+ const reports=view.messages.filter(message=>message.author?.kind==='specialist');
+ assert.deepEqual(reports.map(report=>report.replyToMessageId),[first.id,retry.id]);
+ assert.ok(reports.every(report=>report.author.workerId===oldWorker.id&&report.author.taskId===goal.id&&report.author.sessionId===oldWorker.sessionId));
+ assert.match(reports[1].text,/沿用上次清单并完成内容核对/);
+ assert.equal(f.app.store.require('superGoals',goal.id).reportedOutcome,'completed');
+ assert.equal(f.app.store.list('superWorkers').length,1);
+ assert.deepEqual(f.app.store.require('superDeliveries',goal.completionReportId),oldReport);
+ assert.equal(f.launches.filter(launch=>launch.mcp).length,2);
 });
 
 test('stopping a group leaves another group involving the same specialist active',async t=>{

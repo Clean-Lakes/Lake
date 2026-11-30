@@ -19,6 +19,7 @@ export type RouterMessage = { id: string; projectId: string; sessionId: string; 
 export type RouterTask = { taskId: string; projectId: string; roleId: string; sessionId: string; title: string;
   executionGoalId?:string; jointState?:string; jointAcceptanceState?:string;
   state: string; acceptanceState: string; reportedOutcome?: "completed" | "partial"; revision: number; hash: string; updatedAt: string; createdAt?: string;
+  canContinuePartial?: boolean;
   summary?: string; archived?: boolean; resourceIds?: string[]; pendingApproval: boolean; unresolvedOperations: number;
   blockers?: { kind?: string; detail: string; observedAt?: string; recordUpdatedAt?: string; capabilityRevision?: string }[] };
 export type RouterResource = { id: string; projectId: string; name: string; kind: string; status: string; revision: number;driver?:string };
@@ -106,6 +107,7 @@ export function buildRouterContext(source: RouterContextInput) {
       selectedReferences: event.selectedReferences, attachmentMetadata: event.attachmentMetadata, clipped: Buffer.byteLength(event.payload) > previewBytes }));
     const tasks = taskRows.slice(0, taskCount).map((task) => ({ taskId: task.taskId, roleId: task.roleId, title: clip(task.title, 128),
       state: task.state, reportedOutcome: task.reportedOutcome, pendingApproval: task.pendingApproval, unresolvedOperations: task.unresolvedOperations,
+      ...(task.canContinuePartial && {canContinuePartial:true}),
       archived: task.archived === true, updatedAt: task.updatedAt, summary: clip(task.summary ?? "", summaryBytes),
       ...(task.executionGoalId && {jointState:task.jointState}),
       ref: { kind: "task", id: task.taskId, ...(task.executionGoalId && {role_id:task.roleId}), revision: task.revision, hash: task.hash },
@@ -123,6 +125,7 @@ export function buildRouterContext(source: RouterContextInput) {
         historical: true })),
       focus: tasks.slice(0, 3).map((task) => ({ task: task.ref, roleId: task.roleId, title: task.title,
         state: task.state, reportedOutcome: task.reportedOutcome, jointState:task.jointState, archived: task.archived, updatedAt: task.updatedAt,
+        ...(task.canContinuePartial && {canContinuePartial:true}),
         basis: explicit.has(task.taskId) ? "explicit_task" : recentTasks.has(task.taskId) ? "recent_dialogue" : roles.has(task.roleId) ? "source_channel" : "recent_project_task" })),
       capabilities: { observedAt: source.now, revision: capabilityRevision,
         rolesShareTools:true,workerTools: [...(source.agentTools??[]),"recall_task_context","recall_memory","list_assets", "list_project_files", ...(source.adapters.ssh ? ["inspect_host"] : []),...(source.adapters.mysql?["list_db_objects","db_table_ddl","read_db_table"]:[]), ...(source.adapters.extensions ? ["list_mcp_servers", "list_mcp_tools", "call_mcp_tool", "load_skill"] : [])],
