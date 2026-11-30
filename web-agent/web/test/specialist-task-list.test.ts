@@ -5,6 +5,7 @@ import {renderToStaticMarkup} from 'react-dom/server';
 import type {ChatGroup,SessionSnapshot,SpecialistChannelEntry,SuperWorker,Resource,ResourceTreeNode,TaskCollaboration,TaskParticipant} from '../../shared/contracts';
 import {filterSpecialistTasks,specialistResourcePaths,specialistTaskMembers,specialistTaskRows,specialistTaskTime} from '../src/specialistTaskListModel';
 import {SpecialistTaskList} from '../src/SpecialistTaskList';
+import {WorkerContextDetails} from '../src/WorkerContextUsage';
 import {ConversationReadButton} from '../src/ConversationReadMarker';
 import {TaskSpecialistAvatars} from '../src/TaskSpecialistAvatars';
 import {SpecialistAvatarProvider} from '../src/SuperRoleAvatar';
@@ -121,6 +122,31 @@ test('progress only consumes the exact task snapshot or its recorded successful 
  assert.deepEqual(rows.find(row=>row.worker.id==='b')!.progress,{completed:1,total:3});
  rows=specialistTaskRows({...source,workers:[b],active:[{...snapshot,session:{...snapshot.session,id:b.sessionId}}]});
  assert.equal(rows[0].progress,undefined,'a sibling task snapshot cannot supply progress');
+});
+
+test('task list and detail display context from the exact Worker, including missing measurements and limits',()=>{
+ const measured=worker('measured','completed'),partial=worker('partial','completed'),legacy=worker('legacy','completed');
+ measured.execution!.context={basis:'input',usedTokens:1000,windowTokens:40000,measuredAt:at};
+ partial.execution!.context={basis:'window',usedTokens:3200,measuredAt:at};
+ const liveExecution={...measured.execution!,context:{basis:'input' as const,usedTokens:10000,windowTokens:40000,outputTokens:123,measuredAt:at}};
+ const snapshot={session:{id:measured.sessionId,projectId:'project',workspaceRole:'worker'},resources:[],messages:[],
+  superagent:{task:measured.task,execution:liveExecution}} as unknown as SessionSnapshot;
+ const rows=specialistTaskRows({...source,workers:[measured,partial,legacy],active:[snapshot,{...snapshot,session:{...snapshot.session,id:legacy.sessionId}}]});
+ assert.equal(rows.find(row=>row.worker.id===legacy.id)?.context,undefined);
+ const channel={id:'channel',sessionId:'channel',projectId:'project',roleId:'ops',roleName:'服务器专员',revision:1,createdAt:at};
+ const list=renderToStaticMarkup(createElement(SpecialistTaskList,{channel,rows,onTask(){}}));
+ assert.match(list,/data-task-id="task-measured"(?:(?!<\/li>).)*上下文 25%/s);
+ assert.match(list,/data-task-id="task-partial"(?:(?!<\/li>).)*上下文 3200 tokens/s);
+ assert.match(list,/data-task-id="task-legacy"(?:(?!<\/li>).)*上下文 暂无实测/s);
+ const detail=(value:SuperWorker)=>renderToStaticMarkup(createElement(WorkerContextDetails,{execution:value.execution}));
+ const full=detail({...measured,execution:liveExecution}),unknownWindow=detail(partial),unknownUsage=detail(legacy);
+ assert.match(full,/模型上下文 .*25%/s);
+ assert.match(full,/最近请求输入<\/dt><dd>10,000 tokens/);
+ assert.match(full,/模型窗口<\/dt><dd>40,000 tokens/);
+ assert.match(full,/按输入计算的余量<\/dt><dd>30,000 tokens/);
+ assert.match(unknownWindow,/窗口未回传/);
+ assert.doesNotMatch(unknownWindow,/任务上下文占用|窗口余量/);
+ assert.match(unknownUsage,/模型上下文 <span>暂无实测/);
 });
 
 test('directory search uses only visible project metadata and tolerates broken legacy parents',()=>{

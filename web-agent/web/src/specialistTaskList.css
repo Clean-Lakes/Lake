@@ -127,6 +127,17 @@
 .specialist-task-collaborator > .super-role-avatar { flex:none; }
 .specialist-task-collaborator > :last-child,.specialist-task-context { min-width:0; overflow:hidden; white-space:nowrap; text-overflow:ellipsis; }
 .specialist-task-context { flex:1 1 120px; }
+.worker-context-summary { flex:none; white-space:nowrap; font-variant-numeric:tabular-nums; }
+.worker-context-details { margin:0 0 14px; padding:7px 0; border-block:1px solid var(--border); color:var(--text-muted); font-size:var(--font-size-toolbar); }
+.worker-context-details .worker-context-heading { font-size:inherit; color:var(--text-secondary); }
+.worker-context-heading > span { color:var(--text-muted); font-variant-numeric:tabular-nums; }
+.worker-context-unmeasured { display:flex; flex-wrap:wrap; align-items:center; gap:6px; min-height:24px; color:var(--text-secondary); }
+.worker-context-unmeasured > span { color:var(--text-muted); }
+.worker-context-meter { height:4px; margin:8px 0 12px; border-radius:2px; background:var(--surface-hover); overflow:hidden; }
+.worker-context-meter > span { display:block; height:100%; border-radius:inherit; background:var(--info); }
+.worker-context-metrics { display:flex; flex-wrap:wrap; gap:8px 24px; margin:8px 0; }
+.worker-context-metrics dd { margin:2px 0 0; color:var(--foreground); font-variant-numeric:tabular-nums; }
+.worker-context-time { font-size:var(--font-size-caption); }
 .specialist-task-chevron { grid-area:1 / 4 / 3; display:flex; align-items:center; color:var(--text-muted); opacity:.45; }
 .specialist-task-record:is(:hover,:focus-within) .specialist-task-chevron { opacity:1; }
 .specialist-task-list-count { display:flex; align-items:center; gap:8px; margin:16px 11px 0; color:var(--text-muted); font-size:var(--font-size-toolbar); }

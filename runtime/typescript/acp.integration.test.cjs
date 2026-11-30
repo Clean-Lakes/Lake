@@ -246,10 +246,15 @@ for(const pending of [false,true])test(pending?'real Codex submits partial findi
  const worker=result.workers[0],run=app.store.list('acpRuns')[0];
  assert.equal(worker?.task.state,'completed',JSON.stringify({worker,run}));assert.equal(worker.task.acceptanceState,'not_evaluated');
  assert.equal(worker.execution.backend.agent,'codex');assert.equal(worker.execution.runs[0].state,'completed');assert.equal(run.purpose,'worker');
+ assert.equal(worker.execution.context?.basis,'input');
+ assert.equal(worker.execution.context.usedTokens,10,'the latest model request supplies context input');
+ assert.equal(worker.execution.context.outputTokens,5);
+ assert.deepEqual((await api(`/api/sessions/${worker.sessionId}/snapshot`)).superagent.execution.context,worker.execution.context);
  assert.equal(worker.execution.backend.model.modelId,'gpt-6.2-astra');assert.equal(run.requestedModel,'gpt-6.2-astra');assert.equal(run.model,'gpt-6.2-astra');
  const observed=app.store.list('superOperations').find(operation=>operation.tool==='Read');assert.equal(observed.externalRunId,run.id);assert.equal(observed.status,'succeeded');
  if(pending){assert.deepEqual(app.store.get('superOperations',originalUnknown.id),originalUnknown);assert.equal(app.store.list('superOperations').length,2);assert.equal(app.store.list('superAcceptance').length,0);assert.equal(requests.length,4);}
  const page=await api(`/api/sessions/${channel.sessionId}/channel`);assert.equal(page.workers[0].execution.runs[0].id,run.id);
+ assert.deepEqual(page.workers[0].execution.context,worker.execution.context);
  assert.ok(page.workers[0].execution.runs[0].summary.includes('ACP_CODEX_ASSIGNED_REPORT'));
  const count=requests.length,again=await api(`/api/sessions/${channel.sessionId}/messages`,'POST',body,202);
  assert.equal(again.assignment.workerId,receipt.assignment.workerId);assert.equal(requests.length,count);assert.equal(app.store.list('superWorkers').length,1);await unchanged();

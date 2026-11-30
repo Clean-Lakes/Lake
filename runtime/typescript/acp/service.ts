@@ -576,6 +576,11 @@ export class LakeExternalAgents {
         if(controller.signal.aborted||!['dispatching','sent'].includes(run.dispatchPhase))return;
         if(update.kind==='input'){guard();actor.inputConsumed?.(update.inputId);}
         else if(update.kind==='usage'){run.usage=update.usage;persist();}
+        else if(update.kind==='context'){
+          if(run.purpose!=='worker'||run.childSessionId||run.agentRunId)return;
+          run.context={...update.context,measuredAt:now()};
+          persist();actor.contextChanged?.();
+        }
         else if((update.kind==='tool_update'||update.kind==='tool')&&bridgeActivity&&update.scopedTool)return;
         else if((update.kind==='tool_update'||update.kind==='tool')&&update.transient){
           if(actor.purpose==='worker'&&update.preview)actor.event(run,{kind:'tool_update',status:update.status,callId:this.redact(update.callId),

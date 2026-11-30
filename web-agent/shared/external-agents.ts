@@ -60,6 +60,10 @@ export type ExternalAgentRunSummary = {
  scope:'worker'|'child'|'segment'|'conversation';createdAt:string;updatedAt:string;summary?:string;error?:string;
  usage:{inputTokens:number;outputTokens:number}|null;
 };
-export type AgentExecutionSummary = {backend:AgentBackendRef;source:'task_assignment'|'specialist_default';assignedAt:string;runs:ExternalAgentRunSummary[];totalRuns:number};
+export type WorkerContextUsage = {
+ /** Latest request input, or current window occupancy when reported by the agent. */
+ basis:'input'|'window';usedTokens:number;windowTokens?:number;outputTokens?:number;measuredAt:string;
+};
+export type AgentExecutionSummary = {backend:AgentBackendRef;source:'task_assignment'|'specialist_default';assignedAt:string;runs:ExternalAgentRunSummary[];totalRuns:number;context?:WorkerContextUsage};
 
 export function agentBackendName(backend:AgentBackendRef){return backend.kind==='native'?'Lake Worker':externalAgentName(backend.agent);}

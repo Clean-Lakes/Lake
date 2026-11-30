@@ -12,6 +12,7 @@ import {ActivityDots} from './ActivityIndicator';
 import {AgentBackendLogo,agentTypeName} from './AgentBackendLogo';
 import {ChatGroupAvatars} from './ChatGroup';
 import {channelTaskPresentation} from './superAgentPresentation';
+import {WorkerContextSummary} from './WorkerContextUsage';
 
 export function SpecialistTaskSteps({snapshot,worker,connected}:{snapshot:SessionSnapshot;worker?:SuperWorker;connected:boolean}){
  const visible=usePageVisible();
@@ -180,6 +181,7 @@ export function SpecialistTaskList({channel,rows,sources,initialFilters,onTask,o
        {collaborators.length>2&&<small>+{collaborators.length-2}</small>}
       </span>}
       <span className="specialist-task-agent"><ExecutionAgentIcon agent={worker.execution?.backend.kind==='acp'?worker.execution.backend.agent:undefined} size={12}/>{row.agent}</span>
+      <WorkerContextSummary usage={row.context}/>
       {row.preview&&<span className="specialist-task-context" title={row.preview}>{row.preview}</span>}
      </div>
      <span className="specialist-task-chevron"><Glyph name="next" size={14}/></span>

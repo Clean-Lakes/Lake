@@ -45,6 +45,7 @@ import type {
 } from "../../web-agent/shared/contracts";
 import { HttpError, id, LakeStore, now } from "./store";
 import type { AgentHost, HostProfile, HostToolContext, TurnOutcome } from "./agent-host";
+import {contextMeasurement} from './context-usage';
 import {TaskDeadlineReached,watchTaskDeadline} from "./task-deadline";
 import type { Operation } from "./tasks";
 import { lakeCommunicationPrompt } from "./super-prompts";
@@ -181,9 +182,12 @@ export class LakeAgents {
           guard();if(!result.success)throw new HttpError(409,this.redact(result.error?.message??'工具调用未成功'));return result.output;
         }finally{this.externalCalls.delete(callId);}
       },event:(run,event)=>this.externalEvent(sessionId,run,event),
-      ...(purpose==='worker'&&!child&&{inputConsumed:(inputId:string)=>{
-        this.live.get(sessionId)?.pendingTaskInputs.delete(inputId);this.host?.inputsConsumed?.(sessionId,[inputId]);
-      }})};
+      ...(purpose==='worker'&&!child&&{
+        inputConsumed:(inputId:string)=>{
+          this.live.get(sessionId)?.pendingTaskInputs.delete(inputId);this.host?.inputsConsumed?.(sessionId,[inputId]);
+        },
+        contextChanged:()=>this.publishSessionChange(sessionId),
+      })};
   }
   private externalTool(sessionId:string,profile:HostProfile,runtime:()=>AgentRuntime,available:string[]):ToolEntry{
     const base=profile.tools[0];
@@ -208,6 +212,9 @@ export class LakeAgents {
               ? "completed"
               : "idle";
     this.store.put("sessions", sessionId, session);
+    this.publishSessionChange(sessionId,extra);
+  }
+  private publishSessionChange(sessionId:string,extra:Partial<SessionEvent>={}) {
     const event=this.store.event(sessionId, "session", extra);
     this.publish(event);
     this.host?.changed(sessionId,event);
@@ -240,6 +247,12 @@ export class LakeAgents {
         view.status = "running";
         view.turnStartedAt = now();
         break;
+      case "model_complete": {
+        if(payload.querySource!=='main_turn'||!event.turnId||String(event.turnId)!==view.rootTurnId)return;
+        const context=contextMeasurement('input',payload.usage?.inputTokens,payload.contextWindow,payload.usage?.outputTokens);
+        if(context&&this.host?.contextMeasured?.(sessionId,{...context,measuredAt:now()}))this.publishSessionChange(sessionId);
+        return;
+      }
       case "model_streaming": {
         if (!payload.delta || !["text_delta", "reasoning_delta"].includes(payload.kind)) break;
         const type = payload.kind === "reasoning_delta" ? "thinking" : "message";

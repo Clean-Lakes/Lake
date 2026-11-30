@@ -42,6 +42,7 @@ for(const scenario of ['early','normal'])test('Codex routes exact thread/turn ou
  assert.deepEqual(activity.filter(event=>event.kind==='text').map(event=>event.text),['你','你好']);
  assert.deepEqual(activity.flatMap(event=>event.kind==='tool'||event.kind==='tool_update'?[[event.kind,event.title,event.status]]:[]),[['tool','Read','running'],['tool_update','Read','completed']]);
  assert.deepEqual(activity.find(event=>event.kind==='usage'),{kind:'usage',usage:{inputTokens:10,outputTokens:5}});
+ assert.deepEqual(activity.filter(event=>event.kind==='context'),[{kind:'context',context:{basis:'input',usedTokens:7,windowTokens:8192,outputTokens:2}}]);
  assert.ok(!JSON.stringify(activity).includes('WRONG'));assert.ok(!JSON.stringify(activity).includes('LATE_OUTPUT'));
 });
 
@@ -51,6 +52,7 @@ test('Codex resumes one provider thread, excludes historical messages and subtra
  assert.equal((await adapter.exec('resumed',signal())).stopReason,'end_turn');
  assert.ok(!JSON.stringify(activity).includes('DO_NOT_REPLAY'));
  assert.deepEqual(activity.find(event=>event.kind==='usage'),{kind:'usage',usage:{inputTokens:10,outputTokens:5}});
+ assert.deepEqual(activity.filter(event=>event.kind==='context'),[{kind:'context',context:{basis:'input',usedTokens:7,windowTokens:8192,outputTokens:2}}]);
 });
 
 test('Codex refuses native approval and dynamic tool requests without forwarding business calls',async t=>{

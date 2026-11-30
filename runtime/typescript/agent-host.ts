@@ -1,5 +1,6 @@
 import type { ToolEntry, ToolExecutionContext } from "./sdk";
 import type { ExecutionPort, FileSystemPort, HttpClientPort, PermissionRuleset } from "./sdk";
+import type {WorkerContextUsage} from '../../web-agent/shared/external-agents';
 import type { LayeredMemoryActor, SessionEvent } from "../../web-agent/shared/contracts";
 import type {AgentBackendRef} from './acp/types';
 
@@ -50,6 +51,7 @@ export type TurnOutcome = {
 export interface AgentHost {
   profile(sessionId: string): HostProfile | undefined;
   currentTask?(sessionId:string):string|undefined;
+  contextMeasured?(sessionId:string,context:WorkerContextUsage):boolean;
   /** Actual same-turn input consumption, never a steering queue acknowledgement. */
   inputsConsumed?(sessionId:string,inputIds:string[]):void;
   changed(sessionId: string, event?:SessionEvent): void;

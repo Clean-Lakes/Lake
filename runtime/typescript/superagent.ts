@@ -53,7 +53,7 @@ import {TaskWatchdog, type WatchdogSample, type WatchdogRecord} from "./watchdog
 import {prepareWatchdogEvidence, watchdogEvidence, transientModelFailure, type WatchdogRetry} from "./watchdog-observation";
 import type {TurnFailure} from "./model-errors";
 import type {WatchdogFinding, WatchdogMode} from "../../web-agent/shared/contracts";
-import type {AgentBackendRef,AgentExecutionSummary,ExternalAgentId,SpecialistAgentAssignment} from '../../web-agent/shared/external-agents';
+import type {AgentBackendRef,AgentExecutionSummary,ExternalAgentId,SpecialistAgentAssignment,WorkerContextUsage} from '../../web-agent/shared/external-agents';
 import type {ExternalRun} from './acp/types';
 import {resolveCodexRunOrigins} from './acp/run-origin';
 import {externalAgentName,externalExecutionName,isExternalAgentId} from '../../web-agent/shared/external-agents';
@@ -572,6 +572,14 @@ export class LakeSuperagent implements AgentHost {
     return this.store.list<Worker>('superWorkers').filter(worker=>worker.sessionId===sessionId).sort((a,b)=>b.createdAt.localeCompare(a.createdAt))[0];
   }
   currentTask(sessionId:string){return this.pilotActors.get(sessionId)?.taskId??this.workerFor(sessionId)?.taskId;}
+  contextMeasured(sessionId:string,context:WorkerContextUsage) {
+    const actor=this.pilotActors.get(sessionId);
+    const worker=actor?this.store.get<Worker>('superWorkers',actor.id):this.workerFor(sessionId);
+    if(!worker||worker.sessionId!==sessionId||worker.state!=='active'||!this.active.has(worker.id)||
+      worker.roleSnapshot.execution?.kind==='acp'||actor&&actor.generation!==worker.generation)return false;
+    this.store.put('workerContextUsage',worker.id,context);
+    return true;
+  }
   private channelFor(sessionId: string) { return this.store.list<Channel>("superChannels").find((channel) => channel.sessionId === sessionId); }
   private projectFor(sessionId: string):SuperProject|undefined {
     const session=this.store.get<StoredSession>('sessions',sessionId);
@@ -659,7 +667,10 @@ export class LakeSuperagent implements AgentHost {
   }
   private workerExecution(worker:Worker,runs:ExternalRun[]):AgentExecutionSummary {
     const backend=worker.roleSnapshot.execution??{kind:'native'};
+    const context=backend.kind==='native' ? this.store.get<WorkerContextUsage>('workerContextUsage',worker.id) :
+      runs.findLast(run=>run.purpose==='worker'&&run.agent===backend.agent&&!run.childSessionId&&!run.agentRunId)?.context;
     return {backend,source:worker.explicitAgentAssignment?'task_assignment':'specialist_default',assignedAt:worker.createdAt,totalRuns:runs.length,
+      ...(context&&{context}),
       runs:runs.slice(-12).map(run=>({id:run.id,agent:run.agent,runtimeKind:run.runtimeKind,state:run.state,dispatchPhase:run.dispatchPhase,
         externalSessionId:run.externalSessionId,childSessionId:run.childSessionId,
         scope:run.purpose??(run.childSessionId?'child':backend.kind==='acp'&&run.agent===backend.agent?'worker':'segment'),

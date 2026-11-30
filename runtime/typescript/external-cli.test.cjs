@@ -111,9 +111,11 @@ if(agent==='claude-code'){
   }
   send({type:'system',subtype:'init',session_id,model});
   await reportViaBridge(mcp.lake);
-  send({type:'stream_event',session_id,event:{type:'message_start',message:{id:'report'}}});
+  const message={id:'report',model,usage:{input_tokens:12,cache_read_input_tokens:3000,cache_creation_input_tokens:128}};
+  send({type:'stream_event',session_id,event:{type:'message_start',message}});
   for(const text of ['ISOLATED_','CLI_REPORT'])send({type:'stream_event',session_id,event:{type:'content_block_delta',delta:{type:'text_delta',text}}});
-  send({type:'result',session_id,subtype:'success',usage:{input_tokens:3,output_tokens:5}});
+  send({type:'assistant',session_id,message:{...message,content:[{type:'text',text:'ISOLATED_CLI_REPORT'}],usage:{...message.usage,output_tokens:4}}});
+  send({type:'result',session_id,subtype:'success',usage:{input_tokens:3,output_tokens:5},modelUsage:{'other-model':{contextWindow:100000},[model]:{contextWindow:8000}}});
  });
 }else{
  const google=!!process.env.GEMINI_HOME;
@@ -186,6 +188,9 @@ if(agent==='claude-code'){
   if(google)assert.deepEqual([modelId,effort],['gemini-google-pro','extra']);
   assert.deepEqual(Object.keys(mcp),['lake']);
   assert.ok(args.includes('--process-per-session'));
+  update({sessionUpdate:'usage_update',used:3200,size:16000});
+  update({sessionUpdate:'usage_update',used:13000,size:16000},'foreign-session');
+  update({sessionUpdate:'usage_update',used:-1,size:16000});
   if(progress){
    const entry={content:'核查发布样例',priority:'medium',status:'pending'};
    const plan={sessionUpdate:'plan',entries:[entry]};
@@ -281,6 +286,14 @@ test('CLI profiles bind specialists, dispatch through the private bridge, and pu
   assert.deepEqual([run.agent,run.runtimeKind,run.model],[agent,kind,model]);
   assert.equal(run.summary,agy?openingUpdate+'\n\nISOLATED_CLI_REPORT':'ISOLATED_CLI_REPORT');
   assert.deepEqual(run.usage,{inputTokens:3,outputTokens:5});
+  const {measuredAt,...context}=run.context;
+  assert.ok(Number.isFinite(Date.parse(measuredAt)));
+  assert.deepEqual(context,agy?{basis:'window',usedTokens:3200,windowTokens:16000}:
+   {basis:'input',usedTokens:3140,windowTokens:8000,outputTokens:4});
+  const taskPage=await request('/api/sessions/'+channel.sessionId+'/channel');
+  assert.deepEqual(taskPage.workers.find(row=>row.id===run.workerId)?.execution?.context,run.context);
+  const taskDetail=await request('/api/sessions/'+run.sessionId+'/snapshot');
+  assert.deepEqual(taskDetail.superagent.execution.context,run.context);
   const proseEvents=run.events.filter(event=>event.kind==='text');
   assert.equal(proseEvents.at(-1).publicText,run.summary);
   const worker=app.store.require('superWorkers',receipt.assignment.workerId);

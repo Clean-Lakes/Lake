@@ -1,6 +1,6 @@
 import type { ToolEntry } from '../sdk';
 
-import type {ClaudeGateway,CliAuthentication,CodexProjectOverrides,ExternalAgentId,ExternalAgentStatus as PublicAgentStatus,ExternalRuntimeKind,StoredExternalAgentId} from '../../../web-agent/shared/external-agents';
+import type {ClaudeGateway,CliAuthentication,CodexProjectOverrides,ExternalAgentId,ExternalAgentStatus as PublicAgentStatus,ExternalRuntimeKind,StoredExternalAgentId,WorkerContextUsage} from '../../../web-agent/shared/external-agents';
 export type {ExternalAgentId,AgentBackendRef} from '../../../web-agent/shared/external-agents';
 type ProfileFields = CodexProjectOverrides & {
   schemaVersion:3;projectId:string;revision:number;enabled:boolean;sourceFingerprint:string;updatedAt:string;
@@ -58,6 +58,7 @@ export type ExternalRun = {
   externalSessionId?: string; createdAt: string; updatedAt: string;
   stopReason?: string; summary?: string; error?: string; events: ExternalEvent[];
   usage: {inputTokens:number;outputTokens:number} | null;
+  context?:WorkerContextUsage;
 };
 export type ExternalEvent = {
   sequence: number; kind: 'text' | 'tool' | 'tool_update' | 'status'; text?: string;
@@ -80,6 +81,7 @@ export type ExternalActor = {
   guard: () => void; tools: ToolEntry[];
   executeTool: (name: string, input: unknown, callId: string, signal: AbortSignal) => Promise<unknown>;
   event: (run: ExternalRun, event: ExternalEvent) => void;
+  contextChanged?: () => void;
   inputConsumed?: (inputId:string) => void;
 };
 export type ExternalResult = {

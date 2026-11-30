@@ -2114,6 +2114,9 @@ test("native Pilot creates a stable specialist and independent Worker, with evid
   const snapshot = await f.api(`/api/sessions/${worker.sessionId}/snapshot`);
   assert.equal(snapshot.session.workspaceRole, "worker");
   assert.equal(snapshot.superagent.task.taskId, worker.task.taskId);
+  const {measuredAt,...context}=snapshot.superagent.execution.context;
+  assert.ok(Number.isFinite(Date.parse(measuredAt)));
+  assert.deepEqual(context,{basis:'input',usedTokens:10,windowTokens:128000,outputTokens:3});
   assert.equal(snapshot.superagent.goal.items[0].status, "completed");
   const operations = f.app.store.list("superOperations");
   assert.equal(operations.length, 1);
@@ -2123,12 +2126,14 @@ test("native Pilot creates a stable specialist and independent Worker, with evid
   const routerRequest = f.requests.find((request) => request.tools?.some((tool) => tool.function.name === "route_work"));
   for(const name of ["Bash","Read","Write","Agent"])assert.ok(routerRequest.tools.some(tool=>tool.function.name===name), "Pilot shares general agent capabilities");
   const channel = await f.api(`/api/sessions/${result.channels[0].sessionId}/channel`);
+  assert.deepEqual(channel.workers[0].execution.context,snapshot.superagent.execution.context);
   assert.ok(channel.entries.some((entry) => entry.message?.author?.workerId === worker.id));
   await f.restart();
   const restored = await f.api(`/api/projects/${f.project.id}/superagent`);
   assert.equal(restored.project.routerSessionId, project.routerSessionId);
   assert.equal(restored.channels[0].id, result.channels[0].id);
   assert.equal(restored.workers[0].task.state, "completed");
+  assert.deepEqual(restored.workers[0].execution.context,snapshot.superagent.execution.context);
   const calls = f.calls;
   await new Promise((resolve) => setTimeout(resolve, 75));
   assert.equal(f.calls, calls, "restart must not replay an accepted task");
