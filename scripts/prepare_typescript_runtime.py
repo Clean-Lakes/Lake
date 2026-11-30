@@ -70,7 +70,7 @@ def prepare_node():
     arch = "arm64" if key[1] in ("arm64", "aarch64") else "x64"
     name = f"node-v{LOCK['node']}-{system}-{arch}"
     archive = CACHE / (name + (".zip" if system == "win" else ".tar.gz"))
-    download(f"https://nodejs.org/dist/v{LOCK['node']}/{name}.tar.gz", archive, NODE_SHA256[key])
+    download(f"https://nodejs.org/dist/v{LOCK['node']}/{archive.name}", archive, NODE_SHA256[key])
     directory = CACHE / name
     if not directory.exists():
         if system == "win":
