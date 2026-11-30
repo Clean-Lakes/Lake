@@ -15,7 +15,10 @@ function formatOccupancy(usage:WorkerContextUsage){
 
 export function WorkerContextSummary({usage}:{usage?:WorkerContextUsage}){
  const title=usage?`${measurementLabel(usage)} ${tokenText(usage.usedTokens)}${usage.windowTokens?` / ${tokenText(usage.windowTokens)}`:''}`:undefined;
- return <span className="worker-context-summary" title={title}>上下文 {usage?formatOccupancy(usage):'暂无实测'}</span>;
+ return <span className="worker-context-summary" data-measured={!!usage||undefined} title={title}>
+  上下文 {usage?formatOccupancy(usage):'暂无实测'}
+  {usage?.windowTokens&&<span className="worker-context-count"> · {compactCount.format(usage.usedTokens)} / {compactCount.format(usage.windowTokens)}</span>}
+ </span>;
 }
 
 export function WorkerContextDetails({execution}:{execution?:AgentExecutionSummary}){
@@ -35,6 +38,6 @@ export function WorkerContextDetails({execution}:{execution?:AgentExecutionSumma
    {usage.windowTokens&&<div><dt>{usage.basis==='window'?'窗口余量':'按输入计算的余量'}</dt><dd>{tokenText(Math.max(0,usage.windowTokens-usage.usedTokens))}</dd></div>}
    {usage.outputTokens!==undefined&&<div><dt>最近请求输出</dt><dd>{tokenText(usage.outputTokens)}</dd></div>}
   </dl>
-  <time className="worker-context-time" dateTime={usage.measuredAt}>测量于 {new Date(usage.measuredAt).toLocaleString('zh-CN',{hour12:false})}</time>
+  {usage.measuredAt&&<time className="worker-context-time" dateTime={usage.measuredAt}>测量于 {new Date(usage.measuredAt).toLocaleString('zh-CN',{hour12:false})}</time>}
  </details>;
 }

@@ -128,6 +128,8 @@
 .specialist-task-collaborator > :last-child,.specialist-task-context { min-width:0; overflow:hidden; white-space:nowrap; text-overflow:ellipsis; }
 .specialist-task-context { flex:1 1 120px; }
 .worker-context-summary { flex:none; white-space:nowrap; font-variant-numeric:tabular-nums; }
+.worker-context-summary[data-measured] { color:var(--text-secondary); }
+.worker-context-count { color:var(--text-muted); }
 .worker-context-details { margin:0 0 14px; padding:7px 0; border-block:1px solid var(--border); color:var(--text-muted); font-size:var(--font-size-toolbar); }
 .worker-context-details .worker-context-heading { font-size:inherit; color:var(--text-secondary); }
 .worker-context-heading > span { color:var(--text-muted); font-variant-numeric:tabular-nums; }

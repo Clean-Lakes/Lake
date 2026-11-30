@@ -1404,6 +1404,7 @@ export async function startLakeServer(options: ServerOptions) {
     const pending = join(options.data, `.runtime-${id()}`);
     await writeFile(pending, encode({ origin, token, pid: process.pid }), { mode: 0o600 });
     await rename(pending, runtimePath);
+    superagent.restoreWorkerContexts();
   } catch (error) {
     await close();
     throw error;

@@ -56,6 +56,7 @@ import type {WatchdogFinding, WatchdogMode} from "../../web-agent/shared/contrac
 import type {AgentBackendRef,AgentExecutionSummary,ExternalAgentId,SpecialistAgentAssignment,WorkerContextUsage} from '../../web-agent/shared/external-agents';
 import type {ExternalRun} from './acp/types';
 import {resolveCodexRunOrigins} from './acp/run-origin';
+import {recordedCodexContexts} from './acp/codex-history';
 import {externalAgentName,externalExecutionName,isExternalAgentId} from '../../web-agent/shared/external-agents';
 import {externalAgentIds} from './acp/catalog';
 
@@ -163,6 +164,8 @@ export class LakeSuperagent implements AgentHost {
   private lastProject = "";
   private businessQueues = new Map<string, Promise<void>>();
   private taskStops = new Map<string, Promise<void>>();
+  private readonly contextRestoreAbort=new AbortController();
+  private contextRestore?:Promise<void>;
   private heartbeat: ReturnType<typeof setInterval>;
   private watchdogTimer: ReturnType<typeof setInterval>;
   constructor(readonly store: LakeStore, readonly agents: LakeAgents, readonly security?: LakeSecurity, readonly extensions?: LakeExtensions, readonly ssh?:LakeSSH,readonly mysql?:LakeMySQL,readonly execution?:LakeExecution, private readonly watchdogClock = Date.now,readonly configuration?:PilotConfiguration, readonly services?:LakeServiceResources, allowWatchdogModeOverrides = true, catalogChanged?:()=>void) {
@@ -580,6 +583,42 @@ export class LakeSuperagent implements AgentHost {
     this.store.put('workerContextUsage',worker.id,context);
     return true;
   }
+  restoreWorkerContexts(){
+    this.contextRestore??=this.readWorkerContexts(this.contextRestoreAbort.signal).catch(()=>{});
+  }
+  private async readWorkerContexts(signal:AbortSignal){
+    const workers=this.store.list<Worker>('superWorkers');
+    const savedRuns=this.store.list<ExternalRun>('acpRuns');
+    const codexRuns:ExternalRun[]=[];
+    const sessionCounts=new Map<string,number>();
+    for(const worker of workers){
+      sessionCounts.set(worker.sessionId,(sessionCounts.get(worker.sessionId)??0)+1);
+      if(worker.roleSnapshot.execution?.kind!=='acp'||worker.roleSnapshot.execution.agent!=='codex')continue;
+      const run=this.directWorkerRun('codex',this.workerRuns(worker,savedRuns));
+      if(run&&!run.context&&run.externalSessionId&&['answered','sent'].includes(run.dispatchPhase)&&
+        !['running','starting'].includes(run.state))codexRuns.push(run);
+    }
+    for await(const {run,context} of recordedCodexContexts(this.store.home,this.store.data,this.agents.external.registry.local.home,codexRuns,signal)){
+      const current=this.store.get<ExternalRun>('acpRuns',run.id);
+      if(!current||current.context||current.updatedAt!==run.updatedAt||current.externalSessionId!==run.externalSessionId||
+        current.projectId!==run.projectId||current.sessionId!==run.sessionId||current.workerId!==run.workerId||current.taskId!==run.taskId||current.contextId!==run.contextId)continue;
+      this.store.put('acpRuns',run.id,{...current,context});
+      this.agents.publish(this.store.event(run.sessionId,'session'));
+    }
+    for(const worker of workers){
+      if(signal.aborted)return;
+      if(worker.inline||worker.roleSnapshot.execution?.kind==='acp'||['active','queued'].includes(worker.state)||
+        sessionCounts.get(worker.sessionId)!==1||this.store.get('workerContextUsage',worker.id))continue;
+      const session=this.store.get<StoredSession>('sessions',worker.sessionId);
+      if(session?.workspaceRole!=='worker'||session.projectId!==worker.projectId)continue;
+      const context=await this.agents.recordedWorkerInput(worker.sessionId,worker.projectId).catch(()=>undefined);
+      if(signal.aborted)return;
+      const current=this.store.get<Worker>('superWorkers',worker.id);
+      if(!context||!current||current.generation!==worker.generation||['active','queued'].includes(current.state)||this.store.get('workerContextUsage',worker.id))continue;
+      this.store.put('workerContextUsage',worker.id,context);
+      this.agents.publish(this.store.event(worker.sessionId,'session'));
+    }
+  }
   private channelFor(sessionId: string) { return this.store.list<Channel>("superChannels").find((channel) => channel.sessionId === sessionId); }
   private projectFor(sessionId: string):SuperProject|undefined {
     const session=this.store.get<StoredSession>('sessions',sessionId);
@@ -665,10 +704,13 @@ export class LakeSuperagent implements AgentHost {
       run.workerId===worker.id&&run.taskId===worker.taskId&&run.sessionId===worker.sessionId)
       .sort((a,b)=>a.createdAt.localeCompare(b.createdAt)||a.id.localeCompare(b.id));
   }
+  private directWorkerRun(agent:ExternalRun['agent'],runs:ExternalRun[]){
+    return runs.findLast(run=>run.purpose==='worker'&&run.agent===agent&&!run.childSessionId&&!run.agentRunId);
+  }
   private workerExecution(worker:Worker,runs:ExternalRun[]):AgentExecutionSummary {
     const backend=worker.roleSnapshot.execution??{kind:'native'};
     const context=backend.kind==='native' ? this.store.get<WorkerContextUsage>('workerContextUsage',worker.id) :
-      runs.findLast(run=>run.purpose==='worker'&&run.agent===backend.agent&&!run.childSessionId&&!run.agentRunId)?.context;
+      this.directWorkerRun(backend.agent,runs)?.context;
     return {backend,source:worker.explicitAgentAssignment?'task_assignment':'specialist_default',assignedAt:worker.createdAt,totalRuns:runs.length,
       ...(context&&{context}),
       runs:runs.slice(-12).map(run=>({id:run.id,agent:run.agent,runtimeKind:run.runtimeKind,state:run.state,dispatchPhase:run.dispatchPhase,
@@ -3821,6 +3863,8 @@ export class LakeSuperagent implements AgentHost {
   }
   async close() {
     this.closed = true; clearInterval(this.heartbeat); clearInterval(this.watchdogTimer);
+    this.contextRestoreAbort.abort();
+    await this.contextRestore;
     await this.conversations.close();
     await this.watchdog.close();
     for (const interaction of this.interactions.values()) interaction.reject(new HttpError(409, "Lake 正在退出"));

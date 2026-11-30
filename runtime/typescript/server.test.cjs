@@ -2135,6 +2135,12 @@ test("native Pilot creates a stable specialist and independent Worker, with evid
   assert.equal(restored.workers[0].task.state, "completed");
   assert.deepEqual(restored.workers[0].execution.context,snapshot.superagent.execution.context);
   const calls = f.calls;
+  f.app.store.delete('workerContextUsage',worker.id);
+  await f.restart();
+  const history = await until(() => f.api(`/api/sessions/${worker.sessionId}/snapshot`), result=>!!result.superagent?.execution?.context);
+  assert.deepEqual(history.superagent.execution.context,{basis:'input',usedTokens:10});
+  const restoredChannel=await f.api(`/api/sessions/${result.channels[0].sessionId}/channel`);
+  assert.deepEqual(restoredChannel.workers[0].execution.context,history.superagent.execution.context);
   await new Promise((resolve) => setTimeout(resolve, 75));
   assert.equal(f.calls, calls, "restart must not replay an accepted task");
 });

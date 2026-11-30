@@ -135,7 +135,7 @@ test('task list and detail display context from the exact Worker, including miss
  assert.equal(rows.find(row=>row.worker.id===legacy.id)?.context,undefined);
  const channel={id:'channel',sessionId:'channel',projectId:'project',roleId:'ops',roleName:'服务器专员',revision:1,createdAt:at};
  const list=renderToStaticMarkup(createElement(SpecialistTaskList,{channel,rows,onTask(){}}));
- assert.match(list,/data-task-id="task-measured"(?:(?!<\/li>).)*上下文 25%/s);
+ assert.match(list,/data-task-id="task-measured"(?:(?!<\/li>).)*上下文 25%.*?1万 \/ 4万/s);
  assert.match(list,/data-task-id="task-partial"(?:(?!<\/li>).)*上下文 3200 tokens/s);
  assert.match(list,/data-task-id="task-legacy"(?:(?!<\/li>).)*上下文 暂无实测/s);
  const detail=(value:SuperWorker)=>renderToStaticMarkup(createElement(WorkerContextDetails,{execution:value.execution}));

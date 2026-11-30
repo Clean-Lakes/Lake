@@ -201,7 +201,8 @@ for(const pending of [false,true])test(pending?'real Codex submits partial findi
   }catch(error){fixtureError=error;res.writeHead(500);res.end('Isolated fixture rejected request');}
  });
  await new Promise(resolve=>provider.listen(0,'127.0.0.1',resolve));
- const app=await startLakeServer({home,codexHome:join(home,'local-codex'),data:join(home,'data'),port:0,staticRoot:web});
+ const options={home,codexHome:join(home,'local-codex'),data:join(home,'data'),port:0,staticRoot:web};
+ let app=await startLakeServer(options);
  t.after(async()=>{await app.close();provider.closeAllConnections();await new Promise(resolve=>provider.close(resolve));await rm(home,{recursive:true,force:true});});
  const api=async(path,method='GET',data,expected=200)=>{
   const res=await fetch(app.origin+path,{method,headers:{Authorization:'Bearer '+app.token,'Content-Type':'application/json'},body:data===undefined?undefined:JSON.stringify(data)});
@@ -259,6 +260,23 @@ for(const pending of [false,true])test(pending?'real Codex submits partial findi
  const count=requests.length,again=await api(`/api/sessions/${channel.sessionId}/messages`,'POST',body,202);
  assert.equal(again.assignment.workerId,receipt.assignment.workerId);assert.equal(requests.length,count);assert.equal(app.store.list('superWorkers').length,1);await unchanged();
  assert.ok(requests.every(request=>request.model==='gpt-6.2-astra'&&request.reasoning?.effort==='max'));
+ if(!pending){
+  const {context:liveContext,...oldRun}=run;
+  app.store.put('acpRuns',run.id,oldRun);
+  await app.close();app=await startLakeServer(options);
+  let recovered;
+  for(let attempt=0;attempt<100;attempt++){
+   recovered=(await api(`/api/sessions/${channel.sessionId}/channel`)).workers[0].execution.context;
+   if(recovered)break;
+   await new Promise(resolve=>setTimeout(resolve,30));
+  }
+  assert.equal(recovered?.usedTokens,liveContext.usedTokens);
+  assert.equal(recovered.windowTokens,liveContext.windowTokens);
+  assert.equal(recovered.outputTokens,liveContext.outputTokens);
+  assert.ok(Date.parse(recovered.measuredAt)>=Date.parse(run.createdAt)&&Date.parse(recovered.measuredAt)<=Date.parse(run.updatedAt));
+  assert.deepEqual((await api(`/api/sessions/${worker.sessionId}/snapshot`)).superagent.execution.context,recovered);
+  assert.equal(requests.length,count,'history recovery never sends a model request');
+ }
 });
 
 test('real Codex reads a cached API login and detects logout without a Lake key or model request',{skip:!adapter,timeout:90000},async t=>{

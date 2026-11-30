@@ -120,6 +120,15 @@ export class LakeAgents {
     });
     return new LakeAgents(store, sessions, publish,codexHome);
   }
+  async recordedWorkerInput(sessionId:string,projectId:string) {
+    const sessionID=sessionId as SessionId;
+    if((await this.sessions.getSession(sessionID))?.projectID!==projectId)return;
+    const usage=await this.sessions.queryTaskUsage({sessionID});
+    const input=usage.inputBaselineBySource.main_turn;
+    // The SDK returns the last input baseline for this source, including its
+    // historical cache accounting, but has no request time or window here.
+    if(input>0)return contextMeasurement('input',input);
+  }
   private externalEvent(sessionId:string,run:ExternalRun,event:ExternalEvent){
     const worker=this.store.get<any>('superWorkers',run.workerId);
     if(!worker||worker.generation!==run.generation||worker.taskId!==run.taskId)return;
