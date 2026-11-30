@@ -317,8 +317,9 @@ test("KoKo native shell and specialist exec use separate channels, audited token
   assert.ok(!archived.data.ResourceIDs.includes(r.id));
   const assertHost=()=>execution.security.host(f.project.id,r.id);
   assert.equal(assertHost(),"allow");
-  assert.throws(()=>run("whoami"),{status:403});
-  assert.throws(()=>run("/usr/bin/whoami > /tmp/identity"),{status:403});
+  assert.equal((await run("whoami")).status,"completed");
+  assert.equal(wire.at(-1),"whoami");
+  assert.equal(f.app.store.list("commandExecutions").at(-1).readOnly,false);
   const probe="/usr/bin/whoami";
   assert.equal((await run(probe)).status,"completed");
   assert.equal(wire.at(-1),probe);
@@ -336,6 +337,7 @@ test("KoKo native shell and specialist exec use separate channels, audited token
     db.prepare("UPDATE security_authority_events SET actor_id='local-user'").run();
     assert.throws(assertHost,{status:403});
     assert.throws(()=>run(probe),{status:403});
+    assert.throws(()=>run("whoami"),{status:403});
     assert.equal(f.state.tickets.length,ticketCount);
     db.prepare("UPDATE security_authority_events SET actor_id='host'").run();
   } finally { db.close(); }

@@ -3908,13 +3908,21 @@ test('default resource delegation creates a missing specialist and reuses its st
  assert.ok(f.requests.every(r=>!r.tools.some(t=>['work_begin','work_update'].includes(t.function.name))));
  assert.equal(f.app.store.list('superOperations').filter(o=>o.tool==='Bash'&&o.status==='succeeded').length,2);
 });
-test('Pilot directly executes native Bash with its own canonical task and no specialist role', {skip:process.platform!=='darwin'},async t=>{
- const {f,project,send}=await fullAgentTask(t,'super-full-pilot-shell');await send();
+test('Pilot executes native Bash on the current local resource with an empty automatic catalog snapshot', {skip:process.platform!=='darwin'},async t=>{
+ const {f,project,send}=await fullAgentTask(t,'super-full-pilot-shell');
+ const {archived}=await seedInheritedCatalog(f,['resource.resolve','local.execute','command.diagnostics','terminal.execute'],[]);
+ const resource=f.app.store.catalog().resources.find(r=>r.projectId===f.project.id&&r.kind==='local');
+ await send();
  const state=await until(()=>f.api(`/api/projects/${f.project.id}/superagent`),s=>s.workers[0]?.task.state==='completed');
  assert.equal(state.channels.length,0);assert.equal(state.workers[0].roleName,'Pilot');
  const operation=f.app.store.list('superOperations').find(o=>o.tool==='Bash');assert.equal(operation.status,'succeeded');assert.match(operation.output.stdout,/ACTUAL_NATIVE_SHELL/);assert.ok(operation.commandExecutionId);
+ assert.equal(operation.resourceId,resource.id);
+ assert.deepEqual(f.app.store.get('legacyProjectPolicies',f.project.id),archived);
  assert.equal(state.workers[0].task.acceptanceState,"not_evaluated");assert.ok(f.requests[0].tools.some(tool=>tool.function.name==='Bash'));
  assert.ok(f.requests.every(r=>!r.tools.some(t=>['work_begin','work_update'].includes(t.function.name))));
+ const other=await f.api('/api/projects','POST',{name:'Other project'});
+ const foreign=f.app.store.catalog().resources.find(r=>r.projectId===other.id&&r.kind==='local');
+ assert.throws(()=>f.app.execution.security.command(f.project.id,foreign.id),{status:403});
 });
 test('native Bash background work is joined before Pilot task acceptance',{skip:process.platform!=='darwin'},async t=>{
  const {f,project,send}=await fullAgentTask(t,'super-full-pilot-background');await send();

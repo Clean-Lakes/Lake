@@ -2,7 +2,7 @@ const { DatabaseSync } = require("node:sqlite");
 const fs = require("node:fs/promises");
 const { join } = require("node:path");
 
-async function seedInheritedCatalog(f, capabilities) {
+async function seedInheritedCatalog(f, capabilities, resourceIds) {
   const {store} = f.app, projectId = f.project.id;
   const adk = join(store.data,"adk"), path = join(adk,"sessions.sqlite");
   const storeID = "a".repeat(64), recoveryEpoch = "b".repeat(64);
@@ -13,7 +13,7 @@ async function seedInheritedCatalog(f, capabilities) {
   }),{mode:0o600});
   const policy = {
     SchemaVersion:1,ProjectID:projectId,Mode:"legacy",Revision:1,Confirmed:true,StoreID:storeID,RecoveryEpoch:recoveryEpoch,
-    ResourceIDs:store.catalog().resources.filter(r=>r.projectId===projectId&&!r.jumpServer).map(r=>r.id),
+    ResourceIDs:resourceIds ?? store.catalog().resources.filter(r=>r.projectId===projectId&&!r.jumpServer).map(r=>r.id),
     Rules:capabilities.map(Capability=>({Capability,Effect:"allow"})),
   };
   const archived = {projectId,revision:1,mode:"legacy",readOnly:true,data:policy};
