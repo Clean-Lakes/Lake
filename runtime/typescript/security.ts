@@ -140,13 +140,17 @@ export class LakeSecurity {
       } finally { db.close(); }
     } catch { return false; }
   }
-  private followsJumpServerCatalog(resource: Resource, policy: any, control: any): boolean {
+  private followsSSHCatalog(resource: Resource, policy: any, control: any, allowJumpServerRead: boolean): boolean {
     const ref = resource.jumpServer;
-    if (resource.kind !== "ssh" || !ref || this.store.get("navigationTrash", "project:" + resource.projectId))
+    if (resource.kind !== "ssh" || (!ref && !resource.ssh) || (ref && !allowJumpServerRead) ||
+        this.store.get("navigationTrash", "project:" + resource.projectId))
       return false;
-    const binding = this.store.get<JumpServerBinding>("jumpServerBindings", resource.projectId);
-    return binding?.state === "ready" && binding.id === ref.bindingId && binding.projectId === resource.projectId &&
-      this.followsLegacyCatalog(resource.projectId, policy, control);
+    if (ref) {
+      const binding = this.store.get<JumpServerBinding>("jumpServerBindings", resource.projectId);
+      if (binding?.state !== "ready" || binding.id !== ref.bindingId || binding.projectId !== resource.projectId)
+        return false;
+    }
+    return this.followsLegacyCatalog(resource.projectId, policy, control);
   }
   network(projectId:string,address:string,resourceId?:string):'allow'|'ask' {
     this.check();this.store.project(projectId);let url:URL;try{url=new URL(address);}catch{throw new HttpError(400,'网页地址无效');}
@@ -190,7 +194,7 @@ export class LakeSecurity {
     const path=join(this.store.home,'security/control.json');
     const control=existsSync(path)?JSON.parse(readFileSync(path,'utf8')):undefined;
     if(control&&(policy.StoreID!==control.storeID||policy.RecoveryEpoch!==control.recoveryEpoch))throw new HttpError(409,'原项目安全身份已失效');
-    if(!policy.ResourceIDs.includes(resourceId)&&(!provenReadOnly||!this.followsJumpServerCatalog(resource,policy,control)))
+    if(!policy.ResourceIDs.includes(resourceId)&&!this.followsSSHCatalog(resource,policy,control,provenReadOnly))
       throw new HttpError(403,'原项目策略不允许此命令资源');
     if(resource.kind==='local'&&policy.DenyLocal)throw new HttpError(403,'原项目策略禁止本机命令执行');
     let decision:'allow'|'ask'='allow';
@@ -220,7 +224,7 @@ export class LakeSecurity {
     if(!policy.ResourceIDs.includes(resourceId)){
       this.store.project(projectId);
       // Only the original host-managed policy follows the current project catalog.
-      if(driver!=='postgres'||!this.followsLegacyCatalog(projectId,policy,control))
+      if(!this.followsLegacyCatalog(projectId,policy,control))
         throw new HttpError(403,'原项目策略不允许此数据库范围');
     }
     const operation = capability === 'db.write' ? '写入' : '读取';
@@ -250,7 +254,7 @@ export class LakeSecurity {
     const path=join(this.store.home,'security/control.json');
     const control=existsSync(path)?JSON.parse(readFileSync(path,'utf8')):undefined;
     if(control&&(policy.StoreID!==control.storeID||policy.RecoveryEpoch!==control.recoveryEpoch))throw new HttpError(409,'原项目安全身份已失效');
-    if(!policy.ResourceIDs.includes(resourceId)&&!this.followsJumpServerCatalog(resource,policy,control))
+    if(!policy.ResourceIDs.includes(resourceId)&&!this.followsSSHCatalog(resource,policy,control,true))
       throw new HttpError(403,'原项目策略不允许此主机范围，或策略需核实');
     let result:'allow'|'ask'='allow';
     for(const capability of ['command.diagnostics','resource.resolve']){

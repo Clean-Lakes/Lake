@@ -4,6 +4,7 @@ const { mkdtemp, mkdir, writeFile, readFile, access } = require("node:fs/promise
 const { tmpdir } = require("node:os");
 const { join } = require("node:path");
 const { createServer } = require("node:http");
+const { seedInheritedCatalog } = require('./test-fixtures/inherited-catalog.cjs');
 const { enableNativeSpecialistFixture } = require('./test-fixtures/native-specialists.cjs');
 process.env.LAKE_TS_IMPORT_ONLY = "1";
 const { startLakeServer, previewLegacyMigration, rollbackMigration, sessionArchiveName, legacySessionArchiveName } = require("../../bin/lake-runtime/server.cjs");
@@ -3437,11 +3438,17 @@ test('SSH changed-key persistence failure retains the old trust and sends no aut
 
 test('independent Worker uses an exact approved SSH diagnostic profile and accepts only its real receipt', {skip:process.platform!=='darwin'},async(t)=>{
  let releaseDiagnostic;const diagnosticsGate=new Promise(resolve=>{releaseDiagnostic=resolve;});t.after(()=>releaseDiagnostic());
- const f=await fixture(t,'super-host'),server=await sshFixture(t,diagnosticsGate),resource=await sshResource(f,server);
+ const f=await fixture(t,'super-host'),server=await sshFixture(t,diagnosticsGate);
+ const {archived}=await seedInheritedCatalog(f,['resource.manage','resource.resolve','command.diagnostics','terminal.execute']);
+ const resource=await sshResource(f,server);
+ assert.ok(!archived.data.ResourceIDs.includes(resource.id));
  const terminal=await openSSHTerminal(f,resource);await until(()=>f.api(terminal.base+'/history'),h=>h.terminal.status==='ready');await f.api(terminal.base+'/disconnect','POST',{});
  const authenticated=server.auths,project=await f.api(`/api/projects/${f.project.id}/superagent`,'POST',{});
- await f.api(`/api/sessions/${project.routerSessionId}/ai/configure`,'POST',{silentCommands:false});
- await f.api(`/api/sessions/${project.routerSessionId}/messages`,'POST',{text:'读取该 SSH 主机当前系统指标。'},202);
+ await f.api(`/api/sessions/${project.routerSessionId}/ai/configure`,'POST',{silentCommands:false,blockUnreferencedAssets:true});
+ const label=`@${resource.name}`;
+ await f.api(`/api/sessions/${project.routerSessionId}/messages`,'POST',{
+  text:label+' 读取当前系统指标。',resourceIds:[resource.id],mentions:[{kind:'resource',id:resource.id,label,start:0,end:label.length}],
+ },202);
  const state=await until(()=>f.api(`/api/projects/${f.project.id}/superagent`),value=>value.channels[0]?.needsConfirmation),worker=state.workers[0];
  const channel=await f.api(`/api/sessions/${state.channels[0].sessionId}/channel`);assert.ok(channel.active.some(s=>s.ai.pending?.call.name==='inspect_host'));
  const pending=(await f.api(`/api/sessions/${worker.sessionId}/ai`)).pending;assert.equal(pending.call.name,'inspect_host');assert.equal(server.auths,authenticated);
@@ -3636,7 +3643,7 @@ test('Pilot stop endpoint cancels a real SDK Worker awaiting approval after its 
  assert.equal((await f.api(`/api/projects/${f.project.id}/superagent`)).workers[0].assignmentState,'stopped');
 });
 
-test('native Worker executes scoped MySQL metadata and table count with actual protocol receipts',async t=>{
+test('native Worker reads metadata and counts from a MySQL resource added to an inherited project catalog',async t=>{
  const {mysqlServer}=require('./mysql-fixture.cjs');
  const wire=await mysqlServer(t,(connection,sql)=>{
   if(sql.startsWith('SHOW CREATE'))connection.writeTextResult([{Table:'sample',DDL:'CREATE TABLE `sample` (`id` int)'}],[{name:'Table'},{name:'DDL'}]);
@@ -3644,11 +3651,16 @@ test('native Worker executes scoped MySQL metadata and table count with actual p
   else connection.writeTextResult([{name:'fixture_database'}],[{name:'name'}]);
  });
  const f=await fixture(t,'super-mysql-read');
+ const {archived}=await seedInheritedCatalog(f,['resource.manage','resource.resolve','db.read']);
  const asset=await f.api(`/api/projects/${f.project.id}/resources`,'POST',{name:'fixture MySQL',kind:'database',settings:{driver:'mysql',host:'127.0.0.1',port:wire.port,username:'fixture',password:'private-fixture-mysql',tls:false,sslmode:'disable',database:''}});
  assert.doesNotMatch(JSON.stringify(asset),/private-fixture-mysql/);
+ assert.ok(!archived.data.ResourceIDs.includes(asset.id));
  const project=await f.api(`/api/projects/${f.project.id}/superagent`,'POST',{});
- await f.api(`/api/sessions/${project.routerSessionId}/ai/configure`,'POST',{silentReadSQL:true,maxSteps:30});
- await f.api(`/api/sessions/${project.routerSessionId}/messages`,'POST',{text:'读取 fixture MySQL 的表结构和行数，不修改数据库。'},202);
+ await f.api(`/api/sessions/${project.routerSessionId}/ai/configure`,'POST',{silentReadSQL:true,maxSteps:30,blockUnreferencedAssets:true});
+ const label=`@${asset.name}`;
+ await f.api(`/api/sessions/${project.routerSessionId}/messages`,'POST',{
+  text:label+' 读取表结构和行数。',resourceIds:[asset.id],mentions:[{kind:'resource',id:asset.id,label,start:0,end:label.length}],
+ },202);
  const state=await until(()=>f.api(`/api/projects/${f.project.id}/superagent`),s=>s.workers[0]?.task.state==='completed');
  const operations=f.app.store.list('superOperations').filter(o=>o.goalId===state.workers[0].task.taskId);
  for(const name of ['list_db_objects','db_table_ddl','read_db_table'])assert.ok(operations.some(o=>o.tool===name&&o.status==='succeeded'&&o.databaseConfigurationHash));
@@ -3656,6 +3668,8 @@ test('native Worker executes scoped MySQL metadata and table count with actual p
  assert.doesNotMatch(JSON.stringify(f.requests)+JSON.stringify(operations),/private-fixture-mysql/);
  assert.equal(state.workers[0].task.acceptanceState,"not_evaluated");
  const receipt=operations.find(o=>o.tool==='read_db_table');
+ assert.equal(receipt.resourceId,asset.id);
+ assert.deepEqual(f.app.store.get('legacyProjectPolicies',f.project.id),archived);
  assert.doesNotThrow(()=>f.app.superagent.ledger.revalidate(receipt));
  await writeFile(join(f.home,'secrets',asset.settings.credentialRef),JSON.stringify({password:'rotated-private-fixture-mysql'}),{mode:0o600});
  assert.throws(()=>f.app.superagent.ledger.revalidate(receipt),/MySQL|数据库/);
@@ -3684,7 +3698,7 @@ async function postgresWorker(t, mode, affectedRows, inheritCatalog = false) {
   const wire = await postgresServer(t, affectedRows);
   const f = await fixture(t, mode);
   const inherited = inheritCatalog
-    ? await require("./test-fixtures/inherited-catalog.cjs").seedInheritedCatalog(f, ["resource.manage","resource.resolve","db.read","db.write"])
+    ? await seedInheritedCatalog(f, ["resource.manage","resource.resolve","db.read","db.write"])
     : undefined;
   const asset = await f.api(`/api/projects/${f.project.id}/resources`, "POST", {
     kind:"database", name:"fixture PostgreSQL", settings:{driver:"postgres", host:"127.0.0.1", port:wire.port,
@@ -3919,13 +3933,27 @@ test('local Bash cannot read private Lake data even through a valid read command
  await until(()=>f.api(`/api/projects/${f.project.id}/superagent`),s=>s.workers[0]?.assignmentState==='parked');
  const op=f.app.store.list('superOperations').find(o=>o.tool==='Bash');assert.equal(op.status,'failed');assert.doesNotMatch(JSON.stringify(f.requests)+JSON.stringify(op),/NEVER_MODEL_PRIVATE_SENTINEL/);
 });
-test('a Worker uses saved SSH credentials for general Bash commands beyond fixed diagnostics',{skip:process.platform!=='darwin'},async t=>{
- const {f,project,send}=await fullAgentTask(t,'super-full-worker-ssh'),server=await sshFixture(t),resource=await sshResource(f,server);
- await send();
- const state=await until(()=>f.api(`/api/projects/${f.project.id}/superagent`),s=>s.workers.length===1),worker=state.workers[0];
+test('a Worker runs general Bash on a direct SSH resource added to an inherited project catalog',{skip:process.platform!=='darwin'},async t=>{
+ const {f,project}=await fullAgentTask(t,'super-full-worker-ssh'),server=await sshFixture(t);
+ const {archived,path}=await seedInheritedCatalog(f,['resource.manage','resource.resolve','command.diagnostics','terminal.execute']);
+ const resource=await sshResource(f,server);
+ assert.ok(!archived.data.ResourceIDs.includes(resource.id));
+ const session=`/api/sessions/${project.routerSessionId}`;
+ await f.api(session+'/ai/configure','POST',{blockUnreferencedAssets:true});
+ const label=`@${resource.name}`;
+ await f.api(session+'/messages','POST',{
+  text:label+' 请执行测试命令并核对输出。',resourceIds:[resource.id],mentions:[{kind:'resource',id:resource.id,label,start:0,end:label.length}],
+ },202);
  const done=await until(()=>f.api(`/api/projects/${f.project.id}/superagent`),s=>s.workers[0]?.task.state==='completed');
  const operation=f.app.store.list('superOperations').find(o=>o.tool==='Bash');assert.equal(operation.resourceId,resource.id);assert.match(operation.output.stdout,/ACTUAL_NATIVE_SHELL/);assert.equal(done.workers[0].task.acceptanceState,"not_evaluated");assert.ok(server.requests.some(request=>request.command.includes('ACTUAL_NATIVE_SHELL')&&!request.pty));
  assert.doesNotMatch(JSON.stringify(f.requests)+JSON.stringify(operation),new RegExp(server.password));
+ assert.deepEqual(f.app.store.get('legacyProjectPolicies',f.project.id),archived);
+ const authority=new (require('node:sqlite').DatabaseSync)(path);
+ try {
+  authority.prepare("UPDATE security_authority_events SET actor_id='local-user'").run();
+  assert.throws(()=>f.app.execution.security.command(f.project.id,resource.id),/原项目策略不允许此命令资源/);
+  assert.throws(()=>f.app.execution.security.host(f.project.id,resource.id),/原项目策略不允许此主机范围/);
+ } finally {authority.close();}
 });
 
 test('a pre-command SSH connection failure can retry through the real SDK and accept only the fresh result',{skip:process.platform!=='darwin'},async t=>{
