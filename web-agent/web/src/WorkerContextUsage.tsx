@@ -1,4 +1,6 @@
 import type {AgentExecutionSummary,WorkerContextUsage} from '../../shared/external-agents';
+import type {WorkSession} from '../../shared/contracts';
+import {ContextUsageRing} from './ContextUsageRing';
 import {DisclosureSummary} from './DisclosureSummary';
 
 const fullCount=new Intl.NumberFormat('zh-CN');
@@ -6,25 +8,33 @@ const compactCount=new Intl.NumberFormat('zh-CN',{notation:'compact',maximumFrac
 const percentFormat=new Intl.NumberFormat('zh-CN',{style:'percent',maximumFractionDigits:1});
 const tokenText=(count:number)=>`${fullCount.format(count)} tokens`;
 const measurementLabel=(usage:WorkerContextUsage)=>usage.basis==='window'?'窗口已用':'最近请求输入';
+const occupancyRatio=(usage?:WorkerContextUsage)=>usage?.windowTokens?usage.usedTokens/usage.windowTokens:undefined;
 
 function formatOccupancy(usage:WorkerContextUsage){
- const ratio=usage.windowTokens?usage.usedTokens/usage.windowTokens:undefined;
+ const ratio=occupancyRatio(usage);
  if(ratio===undefined)return `${compactCount.format(usage.usedTokens)} tokens`;
  return ratio>0&&ratio<0.001?'<0.1%':percentFormat.format(ratio);
 }
 
-export function WorkerContextSummary({usage}:{usage?:WorkerContextUsage}){
- const title=usage?`${measurementLabel(usage)} ${tokenText(usage.usedTokens)}${usage.windowTokens?` / ${tokenText(usage.windowTokens)}`:''}`:undefined;
- return <span className="worker-context-summary" data-measured={!!usage||undefined} title={title}>
-  上下文 {usage?formatOccupancy(usage):'暂无实测'}
-  {usage?.windowTokens&&<span className="worker-context-count"> · {compactCount.format(usage.usedTokens)} / {compactCount.format(usage.windowTokens)}</span>}
+export function WorkerContextIndicator({usage,id,status}:{usage?:WorkerContextUsage;id:string;status?:WorkSession['status']}){
+ const ratio=occupancyRatio(usage);
+ let label='上下文 暂无实测';
+ if(usage){
+  const measurement=measurementLabel(usage);
+  label=usage.windowTokens
+   ? `上下文 ${formatOccupancy(usage)} · ${measurement} ${fullCount.format(usage.usedTokens)} / ${tokenText(usage.windowTokens)}`
+   : `上下文 · ${measurement} ${tokenText(usage.usedTokens)} · 窗口未回传`;
+ }
+ return <span className="worker-context-indicator ai-context-usage" data-session-status={status} title={label}>
+  <ContextUsageRing percent={ratio===undefined?undefined:ratio*100} size={18}/>
+  <span className="visually-hidden" id={id}>{label}</span>
  </span>;
 }
 
 export function WorkerContextDetails({execution}:{execution?:AgentExecutionSummary}){
  const usage=execution?.context;
  if(!usage)return <div className="worker-context-details worker-context-unmeasured">模型上下文 <span>暂无实测</span></div>;
- const fraction=usage.windowTokens?usage.usedTokens/usage.windowTokens:undefined;
+ const fraction=occupancyRatio(usage);
  const meter=fraction===undefined?undefined:Math.min(100,fraction*100);
  const windowLabel=execution?.backend.kind==='native'?'配置窗口':'模型窗口';
  const summary=formatOccupancy(usage);

@@ -12,7 +12,7 @@ import {ActivityDots} from './ActivityIndicator';
 import {AgentBackendLogo,agentTypeName} from './AgentBackendLogo';
 import {ChatGroupAvatars} from './ChatGroup';
 import {channelTaskPresentation} from './superAgentPresentation';
-import {WorkerContextSummary} from './WorkerContextUsage';
+import {WorkerContextIndicator} from './WorkerContextUsage';
 
 export function SpecialistTaskSteps({snapshot,worker,connected}:{snapshot:SessionSnapshot;worker?:SuperWorker;connected:boolean}){
  const visible=usePageVisible();
@@ -158,6 +158,9 @@ export function SpecialistTaskList({channel,rows,sources,initialFilters,onTask,o
     const collaborators=row.members.slice(1);
     const names=collaborators.map(member=>member.name).join('、');
     const descriptionId=`${id}-${worker.id}`;
+    const contextId=`${descriptionId}-context`;
+    const contextStatus=row.needsConfirmation?'waiting_approval':row.moving?'investigating':
+     worker.task.state==='completed'?'completed':worker.task.state==='failed'?'failed':undefined;
     const updated=specialistTaskTime(row.updatedAt);
     return <li className="specialist-task-record" key={`task:${worker.id}`} data-task-id={worker.task.taskId} data-session-id={worker.sessionId}>
      <div className="specialist-task-start">
@@ -166,8 +169,10 @@ export function SpecialistTaskList({channel,rows,sources,initialFilters,onTask,o
        <span className="visually-hidden" id={descriptionId}>参与专员：{row.members.map(member=>member.name).join('、')}</span>
       </>:<TaskSpecialistAvatars members={row.members} descriptionId={descriptionId} connected={connected}/>}
      </div>
-     <button type="button" className="specialist-task-open" aria-label={`查看任务：${worker.task.title}`} aria-describedby={descriptionId}
-      onClick={()=>onTask(worker,filters)}><strong title={worker.task.title}>{worker.task.title}</strong></button>
+     <button type="button" className="specialist-task-open" aria-label={`查看任务：${worker.task.title}`} aria-describedby={`${descriptionId} ${contextId}`}
+      onClick={()=>onTask(worker,filters)}><strong title={worker.task.title}>{worker.task.title}</strong>
+      <WorkerContextIndicator id={contextId} usage={row.context} status={contextStatus}/>
+     </button>
      <span className="specialist-task-when">
       {connected&&row.needsConfirmation?<span className="specialist-task-status" data-state="waiting">待确认</span>:connected&&row.moving&&
        <span className="specialist-task-status" data-state="running"><ActivityDots compact/>执行中{progress&&<span role="progressbar"
@@ -181,7 +186,6 @@ export function SpecialistTaskList({channel,rows,sources,initialFilters,onTask,o
        {collaborators.length>2&&<small>+{collaborators.length-2}</small>}
       </span>}
       <span className="specialist-task-agent"><ExecutionAgentIcon agent={worker.execution?.backend.kind==='acp'?worker.execution.backend.agent:undefined} size={12}/>{row.agent}</span>
-      <WorkerContextSummary usage={row.context}/>
       {row.preview&&<span className="specialist-task-context" title={row.preview}>{row.preview}</span>}
      </div>
      <span className="specialist-task-chevron"><Glyph name="next" size={14}/></span>

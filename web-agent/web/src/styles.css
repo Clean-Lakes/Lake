@@ -956,7 +956,8 @@ a { color: inherit; }
 .ai-controls .ai-controls-identity { align-items: center; gap: 10px; flex-wrap: wrap; }
 .ai-context-usage { position: relative; }
 .ai-context-trigger { display: inline-flex; align-items: center; gap: 5px; border: 0; background: transparent; padding: 3px 5px; color: var(--text-secondary); }
-.ai-context-trigger svg { width: 23px; height: 23px; flex-shrink: 0; transform: rotate(-90deg); fill: none; stroke-width: 2; }
+.ai-context-trigger svg { width: 23px; height: 23px; flex-shrink: 0; }
+.ai-context-trigger svg, .context-usage-ring { transform: rotate(-90deg); fill: none; stroke-width: 2; }
 .ai-context-track { stroke: var(--border); }
 .ai-context-fill { stroke: var(--session-state-color, var(--text-secondary)); stroke-linecap: round; }
 .ai-context-trigger:focus-visible { outline: 2px solid var(--focus-outline); outline-offset: 2px; }

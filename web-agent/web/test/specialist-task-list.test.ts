@@ -84,7 +84,7 @@ test('compact avatar groups cap visible portraits and keep every name accessible
  assert.doesNotMatch(html,/data-motion="working"|<button/);
  assert.match(html,/id="team-members">参与专员：服务器专员、同名专员、同名专员、同名专员、同名专员、同名专员/);
  const list=renderToStaticMarkup(createElement(SpecialistTaskList,{channel:channels[0],rows:specialistTaskRows({...source,workers:[own]}),onTask(){}}));
- assert.match(list,/data-collaborative="true"/);assert.match(list,/aria-describedby="[^"]+-owner"/);
+ assert.match(list,/data-collaborative="true"/);assert.match(list,/aria-describedby="([^"\s]+-owner) \1-context"/);
  assert.match(list,/aria-label="查看任务：同名检查任务"/);
 });
 
@@ -135,9 +135,14 @@ test('task list and detail display context from the exact Worker, including miss
  assert.equal(rows.find(row=>row.worker.id===legacy.id)?.context,undefined);
  const channel={id:'channel',sessionId:'channel',projectId:'project',roleId:'ops',roleName:'服务器专员',revision:1,createdAt:at};
  const list=renderToStaticMarkup(createElement(SpecialistTaskList,{channel,rows,onTask(){}}));
- assert.match(list,/data-task-id="task-measured"(?:(?!<\/li>).)*上下文 25%.*?1万 \/ 4万/s);
- assert.match(list,/data-task-id="task-partial"(?:(?!<\/li>).)*上下文 3200 tokens/s);
- assert.match(list,/data-task-id="task-legacy"(?:(?!<\/li>).)*上下文 暂无实测/s);
+ const markup=(id:string)=>list.match(new RegExp(`data-task-id="task-${id}".*?</li>`,'s'))?.[0]??'';
+ assert.equal(list.match(/class="context-usage-ring"/g)?.length,3);
+ assert.match(markup('measured'),/stroke-dasharray="25 100"/);
+ assert.match(markup('measured'),/title="上下文 25% · 最近请求输入 10,000 \/ 40,000 tokens"/);
+ assert.match(markup('measured'),/aria-describedby="[^"]+-measured-context"/);
+ assert.match(markup('partial'),/title="上下文 · 窗口已用 3,200 tokens · 窗口未回传"/);
+ assert.match(markup('legacy'),/title="上下文 暂无实测"/);
+ assert.doesNotMatch(markup('partial')+markup('legacy'),/ai-context-fill/);
  const detail=(value:SuperWorker)=>renderToStaticMarkup(createElement(WorkerContextDetails,{execution:value.execution}));
  const full=detail({...measured,execution:liveExecution}),unknownWindow=detail(partial),unknownUsage=detail(legacy);
  assert.match(full,/模型上下文 .*25%/s);

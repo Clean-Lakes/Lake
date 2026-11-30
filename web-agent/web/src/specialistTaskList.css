@@ -73,8 +73,8 @@
  content:""; position:absolute; left:calc(var(--task-row-inset) + var(--task-avatar-width) + var(--task-row-gap));
  right:var(--task-row-inset); bottom:-1px; height:1px; background:color-mix(in srgb,var(--border) 62%,transparent); pointer-events:none;
 }
-.specialist-task-open { grid-area:1 / 2; min-width:0; padding:0; border:0; background:transparent; color:var(--foreground); font:inherit; text-align:start; cursor:pointer; }
-.specialist-task-open > strong { display:block; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; font-size:var(--font-size-ui); line-height:1.45; font-weight:var(--font-weight-medium); }
+.specialist-task-open { grid-area:1 / 2; display:flex; align-items:center; gap:6px; min-width:0; padding:0; border:0; background:transparent; color:var(--foreground); font:inherit; text-align:start; cursor:pointer; }
+.specialist-task-open > strong { display:block; flex:1 1 auto; min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; font-size:var(--font-size-ui); line-height:1.45; font-weight:var(--font-weight-medium); }
 .specialist-task-open::before { content:""; position:absolute; inset:0; border-radius:var(--radius-settings-control); corner-shape:var(--corner-window); }
 .specialist-task-open:focus-visible { outline:none; }
 .specialist-task-open:focus-visible::before { outline:2px solid var(--focus-outline); outline-offset:-2px; }
@@ -127,9 +127,7 @@
 .specialist-task-collaborator > .super-role-avatar { flex:none; }
 .specialist-task-collaborator > :last-child,.specialist-task-context { min-width:0; overflow:hidden; white-space:nowrap; text-overflow:ellipsis; }
 .specialist-task-context { flex:1 1 120px; }
-.worker-context-summary { flex:none; white-space:nowrap; font-variant-numeric:tabular-nums; }
-.worker-context-summary[data-measured] { color:var(--text-secondary); }
-.worker-context-count { color:var(--text-muted); }
+.worker-context-indicator { position:relative; z-index:1; display:grid; place-items:center; flex:none; inline-size:20px; block-size:20px; }
 .worker-context-details { margin:0 0 14px; padding:7px 0; border-block:1px solid var(--border); color:var(--text-muted); font-size:var(--font-size-toolbar); }
 .worker-context-details .worker-context-heading { font-size:inherit; color:var(--text-secondary); }
 .worker-context-heading > span { color:var(--text-muted); font-variant-numeric:tabular-nums; }
