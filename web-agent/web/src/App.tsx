@@ -55,7 +55,7 @@ import {applyLiveText} from './liveTextUpdates';
 import {SessionStatusDot} from './SessionStatusDot';
 import {sreSessionPresentation} from './sreSessionPresentation';
 import {workGoalPresentation} from './workGoalPresentation';
-import {ComposerMentions,useMentionExtensions,mentionOptionId} from "./ComposerMentions";
+import {ComposerMentions,useMentionExtensions,mentionRowId} from "./ComposerMentions";
 import {LakePilotControl} from './LakePilotControl';
 import {PilotHeaderState} from './PilotHeaderState';
 import {PilotActiveSpecialists} from './PilotActiveSpecialists';
@@ -63,7 +63,8 @@ import {sessionBadgeState} from './sessionBadgeState';
 import {pilotIslandModel} from './pilotIslandModel';
 import './pilotIsland.css';
 import './pilot.css';
-import {composerMentionQuery,type ComposerMentionQuery,appendComposerMention,appendResourceMention,composerMessage,composerResourceIds,selectComposerMention,filterMentions,mentionOptions,nextMentionCategory,type MentionCategory,type MentionOption} from "./composerMentionState";
+import {composerMentionQuery,composerMentionRows,type ComposerMentionQuery,appendComposerMention,appendResourceMention,composerMessage,composerResourceIds,selectComposerMention,mentionOptions,nextMentionCategory,type MentionCategory,type MentionOption,type MentionRow} from "./composerMentionState";
+import {projectResourceTree,readExpandedResourceFolders} from "./resource-tree-model";
 import {ComposerSurface} from "./ComposerSurface";
 import {ComposerTextInput,type ComposerInputHandle} from "./ComposerTextInput";
 import {AppSelect} from "./AppSelect";
@@ -376,7 +377,9 @@ function AppContent() {
   const [modeSaving,setModeSaving]=useState<ReadonlySet<string>>(()=>new Set());
   const modeSaveSessions=useRef(new Set<string>());
   const [modelMenu, setModelMenu] = useState<AvailableModels & { loading: boolean }>({ loading: false, models: [], message: "" });
-  const [mention, setMention] = useState<(ComposerMentionQuery & {index:number}) | null>(null);
+  const [mention, setMention] = useState<(ComposerMentionQuery & {activeKey?:string}) | null>(null);
+  const [mentionCategory, setMentionCategory] = useState<MentionCategory>("all");
+  const [expandedMentionFolders, setExpandedMentionFolders] = useState<string[]>([]);
   const messageInputRef = useRef<ComposerInputHandle>(null);
   const [pendingOperation, setPendingOperation] = useState("");
   const messageSending=useRef(false);
@@ -667,8 +670,6 @@ function AppContent() {
         streamCursor.current = Math.max(streamCursor.current, fresh.cursor);
         setCatalog(current => current ? {
           ...current,
-          resources: [...current.resources.filter(resource => resource.projectId !== fresh.session.projectId), ...fresh.resources],
-          resourceTree: fresh.resourceTree ? [...(current.resourceTree ?? []).filter(node => node.projectId !== fresh.session.projectId), ...fresh.resourceTree] : current.resourceTree,
           sessions: current.sessions.some(session => session.id === fresh.session.id)
             ? current.sessions.map(session => session.id === fresh.session.id ? fresh.session : session)
             : [...current.sessions, fresh.session],
@@ -1544,28 +1545,56 @@ function AppContent() {
     setSnapshot(current => current?.session.id === saved.id ? {...current, session: {...current.session, title: saved.title, updatedAt: saved.updatedAt}} : current);
     notify("会话名称已更新");
   }
-  /** Only explicitly selected, enabled extensions become message references. */
-  const mentionable = sessionId ? (activeSnapshot?.resources ?? catalog?.resources.filter(resource => resource.projectId === selectedSession?.projectId) ?? []) : [];
-  const [mentionCategory,setMentionCategory]=useState<MentionCategory>("all");
-  const mentionExtensions=useMentionExtensions(!!mention,sessionId);
+  const mentionProjectId = sessionId ? selectedSession?.projectId : undefined;
+  const catalogResources = catalog?.resources;
+  const catalogResourceTree = catalog?.resourceTree;
+  const mentionable = useMemo(() => mentionProjectId
+    ? catalogResources?.filter(resource => resource.projectId === mentionProjectId) ?? []
+    : [], [catalogResources, mentionProjectId]);
+  const mentionOpen = !!mention;
+  const mentionTree = useMemo(() => mentionOpen && mentionProjectId
+    ? projectResourceTree(mentionProjectId, catalogResourceTree ?? [], mentionable)
+    : [], [mentionOpen, mentionProjectId, catalogResourceTree, mentionable]);
+  const mentionExtensions=useMentionExtensions(mentionOpen,sessionId);
   const mentionWorkspace=isChatGroup?pilotConversation:pilotWorkspace.workspace;
   const mentionSpecialists=mentionWorkspace?.project.projectId===selectedSession?.projectId?mentionWorkspace?.channels:undefined;
-  const allMentionOptions=mentionOptions(mentionable,mentionExtensions.skills,mentionExtensions.servers,!isChatGroup&&!!activeSnapshot?.sre?.enabled,mentionSpecialists);
+  const {skills: mentionSkills, servers: mentionServers} = mentionExtensions;
+  const mentionSre = !isChatGroup && !!activeSnapshot?.sre?.enabled;
+  const allMentionOptions = useMemo(() => mentionOptions(mentionable, mentionSkills, mentionServers, mentionSre, mentionSpecialists),
+    [mentionable, mentionSkills, mentionServers, mentionSre, mentionSpecialists]);
   const canMentionFromGroupStart=canCompose&&sessionConnected&&!historyPending&&!pendingOperation;
-  const mentionMatches=mention?filterMentions(allMentionOptions,mention.query,mentionCategory):[];
-  const mentionIndex=Math.min(mention?.index??0,Math.max(0,mentionMatches.length-1));
+  const mentionQuery = mention?.query;
+  const mentionRows = useMemo(() => mentionQuery === undefined ? [] : composerMentionRows(allMentionOptions, mentionTree, expandedMentionFolders, mentionQuery, mentionCategory),
+    [allMentionOptions, mentionTree, expandedMentionFolders, mentionQuery, mentionCategory]);
+  const mentionTreeView = mentionQuery === "" && (mentionCategory === "all" || mentionCategory === "resource" || mentionCategory === "jumpserver");
+  const mentionIndex = Math.max(0, mentionRows.findIndex(row => row.key === mention?.activeKey));
+  const activeMentionRow = mentionRows[mentionIndex];
+  const activeMentionKey = activeMentionRow?.key;
+  const setActiveMention = useCallback((key: string) => {
+    setMention(current => current && current.activeKey !== key ? {...current, activeKey: key} : current);
+  }, []);
+  useLayoutEffect(() => {
+    if (activeMentionKey && mention?.activeKey !== activeMentionKey) setActiveMention(activeMentionKey);
+  }, [activeMentionKey, mention?.activeKey, setActiveMention]);
   const closeComposerMention=useCallback(()=>setMention(null),[]);
   const focusMessageInput=useCallback(()=>messageInputRef.current?.focus({preventScroll:true}),[]);
+  function changeMentionCategory(category: MentionCategory) {
+    setMentionCategory(category);
+    setMention(current => current && {...current, activeKey: undefined});
+  }
   function syncMention(value: string, caret: number) {
     const query=composerMentionQuery(value,caret);
-    if(query&&query.start!==mention?.start)setMentionCategory("all");
-    setMention(query?{...query,index:0}:null);
+    if (query && query.start !== mention?.start) {
+      setMentionCategory("all");
+      setExpandedMentionFolders(mentionProjectId ? readExpandedResourceFolders(mentionProjectId) : []);
+    }
+    setMention(query);
   }
   function moveMentionCaret(start:number,end:number) {
     if(!mention)return;
     const query=composerMentionQuery(messageDraft,start,end);
     if(!query||query.start!==mention.start)setMention(null);
-    else if(query.query!==mention.query)setMention({...query,index:0});
+    else if(query.query!==mention.query)setMention(query);
   }
   function insertMention(option: MentionOption) {
     const input=messageInputRef.current;
@@ -1575,6 +1604,17 @@ function AppContent() {
     setMentionRefs(references);
     setMessageDraft(next);
     requestAnimationFrame(()=>{input.focus({preventScroll:true});input.setSelectionRange(position,position);});
+  }
+  function selectMentionRow(row: MentionRow) {
+    if (row.kind === "option") {
+      insertMention(row.option);
+      return;
+    }
+    setActiveMention(row.key);
+    setExpandedMentionFolders(current => current.includes(row.folderId)
+      ? current.filter(id => id !== row.folderId)
+      : [...current, row.folderId]);
+    focusMessageInput();
   }
   function mentionGroupMember(roleId:string,origin:DOMRectReadOnly) {
     if(!canMentionFromGroupStart||!selectedChatGroup?.members.some(member=>member.roleId===roleId&&!member.unavailable))return;
@@ -2444,11 +2484,10 @@ function AppContent() {
           {groupStartMembers.length>0&&<ChatGroupStart key={sessionId} members={groupStartMembers} disabled={!canMentionFromGroupStart} inert={!!mention} onMention={mentionGroupMember}/>}
           <ComposerSurface sessionId={sessionId} dragging={attachmentDragOver} pinnedOpen={composerPinnedOpen} modelBrand={composerPreviewBrand}>
           {pilotTaskReference&&!pilotTaskReference.sent&&<div className="composer-task-context" aria-live="polite"><PilotTaskReferenceChip task={pilotTaskReference} members={pilotTaskMembers} onClear={()=>selectPilotTask()}/></div>}
-          {mention && <ComposerMentions options={mentionMatches} allOptions={allMentionOptions}
-            index={mentionIndex} query={mention.query} category={mentionCategory}
-            onActive={index=>setMention(current=>current&&current.index!==index?{...current,index}:current)}
-            onCategory={kind=>{setMentionCategory(kind);setMention({...mention,index:0});}}
-            onSelect={insertMention} loading={mentionExtensions.loading} error={mentionExtensions.error}
+          {mention && <ComposerMentions rows={mentionRows} allOptions={allMentionOptions}
+            index={mentionIndex} query={mention.query} category={mentionCategory} tree={mentionTreeView}
+            onActive={setActiveMention} onCategory={changeMentionCategory}
+            onSelect={selectMentionRow} loading={mentionExtensions.loading} error={mentionExtensions.error}
             onReload={mentionExtensions.reload} onClose={closeComposerMention} onFocusInput={focusMessageInput}
             onImport={()=>{
               const target=projectList.find(item=>item.id===selectedSession?.projectId);
@@ -2463,16 +2502,25 @@ function AppContent() {
               setImageDraft(images=>images.filter(image=>image.id!==id));
               messageInputRef.current?.focus({preventScroll:true});
             }}/>
-          {composerModelConfigured && imageDraft.length > 0 && !acceptsInlineImages && <p className="composer-image-hint" role="status">当前模型不接受图片输入，请切换模型或在模型设置中手动调整。</p>}<div className="composer-body"><ComposerTextInput key={sessionId} completion={composerCompletion} references={mentionRefs} renderReference={ref=><>{ref.kind==="role"?<RoleMentionAvatar id={ref.resourceId} name={ref.label.slice(1)} size={14}/>:ref.kind==="resource"?<ResourceIcon kind={resourceMap.get(ref.resourceId)?.jumpServer ? "jumpserver" : resourceMap.get(ref.resourceId)?.kind ?? "ssh"} size={13}/>:<Glyph name={ref.kind==="skill"?"book":"plug"} size={13}/>}<span>{ref.label.slice(1)}</span>{ref.kind!=="resource"&&<small>{ref.kind==="role"?"专员":ref.kind==="skill"?"Skill":"MCP"}</small>}</>} id="message-input" ref={messageInputRef} aria-label={"给 Lake 的消息"} role="combobox" aria-haspopup="listbox" aria-autocomplete={mention?"list":undefined} aria-expanded={!!mention} aria-controls={mention?"composer-mention-options":undefined} aria-activedescendant={mention&&mentionMatches[mentionIndex]?mentionOptionId(mentionMatches[mentionIndex]!):undefined} placeholder={queueMode ? "继续输入，稍后发送…" : activeSnapshot?.conversationMode === "plan" ? "描述目标或修改意见，Lake 会先制定计划…" : pendingApproval ? "可以继续讨论，操作由确认按钮单独处理" : pilotTaskReference ? "接着问这项任务…" : continuousPilot&&turnActive ? "继续发送新任务或补充要求…" : groupStartMembers.length ? "描述你想处理的事…" : "想让 Lake 帮你做什么？"} value={messageDraft} onPaste={event => { const files = clipboardFiles(event.clipboardData); if (!files.length) return; event.preventDefault(); void attachFiles(files); }} onCaretMove={moveMentionCaret} onChange={(value,refs,caret)=>{setMessageDraft(value);setMentionRefs(refs);syncMention(value,caret);}} disabled={!sessionConnected || !!pendingOperation} onCompositionStart={() => messageComposition.current.start()} onCompositionEnd={() => messageComposition.current.end()} onBlur={() => { messageComposition.current = new CompositionGuard(); }} onKeyDown={event => {
+          {composerModelConfigured && imageDraft.length > 0 && !acceptsInlineImages && <p className="composer-image-hint" role="status">当前模型不接受图片输入，请切换模型或在模型设置中手动调整。</p>}<div className="composer-body"><ComposerTextInput key={sessionId} completion={composerCompletion} references={mentionRefs} renderReference={ref=><>{ref.kind==="role"?<RoleMentionAvatar id={ref.resourceId} name={ref.label.slice(1)} size={14}/>:ref.kind==="resource"?<ResourceIcon kind={resourceMap.get(ref.resourceId)?.jumpServer ? "jumpserver" : resourceMap.get(ref.resourceId)?.kind ?? "ssh"} size={13}/>:<Glyph name={ref.kind==="skill"?"book":"plug"} size={13}/>}<span>{ref.label.slice(1)}</span>{ref.kind!=="resource"&&<small>{ref.kind==="role"?"专员":ref.kind==="skill"?"Skill":"MCP"}</small>}</>} id="message-input" ref={messageInputRef} aria-label={"给 Lake 的消息"} role="combobox" aria-haspopup={mentionTreeView?"tree":"listbox"} aria-autocomplete={mention?"list":undefined} aria-expanded={!!mention} aria-controls={mention?"composer-mention-options":undefined} aria-activedescendant={activeMentionRow?mentionRowId(activeMentionRow):undefined} placeholder={queueMode ? "继续输入，稍后发送…" : activeSnapshot?.conversationMode === "plan" ? "描述目标或修改意见，Lake 会先制定计划…" : pendingApproval ? "可以继续讨论，操作由确认按钮单独处理" : pilotTaskReference ? "接着问这项任务…" : continuousPilot&&turnActive ? "继续发送新任务或补充要求…" : groupStartMembers.length ? "描述你想处理的事…" : "想让 Lake 帮你做什么？"} value={messageDraft} onPaste={event => { const files = clipboardFiles(event.clipboardData); if (!files.length) return; event.preventDefault(); void attachFiles(files); }} onCaretMove={moveMentionCaret} onChange={(value,refs,caret)=>{setMessageDraft(value);setMentionRefs(refs);syncMention(value,caret);}} disabled={!sessionConnected || !!pendingOperation} onCompositionStart={() => messageComposition.current.start()} onCompositionEnd={() => messageComposition.current.end()} onBlur={() => { messageComposition.current = new CompositionGuard(); }} onKeyDown={event => {
             if (messageComposition.current.ignores(event.nativeEvent)) return;
             if (mention) {
               if (event.key === "Escape") { event.preventDefault(); event.stopPropagation(); setMention(null); return; }
               const category=nextMentionCategory(mentionCategory,allMentionOptions,event);
-              if(category!==null){event.preventDefault();setMentionCategory(category);setMention({...mention,index:0});return;}
-              if (!mentionMatches.length) { if(event.key==="Enter")event.preventDefault(); return; }
-              if (event.key === "ArrowDown") { event.preventDefault(); setMention({ ...mention, index: (mentionIndex + 1) % mentionMatches.length }); return; }
-              if (event.key === "ArrowUp") { event.preventDefault(); setMention({ ...mention, index: (mentionIndex - 1 + mentionMatches.length) % mentionMatches.length }); return; }
-              if ((event.key === "Enter" || event.key === "Tab") && !event.repeat && !event.metaKey && !event.ctrlKey && !event.altKey && !event.shiftKey) { event.preventDefault(); insertMention(mentionMatches[mentionIndex]!); return; }
+              if(category!==null){event.preventDefault();changeMentionCategory(category);return;}
+              if (!activeMentionRow) { if(event.key==="Enter")event.preventDefault(); return; }
+              if (event.key === "ArrowDown" || event.key === "ArrowUp") {
+                event.preventDefault();
+                const step = event.key === "ArrowDown" ? 1 : -1;
+                const nextIndex = (mentionIndex + step + mentionRows.length) % mentionRows.length;
+                setActiveMention(mentionRows[nextIndex]!.key);
+                return;
+              }
+              if ((event.key === "Enter" || event.key === "Tab") && !event.metaKey && !event.ctrlKey && !event.altKey && !event.shiftKey) {
+                event.preventDefault();
+                if (!event.repeat) selectMentionRow(activeMentionRow);
+                return;
+              }
             }
             if (isSendKey(event.nativeEvent, sendShortcut)) { event.preventDefault(); event.currentTarget.closest("form")?.requestSubmit(); }
           }}/></div><div className="composer-foot" data-running={executionStoppable || undefined}>

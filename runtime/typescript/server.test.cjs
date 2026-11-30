@@ -4,6 +4,7 @@ const { mkdtemp, mkdir, writeFile, readFile, access } = require("node:fs/promise
 const { tmpdir } = require("node:os");
 const { join } = require("node:path");
 const { createServer } = require("node:http");
+const { seedInheritedCatalog } = require('./test-fixtures/inherited-catalog.cjs');
 const { enableNativeSpecialistFixture } = require('./test-fixtures/native-specialists.cjs');
 process.env.LAKE_TS_IMPORT_ONLY = "1";
 const { startLakeServer, previewLegacyMigration, rollbackMigration, sessionArchiveName, legacySessionArchiveName } = require("../../bin/lake-runtime/server.cjs");
@@ -1222,6 +1223,22 @@ function superReply(request, mode, home) {
     if(!names.includes('read_db_table'))return call('read_db_table',{...pins,db:'fixture_database',table:'sample',mode:'count'});
     if(!names.includes('work_finish'))return finish('真实 MySQL 只读事务已读取表结构及行数 42。','finish-mysql');
     return {content:'本次已读取 MySQL 表结构，行数为 42；不声称跨库一致。'};
+  }
+  if (mode === "super-postgres-read" || mode === "super-postgres-write") {
+    if (!names.includes("list_assets")) return call("list_assets", {query:"fixture PostgreSQL"});
+    const catalog = request.messages.filter(message => message.role === "tool").map(message => {
+      try { return JSON.parse(content(message)); } catch { return {}; }
+    }).find(value => value.assets?.some(asset => asset.driver === "postgres"));
+    const asset = catalog?.assets.find(asset => asset.driver === "postgres");
+    if (!asset?.configuration_pin) return {content:"未取得 PostgreSQL 资源连接版本。"};
+    const pins = {asset_ref:asset.asset_ref, configuration_revision:asset.configuration_pin};
+    if (mode === "super-postgres-read" && !names.includes("read_db_table"))
+      return call("read_db_table", {...pins, schema:"public", table:"sample", mode:"count"});
+    if (mode === "super-postgres-write" && !names.includes("write_db_rows"))
+      return call("write_db_rows", {...pins, schema:"public", table:"sample", action:"update",
+        values:[{column:"label",value:"fixture change"}], where:[{column:"id",value:1}], max_rows:1});
+    if (!names.includes("work_finish")) return finish("已返回 PostgreSQL 工具结果。","finish-postgres");
+    return {content:"PostgreSQL 工具已返回。"};
   }
   if (mode === "super-incomplete-report") return { content: "这次还没连上服务器，暂时查不到 CPU 和内存的实际使用情况。" };
   if(mode==='super-context-recall'){
@@ -3434,11 +3451,17 @@ test('SSH changed-key persistence failure retains the old trust and sends no aut
 
 test('independent Worker uses an exact approved SSH diagnostic profile and accepts only its real receipt', {skip:process.platform!=='darwin'},async(t)=>{
  let releaseDiagnostic;const diagnosticsGate=new Promise(resolve=>{releaseDiagnostic=resolve;});t.after(()=>releaseDiagnostic());
- const f=await fixture(t,'super-host'),server=await sshFixture(t,diagnosticsGate),resource=await sshResource(f,server);
+ const f=await fixture(t,'super-host'),server=await sshFixture(t,diagnosticsGate);
+ const {archived}=await seedInheritedCatalog(f,['resource.manage','resource.resolve','command.diagnostics','terminal.execute']);
+ const resource=await sshResource(f,server);
+ assert.ok(!archived.data.ResourceIDs.includes(resource.id));
  const terminal=await openSSHTerminal(f,resource);await until(()=>f.api(terminal.base+'/history'),h=>h.terminal.status==='ready');await f.api(terminal.base+'/disconnect','POST',{});
  const authenticated=server.auths,project=await f.api(`/api/projects/${f.project.id}/superagent`,'POST',{});
- await f.api(`/api/sessions/${project.routerSessionId}/ai/configure`,'POST',{silentCommands:false});
- await f.api(`/api/sessions/${project.routerSessionId}/messages`,'POST',{text:'读取该 SSH 主机当前系统指标。'},202);
+ await f.api(`/api/sessions/${project.routerSessionId}/ai/configure`,'POST',{silentCommands:false,blockUnreferencedAssets:true});
+ const label=`@${resource.name}`;
+ await f.api(`/api/sessions/${project.routerSessionId}/messages`,'POST',{
+  text:label+' 读取当前系统指标。',resourceIds:[resource.id],mentions:[{kind:'resource',id:resource.id,label,start:0,end:label.length}],
+ },202);
  const state=await until(()=>f.api(`/api/projects/${f.project.id}/superagent`),value=>value.channels[0]?.needsConfirmation),worker=state.workers[0];
  const channel=await f.api(`/api/sessions/${state.channels[0].sessionId}/channel`);assert.ok(channel.active.some(s=>s.ai.pending?.call.name==='inspect_host'));
  const pending=(await f.api(`/api/sessions/${worker.sessionId}/ai`)).pending;assert.equal(pending.call.name,'inspect_host');assert.equal(server.auths,authenticated);
@@ -3633,7 +3656,7 @@ test('Pilot stop endpoint cancels a real SDK Worker awaiting approval after its 
  assert.equal((await f.api(`/api/projects/${f.project.id}/superagent`)).workers[0].assignmentState,'stopped');
 });
 
-test('native Worker executes scoped MySQL metadata and table count with actual protocol receipts',async t=>{
+test('native Worker reads metadata and counts from a MySQL resource added to an inherited project catalog',async t=>{
  const {mysqlServer}=require('./mysql-fixture.cjs');
  const wire=await mysqlServer(t,(connection,sql)=>{
   if(sql.startsWith('SHOW CREATE'))connection.writeTextResult([{Table:'sample',DDL:'CREATE TABLE `sample` (`id` int)'}],[{name:'Table'},{name:'DDL'}]);
@@ -3641,11 +3664,16 @@ test('native Worker executes scoped MySQL metadata and table count with actual p
   else connection.writeTextResult([{name:'fixture_database'}],[{name:'name'}]);
  });
  const f=await fixture(t,'super-mysql-read');
+ const {archived}=await seedInheritedCatalog(f,['resource.manage','resource.resolve','db.read']);
  const asset=await f.api(`/api/projects/${f.project.id}/resources`,'POST',{name:'fixture MySQL',kind:'database',settings:{driver:'mysql',host:'127.0.0.1',port:wire.port,username:'fixture',password:'private-fixture-mysql',tls:false,sslmode:'disable',database:''}});
  assert.doesNotMatch(JSON.stringify(asset),/private-fixture-mysql/);
+ assert.ok(!archived.data.ResourceIDs.includes(asset.id));
  const project=await f.api(`/api/projects/${f.project.id}/superagent`,'POST',{});
- await f.api(`/api/sessions/${project.routerSessionId}/ai/configure`,'POST',{silentReadSQL:true,maxSteps:30});
- await f.api(`/api/sessions/${project.routerSessionId}/messages`,'POST',{text:'读取 fixture MySQL 的表结构和行数，不修改数据库。'},202);
+ await f.api(`/api/sessions/${project.routerSessionId}/ai/configure`,'POST',{silentReadSQL:true,maxSteps:30,blockUnreferencedAssets:true});
+ const label=`@${asset.name}`;
+ await f.api(`/api/sessions/${project.routerSessionId}/messages`,'POST',{
+  text:label+' 读取表结构和行数。',resourceIds:[asset.id],mentions:[{kind:'resource',id:asset.id,label,start:0,end:label.length}],
+ },202);
  const state=await until(()=>f.api(`/api/projects/${f.project.id}/superagent`),s=>s.workers[0]?.task.state==='completed');
  const operations=f.app.store.list('superOperations').filter(o=>o.goalId===state.workers[0].task.taskId);
  for(const name of ['list_db_objects','db_table_ddl','read_db_table'])assert.ok(operations.some(o=>o.tool===name&&o.status==='succeeded'&&o.databaseConfigurationHash));
@@ -3653,6 +3681,8 @@ test('native Worker executes scoped MySQL metadata and table count with actual p
  assert.doesNotMatch(JSON.stringify(f.requests)+JSON.stringify(operations),/private-fixture-mysql/);
  assert.equal(state.workers[0].task.acceptanceState,"not_evaluated");
  const receipt=operations.find(o=>o.tool==='read_db_table');
+ assert.equal(receipt.resourceId,asset.id);
+ assert.deepEqual(f.app.store.get('legacyProjectPolicies',f.project.id),archived);
  assert.doesNotThrow(()=>f.app.superagent.ledger.revalidate(receipt));
  await writeFile(join(f.home,'secrets',asset.settings.credentialRef),JSON.stringify({password:'rotated-private-fixture-mysql'}),{mode:0o600});
  assert.throws(()=>f.app.superagent.ledger.revalidate(receipt),/MySQL|数据库/);
@@ -3674,6 +3704,84 @@ test('changing saved MySQL credentials invalidates an already displayed Worker a
  assert.equal(wire.queries.length,0);
  assert.equal(f.app.store.list('superOperations').filter(o=>o.goalId===worker.task.taskId&&o.tool==='list_db_objects'&&o.status==='succeeded').length,0);
  assert.doesNotMatch(JSON.stringify(f.requests),/original-private-mysql|updated-private-mysql/);
+});
+
+async function postgresWorker(t, mode, affectedRows, inheritCatalog = false) {
+  const {postgresServer} = require("./postgres-fixture.cjs");
+  const wire = await postgresServer(t, affectedRows);
+  const f = await fixture(t, mode);
+  const inherited = inheritCatalog
+    ? await seedInheritedCatalog(f, ["resource.manage","resource.resolve","db.read","db.write"])
+    : undefined;
+  const asset = await f.api(`/api/projects/${f.project.id}/resources`, "POST", {
+    kind:"database", name:"fixture PostgreSQL", settings:{driver:"postgres", host:"127.0.0.1", port:wire.port,
+      username:"fixture", database:"orders", password:"private-fixture-postgres", tls:false},
+  });
+  const project = await f.api(`/api/projects/${f.project.id}/superagent`, "POST", {});
+  await f.api(`/api/sessions/${project.routerSessionId}/ai/configure`, "POST", {blockUnreferencedAssets:true, silentReadSQL:true});
+  const label = `@${asset.name}`;
+  await f.api(`/api/sessions/${project.routerSessionId}/messages`, "POST", {
+    text: label + (mode.endsWith("read") ? " 读取 sample 的行数。" : " 把 sample 的 id=1 的 label 改为 fixture change。"),
+    resourceIds:[asset.id], mentions:[{kind:"resource", id:asset.id, label, start:0, end:label.length}],
+  }, 202);
+  const workspace = () => f.api(`/api/projects/${f.project.id}/superagent`);
+  const operations = taskId => f.app.store.list("superOperations").filter(op => op.goalId === taskId);
+  return {f, wire, asset, workspace, operations, inherited};
+}
+
+test("a Worker queries a PostgreSQL resource added after its migrated project policy was generated", async t => {
+  const {f, wire, asset, workspace, operations, inherited} = await postgresWorker(t, "super-postgres-read", undefined, true);
+  const state = await until(workspace, value => value.workers[0]?.task.state === "completed");
+  const query = operations(state.workers[0].task.taskId).find(op => op.tool === "read_db_table");
+  assert.equal(query?.resourceId, asset.id);
+  assert.equal(query.status, "succeeded");
+  assert.equal(query.readOnly, true);
+  assert.deepEqual(query.output.rows, [["42"]]);
+  assert.deepEqual(wire.statements, ["BEGIN READ ONLY",'SELECT count(*) AS row_count FROM "public"."sample"', "ROLLBACK"]);
+  assert.deepEqual(wire.passwords, ["private-fixture-postgres"]);
+  assert.doesNotMatch(JSON.stringify(f.requests) + JSON.stringify(query), /private-fixture-postgres/);
+  assert.ok(!inherited.archived.data.ResourceIDs.includes(asset.id));
+  assert.deepEqual(f.app.store.get("legacyProjectPolicies", f.project.id), inherited.archived);
+  assert.doesNotThrow(() => f.app.superagent.ledger.revalidate(query));
+  const authority = new (require("node:sqlite").DatabaseSync)(inherited.path);
+  try {
+    authority.prepare("UPDATE security_authority_events SET actor_id='local-user'").run();
+    assert.throws(() => f.app.superagent.ledger.revalidate(query), /原项目策略不允许此数据库范围/);
+  } finally { authority.close(); }
+});
+
+for (const affectedRows of [1, 2]) test(`PostgreSQL write requires approval and ${affectedRows === 1 ? "commits only the approved change" : "rolls back when the row bound is exceeded"}`, async t => {
+  const {f, wire, asset, workspace, operations} = await postgresWorker(t, "super-postgres-write", affectedRows, true);
+  const state = await until(workspace, value => value.channels.some(channel => channel.needsConfirmation));
+  const worker = state.workers[0];
+  const session = `/api/sessions/${worker.sessionId}/ai`;
+  const pending = (await f.api(session)).pending;
+  assert.ok(pending?.id);
+  assert.deepEqual(wire.statements, []);
+  assert.deepEqual(wire.passwords, []);
+  await f.api(session + "/decision", "POST", {id:pending.id, accept:true});
+  const receipt = await until(async () => operations(worker.task.taskId).find(op => op.tool === "write_db_rows"), op => op && op.status !== "dispatched");
+  assert.equal(receipt.resourceId, asset.id);
+  assert.equal(receipt.readOnly, false);
+  assert.equal(receipt.status, affectedRows === 1 ? "succeeded" : "failed");
+  assert.equal(receipt.output.affectedRows, affectedRows);
+  assert.deepEqual(wire.statements, [
+    "BEGIN READ WRITE",'UPDATE "public"."sample" SET "label" = $1 WHERE "id" IS NOT DISTINCT FROM $2',
+    affectedRows === 1 ? "COMMIT" : "ROLLBACK",
+  ]);
+  assert.ok(wire.bindings[0].includes(Buffer.from("fixture change")));
+});
+
+test("declining a PostgreSQL write leaves the referenced database untouched", async t => {
+  const {f, wire, workspace, operations} = await postgresWorker(t, "super-postgres-write");
+  const state = await until(workspace, value => value.channels.some(channel => channel.needsConfirmation));
+  const worker = state.workers[0], session = `/api/sessions/${worker.sessionId}/ai`;
+  const pending = (await f.api(session)).pending;
+  await f.api(session + "/decision", "POST", {id:pending.id, accept:false});
+  await until(workspace, value => value.workers[0]?.task.state === "completed");
+  assert.deepEqual(wire.passwords, []);
+  assert.deepEqual(wire.statements, []);
+  assert.ok(!operations(worker.task.taskId).some(op => op.tool === "write_db_rows"));
 });
 
 async function fullAgentTask(t,mode){
@@ -3813,13 +3921,21 @@ test('default resource delegation creates a missing specialist and reuses its st
  assert.ok(f.requests.every(r=>!r.tools.some(t=>['work_begin','work_update'].includes(t.function.name))));
  assert.equal(f.app.store.list('superOperations').filter(o=>o.tool==='Bash'&&o.status==='succeeded').length,2);
 });
-test('Pilot directly executes native Bash with its own canonical task and no specialist role', {skip:process.platform!=='darwin'},async t=>{
- const {f,project,send}=await fullAgentTask(t,'super-full-pilot-shell');await send();
+test('Pilot executes native Bash on the current local resource with an empty automatic catalog snapshot', {skip:process.platform!=='darwin'},async t=>{
+ const {f,project,send}=await fullAgentTask(t,'super-full-pilot-shell');
+ const {archived}=await seedInheritedCatalog(f,['resource.resolve','local.execute','command.diagnostics','terminal.execute'],[]);
+ const resource=f.app.store.catalog().resources.find(r=>r.projectId===f.project.id&&r.kind==='local');
+ await send();
  const state=await until(()=>f.api(`/api/projects/${f.project.id}/superagent`),s=>s.workers[0]?.task.state==='completed');
  assert.equal(state.channels.length,0);assert.equal(state.workers[0].roleName,'Pilot');
  const operation=f.app.store.list('superOperations').find(o=>o.tool==='Bash');assert.equal(operation.status,'succeeded');assert.match(operation.output.stdout,/ACTUAL_NATIVE_SHELL/);assert.ok(operation.commandExecutionId);
+ assert.equal(operation.resourceId,resource.id);
+ assert.deepEqual(f.app.store.get('legacyProjectPolicies',f.project.id),archived);
  assert.equal(state.workers[0].task.acceptanceState,"not_evaluated");assert.ok(f.requests[0].tools.some(tool=>tool.function.name==='Bash'));
  assert.ok(f.requests.every(r=>!r.tools.some(t=>['work_begin','work_update'].includes(t.function.name))));
+ const other=await f.api('/api/projects','POST',{name:'Other project'});
+ const foreign=f.app.store.catalog().resources.find(r=>r.projectId===other.id&&r.kind==='local');
+ assert.throws(()=>f.app.execution.security.command(f.project.id,foreign.id),{status:403});
 });
 test('native Bash background work is joined before Pilot task acceptance',{skip:process.platform!=='darwin'},async t=>{
  const {f,project,send}=await fullAgentTask(t,'super-full-pilot-background');await send();
@@ -3838,13 +3954,27 @@ test('local Bash cannot read private Lake data even through a valid read command
  await until(()=>f.api(`/api/projects/${f.project.id}/superagent`),s=>s.workers[0]?.assignmentState==='parked');
  const op=f.app.store.list('superOperations').find(o=>o.tool==='Bash');assert.equal(op.status,'failed');assert.doesNotMatch(JSON.stringify(f.requests)+JSON.stringify(op),/NEVER_MODEL_PRIVATE_SENTINEL/);
 });
-test('a Worker uses saved SSH credentials for general Bash commands beyond fixed diagnostics',{skip:process.platform!=='darwin'},async t=>{
- const {f,project,send}=await fullAgentTask(t,'super-full-worker-ssh'),server=await sshFixture(t),resource=await sshResource(f,server);
- await send();
- const state=await until(()=>f.api(`/api/projects/${f.project.id}/superagent`),s=>s.workers.length===1),worker=state.workers[0];
+test('a Worker runs general Bash on a direct SSH resource added to an inherited project catalog',{skip:process.platform!=='darwin'},async t=>{
+ const {f,project}=await fullAgentTask(t,'super-full-worker-ssh'),server=await sshFixture(t);
+ const {archived,path}=await seedInheritedCatalog(f,['resource.manage','resource.resolve','command.diagnostics','terminal.execute']);
+ const resource=await sshResource(f,server);
+ assert.ok(!archived.data.ResourceIDs.includes(resource.id));
+ const session=`/api/sessions/${project.routerSessionId}`;
+ await f.api(session+'/ai/configure','POST',{blockUnreferencedAssets:true});
+ const label=`@${resource.name}`;
+ await f.api(session+'/messages','POST',{
+  text:label+' 请执行测试命令并核对输出。',resourceIds:[resource.id],mentions:[{kind:'resource',id:resource.id,label,start:0,end:label.length}],
+ },202);
  const done=await until(()=>f.api(`/api/projects/${f.project.id}/superagent`),s=>s.workers[0]?.task.state==='completed');
  const operation=f.app.store.list('superOperations').find(o=>o.tool==='Bash');assert.equal(operation.resourceId,resource.id);assert.match(operation.output.stdout,/ACTUAL_NATIVE_SHELL/);assert.equal(done.workers[0].task.acceptanceState,"not_evaluated");assert.ok(server.requests.some(request=>request.command.includes('ACTUAL_NATIVE_SHELL')&&!request.pty));
  assert.doesNotMatch(JSON.stringify(f.requests)+JSON.stringify(operation),new RegExp(server.password));
+ assert.deepEqual(f.app.store.get('legacyProjectPolicies',f.project.id),archived);
+ const authority=new (require('node:sqlite').DatabaseSync)(path);
+ try {
+  authority.prepare("UPDATE security_authority_events SET actor_id='local-user'").run();
+  assert.throws(()=>f.app.execution.security.command(f.project.id,resource.id),/原项目策略不允许此命令资源/);
+  assert.throws(()=>f.app.execution.security.host(f.project.id,resource.id),/原项目策略不允许此主机范围/);
+ } finally {authority.close();}
 });
 
 test('a pre-command SSH connection failure can retry through the real SDK and accept only the fresh result',{skip:process.platform!=='darwin'},async t=>{

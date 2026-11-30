@@ -15,6 +15,7 @@ export class LiveToolActivity {
 
 export function toolActivityLabel(name: string) {
   return ({ list_db_objects:"正在读取数据库目录",db_table_ddl:"正在读取表结构",read_db_table:"正在读取数据库数据", inspect_host: "正在读取服务器指标", list_assets: "正在查找资源", list_project_files: "正在查看项目文件",
+    inspect_postgres: "正在检查 PostgreSQL 状态", write_db_rows: "正在变更 PostgreSQL 数据",
     list_resource_config:'正在读取资源配置',manage_resource:'正在保存资源配置',list_skill_config:'正在读取技能配置',manage_skill:'正在保存技能配置',list_mcp_config:'正在读取 MCP 配置',manage_mcp:'正在保存 MCP 配置',test_mcp_config:'正在测试 MCP 连接',
     create_chat_group:'正在创建群组',
     Read: "正在读取文件", Write: "正在写入文件", Edit: "正在修改文件", list_mcp_servers: "正在查找可用服务",

@@ -41,6 +41,7 @@ import {providerConnection, modelCatalogHeaders} from './provider-connection';
 import {reasoningModelIdentity, reasoningSettings, reasoningUpdate} from './reasoning';
 import {LakeMagpie} from './magpie';
 import {LakeMySQL} from "./mysql";
+import {LakePostgres} from "./postgres";
 import {LakeExecution} from "./execution";
 import {agentCapabilityCatalog,nativeSearchSupported} from "./capabilities";
 import { importLegacyModelSettings } from "./dev-settings";
@@ -178,6 +179,7 @@ export async function startLakeServer(options: ServerOptions) {
   let ssh:LakeSSH|undefined;
   let jumpServer:LakeJumpServer|undefined;
   let mysql:LakeMySQL|undefined;
+  let postgres:LakePostgres|undefined;
   let services:LakeServiceResources|undefined;
   let resourceManagement:LakeResourceManagement|undefined;
   let resourceImport:LakeResourceImport|undefined;
@@ -1325,7 +1327,7 @@ export async function startLakeServer(options: ServerOptions) {
     await agents?.close();
     await terminals?.close();
     await ssh?.close();
-    services?.close();mysql?.close();
+    services?.close();mysql?.close();postgres?.close();
     await eventReceiver?.close();
     await gatewayIngress?.close();
     await execution?.close();
@@ -1349,6 +1351,7 @@ export async function startLakeServer(options: ServerOptions) {
     ssh=new LakeSSH(store,security,(session)=>{broadcast(store!.event(session,"session"));superagent?.changed(session);},value=>extensions!.scrub(value),value=>agents!.registerSecret(value),jumpServer);
     mysql=new LakeMySQL(store,security,value=>agents!.registerSecret(value),value=>agents!.redact(value));
     services=new LakeServiceResources(store,security,value=>agents!.registerSecret(value),value=>agents!.redact(ssh!.scrub(extensions!.scrub(value))));
+    postgres=new LakePostgres(store,security,services,value=>agents!.redact(value));
     terminals = new LakeTerminals(store, security, (value, live) => live ? agents!.redactLive(ssh!.scrub(extensions!.scrubLive(value),true)) : ssh!.scrub(value), broadcast,ssh);
     agents.guard = () => security!.check();
     if (options.importLegacy) {
@@ -1376,7 +1379,7 @@ export async function startLakeServer(options: ServerOptions) {
     resourceImport=new LakeResourceImport(store,resourceManagement,value=>agents!.registerSecret(value),options.resourceImport);
     const configuration=new PilotConfiguration(store,security,extensions,resourceManagement,value=>agents!.redact(ssh!.scrub(extensions!.scrub(value))));
     const allowAutomationOverrides = options.allowAutomationOverrides === true;
-    superagent = new LakeSuperagent(store, agents, security, extensions,ssh,mysql,execution,Date.now,configuration,services,allowAutomationOverrides,catalogChanged);
+    superagent = new LakeSuperagent(store, agents, security, extensions,ssh,mysql,execution,Date.now,configuration,services,allowAutomationOverrides,catalogChanged,postgres);
     memory = new LakeMemory(store, () => security!.check(), value => agents!.redact(ssh!.scrub(extensions!.scrub(value))), allowAutomationOverrides);
     try { await memory.initialize(); } catch { memory.disable("记忆文件需要核实，当前暂停记忆功能；原记录保留，普通新任务仍可运行"); }
     agents.memory = memory;
