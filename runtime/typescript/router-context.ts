@@ -25,7 +25,7 @@ export type RouterResource = { id: string; projectId: string; name: string; kind
 type RouterSpecialist = { id: string; projectId: string; name: string; duties?: string; revision: number; deletedAt?: string };
 export type RouterContextInput = { projectId: string; events: RouterEvent[]; messages: RouterMessage[]; tasks: RouterTask[];
   specialists?: RouterSpecialist[];
-  resources: RouterResource[]; agentTools?:string[]; adapters: { ssh: boolean; extensions: boolean;mysql?:boolean }; now: string; maxBytes?: number };
+  resources: RouterResource[]; agentTools?:string[]; adapters: { ssh: boolean; extensions: boolean; mysql?:boolean; postgres?:boolean }; now: string; maxBytes?: number };
 const hash = (value: unknown) => createHash("sha256").update(JSON.stringify(value)).digest("hex");
 function clip(value: string, maximum: number) {
   const bytes = Buffer.from(value); let end = Math.min(bytes.length, maximum);
@@ -125,11 +125,12 @@ export function buildRouterContext(source: RouterContextInput) {
         state: task.state, reportedOutcome: task.reportedOutcome, jointState:task.jointState, archived: task.archived, updatedAt: task.updatedAt,
         basis: explicit.has(task.taskId) ? "explicit_task" : recentTasks.has(task.taskId) ? "recent_dialogue" : roles.has(task.roleId) ? "source_channel" : "recent_project_task" })),
       capabilities: { observedAt: source.now, revision: capabilityRevision,
-        rolesShareTools:true,workerTools: [...(source.agentTools??[]),"recall_task_context","recall_memory","list_assets", "list_project_files", ...(source.adapters.ssh ? ["inspect_host"] : []),...(source.adapters.mysql?["list_db_objects","db_table_ddl","read_db_table"]:[]), ...(source.adapters.extensions ? ["list_mcp_servers", "list_mcp_tools", "call_mcp_tool", "load_skill"] : [])],
+        rolesShareTools:true,workerTools: [...(source.agentTools??[]),"recall_task_context","recall_memory","list_assets", "list_project_files", ...(source.adapters.ssh ? ["inspect_host"] : []),...(source.adapters.mysql||source.adapters.postgres?["list_db_objects","db_table_ddl","read_db_table"]:[]), ...(source.adapters.postgres?["inspect_postgres","write_db_rows"]:[]), ...(source.adapters.extensions ? ["list_mcp_servers", "list_mcp_tools", "call_mcp_tool", "load_skill"] : [])],
         mysql:{adapterRegistered:!!source.adapters.mysql,configuredResources:resources.filter(resource=>resource.kind==='database'&&resource.driver==='mysql'&&resource.status==='available').length,rawSQL:false},
+        postgres:{adapterRegistered:!!source.adapters.postgres,configuredResources:resources.filter(resource=>resource.kind==='database'&&resource.driver==='postgres'&&resource.status==='available').length,confirmRowWrites:!!source.adapters.postgres},
         ssh: { adapterRegistered: source.adapters.ssh, configuredResources: resources.filter((resource) => resource.kind === "ssh" && resource.status === "available").length,
           supportedChecks: source.adapters.ssh ? ["system", "disks", "processes"] : [] },
-        relevantResources: relevantResources.slice(0, resourceCount).map(({ id, name, kind, status, revision }) => ({ id, name, kind, configurationStatus: status, revision })),
+        relevantResources: relevantResources.slice(0, resourceCount).map(({ id, name, kind, driver, status, revision }) => ({ id, name, kind, driver, configurationStatus: status, revision })),
         meaning: "Registered tools and configured resources are current metadata, not permission or a connection/health result. Worker operations check current policy and real results." },
       historicalMeaning: "Dialogue and old blockers explain the request, not current capability or permission. Use the current capability view for dispatch; verify old connection/capability failures with current Worker tools. Task state, pending approvals and unresolved operations remain separate constraints.",
       truncated: taskRows.length > taskCount || selected.length > messageCount || relevantResources.length > resourceCount || specialists.length > specialistCount };

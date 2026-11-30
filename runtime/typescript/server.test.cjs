@@ -1223,6 +1223,22 @@ function superReply(request, mode, home) {
     if(!names.includes('work_finish'))return finish('真实 MySQL 只读事务已读取表结构及行数 42。','finish-mysql');
     return {content:'本次已读取 MySQL 表结构，行数为 42；不声称跨库一致。'};
   }
+  if (mode === "super-postgres-read" || mode === "super-postgres-write") {
+    if (!names.includes("list_assets")) return call("list_assets", {query:"fixture PostgreSQL"});
+    const catalog = request.messages.filter(message => message.role === "tool").map(message => {
+      try { return JSON.parse(content(message)); } catch { return {}; }
+    }).find(value => value.assets?.some(asset => asset.driver === "postgres"));
+    const asset = catalog?.assets.find(asset => asset.driver === "postgres");
+    if (!asset?.configuration_pin) return {content:"未取得 PostgreSQL 资源连接版本。"};
+    const pins = {asset_ref:asset.asset_ref, configuration_revision:asset.configuration_pin};
+    if (mode === "super-postgres-read" && !names.includes("read_db_table"))
+      return call("read_db_table", {...pins, schema:"public", table:"sample", mode:"count"});
+    if (mode === "super-postgres-write" && !names.includes("write_db_rows"))
+      return call("write_db_rows", {...pins, schema:"public", table:"sample", action:"update",
+        values:[{column:"label",value:"fixture change"}], where:[{column:"id",value:1}], max_rows:1});
+    if (!names.includes("work_finish")) return finish("已返回 PostgreSQL 工具结果。","finish-postgres");
+    return {content:"PostgreSQL 工具已返回。"};
+  }
   if (mode === "super-incomplete-report") return { content: "这次还没连上服务器，暂时查不到 CPU 和内存的实际使用情况。" };
   if(mode==='super-context-recall'){
     const assigned=request.messages.filter(m=>m.role==='user').map(content).filter(value=>value.startsWith('{')).map(value=>{try{return JSON.parse(value);}catch{return {};}}).findLast(value=>value.assignment);
@@ -3661,6 +3677,73 @@ test('changing saved MySQL credentials invalidates an already displayed Worker a
  assert.equal(wire.queries.length,0);
  assert.equal(f.app.store.list('superOperations').filter(o=>o.goalId===worker.task.taskId&&o.tool==='list_db_objects'&&o.status==='succeeded').length,0);
  assert.doesNotMatch(JSON.stringify(f.requests),/original-private-mysql|updated-private-mysql/);
+});
+
+async function postgresWorker(t, mode, affectedRows) {
+  const {postgresServer} = require("./postgres-fixture.cjs");
+  const wire = await postgresServer(t, affectedRows);
+  const f = await fixture(t, mode);
+  const asset = await f.api(`/api/projects/${f.project.id}/resources`, "POST", {
+    kind:"database", name:"fixture PostgreSQL", settings:{driver:"postgres", host:"127.0.0.1", port:wire.port,
+      username:"fixture", database:"orders", password:"private-fixture-postgres", tls:false},
+  });
+  const project = await f.api(`/api/projects/${f.project.id}/superagent`, "POST", {});
+  await f.api(`/api/sessions/${project.routerSessionId}/ai/configure`, "POST", {blockUnreferencedAssets:true, silentReadSQL:true});
+  const label = `@${asset.name}`;
+  await f.api(`/api/sessions/${project.routerSessionId}/messages`, "POST", {
+    text: label + (mode.endsWith("read") ? " 读取 sample 的行数。" : " 把 sample 的 id=1 的 label 改为 fixture change。"),
+    resourceIds:[asset.id], mentions:[{kind:"resource", id:asset.id, label, start:0, end:label.length}],
+  }, 202);
+  const workspace = () => f.api(`/api/projects/${f.project.id}/superagent`);
+  const operations = taskId => f.app.store.list("superOperations").filter(op => op.goalId === taskId);
+  return {f, wire, asset, workspace, operations};
+}
+
+test("a Worker queries the referenced PostgreSQL resource with its saved credential", async t => {
+  const {f, wire, asset, workspace, operations} = await postgresWorker(t, "super-postgres-read");
+  const state = await until(workspace, value => value.workers[0]?.task.state === "completed");
+  const query = operations(state.workers[0].task.taskId).find(op => op.tool === "read_db_table");
+  assert.equal(query?.resourceId, asset.id);
+  assert.equal(query.status, "succeeded");
+  assert.equal(query.readOnly, true);
+  assert.deepEqual(query.output.rows, [["42"]]);
+  assert.deepEqual(wire.statements, ["BEGIN READ ONLY",'SELECT count(*) AS row_count FROM "public"."sample"', "ROLLBACK"]);
+  assert.deepEqual(wire.passwords, ["private-fixture-postgres"]);
+  assert.doesNotMatch(JSON.stringify(f.requests) + JSON.stringify(query), /private-fixture-postgres/);
+});
+
+for (const affectedRows of [1, 2]) test(`PostgreSQL write requires approval and ${affectedRows === 1 ? "commits only the approved change" : "rolls back when the row bound is exceeded"}`, async t => {
+  const {f, wire, asset, workspace, operations} = await postgresWorker(t, "super-postgres-write", affectedRows);
+  const state = await until(workspace, value => value.channels.some(channel => channel.needsConfirmation));
+  const worker = state.workers[0];
+  const session = `/api/sessions/${worker.sessionId}/ai`;
+  const pending = (await f.api(session)).pending;
+  assert.ok(pending?.id);
+  assert.deepEqual(wire.statements, []);
+  assert.deepEqual(wire.passwords, []);
+  await f.api(session + "/decision", "POST", {id:pending.id, accept:true});
+  const receipt = await until(async () => operations(worker.task.taskId).find(op => op.tool === "write_db_rows"), op => op && op.status !== "dispatched");
+  assert.equal(receipt.resourceId, asset.id);
+  assert.equal(receipt.readOnly, false);
+  assert.equal(receipt.status, affectedRows === 1 ? "succeeded" : "failed");
+  assert.equal(receipt.output.affectedRows, affectedRows);
+  assert.deepEqual(wire.statements, [
+    "BEGIN READ WRITE",'UPDATE "public"."sample" SET "label" = $1 WHERE "id" IS NOT DISTINCT FROM $2',
+    affectedRows === 1 ? "COMMIT" : "ROLLBACK",
+  ]);
+  assert.ok(wire.bindings[0].includes(Buffer.from("fixture change")));
+});
+
+test("declining a PostgreSQL write leaves the referenced database untouched", async t => {
+  const {f, wire, workspace, operations} = await postgresWorker(t, "super-postgres-write");
+  const state = await until(workspace, value => value.channels.some(channel => channel.needsConfirmation));
+  const worker = state.workers[0], session = `/api/sessions/${worker.sessionId}/ai`;
+  const pending = (await f.api(session)).pending;
+  await f.api(session + "/decision", "POST", {id:pending.id, accept:false});
+  await until(workspace, value => value.workers[0]?.task.state === "completed");
+  assert.deepEqual(wire.passwords, []);
+  assert.deepEqual(wire.statements, []);
+  assert.ok(!operations(worker.task.taskId).some(op => op.tool === "write_db_rows"));
 });
 
 async function fullAgentTask(t,mode){
