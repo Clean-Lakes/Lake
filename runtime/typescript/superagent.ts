@@ -30,6 +30,7 @@ import {chooseSpecialistExecution,isExternalModelId,specialistExecutionOptions,t
 import { LakeAgents } from "./agent";
 import { HttpError, id, LakeStore, now, type StoredSession } from "./store";
 import { canonical, digest, TaskLedger, terminal, text, type Goal, type Operation } from "./tasks";
+import { hasReportedExecution } from "./joint-tasks";
 import { finalSummaryGuidance, superRouterPrompt, superWorkerPrompt } from "./super-prompts";
 import { buildRouterContext, normalizeSpecialistText, projectRouterHistory, type RouterMessage } from "./router-context";
 import {messageReferences, type MessageInput, type MessageReferences} from './message-input';
@@ -37,7 +38,8 @@ import {attachmentMetadata} from './chat-attachments';
 import { listProjectAssets } from "./assets";
 import { loadLegacyView } from "./migration";
 import type { LakeSecurity } from "./security";
-import type {LakeMySQL,MySQLInput} from "./mysql";
+import type {LakeMySQL} from "./mysql";
+import type {LakePostgres, PostgresInput} from "./postgres";
 import type {LakeServiceResources} from "./service-resources";
 import type {GrafanaReadInput,Resource} from "../../web-agent/shared/contracts";
 import type {LakeSSH} from "./ssh";
@@ -53,9 +55,11 @@ import {TaskWatchdog, type WatchdogSample, type WatchdogRecord} from "./watchdog
 import {prepareWatchdogEvidence, watchdogEvidence, transientModelFailure, type WatchdogRetry} from "./watchdog-observation";
 import type {TurnFailure} from "./model-errors";
 import type {WatchdogFinding, WatchdogMode} from "../../web-agent/shared/contracts";
-import type {AgentBackendRef,AgentExecutionSummary,ExternalAgentId,SpecialistAgentAssignment} from '../../web-agent/shared/external-agents';
+import type {AgentBackendRef,AgentExecutionSummary,ExternalAgentId,SpecialistAgentAssignment,WorkerContextUsage} from '../../web-agent/shared/external-agents';
 import type {ExternalRun} from './acp/types';
+import {externalConnectionRevision} from './acp/types';
 import {resolveCodexRunOrigins} from './acp/run-origin';
+import {recordedCodexContexts} from './acp/codex-history';
 import {externalAgentName,externalExecutionName,isExternalAgentId} from '../../web-agent/shared/external-agents';
 import {externalAgentIds} from './acp/catalog';
 
@@ -81,6 +85,8 @@ type GatewayReply = { sessionId: string; rootTurnId?: string; text: string; crea
 type GatewayTaskReply = {eventId:string;workerId:string;taskId:string;reportKey:string;text:string;createdAt:string};
 type Worker = { inline?:boolean; preTaskModelRounds?:number; id: string; projectId: string; roleId: string; roleSnapshot: Role; sessionId: string; taskId: string;
   explicitAgentAssignment?:string;
+  executionOverride?:AgentBackendRef;
+  execution?:{backend:AgentBackendRef;generation:number};
   targetResourceIds?: string[];
   sourceEventId: string; generation: number; state: "queued" | "active" | "parked" | "stopped";
   owner?: string; leaseUntil?: number; policyHash: string; createdAt: string; inputEventIds: string[]; deliveredInputIds?: string[]; invocationInputIds?: string[];
@@ -107,7 +113,10 @@ const routerTools = [...pilotConfigurationToolNames,"list_specialists", "list_sp
 const workTools = ["work_begin", "work_read", "work_update", "work_finish", "work_wait", "recall_task_context", "recall_memory", "ask_user_question", "list_assets", "list_project_files",
   "list_referenced_task_evidence", "read_referenced_task_evidence", "read_tool_output"];
 const hostTools=["inspect_host"];
-const databaseTools=["list_db_objects","db_table_ddl","read_db_table"];
+const databaseReads=["list_db_objects","db_table_ddl","read_db_table"];
+const postgresInspectionTool = "inspect_postgres";
+const postgresWriteTool = "write_db_rows";
+const databaseTools=[...databaseReads,postgresInspectionTool,postgresWriteTool];
 const grafanaTool="query_grafana";
 type GrafanaToolInput=GrafanaReadInput&{asset_ref:string;configuration_revision:string};
 const extensionTools = ["list_mcp_servers", "list_mcp_tools", "call_mcp_tool", "load_skill"];
@@ -163,9 +172,11 @@ export class LakeSuperagent implements AgentHost {
   private lastProject = "";
   private businessQueues = new Map<string, Promise<void>>();
   private taskStops = new Map<string, Promise<void>>();
+  private readonly contextRestoreAbort=new AbortController();
+  private contextRestore?:Promise<void>;
   private heartbeat: ReturnType<typeof setInterval>;
   private watchdogTimer: ReturnType<typeof setInterval>;
-  constructor(readonly store: LakeStore, readonly agents: LakeAgents, readonly security?: LakeSecurity, readonly extensions?: LakeExtensions, readonly ssh?:LakeSSH,readonly mysql?:LakeMySQL,readonly execution?:LakeExecution, private readonly watchdogClock = Date.now,readonly configuration?:PilotConfiguration, readonly services?:LakeServiceResources, allowWatchdogModeOverrides = true, catalogChanged?:()=>void) {
+  constructor(readonly store: LakeStore, readonly agents: LakeAgents, readonly security?: LakeSecurity, readonly extensions?: LakeExtensions, readonly ssh?:LakeSSH,readonly mysql?:LakeMySQL,readonly execution?:LakeExecution, private readonly watchdogClock = Date.now,readonly configuration?:PilotConfiguration, readonly services?:LakeServiceResources, allowWatchdogModeOverrides = true, catalogChanged?:()=>void, readonly postgres?:LakePostgres) {
     this.discoveryRecovery = new ProgramDiscoveryRecovery(store, agents.sessions);
     this.operatorReviews = new OperatorEffectReviewService(store, agents.sessions, operation => {
       if (!ssh || !operation.resourceId || !operation.hostConfigurationHash)
@@ -203,11 +214,11 @@ export class LakeSuperagent implements AgentHost {
         return;
       }
       if(operation.databaseConfigurationHash){
-        if(!mysql||!operation.resourceId||!operation.databaseScope)throw new HttpError(409,"MySQL 适配器或操作范围缺失");
-        const resource=store.require<any>("resources",operation.resourceId);
-        const scope=security?.database(operation.projectId,resource.id,operation.databaseScope);
-        if(scope&&(scope.maxRows!==operation.databaseScope.maxRows||scope.maxDurationMS!==operation.databaseScope.maxDurationMS))throw new HttpError(409,"MySQL 原读取范围已被当前策略收紧");
-        if(mysql.revision(resource)!==operation.databaseConfigurationHash||(store.get<number>("resourceRevisions",resource.id)??1)!==operation.resourceRevision)throw new HttpError(409,"MySQL 连接/凭据或版本已变化");return;
+        if(!operation.resourceId||!operation.databaseScope)throw new HttpError(409,"数据库操作缺少原资源或范围");
+        const resource=store.require<Resource>("resources",operation.resourceId);
+        const scope=security?.database(operation.projectId,resource.id,operation.databaseScope,operation.tool===postgresWriteTool?'db.write':'db.read');
+        if(scope&&(scope.maxRows!==operation.databaseScope.maxRows||scope.maxDurationMS!==operation.databaseScope.maxDurationMS))throw new HttpError(409,"原数据库操作范围已被当前策略收紧");
+        if(this.databaseAdapter(resource).revision(resource)!==operation.databaseConfigurationHash||(store.get<number>("resourceRevisions",resource.id)??1)!==operation.resourceRevision)throw new HttpError(409,"数据库连接、凭据或版本已变化");return;
       }
       if(operation.grafanaConfigurationHash){
         if(!services||!operation.resourceId)throw new HttpError(409,'Grafana 查询缺少连接信息');
@@ -572,6 +583,54 @@ export class LakeSuperagent implements AgentHost {
     return this.store.list<Worker>('superWorkers').filter(worker=>worker.sessionId===sessionId).sort((a,b)=>b.createdAt.localeCompare(a.createdAt))[0];
   }
   currentTask(sessionId:string){return this.pilotActors.get(sessionId)?.taskId??this.workerFor(sessionId)?.taskId;}
+  private workerBackend(worker:Worker):AgentBackendRef {
+    return worker.execution?.backend??worker.roleSnapshot.execution??{kind:'native'};
+  }
+  contextMeasured(sessionId:string,context:WorkerContextUsage) {
+    const actor=this.pilotActors.get(sessionId);
+    const worker=actor?this.store.get<Worker>('superWorkers',actor.id):this.workerFor(sessionId);
+    if(!worker||worker.sessionId!==sessionId||worker.state!=='active'||!this.active.has(worker.id)||
+      this.workerBackend(worker).kind==='acp'||actor&&actor.generation!==worker.generation)return false;
+    this.store.put('workerContextUsage',worker.id,context);
+    return true;
+  }
+  restoreWorkerContexts(){
+    this.contextRestore??=this.readWorkerContexts(this.contextRestoreAbort.signal).catch(()=>{});
+  }
+  private async readWorkerContexts(signal:AbortSignal){
+    const workers=this.store.list<Worker>('superWorkers');
+    const byWorker=new Map(workers.map(worker=>[worker.id,worker]));
+    const codexRuns=this.store.list<ExternalRun>('acpRuns').filter(run=>{
+      const worker=byWorker.get(run.workerId);
+      return worker&&run.schemaVersion===1&&run.agent==='codex'&&run.purpose==='worker'&&
+        run.projectId===worker.projectId&&run.sessionId===worker.sessionId&&run.taskId===worker.taskId&&
+        !run.childSessionId&&!run.agentRunId&&!run.context&&run.externalSessionId&&['answered','sent'].includes(run.dispatchPhase)&&
+        !['running','starting'].includes(run.state);
+    });
+    const sessionCounts=new Map<string,number>();
+    for(const worker of workers)
+      sessionCounts.set(worker.sessionId,(sessionCounts.get(worker.sessionId)??0)+1);
+    for await(const {run,context} of recordedCodexContexts(this.store.home,this.store.data,this.agents.external.registry.local.home,codexRuns,signal)){
+      const current=this.store.get<ExternalRun>('acpRuns',run.id);
+      if(!current||current.context||current.updatedAt!==run.updatedAt||current.externalSessionId!==run.externalSessionId||
+        current.projectId!==run.projectId||current.sessionId!==run.sessionId||current.workerId!==run.workerId||current.taskId!==run.taskId||current.contextId!==run.contextId)continue;
+      this.store.put('acpRuns',run.id,{...current,context});
+      this.agents.publish(this.store.event(run.sessionId,'session'));
+    }
+    for(const worker of workers){
+      if(signal.aborted)return;
+      if(worker.inline||this.workerBackend(worker).kind==='acp'||['active','queued'].includes(worker.state)||
+        sessionCounts.get(worker.sessionId)!==1||this.store.get('workerContextUsage',worker.id))continue;
+      const session=this.store.get<StoredSession>('sessions',worker.sessionId);
+      if(session?.workspaceRole!=='worker'||session.projectId!==worker.projectId)continue;
+      const context=await this.agents.recordedWorkerInput(worker.sessionId,worker.projectId).catch(()=>undefined);
+      if(signal.aborted)return;
+      const current=this.store.get<Worker>('superWorkers',worker.id);
+      if(!context||!current||current.generation!==worker.generation||['active','queued'].includes(current.state)||this.store.get('workerContextUsage',worker.id))continue;
+      this.store.put('workerContextUsage',worker.id,context);
+      this.agents.publish(this.store.event(worker.sessionId,'session'));
+    }
+  }
   private channelFor(sessionId: string) { return this.store.list<Channel>("superChannels").find((channel) => channel.sessionId === sessionId); }
   private projectFor(sessionId: string):SuperProject|undefined {
     const session=this.store.get<StoredSession>('sessions',sessionId);
@@ -658,8 +717,16 @@ export class LakeSuperagent implements AgentHost {
       .sort((a,b)=>a.createdAt.localeCompare(b.createdAt)||a.id.localeCompare(b.id));
   }
   private workerExecution(worker:Worker,runs:ExternalRun[]):AgentExecutionSummary {
-    const backend=worker.roleSnapshot.execution??{kind:'native'};
+    const backend=this.workerBackend(worker);
+    const direct=runs.filter(run=>run.purpose==='worker'&&!run.childSessionId&&!run.agentRunId);
+    const current=backend.kind==='acp'?direct.findLast(run=>run.agent===backend.agent&&
+      (!worker.execution||run.generation===worker.execution.generation)):undefined;
+    const context=backend.kind==='native' ? this.store.get<WorkerContextUsage>('workerContextUsage',worker.id) :
+      current?.context;
+    const contextHistory=direct.flatMap(run=>run!==current&&run.context?
+      [{id:run.id,agent:run.agent,model:run.model??run.requestedModel,context:run.context}]:[]);
     return {backend,source:worker.explicitAgentAssignment?'task_assignment':'specialist_default',assignedAt:worker.createdAt,totalRuns:runs.length,
+      ...(context&&{context}),...(contextHistory.length&&{contextHistory}),
       runs:runs.slice(-12).map(run=>({id:run.id,agent:run.agent,runtimeKind:run.runtimeKind,state:run.state,dispatchPhase:run.dispatchPhase,
         externalSessionId:run.externalSessionId,childSessionId:run.childSessionId,
         scope:run.purpose??(run.childSessionId?'child':backend.kind==='acp'&&run.agent===backend.agent?'worker':'segment'),
@@ -750,7 +817,7 @@ export class LakeSuperagent implements AgentHost {
       const channel=this.store.get<Channel>('superChannels',worker.roleId);
       return [{request,taskTitle:goal.title,author:{kind:'specialist' as const,name:worker.roleSnapshot.name,
         avatarId:worker.roleSnapshot.avatarId,roleId:worker.roleId,workerId:worker.id,sessionId:worker.sessionId,
-        taskId:goal.sharedTaskId??goal.id,channelSessionId:channel?.sessionId,execution:worker.roleSnapshot.execution??{kind:'native' as const}},
+        taskId:goal.sharedTaskId??goal.id,channelSessionId:channel?.sessionId,execution:this.workerBackend(worker)},
         pilotSessionId:this.groupOfSource(worker.sourceEventId)}];
     });
   }
@@ -886,6 +953,18 @@ export class LakeSuperagent implements AgentHost {
     if(execution.model&&(execution.model.providerId!==undefined||!isExternalModelId(id,execution.model.modelId)))
       throw new HttpError(409,`专员「${role.name}」的 ${name} 模型引用无效，请更新该专员的执行模型。`);
     return {...role,execution};
+  }
+  private dispatchRole(worker:Worker,role:Role):Role {
+    if(worker.executionOverride)return {...role,execution:worker.executionOverride};
+    const original=worker.roleSnapshot.execution;
+    // An older explicit assignment can lack an override field. Retain its
+    // different executor until the specialist's configured binding is edited.
+    if(worker.explicitAgentAssignment&&worker.roleSnapshot.revision===role.revision&&original){
+      const current=this.roleExecution(role);
+      if(original.kind!==current.kind||original.kind==='acp'&&current.kind==='acp'&&original.agent!==current.agent)
+        return {...role,execution:original};
+    }
+    return role;
   }
   private roleByKey(projectId: string, roleKey: string) {
     const role = this.store.get<Role>("superRoles", digest([projectId, roleKey]));
@@ -1243,6 +1322,42 @@ export class LakeSuperagent implements AgentHost {
     fresh.deadlineAt = goal.deadlineAt; fresh.readOnlyRecoveryOf = goal.id; this.ledger.save(fresh);
     return freshWorker;
   }
+  private canContinuePartialReport(goal: Goal, worker: Worker) {
+    return !worker.inline && worker.state !== "stopped" && worker.taskId === goal.id &&
+      worker.projectId === goal.projectId && worker.roleId === goal.roleId && worker.sessionId === goal.sessionId &&
+      goal.reportedOutcome === "partial" && !goal.sharedTaskId && !goal.readOnlyRecoveryOf &&
+      this.ledger.isHostManaged(goal) && hasReportedExecution(this.store, goal);
+  }
+  private recordFollowup(sessionId: string, event: InputEvent, goal: Goal, worker: Worker) {
+    if (!worker.inline) this.requireSpecialistExecution(this.workerBackend(worker), 409);
+    if ((terminal(goal.status) || worker.inline) && Date.parse(goal.deadlineAt) <= Date.now())
+      throw new HttpError(409, "原任务处理上限禁止继续");
+    // Legacy parked workers may predate the separate input-consumption record.
+    worker.settledInputIds ??= worker.state === "parked" ? [...new Set([...(worker.deliveredInputIds ?? []), ...(worker.invocationInputIds ?? [])])] : [];
+    if (!worker.inputEventIds.includes(event.id)) worker.inputEventIds.push(event.id);
+    if (worker.inline) {
+      const actor = this.pilotActors.get(sessionId);
+      if (!actor) throw new HttpError(409, "Pilot 当前请求缺少任务绑定");
+      if (this.store.get("superWorkers", actor.id) && actor.id !== worker.id) throw new HttpError(409, "本轮 Pilot 已在执行另一个任务，请分配独立 Worker");
+      const admittedRounds = actor.preTaskModelRounds ?? 0;
+      Object.assign(actor, worker, {preTaskModelRounds: 0, generation: worker.generation + 1, state: "active", owner: this.owner,
+        leaseUntil: Date.now() + 45000, policyHash: this.policy(worker.projectId), invocationInputIds: this.batches.get(sessionId)!.eventIds});
+      goal.modelRounds += admittedRounds;
+      goal.status = "running";
+      this.ledger.save(goal);
+      this.store.put("superWorkers", actor.id, actor);
+      this.active.add(actor.id);
+      return;
+    }
+    // Keep the report settled until its invocation has published it and the
+    // router has succeeded in accepting the new input.
+    if (!terminal(goal.status) && worker.state !== "active" && Date.parse(goal.deadlineAt) > Date.now()) {
+      worker.state = "queued";
+      goal.status = "running";
+      this.ledger.save(goal);
+    }
+    this.store.put("superWorkers", worker.id, worker);
+  }
   private route(sessionId: string, input: Record<string, any>,available?:SpecialistExecutionOption[]) {
     const action = text(input.action, "action", 32), reason = text(input.reason, "reason", 2048);
     if (!["create", "assign", "followup", "context_only", "stop", "ask", "respond"].includes(action)) throw new HttpError(400, "Invalid routing action");
@@ -1280,7 +1395,7 @@ export class LakeSuperagent implements AgentHost {
       const decision: Decision = { id: key, projectId: event.projectId, eventId: event.id, partKey: part, action, quote, hash };
       // An exact retry under a fresh part key can reuse the original receipt.
       // The full input (including recipient, scope and instructions) must agree.
-      const alias = parts.find(old => (old.action === action || action === "followup" && old.recoveryOfTaskId === input.task_id) && old.quote === quote &&
+      const alias = parts.find(old => old.quote === quote &&
         old.hash === digest({ ...input, part_key: old.partKey, reason: old.reason ?? reason }));
       if (alias) return this.replayDecision(event.projectId, input, alias);
       if (parts.length >= 16) throw new HttpError(400, "Event decision limit exceeded");
@@ -1329,6 +1444,18 @@ export class LakeSuperagent implements AgentHost {
           const linked = input.predecessor_task_id == null ? undefined : this.predecessorSource(event,role,input.predecessor_task_id);
           const linkedWorker = linked && this.store.require<Worker>("superWorkers", linked.workerId);
           const withdrawnContext = linkedWorker && !linkedWorker.inline && this.agents.memory?.needsFreshContext({kind:"worker",projectId:linkedWorker.projectId,roleId:linkedWorker.roleId,sessionId:linkedWorker.sessionId});
+          if (linked && linkedWorker && !withdrawnContext && roles.length === 1 && !input.new_specialist && !refs.length && !instructions.size &&
+              this.canContinuePartialReport(linked, linkedWorker)) {
+            const requested = targetResourceIds ?? event.selectedReferences?.resourceIds ?? [];
+            const original = linkedWorker.targetResourceIds ?? [];
+            if (!requested.length || requested.length === original.length && requested.every(id => original.includes(id))) {
+              if (parts.some(old => old.action === "followup" && old.taskId === linked.id && old.quote === quote))
+                throw new HttpError(409, "Use the previously committed part_key for this specialist");
+              this.recordFollowup(sessionId, event, linked, linkedWorker);
+              decision.action = "followup";
+              return this.assignment(linkedWorker);
+            }
+          }
           if (linked && (!terminal(linked.status) || withdrawnContext)) {
             if (roles.length !== 1 || refs.length) throw new HttpError(409,"独立只读复查仅关联原专员，不导入旧执行证据或创建共同任务");
             const worker = this.readonlyRecheck(event,sessionId,linked,targetResourceIds);
@@ -1357,7 +1484,7 @@ export class LakeSuperagent implements AgentHost {
           throw new HttpError(409, "Use the previously committed part_key for this specialist");
         if (action === "followup") {
           const withdrawnContext = !worker.inline && this.agents.memory?.needsFreshContext({kind:"worker",projectId:worker.projectId,roleId:worker.roleId,sessionId:worker.sessionId});
-          if (terminal(goal.status) && !withdrawnContext) throw new HttpError(409, "Closed tasks remain unchanged. " + canonical({ code: "task_closed",
+          if (terminal(goal.status) && !withdrawnContext && !this.canContinuePartialReport(goal, worker)) throw new HttpError(409, "Closed tasks remain unchanged. " + canonical({ code: "task_closed",
             taskRef: { id: taskId, role_id: worker.roleId, revision: goal.revision, hash: digest(goal) }, role_id: worker.roleId,
             state: goal.status, acceptanceState: goal.acceptanceState,
             recovery: goal.status === "completed"
@@ -1368,25 +1495,7 @@ export class LakeSuperagent implements AgentHost {
             worker = this.readonlyRecheck(event,sessionId,goal);
             Object.assign(decision,{action:"create",recoveryOfTaskId:taskId});
           } else {
-            if (!worker.inline) this.requireSpecialistExecution(worker.roleSnapshot.execution,409);
-            // Old parked invocations are already historical. New workers track
-            // actual invocation inputs separately from merely queued SDK steering.
-            worker.settledInputIds ??= worker.state === "parked" ? [...new Set([...(worker.deliveredInputIds ?? []), ...(worker.invocationInputIds ?? [])])] : [];
-            worker.inputEventIds.push(event.id);
-            if(worker.inline){
-              const actor=this.pilotActors.get(sessionId);if(!actor)throw new HttpError(409,'Pilot 当前请求缺少任务绑定');
-              if(this.store.get('superWorkers',actor.id)&&actor.id!==worker.id)throw new HttpError(409,'本轮 Pilot 已在执行另一个任务，请分配独立 Worker');
-              const admittedRounds=actor.preTaskModelRounds??0;
-              Object.assign(actor,worker,{preTaskModelRounds:0,generation:worker.generation+1,state:'active',owner:this.owner,leaseUntil:Date.now()+45000,policyHash:this.policy(worker.projectId),invocationInputIds:this.batches.get(sessionId)!.eventIds});
-              if(Date.parse(goal.deadlineAt)<=Date.now())throw new HttpError(409,'原任务处理上限禁止继续');
-              goal.modelRounds+=admittedRounds;
-              goal.status='running';this.ledger.save(goal);this.store.put('superWorkers',actor.id,actor);this.active.add(actor.id);
-            }else{
-              if (worker.state !== "active" && Date.parse(goal.deadlineAt) > Date.now()) {
-                worker.state = "queued"; goal.status = "running"; this.ledger.save(goal);
-              }
-              this.store.put("superWorkers", worker.id, worker);
-            }
+            this.recordFollowup(sessionId, event, goal, worker);
           }
         }
         Object.assign(decision, { taskId: decision.recoveryOfTaskId ? worker.taskId : taskId, workerId: worker.id, sessionId: worker.sessionId, roleId: worker.roleId, assignments: [this.assignment(worker)] });
@@ -1396,8 +1505,8 @@ export class LakeSuperagent implements AgentHost {
           const worker = this.store.require<Worker>("superWorkers", assignment.workerId);
           if (worker.inline) continue;
           const channel = this.store.require<Channel>("superChannels", worker.roleId);
-          const forward = action === "followup" && !decision.recoveryOfTaskId ? "followup" : "create";
-          const instruction = decision.recoveryOfTaskId ? this.ledger.get(worker.taskId).title : assignment.instruction ?? (action === "create" ? String(input.title) : quote);
+          const forward = decision.action === "followup" ? "followup" : "create";
+          const instruction = decision.recoveryOfTaskId ? this.ledger.get(worker.taskId).title : assignment.instruction ?? (decision.action === "create" ? String(input.title) : quote);
           const dispatch: Message = { id: "pilot_dispatch_" + digest([key, worker.id]), sessionId, role: "assistant", createdAt: now(),
             text: "@" + worker.roleSnapshot.name + (forward === "create" ? "，请去做一下：" : "，请继续处理：") + instruction,
             dispatch: { id: key, sourceMessageId: event.messageId, workerId: worker.id, sessionId: worker.sessionId, taskId: decision.taskId!,
@@ -1509,7 +1618,11 @@ export class LakeSuperagent implements AgentHost {
       const project=this.store.require<SuperProject>('superProjects',channel.projectId),suffix=key.slice(0,32);
       const worker=this.newAssignment(event,project.routerSessionId,suffix,{...role,execution},clip(value.replace(/\s+/g,' '),100),[],undefined,undefined,
         selectedReferences?.resourceIds.length?[...selectedReferences.resourceIds]:undefined);
-      worker.explicitAgentAssignment=input.requestId;this.store.put('superWorkers',worker.id,worker);
+      worker.explicitAgentAssignment=input.requestId;
+      const preferred=this.roleExecution(role);
+      if(requested.model||selected.kind!==preferred.kind||
+        selected.kind==='acp'&&preferred.kind==='acp'&&selected.agent!==preferred.agent)worker.executionOverride=selected;
+      this.store.put('superWorkers',worker.id,worker);
       const decision:Decision={id:key,projectId:channel.projectId,eventId:event.id,partKey:'agent_assignment',action:'create',quote:event.payload,hash,
         reason:'explicit_agent_assignment',taskId:worker.taskId,workerId:worker.id,sessionId:worker.sessionId,roleId:worker.roleId,assignments:[this.assignment(worker)]};
       this.store.put('superDecisions',key,decision);
@@ -1712,8 +1825,10 @@ export class LakeSuperagent implements AgentHost {
               pilotReply:this.store.get<GatewayReply>('superGatewayReplies',parent.id)?.text}}) };}), messages,
           tasks: this.workers(project.projectId).filter(worker=>worker.pilotSessionId===group?.sessionId&&(!external||threadWorkerIds.has(worker.id))).map((worker) => {
             const goal = this.store.get<Goal>("superGoals", worker.task.executionGoalId ?? worker.task.taskId) ?? this.store.require<any>("legacyGoals", worker.task.taskId);
+            const owner = goal.reportedOutcome === "partial" ? this.store.get<Worker>("superWorkers", worker.id) : undefined;
             return { ...worker.task, jointState: worker.task.collaboration?.state, jointAcceptanceState: worker.task.collaboration?.acceptanceState, projectId: project.projectId, sessionId: worker.sessionId, revision: goal.revision,
               roleId: worker.roleId!, hash: digest(goal), updatedAt: goal.updatedAt ?? worker.createdAt ?? "", createdAt: worker.createdAt,
+              canContinuePartial: !!owner && Date.parse(goal.deadlineAt) > Date.now() && this.canContinuePartialReport(goal, owner),
               summary: this.agents.redact(worker.task.summary ?? ""), archived: worker.assignmentState === "archived",
               pendingApproval: this.pendingInteraction(worker.sessionId),
               unresolvedOperations: unresolvedByGoal.get(goal.id) ?? 0,
@@ -1723,7 +1838,7 @@ export class LakeSuperagent implements AgentHost {
           }), resources: this.store.catalog().resources.filter((resource) => resource.projectId === project.projectId).map((resource) =>
             ({ id: resource.id, projectId: resource.projectId, name: resource.name, kind: resource.kind, status: resource.status, driver:typeof resource.settings?.driver==="string"?resource.settings.driver:undefined, revision: this.store.get<number>("resourceRevisions", resource.id) ?? 1 })),
           agentTools:[...agentToolNames,...childControlTools],
-          adapters: { ssh: !!this.ssh, extensions: !!this.extensions,mysql:!!this.mysql } });
+          adapters: { ssh: !!this.ssh, extensions: !!this.extensions, mysql: !!this.mysql, postgres: !!this.postgres } });
         const { input, complete, eventIds } = context;
         this.batches.set(project.routerSessionId, { eventIds, complete, input });
         try { await this.agents.send(project.routerSessionId, events.filter((event) => eventIds.includes(event.id)).map((event) => event.payload).join("\n"), { input, recordUser: false,sourceMessageIds:events.filter(event=>eventIds.includes(event.id)).map(event=>event.messageId), ignoreMemory: events.some(event => event.ignoreMemory) }); }
@@ -1737,19 +1852,58 @@ export class LakeSuperagent implements AgentHost {
     const queued = this.store.list<Worker>("superWorkers").filter((worker) => !worker.inline&&!this.stoppingProjects.has(worker.projectId)&& !this.active.has(worker.id) &&
       (worker.state === "queued" && this.dispatchReady(worker) || retries.has(worker.id)));
     queued.sort((a, b) => Number(a.projectId === this.lastProject) - Number(b.projectId === this.lastProject) || a.createdAt.localeCompare(b.createdAt));
-    for (const worker of queued) {
+    for (const candidate of queued) {
       if (this.active.size >= 4) break;
-      if ([...this.active].filter((id) => this.store.require<Worker>("superWorkers", id).projectId === worker.projectId).length >= 2) continue;
-      const goal = this.ledger.get(worker.taskId), retry=retries.get(worker.id);
-      if (terminal(goal.status) || Date.parse(goal.deadlineAt) <= Date.now()) continue;
-      try { this.role(worker.projectId, worker.roleId); } catch { continue; }
-      try { this.requireSpecialistExecution(worker.roleSnapshot.execution,409); }
-      catch {
+      let worker = this.store.require<Worker>("superWorkers",candidate.id);
+      const retry=retries.get(worker.id);
+      const ready=()=>!this.stoppingProjects.has(worker.projectId)&&!this.active.has(worker.id)&&worker.generation===candidate.generation&&
+        (worker.state==="queued"&&this.dispatchReady(worker)||!!retry)&&
+        [...this.active].filter(id=>this.store.require<Worker>("superWorkers",id).projectId===worker.projectId).length<2;
+      if(!ready())continue;
+      let goal = this.ledger.get(worker.taskId);
+      const canDispatch = () => Date.parse(goal.deadlineAt) > Date.now() &&
+        (!terminal(goal.status) || this.canContinuePartialReport(goal, worker));
+      if (!canDispatch()) continue;
+      let role:Role;
+      try { role=this.dispatchRole(worker,this.role(worker.projectId,worker.roleId)); } catch { continue; }
+      let backend:AgentBackendRef;
+      try {
+        const previous=this.workerBackend(worker);
+        this.requireSpecialistExecution(previous,409);
+        const selected=this.roleExecution(role);
+        if(selected.kind==='acp'&&isExternalAgentId(selected.agent)){
+          const registry=this.agents.external.registry,profile=registry.get(worker.projectId,selected.agent);
+          if(previous.kind==='acp'&&previous.agent===selected.agent&&previous.revision!==undefined&&previous.revision<externalConnectionRevision(profile))
+            throw new HttpError(409,'专员冻结的外部 Agent 连接已变化，请核对当前连接后分配新任务');
+          if(profile.enabled&&registry.probe(worker.projectId,selected.agent)?.revision!==profile.revision){
+            await this.refreshSpecialistConnection(worker.projectId);
+            if(this.closed)return;
+            worker=this.store.require<Worker>("superWorkers",candidate.id);
+            goal=this.ledger.get(worker.taskId);
+            if (!ready() || !canDispatch()) continue;
+            if(this.active.size>=4)break;
+            role=this.dispatchRole(worker,this.role(worker.projectId,worker.roleId));
+            const latest=this.roleExecution(role);
+            if(latest.kind!=='acp'||latest.agent!==selected.agent||latest.revision!==profile.revision){
+              this.schedule();continue;
+            }
+          }
+        }
+        backend=this.freezeRoleExecution(role).execution!;
+      }catch(error){
+        if(this.closed)return;
+        worker=this.store.require<Worker>("superWorkers",candidate.id);
+        goal=this.ledger.get(worker.taskId);
+        if (!ready() || !canDispatch()) continue;
         this.store.transaction(()=>{
           worker.state="parked";
           this.store.put("superWorkers",worker.id,worker);
           this.store.delete("superWatchdogRetry",worker.id);
-          goal.status="paused";goal.summary=legacySpecialistExecution;this.ledger.save(goal);
+          if (!this.canContinuePartialReport(goal, worker)) {
+            goal.status = "paused";
+            goal.summary = error instanceof Error ? this.agents.redact(error.message) : legacySpecialistExecution;
+            this.ledger.save(goal);
+          }
         });
         this.changed(worker.sessionId);
         continue;
@@ -1766,7 +1920,18 @@ export class LakeSuperagent implements AgentHost {
           goal.status="running";this.ledger.save(goal);
         });
       }
+      const continuingReport = this.canContinuePartialReport(goal, worker);
+      const previousExecution = continuingReport ? {
+        reportId: goal.completionReportId, at: goal.updatedAt, summary: clip(this.agents.redact(goal.summary ?? ""), 4096),
+        operations: this.store.db.prepare(`SELECT id AS operationId, json_extract(value,'$.tool') AS tool,
+          json_extract(value,'$.status') AS status, json_extract(value,'$.resourceId') AS resourceId,
+          coalesce(json_extract(value,'$.completedAt'),json_extract(value,'$.at')) AS observedAt
+          FROM records WHERE kind='superOperations' AND json_extract(value,'$.goalId')=?
+            AND json_extract(value,'$.sessionId')=? AND json_extract(value,'$.projectId')=?
+          ORDER BY observedAt DESC, id DESC LIMIT 8`).all(goal.id, worker.sessionId, worker.projectId),
+      } : undefined;
       worker.state = "active"; worker.generation++; worker.owner = this.owner; worker.leaseUntil = Date.now() + 45000; worker.policyHash = this.policy(worker.projectId);
+      worker.execution={backend,generation:worker.generation};
       worker.lastInvocation=undefined;
       worker.invocationInputIds = retry?.inputIds ?? this.routedInputs(worker);
       const resume = this.resumeControl(worker);
@@ -1780,7 +1945,16 @@ export class LakeSuperagent implements AgentHost {
           attempt.generation = worker.generation; this.store.put("superAttempts", attempt.id, attempt);
         }
       }
-      this.store.put("superWorkers", worker.id, worker); this.active.add(worker.id); this.lastProject = worker.projectId;
+      this.store.transaction(() => {
+        if (continuingReport) {
+          goal.status = "running";
+          delete goal.completionReportId;
+          delete goal.reportedOutcome;
+          this.ledger.save(goal);
+        }
+        this.store.put("superWorkers", worker.id, worker);
+      });
+      this.active.add(worker.id); this.lastProject = worker.projectId;
       const origin = this.store.require<InputEvent>("superInputs", goal.sourceEventId);
       const decision = this.sourceDecision(worker)!;
       const instruction = this.decisionAssignments(decision).find(member => member.workerId === worker.id)?.instruction;
@@ -1791,7 +1965,7 @@ export class LakeSuperagent implements AgentHost {
         resourceIds:targets, mentions:origin.selectedReferences.mentions.filter(m=>m.kind!=="resource" || targets.includes(m.id))} : origin.selectedReferences;
       const input = canonical({ assignment: { projectId: worker.projectId, roleId: worker.roleId, roleRevision: worker.roleSnapshot.revision,
         taskId: publicTaskId, executionId: goal.id, workerId: worker.id, sessionId: worker.sessionId,
-        joint: !!goal.sharedTaskId, ...(targets && {targetResourceIds:targets}) }, roleSnapshot: worker.roleSnapshot,
+        joint: !!goal.sharedTaskId, ...(targets && {targetResourceIds:targets}) }, roleSnapshot: {...worker.roleSnapshot,execution:backend},
         originalRequirement: origin.payload, selectedReferences, attachmentMetadata: origin.attachmentMetadata,
         readOnlyRecheck: goal.readOnlyRecoveryOf ? {sourceTaskId:goal.readOnlyRecoveryOf,
           originalHumanRequirement:this.store.require<InputEvent>("superInputs",this.ledger.get(goal.readOnlyRecoveryOf).sourceEventId).payload,
@@ -1799,6 +1973,7 @@ export class LakeSuperagent implements AgentHost {
         assignedDeliverable: instruction ?? (targets || decision.action === "assign" ? goal.title : decision.quote), goal: this.publicGoal(goal),
         predecessor: this.store.get<TaskPredecessor>("superTaskPredecessors", worker.taskId),
         taskContext:this.recallContext(worker),
+        previousExecution,
         humanControl: resume ? { command: resume.command, at: resume.at } : undefined,
         followups: followups.map((event) => ({ id: event.id, text: event.payload, attachmentMetadata: event.attachmentMetadata })) });
       try { await this.agents.send(worker.sessionId, "[Task assignment] " + goal.title, { input, recordUser: false, recordAssistant: false,
@@ -1827,7 +2002,7 @@ export class LakeSuperagent implements AgentHost {
     if(worker.inline){const project=this.projectFor(worker.sessionId);if(worker.roleId!=='pilot:'+worker.projectId||project?.projectId!==worker.projectId)throw new HttpError(403,'Pilot 执行身份无效');}
     else {
       this.role(worker.projectId,worker.roleId);
-      this.requireSpecialistExecution(worker.roleSnapshot.execution,409);
+      this.requireSpecialistExecution(this.workerBackend(worker),409);
     }
     if (worker.state !== "active" || worker.owner !== this.owner || worker.generation !== generation || !worker.leaseUntil || worker.leaseUntil <= Date.now())
       throw new HttpError(409, "Worker execution lease changed");
@@ -1921,6 +2096,7 @@ export class LakeSuperagent implements AgentHost {
   private taskProfile(worker:Worker):HostProfile {
     const managed = this.hostManaged(worker);
     const entries = this.workerEntries(worker).filter((entry) => !managed || !["work_begin", "work_update"].includes(entry.metadata.name));
+    const databaseEntries = this.databaseEntries(worker);
     const mode=worker.inline?(this.store.get<Goal>("superGoals",worker.taskId)?.mode??(this.store.session(worker.sessionId).options.conversationMode==='plan'?'plan':'default')):this.ledger.get(worker.taskId).mode;
     const router = this.store.require<SuperProject>("superProjects", worker.projectId), permissions = this.store.session(router.routerSessionId).options;
     const assignmentAllows=(name:string)=>{
@@ -1936,7 +2112,7 @@ export class LakeSuperagent implements AgentHost {
     return { runtimeMode:this.store.get<any>("agentPlans",worker.taskId)?.active?"plan":"build",version: `${worker.id}:${worker.generation}:host-v3:${managed}`, systemPrompt: superWorkerPrompt,
       taskDeadline: worker.inline?undefined:()=>this.ledger.get(worker.taskId).deadlineAt,
       validateExecution:()=>this.validateWorker(worker.id,worker.generation),
-      execution:worker.roleSnapshot.execution??{kind:'native'},
+      execution:this.workerBackend(worker),
       requestFinalReport: () => this.requestFinalReport(worker),
       wrapHTTP:base=>this.httpPort(worker,base),
       wrapFilesystem:base=>this.filePort(worker,base),
@@ -1944,7 +2120,7 @@ export class LakeSuperagent implements AgentHost {
       subagents: true, get taskId(){return worker.taskId;}, get workerId(){return worker.id;},
       memoryActor: { kind: "worker", projectId: worker.projectId, roleId: worker.roleId },
       projectRequest:request=>projectTaskContext(request,this.contextActor(worker),()=>this.recallContext(worker,{},true)),
-      tools: [...entries,...this.nativeEntries(worker), ...this.extensionEntries(worker),...this.hostEntries(worker),...this.databaseEntries(worker),...this.grafanaEntries(worker)], allowlist: [...entries.map((entry) => entry.metadata.name),...(this.ssh?hostTools:[]),...(this.mysql?databaseTools:[]),...(this.services?[grafanaTool]:[]), ...(this.extensions ? extensionTools : []), ...childControlTools, ...agentToolNames].filter((name) => assignmentAllows(name) && (mode !== "plan" || !["Write","Edit","call_mcp_tool"].includes(name))),
+      tools: [...entries,...this.nativeEntries(worker), ...this.extensionEntries(worker),...this.hostEntries(worker),...databaseEntries,...this.grafanaEntries(worker)], allowlist: [...entries.map((entry) => entry.metadata.name),...(this.ssh?hostTools:[]),...databaseEntries.map(entry=>entry.metadata.name),...(this.services?[grafanaTool]:[]), ...(this.extensions ? extensionTools : []), ...childControlTools, ...agentToolNames].filter((name) => assignmentAllows(name) && (mode !== "plan" || !["Write","Edit","call_mcp_tool",postgresWriteTool].includes(name))),
       permissionRules: operationPermissionRules(permissions),
       configureTool: (entry) => {
         const project = this.store.require<SuperProject>("superProjects", worker.projectId), options = this.store.session(project.routerSessionId).options;
@@ -1985,12 +2161,12 @@ export class LakeSuperagent implements AgentHost {
         this.validateWorker(worker.id, worker.generation);
         if (context.abortSignal.aborted) throw new HttpError(409, "Worker stopped");
         if(!assignmentAllows(entry.metadata.name)) throw new HttpError(403,"此工具无法绑定本次分工的目标资源，请使用资源绑定工具");
-        if(hostTools.includes(entry.metadata.name) || databaseTools.includes(entry.metadata.name))
+        if(hostTools.includes(entry.metadata.name))
           this.requireTarget(worker,(input as {asset_ref?:unknown})?.asset_ref);
         if(entry.metadata.name==='WebFetch')return this.invokeWebFetch(worker,entry,input as any,context);
         if(entry.metadata.name==='Bash')return this.invokeBash(worker,entry,input as ShellInput,context);
         if(['AskUserQuestion','EnterPlanMode','ExitPlanMode','Skill','TodoRead','TodoWrite','ToolSearch','LocalToolSearch','DeferredToolCall'].includes(entry.metadata.name))return entry.handler(input,context);
-        if(databaseTools.includes(entry.metadata.name))return this.invokeDatabase(worker,worker.generation,entry,input as MySQLInput,context);
+        if(databaseTools.includes(entry.metadata.name))return this.invokeDatabase(worker,worker.generation,entry,input as PostgresInput,context);
         if(entry.metadata.name===grafanaTool)return this.invokeGrafana(worker,entry,input as GrafanaToolInput,context);
         if(hostTools.includes(entry.metadata.name))return this.invokeHost(worker,worker.generation,entry,input,context);
         if (extensionTools.includes(entry.metadata.name)) return this.invokeExtension(worker, worker.generation, entry, input, context);
@@ -2215,24 +2391,75 @@ export class LakeSuperagent implements AgentHost {
     entry.resolvePermissionCapability=(input:any)=>{this.requireTarget(worker,input.asset_ref);const project=this.store.require<SuperProject>("superProjects",worker.projectId),options=this.store.session(project.routerSessionId).options;this.security?.host(worker.projectId,input.asset_ref);const approval=operationApproval(options,'silentCommands');return {...approval,permission:{...approval.permission,sideEffectScope:"workspace"}};};
     return [entry];
   }
-  private databaseEntries(worker:Worker):ToolEntry[]{
-    if(!this.mysql)return [];
-    const props={asset_ref:str,configuration_revision:str,db:str,schema:str,query_type:{type:"string",enum:["database","schema","table","view","object"]},table:str,columns:array(str),order_by:array(str),limit:integer,offset:integer,mode:{type:"string",enum:["rows","count"]}};
-    return databaseTools.map(name=>{
-      const description=name==="list_db_objects"?"Read actual MySQL databases or tables. Use query_type database first when no saved db exists, then exact db/schema. This is real bounded metadata, not a connectivity claim.":name==="db_table_ddl"?"Read actual MySQL table DDL for exact db/schema and table.":"Read bounded MySQL table rows (mode rows, limit max 500, order_by exact columns) or an exact row count (mode count). Use explicit stable order for pagination. No raw SQL. Samples/counts are not a full cross-server equality proof.";
-      const entry=this.entry(name,description+" Copy the asset_ref and use the short configuration_pin for configuration_revision from list_assets. Host uses saved credentials and a read-only transaction.",objectSchema(props,["asset_ref","configuration_revision",...(name==='list_db_objects'?[]:['table'])]),(input,context)=>this.mysql!.read(worker.projectId,this.store.require('resources',input.asset_ref),name,input,context.abortSignal,()=>this.validateWorker(worker.id,worker.generation)),false,131072);
-      entry.resolvePermissionCapability=(input:any)=>{this.requireTarget(worker,input.asset_ref);const resource=this.store.require<any>('resources',input.asset_ref);if(resource.projectId!==worker.projectId)throw new HttpError(403,'MySQL 不属于当前项目');this.mysql!.plan(resource,name,input);const project=this.store.require<SuperProject>('superProjects',worker.projectId),options=this.store.session(project.routerSessionId).options;const approval=operationApproval(options,'silentReadSQL');return {...approval,permission:{...approval.permission,sideEffectScope:'workspace'}};};
-      return entry;
-    });
+  private databaseAdapter(resource: Resource) {
+    const driver = resource.kind === "database" ? resource.settings?.driver : undefined;
+    const adapter = driver === "postgres" ? this.postgres : driver === "mysql" ? this.mysql : undefined;
+    if (!adapter) throw new HttpError(409, "此资源的数据库执行适配器不可用");
+    return adapter;
   }
-  private async invokeDatabase(worker:Worker,generation:number,entry:ToolEntry,input:MySQLInput,context:ToolExecutionContext){
-    if(!this.mysql)throw new HttpError(409,'MySQL 适配器未接入');
-    const resource=this.store.require<any>('resources',text(input.asset_ref,'asset_ref',200));
-    if(resource.projectId!==worker.projectId)throw new HttpError(403,'MySQL 不属于当前项目');
-    const project=this.store.require<SuperProject>('superProjects',worker.projectId),options=this.store.session(project.routerSessionId).options;
-    if(options.blockUnreferencedAssets===true)this.requireReference(worker,resource.id);
-    const plan=this.mysql.plan(resource,entry.metadata.name,input),revision=this.mysql.revision(resource);
-    if(!boundResourceRevision(this.store,resource,input.configuration_revision,revision))throw new HttpError(409,'MySQL 配置或凭据版本已变化');
+  private databaseTarget(worker: Worker, name: string, input: PostgresInput) {
+    const resourceId = text(input.asset_ref, "asset_ref", 200);
+    this.requireTarget(worker, resourceId);
+    const resource = this.store.require<Resource>("resources", resourceId);
+    if (resource.projectId !== worker.projectId || resource.status !== "available")
+      throw new HttpError(403, "数据库资源不属于当前项目或配置不可用");
+    const adapter = this.databaseAdapter(resource);
+    const writing = name === postgresWriteTool;
+    if ((writing || name === postgresInspectionTool) && adapter !== this.postgres)
+      throw new HttpError(400, "此工具仅适用于 PostgreSQL 资源");
+    if (name === "read_db_table" && input.where !== undefined && adapter !== this.postgres)
+      throw new HttpError(400, "相等条件查询目前仅适用于 PostgreSQL 资源");
+    const project = this.store.require<SuperProject>("superProjects", worker.projectId);
+    const options = this.store.session(project.routerSessionId).options;
+    if (writing || options.blockUnreferencedAssets === true) this.requireReference(worker, resourceId);
+    if (writing) {
+      const goal = this.store.get<Goal>("superGoals", worker.taskId);
+      if (goal?.mode === "plan" || goal?.readOnlyRecoveryOf || this.store.get<any>("agentPlans", worker.taskId)?.active ||
+          !goal && this.store.session(worker.sessionId).options.conversationMode === "plan")
+        throw new HttpError(403, "当前任务仅允许只读查询");
+    }
+    const plan = adapter.plan(resource, name, input);
+    return {resource, adapter, options, plan};
+  }
+  private databaseEntries(worker: Worker): ToolEntry[] {
+    const identity = {asset_ref: str, configuration_revision: str};
+    const readProps = {...identity, db: str, schema: str, query_type: {type:"string",enum:["database","schema","table","view","object"]}, table: str, columns: array(str), order_by: array(str), limit: integer, offset: integer, mode: {type:"string",enum:["rows","count"]}};
+    const columnValue = objectSchema({column:str,value:{type:["string","number","boolean","null"]}}, ["column","value"]);
+    const required = ["asset_ref", "configuration_revision"];
+    const connection = " For the user-selected @ resource, call list_assets with its exact asset_ref and use configuration_pin as configuration_revision. Lake uses the saved connection and credentials.";
+    const define = (name: string, description: string, schema: ReturnType<typeof objectSchema>) => {
+      const entry = this.entry(name, description + connection, schema, (input: PostgresInput, context) => {
+        const {adapter, resource} = this.databaseTarget(worker, name, input);
+        const guard = () => { this.validateWorker(worker.id, worker.generation); };
+        return "execute" in adapter
+          ? adapter.execute(worker.projectId, resource, name, input, context.abortSignal, guard)
+          : adapter.read(worker.projectId, resource, name, input, context.abortSignal, guard);
+      }, false, 131072);
+      entry.resolvePermissionCapability = input => {
+        const {options} = this.databaseTarget(worker, name, input as PostgresInput);
+        if (name === postgresWriteTool)
+          return {needsApproval:true, permission:{needsApproval:true, alwaysAsk:true, sideEffectScope:"workspace"}};
+        const approval = operationApproval(options, "silentReadSQL");
+        return {...approval, permission:{...approval.permission, sideEffectScope:"workspace"}};
+      };
+      return entry;
+    };
+    const entries = this.mysql || this.postgres ? [
+      define("list_db_objects", "List real MySQL or PostgreSQL databases, schemas, tables or views. PostgreSQL uses its configured database, then schema (default public for table queries). MySQL db and schema are synonyms.", objectSchema(readProps, required)),
+      define("db_table_ddl", "Read the structure of an exact MySQL or PostgreSQL table. MySQL returns CREATE TABLE, PostgreSQL returns column definitions in the specified schema.", objectSchema(readProps, [...required,"table"])),
+      define("read_db_table", "Read bounded MySQL or PostgreSQL table rows (mode rows, limit max 500) or a row count (mode count). PostgreSQL supports where as column/value equality conditions. Use exact schema/table names and stable order_by columns for pagination.", objectSchema({...readProps, where:array(columnValue)}, [...required,"table"])),
+    ] : [];
+    if (this.postgres) {
+      entries.push(define(postgresInspectionTool, "Read an actual PostgreSQL instance observation. Use metric instance for version and primary/standby, connections for current database sessions, locks for waits, and replication for sender/receiver/slot counts. Run only the metrics requested.", objectSchema({...identity, metric:{type:"string", enum:["instance","connections","locks","replication"]}}, required)));
+      entries.push(define(postgresWriteTool, "Propose an INSERT, UPDATE or DELETE of rows in an exact PostgreSQL table on the user's @ resource. Use only when the user requested a write. Provide values as column/value pairs and, for update/delete, a nonempty where list of exact equality conditions. max_rows defaults to 1. Lake asks for confirmation and rolls back changes exceeding the bound. Do not retry a write with an unconfirmed commit.", objectSchema({...identity, schema:str, table:str, action:{type:"string", enum:["insert","update","delete"]}, values:array(columnValue), where:array(columnValue), max_rows:integer}, [...required,"schema","table","action"])));
+    }
+    return entries;
+  }
+  private async invokeDatabase(worker:Worker,generation:number,entry:ToolEntry,input:PostgresInput,context:ToolExecutionContext){
+    const {resource, adapter, plan} = this.databaseTarget(worker, entry.metadata.name, input);
+    const revision = adapter.revision(resource);
+    if (!boundResourceRevision(this.store, resource, input.configuration_revision, revision))
+      throw new HttpError(409, "数据库配置或凭据版本已变化，请重新读取资源目录");
     this.validateWorker(worker.id,generation);
     return this.ledger.operation(worker.taskId,generation,worker.policyHash,context.toolCallId,entry.metadata.name,input,()=>entry.handler(input,context),value=>redactModelValue(value??null,text=>this.agents.redact(text)) as typeof value,{...this.childSource(context),resourceId:resource.id,resourceRevision:this.store.get<number>('resourceRevisions',resource.id)??1,readOnly:plan.provenReadOnly,databaseConfigurationHash:revision,databaseScope:plan.scope});
   }
@@ -2407,7 +2634,7 @@ export class LakeSuperagent implements AgentHost {
             const label = selecting && (this.store.require<RoleMutation>("superRoleMutations", key).savedExecution ?? this.savedExecutionLabel(saved));
             return label ? {...saved, savedExecution: label} : saved;
           }),
-      this.entry("route_work", "Commit one exact admitted event part. Copy role_id verbatim from the current specialists catalog or list_specialists; never reconstruct IDs. If specialist_not_found, refresh the catalog and correct the same event/part, without changing its deliverable or scope. resource_ids may contain only IDs explicitly selected on this exact admitted event in selectedReferences.resourceIds. If that list is absent or empty, omit resource_ids entirely, including for a fresh check; never copy it from predecessor tasks, prior messages, resource metadata or memory. Use predecessor_task_id for historical target context, not as a new selection or permission. For an event selecting multiple resources, create must set resource_ids to its exact subset of selected IDs. Independent per-resource tasks may quote the same request if subsets are disjoint; for a single comparison include both IDs. Create requires title, quote and one recipient selector: role_id, role_key plus new_specialist for a missing role, or role_ids for one shared task. new_specialist saves a display name, reusable duties and explicitly requested avatar/Agent/model together with the assignment. Specify role_instructions for each contributor. Omit task_id for create; for assign supply the existing public task_id and additional roles. Followup, context_only and stop target the exact task and recipient role_id, using the public ID for a shared task. Use predecessor_task_id to link an earlier task. A finished source supplies historical context, including any partial findings. An unfinished ordinary source creates an independent read-only recheck for the same specialist, original explicit resource scope and deadline; it preserves original records and cannot replay original operation IDs. Invalid-memory followup uses the same safe recheck path. Inspect assignments in the receipt for the exact recipients. ask/respond omit task_id.",
+      this.entry("route_work", "Commit one exact admitted event part. Copy role_id verbatim from the current specialists catalog or list_specialists; never reconstruct IDs. If specialist_not_found, refresh the catalog and correct the same event/part, without changing its deliverable or scope. resource_ids may contain only IDs explicitly selected on this exact admitted event in selectedReferences.resourceIds. If that list is absent or empty, omit resource_ids entirely, including for a fresh check; never copy it from predecessor tasks, prior messages, resource metadata or memory. Use predecessor_task_id for historical target context, not as a new selection or permission. For an event selecting multiple resources, create must set resource_ids to its exact subset of selected IDs. Independent per-resource tasks may quote the same request if subsets are disjoint; for a single comparison include both IDs. Create requires title, quote and one recipient selector: role_id, role_key plus new_specialist for a missing role, or role_ids for one shared task. new_specialist saves a display name, reusable duties and explicitly requested avatar/Agent/model together with the assignment. Specify role_instructions for each contributor. Omit task_id for create; for assign supply the existing public task_id and additional roles. Followup, context_only and stop target the exact task and recipient role_id, using the public ID for a shared task. Use followup to continue an eligible partial report in the original worker. Use predecessor_task_id for a separate recheck after a complete report. An unfinished ordinary source creates an independent read-only recheck for the same specialist, original explicit resource scope and deadline; it preserves original records and cannot replay original operation IDs. Invalid-memory followup uses the same safe recheck path. Inspect assignments in the receipt for the exact recipients. ask/respond omit task_id.",
         objectSchema({ event_id: str, part_key: str, action: { type: "string", enum: ["create", "assign", "followup", "context_only", "stop", "ask", "respond"] },
           task_id: str, predecessor_task_id: str, title: str, role_id: str, role_key: str, role_ids: array(str), resource_ids:array(str),
           new_specialist: objectSchema(specialistProfileFields, ["name", "duties"]),
@@ -2605,6 +2832,7 @@ export class LakeSuperagent implements AgentHost {
           resourceRevision: (resource) => this.store.get<number>("resourceRevisions", resource.id) ?? 1,
           executionRevision:this.execution?(resource)=>this.execution!.revision(resource):undefined,
           databaseRevision:this.mysql?(resource)=>this.mysql!.revision(resource):undefined,
+          postgresRevision:this.postgres?(resource)=>this.postgres!.revision(resource):undefined,
           grafanaRevision:this.services?(resource)=>this.services!.grafanaRevision(resource):undefined,
           sshRevision: this.ssh ? (resource) => this.ssh!.revision(resource) : undefined }, a);
         })),
@@ -3087,13 +3315,22 @@ export class LakeSuperagent implements AgentHost {
     if (this.closed || worker.inline || worker.state !== "parked") return false;
     if (!this.routedInputs(worker).length) return false;
     const goal = this.ledger.get(worker.taskId);
-    if (terminal(goal.status) || this.pendingInteraction(worker.sessionId)) return false;
+    const continuingReport = this.canContinuePartialReport(goal, worker);
+    if ((terminal(goal.status) && !continuingReport) || this.pendingInteraction(worker.sessionId)) return false;
     if (Date.parse(goal.deadlineAt) <= Date.now()) {
-      goal.status = "paused"; goal.summary = "deadline_reached";
-      this.ledger.save(goal); return false;
+      if (!continuingReport) {
+        goal.status = "paused"; goal.summary = "deadline_reached";
+        this.ledger.save(goal);
+      }
+      return false;
     }
-    worker.state = "queued"; goal.status = "running";
-    this.ledger.save(goal); this.store.put("superWorkers", worker.id, worker); return true;
+    worker.state = "queued";
+    if (!continuingReport) {
+      goal.status = "running";
+      this.ledger.save(goal);
+    }
+    this.store.put("superWorkers", worker.id, worker);
+    return true;
   }
   private followupDelivery(worker:Worker,eventId:string):InputDelivery|undefined {
     return this.store.get<InputDelivery>('superInputDeliveries',this.followupId(worker,eventId));
@@ -3293,7 +3530,8 @@ export class LakeSuperagent implements AgentHost {
       const project = this.store.require<SuperProject>("superProjects", worker.projectId), channel = this.store.require<Channel>("superChannels", worker.roleId);
       const pilot=this.groupOfSource(worker.sourceEventId)??project.routerSessionId;
       const presentation = pending.presentation ?? { body: goal.summary ?? "这次检查还没完成。", channelBody: goal.summary ?? "这次检查还没完成。" };
-      const activity = worker.roleSnapshot.execution?.kind==='acp'
+      const execution=this.workerBackend(worker);
+      const activity = execution.kind==='acp'
         ? specialistActivity(this.store.view(worker.sessionId),goal.id,pending.rootTurnId) : [];
       const source = this.reportSourceMessage(worker.projectId, pending.sourceEventId ?? this.reportSourceEventId(worker, pending.inputEventIds));
       this.store.transaction(() => { for (const target of [pilot, channel.sessionId]) {
@@ -3302,7 +3540,7 @@ export class LakeSuperagent implements AgentHost {
         const message: Message = { id: specialistReportMessageId(key, target), sessionId: target, role: "assistant", text: this.agents.redact(body), createdAt: pending.createdAt,
           author: { kind: "specialist", name: worker.roleSnapshot.name, roleId: worker.roleId, workerId: worker.id,
             sessionId: worker.sessionId, taskId: goal.sharedTaskId ?? goal.id, channelSessionId: channel.sessionId,rootTurnId:pending.rootTurnId,
-            execution:worker.roleSnapshot.execution??{kind:'native'},durationMs:pending.durationMs } };
+            execution,durationMs:pending.durationMs } };
         if (activity.some(item=>item.kind!=='text')) message.codexActivity=activity;
         if (source?.sessionId === target) message.replyToMessageId = source.id;
         if (!this.store.get("messages", message.id)) this.store.put("messages", message.id, message);
@@ -3388,7 +3626,8 @@ export class LakeSuperagent implements AgentHost {
     const goal = this.ledger.get(taskId), worker = this.store.require<Worker>("superWorkers", goal.workerId);
     const alreadyTerminal=terminal(goal.status);
     const running=this.agents.isRunning(worker.sessionId);
-    if (alreadyTerminal&&!this.active.has(worker.id)&&!running) return;
+    const queuedContinuation = worker.state === "queued" && this.canContinuePartialReport(goal, worker);
+    if (alreadyTerminal&&!this.active.has(worker.id)&&!running&&!queuedContinuation) return;
     const sourceEventId = this.reportSourceEventId(worker, worker.state === 'queued' ? this.routedInputs(worker) : worker.invocationInputIds);
     const resume = this.resumeControl(worker);
     if (resume && worker.resumeControlId) this.store.put("superHumanControls", worker.resumeControlId, { ...resume, revokedAt: now() });
@@ -3427,7 +3666,7 @@ export class LakeSuperagent implements AgentHost {
       if (terminal(goal.status) || worker.state === "active" || Date.parse(goal.deadlineAt) <= Date.now())
         throw new HttpError(409, "Original task limits prohibit resume");
       if(worker.inline){await this.send(sessionId,'继续当前任务：'+goal.title,goal.id);return this.publicGoal(goal);}
-      this.requireSpecialistExecution(worker.roleSnapshot.execution,409);
+      this.requireSpecialistExecution(this.workerBackend(worker),409);
       this.store.transaction(() => {
         goal.status = "running"; this.ledger.save(goal); worker.state = "queued"; worker.resumeControlId = id();
         this.store.put("superHumanControls", worker.resumeControlId, { sessionId, goalId: goal.id, command: "resume", revision: input.revision, at: now() });
@@ -3810,6 +4049,8 @@ export class LakeSuperagent implements AgentHost {
   }
   async close() {
     this.closed = true; clearInterval(this.heartbeat); clearInterval(this.watchdogTimer);
+    this.contextRestoreAbort.abort();
+    await this.contextRestore;
     await this.conversations.close();
     await this.watchdog.close();
     for (const interaction of this.interactions.values()) interaction.reject(new HttpError(409, "Lake 正在退出"));

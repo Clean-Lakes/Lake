@@ -484,6 +484,37 @@ function recordCodexConnection(f:Awaited<ReturnType<typeof fixture>>, revision:n
  Object.assign(f.agents,{external:{registry}});
 }
 
+test('a specialist executor change is picked up at dispatch without rewriting a running Worker',async t=>{
+ const f=await fixture(t);
+ recordCodexConnection(f,3,{authenticated:true,model:'gpt-6.1-sol'});
+ const registry=(f.agents as any).external.registry as ExternalAgentRegistry;
+ const newProfile=registry.get(f.project.id,'antigravity');
+ f.store.put('acpProfiles',f.project.id+':antigravity',{...newProfile,enabled:true,revision:1});
+ f.store.put<CodexConnectionProbe>('acpProbes',f.project.id+':antigravity',{
+  ready:true,authenticated:true,revision:1,model:'gemini-4-neon',authentication:newProfile.authentication,
+ });
+ f.host.setRoleExecution(f.project.id,f.role.id,{expectedRevision:1,execution:{kind:'acp',agent:'codex'}});
+ const prepare=async(name:string)=>{
+  const event=await f.admit(name),result=f.route(event,{action:'create',role_id:f.role.id,title:name});
+  f.settleRouter();return result.taskId;
+ };
+ const running=await prepare('正在检查'),toPause=await prepare('即将暂停的检查');
+ const before=f.worker(toPause).roleSnapshot.execution;
+ await f.activate();
+ const paused=f.worker(toPause);
+ await f.host.control(paused.sessionId,{command:'pause',goalId:paused.taskId,revision:f.host.ledger.get(paused.taskId).revision});
+ const waiting=await prepare('下一项检查');
+ f.host.setRoleExecution(f.project.id,f.role.id,{expectedRevision:2,execution:{kind:'acp',agent:'antigravity'}});
+ assert.equal(f.host.profile(f.worker(running).sessionId)!.execution!.model!.modelId,'gpt-6.1-sol');
+ await f.activate();
+ assert.equal(f.host.profile(f.worker(waiting).sessionId)!.execution!.model!.modelId,'gemini-4-neon');
+ f.settleWorker(running);
+ await f.host.control(paused.sessionId,{command:'resume',goalId:paused.taskId,revision:f.host.ledger.get(paused.taskId).revision});
+ await f.activate();
+ assert.deepEqual(f.worker(toPause).roleSnapshot.execution,before);
+ assert.equal(f.host.profile(paused.sessionId)!.execution!.model!.modelId,'gemini-4-neon');
+});
+
 test('model-only specialist creation keeps the requested model and freezes its compatible Codex Agent',async t=>{
  const f=await fixture(t);
  recordCodexConnection(f,7,{authenticated:true,model:'gpt-6.1-sol'});

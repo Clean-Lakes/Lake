@@ -1,3 +1,5 @@
+import type {ContextMeasurement} from '../context-usage';
+
 /** Provider-neutral boundary. Protocol frames never enter the task runtime. */
 export type AgentLaunch = {
   executable: string; args: string[]; cwd: string; env: NodeJS.ProcessEnv;
@@ -8,7 +10,8 @@ export type AgentActivity =
   | {kind:'input';inputId:string}
   | {kind:'text';text:string;messageId:string;messageText:string}
   | ({kind:'tool'|'tool_update';callId:string;title:string;status:string;transient?:boolean;scopedTool?:boolean;toolSource?:'agent-plan'} & Partial<import('./codex-activity').CodexDetail>)
-  | {kind:'usage';usage:{inputTokens:number;outputTokens:number}};
+  | {kind:'usage';usage:{inputTokens:number;outputTokens:number}}
+  | {kind:'context';context:ContextMeasurement};
 export type AgentTurnResult = {stopReason:'end_turn'|'cancelled'|'failed';error?:string};
 export interface AgentConnection {
   initialize(signal:AbortSignal):Promise<Record<string,unknown>>;

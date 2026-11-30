@@ -33,6 +33,8 @@ async function handle(message){
    turnId=randomUUID();cancelled=false;
    send({id:message.id,result:{turn:{id:turnId,status:'inProgress'}}});
    notify('turn/started',{turn:{id:turnId,status:'inProgress'}});
+   if(mode==='super-acp-model-switch')notify('thread/tokenUsage/updated',{
+    tokenUsage:{last:{inputTokens:3200,outputTokens:96},modelContextWindow:Number(process.env.LAKE_TEST_ACP_WINDOW)}});
    let report;
    if(mode==='conversation'){
     if(socket||Object.keys(servers).length)throw new Error('Text-only conversation must not have an MCP transport');
@@ -48,6 +50,25 @@ async function handle(message){
      const itemId=mode.endsWith('legacy')?'fixture-legacy':'fixture-progress';
      notify('item/agentMessage/delta',{itemId,delta:'先读取项目。'});
      notify('item/agentMessage/delta',{itemId,delta:'继续核对。'});
+    }
+    if(mode==='group-partial-continuation'){
+     const input=JSON.parse(message.params.input.map(part=>part.text??'').join(''));
+     if(input.previousExecution){
+      if(input.previousExecution.summary!=='已读取项目清单，内容仍待核对。'||input.followups.at(-1)?.text!=='再试试')
+       throw new Error('The continued external Worker needs the prior report and actual current input');
+      const output=await invoke('Read',{file_path:'continue-evidence.txt'});
+      if(!JSON.stringify(output).includes('synthetic continuation evidence'))throw new Error('The continued Worker needs the actual file content');
+      report='沿用上次清单并完成内容核对。';
+      await invoke('work_finish',{summary:report,outcome:'completed'});
+     }else{
+      await invoke('list_project_files',{path:'.'});
+      report='已读取项目清单，内容仍待核对。';
+      await invoke('work_finish',{summary:report,outcome:'partial'});
+      const {existsSync}=require('node:fs'),{setTimeout:delay}=require('node:timers/promises');
+      while(!cancelled&&!existsSync(process.env.LAKE_TEST_ACP_RELEASE_FILE))await delay(20);
+     }
+     if(!cancelled)finish(report);
+     return;
     }
     if(mode==='super-acp-worker-child')await invoke('Agent',{description:'读取独立任务证据',prompt:'读取 child-evidence-a.txt 并报告实际内容。',subagent_type:'codex-acp',run_in_background:false});
     else await invoke('list_project_files',{path:'.'});

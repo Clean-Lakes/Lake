@@ -21,7 +21,7 @@ import {privatePath} from './private';
 import {codexConfig,tomlValue} from './codex-profile';
 import {ExternalPublicText} from './public-text';
 import type { CliAgentProfile,CodexAgentProfile,CodexConnectionProbe,CodexModelOption,ExternalActor,ExternalEvent,ExternalResult,ExternalRun } from './types';
-import {cliCatalogVersion,codexConnectionVersion,maxExternalConversationRuns} from './types';
+import {cliCatalogVersion,codexConnectionVersion,externalConnectionRevision,maxExternalConversationRuns} from './types';
 import type {SpecialistReplyAuthor} from '../../../web-agent/shared/contracts';
 import {specialistClosingMessages,legacyCommandBodies} from '../codex-conversation';
 
@@ -116,7 +116,7 @@ export class LakeExternalAgents {
     // Restore the recorded prefix only when the appended prose is this report.
     return text.startsWith(progress)&&text.slice(progress.length).trim()===report.trim()?progress:text;
   }
-  private async launch(profile:CodexAgentProfile,directory:string,signal:AbortSignal,mcp?:{command:string;args:string[]},model?:string,purpose:'run'|'probe'='run'):
+  private async launch(profile:CodexAgentProfile,directory:string,signal:AbortSignal,mcp?:{command:string;args:string[]},model?:string,purpose:'run'|'probe'='run',probe?:CodexConnectionProbe):
     Promise<AgentLaunch & {localModel:string;models:CodexModelOption[]}>{
     if(process.platform!=='darwin')throw new HttpError(409,'当前平台的 Codex 工具隔离尚未验证');
     if(!profile.nodePath)throw new HttpError(409,'请先配置 Codex 使用的 Node 运行时');
@@ -125,7 +125,7 @@ export class LakeExternalAgents {
     await this.registry.validateNode(profile.nodePath);
     const prepared=purpose==='probe'
       ? await this.registry.prepareConnection(profile,signal)
-      : await this.registry.prepareLaunch(profile,signal,model);
+      : await this.registry.prepareLaunch(profile,signal,model,probe);
     const threadConfig={...codexConfig(prepared.home,prepared.catalogPath),
       ...(purpose==='run'?{model:prepared.observed.model,model_reasoning_effort:profile.reasoningEffortOverride}:{}),
       mcp_servers:{...prepared.disabledMcp,...(mcp?{lake:mcp}:{})}};
@@ -273,10 +273,10 @@ export class LakeExternalAgents {
     if(this.registry.get(projectId,id).revision!==profile.revision)throw new HttpError(409,'CLI 配置已变化，请重新检测连接');
     const key=projectId+':'+id,previous=this.registry.probe(projectId,id);
     this.store.transaction(()=>{
-      if(previous?.revision===profile.revision&&previous.accountFingerprint){
+      if(previous&&previous.revision>=externalConnectionRevision(profile)&&previous.accountFingerprint){
         if(probe.accountFingerprint&&previous.accountFingerprint!==probe.accountFingerprint){
           probe.revision++;
-          this.store.put('acpProfiles',key,{...profile,revision:probe.revision,updatedAt:now()});
+          this.store.put('acpProfiles',key,{...profile,revision:probe.revision,connectionRevision:probe.revision,updatedAt:now()});
         }
         probe.accountFingerprint??=previous.accountFingerprint;
       }
@@ -412,7 +412,7 @@ export class LakeExternalAgents {
         assertRevision();
         const key=projectId+':antigravity',revision=profile.revision+1;
         this.store.transaction(()=>{
-          this.store.put('acpProfiles',key,{...profile,googleLoginId:login.id,revision,updatedAt:now()});
+          this.store.put('acpProfiles',key,{...profile,googleLoginId:login.id,revision,connectionRevision:revision,updatedAt:now()});
           this.store.put<CodexConnectionProbe>('acpProbes',key,{...catalog,authentication:profile.authentication,cliCatalogVersion,
             ready:true,authenticated:true,authMode:'google',revision,cliVersion:login.cliVersion,checkedAt:Date.now(),
             message:'Google 登录已就绪，已加载可用模型'});
@@ -432,10 +432,9 @@ export class LakeExternalAgents {
     if(login?.id===loginId)await this.finishGoogleLogin(login);
     return {ok:true};
   }
-  private async connectCli(profile:CliAgentProfile,directory:string,signal:AbortSignal,publish:(event:AgentActivity)=>void,mcp:ScopedStdioMcp|ScopedHttpMcp|undefined,model:string|undefined,systemPrompt:string|undefined,observeModel:ObserveAgentModel){
+  private async connectCli(profile:CliAgentProfile,directory:string,signal:AbortSignal,publish:(event:AgentActivity)=>void,mcp:ScopedStdioMcp|ScopedHttpMcp|undefined,model:string|undefined,systemPrompt:string|undefined,observeModel:ObserveAgentModel,probe?:CodexConnectionProbe){
     const selected=model??profile.modelOverride;
     if(selected!==undefined&&!isCliModelId(selected))throw new HttpError(400,'模型 ID 无效');
-    const probe=this.registry.probe(profile.projectId,profile.id);
     const selectedDefault=profile.modelOverride??probe?.localModel??probe?.model;
     const effort=profile.reasoningEffortOverride;
     const supportedEffort=effort&&probe?.revision===profile.revision&&
@@ -479,7 +478,15 @@ export class LakeExternalAgents {
       if(!actor.conversationId||actor.taskId||actor.tools.length||resumeRunId)throw new HttpError(409,'对话执行必须使用独立来源且不携带业务工具或重放上下文');
     }else if(!actor.taskId||actor.conversationId)throw new HttpError(409,'业务外部执行缺少原任务身份');
     if(!instruction.trim()||Buffer.byteLength(instruction)>65536)throw new HttpError(400,'外部任务说明需要 1–65536 字节');
-    const profile=this.registry.get(actor.projectId,agentId);if(!profile.enabled)throw new HttpError(409,'请先启用该项目的外部 Agent');
+    const {profile,probe}=actor.configuration??this.registry.executionConfiguration(actor.projectId,agentId);
+    if(profile.projectId!==actor.projectId||profile.id!==agentId)throw new HttpError(409,'外部 Agent 配置归属不匹配');
+    if(!profile.enabled)throw new HttpError(409,'请先启用该项目的外部 Agent');
+    const validateConnection=()=>{
+      const current=this.registry.get(actor.projectId,agentId);
+      if(!current.enabled||externalConnectionRevision(current)!==externalConnectionRevision(profile))
+        throw new HttpError(409,'外部 Agent 连接配置已变化');
+    };
+    validateConnection();
     const inputHash=digest({agent:agentId,instruction,resumeRunId:resumeRunId??null,...(actor.model?{model:actor.model}:{})});
     const duplicate=this.store.list<ExternalRun>('acpRuns').find(run=>run.requestKey===requestKey);
     if(duplicate){if(duplicate.schemaVersion!==1||duplicate.inputHash!==inputHash||duplicate.agent!==agentId||duplicate.profileRevision!==profile.revision||duplicate.scopeHash!==actor.scopeHash||duplicate.projectId!==actor.projectId||duplicate.taskId!==actor.taskId||duplicate.conversationId!==actor.conversationId||(duplicate.purpose??'segment')!==(actor.purpose??'segment')||duplicate.workerId!==actor.workerId||duplicate.generation!==actor.generation||duplicate.sessionId!==actor.sessionId||duplicate.childSessionId!==actor.childSessionId)throw new HttpError(409,'原外部调用的身份或输入不匹配');return this.result(duplicate);}
@@ -497,7 +504,7 @@ export class LakeExternalAgents {
     const live:LiveRun={controller,scopeHash:actor.scopeHash,conversation};this.live.set(run.id,live);
     const stopDeadline=watchTaskDeadline(()=>actor.deadlineAt,controller);
     const guard=()=>{controller.signal.throwIfAborted();actor.guard();if(Date.parse(actor.deadlineAt)<=Date.now())throw new TaskDeadlineReached();
-      const current=this.registry.get(actor.projectId,agentId);if(!current.enabled||current.revision!==profile.revision)throw new HttpError(409,'外部 Agent 配置已变化');};
+      validateConnection();};
     live.guard=guard;
     const fence=setInterval(()=>{try{guard();}catch(error){controller.abort(error);}},1000);
     let bridge:Awaited<ReturnType<typeof openToolBridge>>|undefined,httpBridge:Awaited<ReturnType<typeof openHttpToolBridge>>|undefined;
@@ -582,6 +589,11 @@ export class LakeExternalAgents {
         if(controller.signal.aborted||!['dispatching','sent'].includes(run.dispatchPhase))return;
         if(update.kind==='input'){guard();actor.inputConsumed?.(update.inputId);}
         else if(update.kind==='usage'){run.usage=update.usage;persist();}
+        else if(update.kind==='context'){
+          if(run.purpose!=='worker'||run.childSessionId||run.agentRunId)return;
+          run.context={...update.context,measuredAt:now()};
+          persist();actor.contextChanged?.();
+        }
         else if((update.kind==='tool_update'||update.kind==='tool')&&bridgeActivity&&update.scopedTool)return;
         else if((update.kind==='tool_update'||update.kind==='tool')&&update.transient){
           if(actor.purpose==='worker'&&update.preview)actor.event(run,{kind:'tool_update',status:update.status,callId:this.redact(update.callId),
@@ -594,14 +606,14 @@ export class LakeExternalAgents {
       const model=actor.model??prior?.model;
       let transport:AgentConnection;
       if(profile.id==='codex'){
-        const launch=await this.launch(profile,directory,controller.signal,mcp,model);
+        const launch=await this.launch(profile,directory,controller.signal,mcp,model,'run',probe);
         if(launch.observed){run.model=launch.observed.model;run.modelProvider=launch.observed.modelProvider;run.reasoningEffort=launch.observed.reasoningEffort;persist();}
         transport=new CodexAppServer(launch,publish,bridge?{server:'lake',tools:new Set(toolDefinitions.map(tool=>tool.name)),guard:activePrompt}:undefined,this.redact);
       }else{
         const endpoint=httpBridge?{serverUrl:httpBridge.serverUrl,headers:httpBridge.headers}:mcp;
         transport=await this.connectCli(profile,directory,controller.signal,publish,endpoint&&{...endpoint,tools:toolDefinitions,guard:activePrompt},model,actor.systemPrompt,(reported,provider,effort)=>{
           run.model=reported;run.modelProvider=provider;run.reasoningEffort=effort;persist();
-        });
+        },probe);
       }
       live.process=transport;
       const cancel=()=>{void transport.cancel().finally(()=>transport.close()).catch(()=>{});};controller.signal.addEventListener('abort',cancel,{once:true});

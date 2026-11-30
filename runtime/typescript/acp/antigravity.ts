@@ -1,6 +1,7 @@
 import {rm} from 'node:fs/promises';
 import {join} from 'node:path';
 import type {AgentActivity,AgentConnection,AgentLaunch,AgentTurnResult,ObserveAgentModel,ScopedHttpMcp} from './client';
+import {contextMeasurement} from '../context-usage';
 import {antigravityProfileArgs,isCliModelId,isCliReasoningEffort} from './cli-profile';
 import {CodexChecklist,readCodexChecklist} from './codex-activity';
 import {JsonRpcProcess} from './process';
@@ -197,7 +198,10 @@ export class Antigravity implements AgentConnection {
     const turn=this.turn;
     if(!turn||method!=='session/update'||params?.sessionId!==this.sessionId)return;
     const event=params.update;
-    if(event?.sessionUpdate==='plan'&&this.mcp){
+    if(event?.sessionUpdate==='usage_update'){
+      const context=contextMeasurement('window',event.used,event.size);
+      if(context)this.publish({kind:'context',context});
+    }else if(event?.sessionUpdate==='plan'&&this.mcp){
       const plan=readCodexChecklist(event.entries,'content');
       if(!plan)return;
       for(const change of turn.plan.update(plan)){

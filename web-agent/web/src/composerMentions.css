@@ -117,11 +117,34 @@
   padding: 2px 9px;
   font-size: var(--font-size-process);
 }
-.composer-mentions .mention-item > .super-role-avatar {
+.composer-mentions .mention-item[data-tree] {
+  grid-template-columns: 29px minmax(0, 1fr) auto;
+  padding-inline-start: calc(9px + 11px * var(--mention-depth));
+}
+.composer-mentions .mention-row-icon {
+  display: flex;
+  align-items: center;
+  justify-content: end;
+  gap: 2px;
+  overflow: visible;
+}
+.composer-mentions .mention-row-icon .super-role-avatar {
+  flex: none;
   width: 18px;
   height: 20px;
-  justify-self: center;
   overflow: visible;
+}
+.composer-mentions .mention-item[aria-expanded="true"] .mention-folder-chevron { transform: rotate(90deg); }
+.composer-mentions .mention-entry-label {
+  display: flex;
+  gap: 6px;
+  min-width: 0;
+}
+.composer-mentions .mention-entry-label > span { flex: 0 1 auto; }
+.composer-mentions .mention-path {
+  color: var(--text-muted);
+  font-size: var(--font-size-toolbar);
+  align-self: center;
 }
 /* Pointer and keyboard share the same active row. */
 .composer-mentions .mention-item:not([aria-selected="true"]):hover { background: transparent; }
@@ -200,6 +223,10 @@
 }
 @container lake-composer (max-width: 330px) {
   .composer-mentions .mention-item { grid-template-columns: 18px minmax(0, 1fr); }
+  .composer-mentions .mention-item[data-tree] {
+    grid-template-columns: 29px minmax(0, 1fr);
+    padding-inline-start: calc(9px + 6px * var(--mention-depth));
+  }
   .composer-mentions .mention-kind { display: none; }
 }
 @container lake-composer (max-width: 245px) {

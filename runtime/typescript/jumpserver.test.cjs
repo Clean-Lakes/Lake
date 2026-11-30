@@ -1,4 +1,5 @@
 const {test} = require("node:test");
+const { seedInheritedCatalog } = require("./test-fixtures/inherited-catalog.cjs");
 const assert = require("node:assert/strict");
 const {createHmac,randomUUID} = require("node:crypto");
 const {createServer} = require("node:http");
@@ -265,41 +266,6 @@ async function eventually(read, predicate) {
   while(Date.now()<until){ const value=await read();if(predicate(value))return value;await new Promise(resolve=>setTimeout(resolve,35)); }
   throw Error("timed out waiting for test gateway");
 }
-async function seedInheritedCatalog(f) {
-  const {store} = f.app, projectId = f.project.id;
-  const adk = join(store.data,"adk"), path = join(adk,"sessions.sqlite");
-  const storeID = "a".repeat(64), recoveryEpoch = "b".repeat(64);
-  await fs.mkdir(adk,{recursive:true,mode:0o700});
-  await fs.mkdir(join(f.home,"security"),{recursive:true,mode:0o700});
-  await fs.writeFile(join(f.home,"security/control.json"),JSON.stringify({
-    formatVersion:1,storeID,recoveryEpoch,gate:"open",storeReady:true,runtimeRoot:await fs.realpath(adk),
-  }),{mode:0o600});
-  const policy = {
-    SchemaVersion:1,ProjectID:projectId,Mode:"legacy",Revision:1,Confirmed:true,StoreID:storeID,RecoveryEpoch:recoveryEpoch,
-    ResourceIDs:store.catalog().resources.filter(r=>r.projectId===projectId&&!r.jumpServer).map(r=>r.id),
-    Rules:["resource.manage","resource.resolve","network.fetch","command.diagnostics","terminal.execute"].map(Capability=>({Capability,Effect:"allow"})),
-  };
-  const archived = {projectId,revision:1,mode:"legacy",readOnly:true,data:policy};
-  store.put("legacyProjectPolicies",projectId,archived);
-  const db = new DatabaseSync(path);
-  try {
-    await fs.chmod(path,0o600);
-    db.exec(`
-      CREATE TABLE security_schema_meta (id INTEGER, schema_version INTEGER,
-        minimum_reader_version INTEGER, store_id TEXT, recovery_epoch TEXT, migration_state TEXT);
-      CREATE TABLE security_project_policies (project_id TEXT PRIMARY KEY, revision INTEGER,
-        store_id TEXT, recovery_epoch TEXT, mode TEXT, confirmed INTEGER, data TEXT);
-      CREATE TABLE security_authority_events (project_id TEXT, object_id TEXT, kind TEXT, actor_id TEXT,
-        action_id TEXT, store_id TEXT, recovery_epoch TEXT, before_revision INTEGER, after_revision INTEGER, result TEXT);
-    `);
-    db.prepare("INSERT INTO security_schema_meta VALUES(1,1,3,?,?,'ready')").run(storeID,recoveryEpoch);
-    db.prepare("INSERT INTO security_project_policies VALUES(?,1,?,?,'legacy',1,?)")
-      .run(projectId,storeID,recoveryEpoch,JSON.stringify(policy));
-    db.prepare("INSERT INTO security_authority_events VALUES(?,?,'policy.put','host',?,?,?,0,1,?)")
-      .run(projectId,projectId,`superagent-catalog:${projectId}:1`,storeID,recoveryEpoch,JSON.stringify(policy));
-  } finally { db.close(); }
-  return {archived,path};
-}
 test("KoKo native shell and specialist exec use separate channels, audited tokens and current authorization",async t=>{
   const f=await fixture(t);
   const {createRequire}=require("node:module");
@@ -347,12 +313,13 @@ test("KoKo native shell and specialist exec use separate channels, audited token
   assert.equal(audit.assetId,f.asset);assert.equal(audit.accountId,f.account);
   assert.ok(used.has(audit.connectionTokenId));assert.equal(used.size,2);
 
-  const {archived,path:policyPath}=await seedInheritedCatalog(f);
+  const {archived,path:policyPath}=await seedInheritedCatalog(f, ["resource.manage","resource.resolve","network.fetch","command.diagnostics","terminal.execute"]);
   assert.ok(!archived.data.ResourceIDs.includes(r.id));
   const assertHost=()=>execution.security.host(f.project.id,r.id);
   assert.equal(assertHost(),"allow");
-  assert.throws(()=>run("whoami"),{status:403});
-  assert.throws(()=>run("/usr/bin/whoami > /tmp/identity"),{status:403});
+  assert.equal((await run("whoami")).status,"completed");
+  assert.equal(wire.at(-1),"whoami");
+  assert.equal(f.app.store.list("commandExecutions").at(-1).readOnly,false);
   const probe="/usr/bin/whoami";
   assert.equal((await run(probe)).status,"completed");
   assert.equal(wire.at(-1),probe);
@@ -370,6 +337,7 @@ test("KoKo native shell and specialist exec use separate channels, audited token
     db.prepare("UPDATE security_authority_events SET actor_id='local-user'").run();
     assert.throws(assertHost,{status:403});
     assert.throws(()=>run(probe),{status:403});
+    assert.throws(()=>run("whoami"),{status:403});
     assert.equal(f.state.tickets.length,ticketCount);
     db.prepare("UPDATE security_authority_events SET actor_id='host'").run();
   } finally { db.close(); }

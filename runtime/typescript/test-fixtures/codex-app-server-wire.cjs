@@ -25,7 +25,7 @@ async function handle(message){
   threadId=message.params.threadId??'fixture-thread';
   if(message.method==='thread/resume'){
    note('item/agentMessage/delta',{turnId:'historical',itemId:'history',delta:'DO_NOT_REPLAY'});
-   note('thread/tokenUsage/updated',{turnId:'historical',tokenUsage:{total:{inputTokens:100,outputTokens:50}}});
+   note('thread/tokenUsage/updated',{turnId:'historical',tokenUsage:{total:{inputTokens:100,outputTokens:50},last:{inputTokens:99,outputTokens:50},modelContextWindow:1000}});
   }
   reply({thread:{id:threadId}});return;
  }
@@ -99,7 +99,9 @@ async function handle(message){
   const tool={id:'tool',type:'mcpToolCall',server:'lake',tool:'Read',status:'inProgress'};
   note('item/started',{item:tool});note('item/completed',{item:{...tool,status:'completed'}});
   const base=message.params.input[0].text==='resumed'?{inputTokens:100,outputTokens:50}:{inputTokens:0,outputTokens:0};
-  note('thread/tokenUsage/updated',{tokenUsage:{total:{inputTokens:base.inputTokens+10,outputTokens:base.outputTokens+5}}});
+  for(const identity of [{threadId:'foreign'},{turnId:'old-turn'}])
+   note('thread/tokenUsage/updated',{...identity,tokenUsage:{last:{inputTokens:98765},modelContextWindow:100000}});
+  note('thread/tokenUsage/updated',{tokenUsage:{total:{inputTokens:base.inputTokens+10,outputTokens:base.outputTokens+5},last:{inputTokens:7,outputTokens:2},modelContextWindow:8192}});
   const item={id:'message',type:'agentMessage',text:'你好'};
   note('item/completed',{item});
   const finish=()=>{
