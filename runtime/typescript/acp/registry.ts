@@ -9,7 +9,7 @@ import { privateFile, privatePath } from './private';
 import { codexCatalogRevision, codexModelCatalog, codexStartupArgs, isCodexModelId, isCodexReasoningEffort, tomlValue } from './codex-profile';
 import {CodexLocalSource,codexHomePresent} from './codex-local';
 import {discoverCodexRuntime,validateCodexNode} from './runtime-paths';
-import {codexConnectionVersion} from './types';
+import {codexConnectionVersion,externalConnectionRevision} from './types';
 import {claudeGatewayConfig,cliExecutable,cliRuntimeKinds,cliSecretId,cliSource,isCliAuthentication,isCliModelId,isCliReasoningEffort} from './cli-profile';
 import {cliDefaultAuthentication} from '../../../web-agent/shared/external-agents';
 
@@ -72,11 +72,16 @@ export class ExternalAgentRegistry {
     if(current){
       if(current.schemaVersion===4&&current.sourceFingerprint===sourceFingerprint)return current;
       const revision=current.revision+Number(current.sourceFingerprint!==sourceFingerprint);
-      return this.store.put('acpProfiles',key,{...current,schemaVersion:4,authentication,sourceFingerprint,revision,updatedAt:now()});
+      return this.store.put('acpProfiles',key,{...current,schemaVersion:4,authentication,sourceFingerprint,revision,
+        connectionRevision:revision===current.revision?externalConnectionRevision(current):revision,updatedAt:now()});
     }
     return {schemaVersion:4,id,projectId,runtimeKind:cliRuntimeKinds[id],revision:0,enabled:false,authentication,sourceFingerprint,updatedAt:now()};
   }
   revision(projectId: string) { return externalAgentIds.map(id => this.get(projectId, id).revision).join(':'); }
+  executionConfiguration(projectId:string,agent:ExternalAgentId){
+    const profile=this.get(projectId,agent),probe=this.probe(projectId,agent);
+    return {profile,probe:probe?.revision===profile.revision?probe:undefined};
+  }
   // Retain the installed engine location across the transport migration.
   runtimeRoot() { return join(this.store.home, 'external-agents', 'adapters', 'codex'); }
   engineEntry() { return join(this.runtimeRoot(), 'node_modules', '@openai', 'codex', 'bin', 'codex.js'); }
@@ -181,8 +186,10 @@ export class ExternalAgentRegistry {
       }
       if(input.autoDetect===true||input.enabled&&(!nodePath||!npmPath))({nodePath,npmPath}=await discoverCodexRuntime(nodePath,npmPath));
       if(this.get(projectId,id).revision!==current.revision)throw new HttpError(409,stale);
+      const revision=current.revision+1;
+      const connectionChanged=current.enabled!==input.enabled||current.nodePath!==nodePath||current.npmPath!==npmPath;
       const profile:ExternalAgentProfile={...current,nodePath,npmPath,modelOverride,reasoningEffortOverride,
-        enabled:input.enabled,revision:current.revision+1,updatedAt:now()};
+        enabled:input.enabled,revision,connectionRevision:connectionChanged?revision:externalConnectionRevision(current),updatedAt:now()};
       return this.store.put('acpProfiles',key,profile);
     });
     this.mutations.set(key,work);
@@ -231,9 +238,13 @@ export class ExternalAgentRegistry {
       if(apiKey!==null&&(typeof apiKey!=='string'||!apiKey||apiKey.length>4096||/[^\x21-\x7e]/.test(apiKey)))throw new HttpError(400,'API Key 格式无效');
       await this.store.secret(cliSecretId(settings),apiKey);
     }
-    const verified=this.get(current.projectId,id);
-    const profile:CliAgentProfile={...settings,sourceFingerprint:cliSource(this.store.home,settings).fingerprint,
-      revision:Math.max(verified.revision,current.revision+1),updatedAt:now()};
+    const verified=this.get(current.projectId,id),revision=Math.max(verified.revision,current.revision+1);
+    const sourceFingerprint=cliSource(this.store.home,settings).fingerprint;
+    const connectionChanged=apiKey!==undefined||authentication!==current.authentication||gatewayChanged||
+      settings.enabled!==current.enabled||executablePath!==current.executablePath||sourceFingerprint!==current.sourceFingerprint||
+      externalConnectionRevision(verified)!==externalConnectionRevision(current);
+    const profile:CliAgentProfile={...settings,sourceFingerprint,revision,
+      connectionRevision:connectionChanged?revision:externalConnectionRevision(current),updatedAt:now()};
     return this.store.put('acpProfiles',key,profile);
   }
   async validateNode(path:string){await validateCodexNode(path);}
@@ -248,13 +259,12 @@ export class ExternalAgentRegistry {
     await privateFile(home,file,contents);
     return join(home,file);
   }
-  private async launchConfiguration(profile:CodexAgentProfile,signal:AbortSignal,discoverModels:boolean,model?:string){
+  private async launchConfiguration(profile:CodexAgentProfile,signal:AbortSignal,discoverModels:boolean,model?:string,probe=this.probe(profile.projectId,profile.id)){
     const source=this.source();if(source.error)throw new HttpError(409,source.error);
     if(!codexHomePresent(source.home))throw new HttpError(409,'未找到本机 Codex 配置目录，请先在 Codex 中完成登录');
     const requested=model??profile.modelOverride;
     if(requested!==undefined&&!isCodexModelId(requested))throw new HttpError(400,'Codex 模型 ID 无效');
     const home=await this.prepareHome(profile),engine=this.engineEntry();
-    const probe=this.probe(profile.projectId,profile.id);
     const current=probe?.revision===profile.revision&&probe.authentication==='codex-local'?probe:undefined;
     // This process only reads config, account and model metadata. Actual
     // threads always start with a sanitized, immutable catalog for their model.
@@ -267,7 +277,9 @@ export class ExternalAgentRegistry {
     const catalogPath=await this.prepareModelCatalog(home,selected,option);
     const overrides=['-c','model='+tomlValue(selected),
       ...(effort===undefined?[]:['-c','model_reasoning_effort='+tomlValue(effort)])];
-    if(this.get(profile.projectId,profile.id).revision!==profile.revision)throw new HttpError(409,'本机 Codex 配置或账号已变化，请重新连接');
+    const latest=this.get(profile.projectId,profile.id);
+    if(discoverModels?latest.revision!==profile.revision:externalConnectionRevision(latest)!==externalConnectionRevision(profile))
+      throw new HttpError(409,'本机 Codex 配置或账号已变化，请重新连接');
     return {home,catalogPath,localModel:config.model,models,command:profile.nodePath!,
       args:[engine,...codexStartupArgs(home,config.mcpIds,config.hooks,catalogPath),...overrides,'app-server'],
       disabledMcp:Object.fromEntries(config.mcpIds.map(name=>[name,{enabled:false}])),environment:config.environment,
@@ -279,8 +291,8 @@ export class ExternalAgentRegistry {
     return this.launchConfiguration(profile,signal,true);
   }
 
-  prepareLaunch(profile:CodexAgentProfile,signal:AbortSignal,model?:string) {
-    return this.launchConfiguration(profile,signal,false,model);
+  prepareLaunch(profile:CodexAgentProfile,signal:AbortSignal,model?:string,probe?:CodexConnectionProbe) {
+    return this.launchConfiguration(profile,signal,false,model,probe);
   }
 
   async install(projectId: string, agent: unknown, npmPath: unknown, signal: AbortSignal) {

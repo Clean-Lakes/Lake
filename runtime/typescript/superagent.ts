@@ -54,9 +54,11 @@ import {TaskWatchdog, type WatchdogSample, type WatchdogRecord} from "./watchdog
 import {prepareWatchdogEvidence, watchdogEvidence, transientModelFailure, type WatchdogRetry} from "./watchdog-observation";
 import type {TurnFailure} from "./model-errors";
 import type {WatchdogFinding, WatchdogMode} from "../../web-agent/shared/contracts";
-import type {AgentBackendRef,AgentExecutionSummary,ExternalAgentId,SpecialistAgentAssignment} from '../../web-agent/shared/external-agents';
+import type {AgentBackendRef,AgentExecutionSummary,ExternalAgentId,SpecialistAgentAssignment,WorkerContextUsage} from '../../web-agent/shared/external-agents';
 import type {ExternalRun} from './acp/types';
+import {externalConnectionRevision} from './acp/types';
 import {resolveCodexRunOrigins} from './acp/run-origin';
+import {recordedCodexContexts} from './acp/codex-history';
 import {externalAgentName,externalExecutionName,isExternalAgentId} from '../../web-agent/shared/external-agents';
 import {externalAgentIds} from './acp/catalog';
 
@@ -82,6 +84,8 @@ type GatewayReply = { sessionId: string; rootTurnId?: string; text: string; crea
 type GatewayTaskReply = {eventId:string;workerId:string;taskId:string;reportKey:string;text:string;createdAt:string};
 type Worker = { inline?:boolean; preTaskModelRounds?:number; id: string; projectId: string; roleId: string; roleSnapshot: Role; sessionId: string; taskId: string;
   explicitAgentAssignment?:string;
+  executionOverride?:AgentBackendRef;
+  execution?:{backend:AgentBackendRef;generation:number};
   targetResourceIds?: string[];
   sourceEventId: string; generation: number; state: "queued" | "active" | "parked" | "stopped";
   owner?: string; leaseUntil?: number; policyHash: string; createdAt: string; inputEventIds: string[]; deliveredInputIds?: string[]; invocationInputIds?: string[];
@@ -167,6 +171,8 @@ export class LakeSuperagent implements AgentHost {
   private lastProject = "";
   private businessQueues = new Map<string, Promise<void>>();
   private taskStops = new Map<string, Promise<void>>();
+  private readonly contextRestoreAbort=new AbortController();
+  private contextRestore?:Promise<void>;
   private heartbeat: ReturnType<typeof setInterval>;
   private watchdogTimer: ReturnType<typeof setInterval>;
   constructor(readonly store: LakeStore, readonly agents: LakeAgents, readonly security?: LakeSecurity, readonly extensions?: LakeExtensions, readonly ssh?:LakeSSH,readonly mysql?:LakeMySQL,readonly execution?:LakeExecution, private readonly watchdogClock = Date.now,readonly configuration?:PilotConfiguration, readonly services?:LakeServiceResources, allowWatchdogModeOverrides = true, catalogChanged?:()=>void, readonly postgres?:LakePostgres) {
@@ -576,6 +582,54 @@ export class LakeSuperagent implements AgentHost {
     return this.store.list<Worker>('superWorkers').filter(worker=>worker.sessionId===sessionId).sort((a,b)=>b.createdAt.localeCompare(a.createdAt))[0];
   }
   currentTask(sessionId:string){return this.pilotActors.get(sessionId)?.taskId??this.workerFor(sessionId)?.taskId;}
+  private workerBackend(worker:Worker):AgentBackendRef {
+    return worker.execution?.backend??worker.roleSnapshot.execution??{kind:'native'};
+  }
+  contextMeasured(sessionId:string,context:WorkerContextUsage) {
+    const actor=this.pilotActors.get(sessionId);
+    const worker=actor?this.store.get<Worker>('superWorkers',actor.id):this.workerFor(sessionId);
+    if(!worker||worker.sessionId!==sessionId||worker.state!=='active'||!this.active.has(worker.id)||
+      this.workerBackend(worker).kind==='acp'||actor&&actor.generation!==worker.generation)return false;
+    this.store.put('workerContextUsage',worker.id,context);
+    return true;
+  }
+  restoreWorkerContexts(){
+    this.contextRestore??=this.readWorkerContexts(this.contextRestoreAbort.signal).catch(()=>{});
+  }
+  private async readWorkerContexts(signal:AbortSignal){
+    const workers=this.store.list<Worker>('superWorkers');
+    const byWorker=new Map(workers.map(worker=>[worker.id,worker]));
+    const codexRuns=this.store.list<ExternalRun>('acpRuns').filter(run=>{
+      const worker=byWorker.get(run.workerId);
+      return worker&&run.schemaVersion===1&&run.agent==='codex'&&run.purpose==='worker'&&
+        run.projectId===worker.projectId&&run.sessionId===worker.sessionId&&run.taskId===worker.taskId&&
+        !run.childSessionId&&!run.agentRunId&&!run.context&&run.externalSessionId&&['answered','sent'].includes(run.dispatchPhase)&&
+        !['running','starting'].includes(run.state);
+    });
+    const sessionCounts=new Map<string,number>();
+    for(const worker of workers)
+      sessionCounts.set(worker.sessionId,(sessionCounts.get(worker.sessionId)??0)+1);
+    for await(const {run,context} of recordedCodexContexts(this.store.home,this.store.data,this.agents.external.registry.local.home,codexRuns,signal)){
+      const current=this.store.get<ExternalRun>('acpRuns',run.id);
+      if(!current||current.context||current.updatedAt!==run.updatedAt||current.externalSessionId!==run.externalSessionId||
+        current.projectId!==run.projectId||current.sessionId!==run.sessionId||current.workerId!==run.workerId||current.taskId!==run.taskId||current.contextId!==run.contextId)continue;
+      this.store.put('acpRuns',run.id,{...current,context});
+      this.agents.publish(this.store.event(run.sessionId,'session'));
+    }
+    for(const worker of workers){
+      if(signal.aborted)return;
+      if(worker.inline||this.workerBackend(worker).kind==='acp'||['active','queued'].includes(worker.state)||
+        sessionCounts.get(worker.sessionId)!==1||this.store.get('workerContextUsage',worker.id))continue;
+      const session=this.store.get<StoredSession>('sessions',worker.sessionId);
+      if(session?.workspaceRole!=='worker'||session.projectId!==worker.projectId)continue;
+      const context=await this.agents.recordedWorkerInput(worker.sessionId,worker.projectId).catch(()=>undefined);
+      if(signal.aborted)return;
+      const current=this.store.get<Worker>('superWorkers',worker.id);
+      if(!context||!current||current.generation!==worker.generation||['active','queued'].includes(current.state)||this.store.get('workerContextUsage',worker.id))continue;
+      this.store.put('workerContextUsage',worker.id,context);
+      this.agents.publish(this.store.event(worker.sessionId,'session'));
+    }
+  }
   private channelFor(sessionId: string) { return this.store.list<Channel>("superChannels").find((channel) => channel.sessionId === sessionId); }
   private projectFor(sessionId: string):SuperProject|undefined {
     const session=this.store.get<StoredSession>('sessions',sessionId);
@@ -662,8 +716,16 @@ export class LakeSuperagent implements AgentHost {
       .sort((a,b)=>a.createdAt.localeCompare(b.createdAt)||a.id.localeCompare(b.id));
   }
   private workerExecution(worker:Worker,runs:ExternalRun[]):AgentExecutionSummary {
-    const backend=worker.roleSnapshot.execution??{kind:'native'};
+    const backend=this.workerBackend(worker);
+    const direct=runs.filter(run=>run.purpose==='worker'&&!run.childSessionId&&!run.agentRunId);
+    const current=backend.kind==='acp'?direct.findLast(run=>run.agent===backend.agent&&
+      (!worker.execution||run.generation===worker.execution.generation)):undefined;
+    const context=backend.kind==='native' ? this.store.get<WorkerContextUsage>('workerContextUsage',worker.id) :
+      current?.context;
+    const contextHistory=direct.flatMap(run=>run!==current&&run.context?
+      [{id:run.id,agent:run.agent,model:run.model??run.requestedModel,context:run.context}]:[]);
     return {backend,source:worker.explicitAgentAssignment?'task_assignment':'specialist_default',assignedAt:worker.createdAt,totalRuns:runs.length,
+      ...(context&&{context}),...(contextHistory.length&&{contextHistory}),
       runs:runs.slice(-12).map(run=>({id:run.id,agent:run.agent,runtimeKind:run.runtimeKind,state:run.state,dispatchPhase:run.dispatchPhase,
         externalSessionId:run.externalSessionId,childSessionId:run.childSessionId,
         scope:run.purpose??(run.childSessionId?'child':backend.kind==='acp'&&run.agent===backend.agent?'worker':'segment'),
@@ -754,7 +816,7 @@ export class LakeSuperagent implements AgentHost {
       const channel=this.store.get<Channel>('superChannels',worker.roleId);
       return [{request,taskTitle:goal.title,author:{kind:'specialist' as const,name:worker.roleSnapshot.name,
         avatarId:worker.roleSnapshot.avatarId,roleId:worker.roleId,workerId:worker.id,sessionId:worker.sessionId,
-        taskId:goal.sharedTaskId??goal.id,channelSessionId:channel?.sessionId,execution:worker.roleSnapshot.execution??{kind:'native' as const}},
+        taskId:goal.sharedTaskId??goal.id,channelSessionId:channel?.sessionId,execution:this.workerBackend(worker)},
         pilotSessionId:this.groupOfSource(worker.sourceEventId)}];
     });
   }
@@ -890,6 +952,18 @@ export class LakeSuperagent implements AgentHost {
     if(execution.model&&(execution.model.providerId!==undefined||!isExternalModelId(id,execution.model.modelId)))
       throw new HttpError(409,`专员「${role.name}」的 ${name} 模型引用无效，请更新该专员的执行模型。`);
     return {...role,execution};
+  }
+  private dispatchRole(worker:Worker,role:Role):Role {
+    if(worker.executionOverride)return {...role,execution:worker.executionOverride};
+    const original=worker.roleSnapshot.execution;
+    // An older explicit assignment can lack an override field. Retain its
+    // different executor until the specialist's configured binding is edited.
+    if(worker.explicitAgentAssignment&&worker.roleSnapshot.revision===role.revision&&original){
+      const current=this.roleExecution(role);
+      if(original.kind!==current.kind||original.kind==='acp'&&current.kind==='acp'&&original.agent!==current.agent)
+        return {...role,execution:original};
+    }
+    return role;
   }
   private roleByKey(projectId: string, roleKey: string) {
     const role = this.store.get<Role>("superRoles", digest([projectId, roleKey]));
@@ -1372,7 +1446,7 @@ export class LakeSuperagent implements AgentHost {
             worker = this.readonlyRecheck(event,sessionId,goal);
             Object.assign(decision,{action:"create",recoveryOfTaskId:taskId});
           } else {
-            if (!worker.inline) this.requireSpecialistExecution(worker.roleSnapshot.execution,409);
+            if (!worker.inline) this.requireSpecialistExecution(this.workerBackend(worker),409);
             // Old parked invocations are already historical. New workers track
             // actual invocation inputs separately from merely queued SDK steering.
             worker.settledInputIds ??= worker.state === "parked" ? [...new Set([...(worker.deliveredInputIds ?? []), ...(worker.invocationInputIds ?? [])])] : [];
@@ -1513,7 +1587,11 @@ export class LakeSuperagent implements AgentHost {
       const project=this.store.require<SuperProject>('superProjects',channel.projectId),suffix=key.slice(0,32);
       const worker=this.newAssignment(event,project.routerSessionId,suffix,{...role,execution},clip(value.replace(/\s+/g,' '),100),[],undefined,undefined,
         selectedReferences?.resourceIds.length?[...selectedReferences.resourceIds]:undefined);
-      worker.explicitAgentAssignment=input.requestId;this.store.put('superWorkers',worker.id,worker);
+      worker.explicitAgentAssignment=input.requestId;
+      const preferred=this.roleExecution(role);
+      if(requested.model||selected.kind!==preferred.kind||
+        selected.kind==='acp'&&preferred.kind==='acp'&&selected.agent!==preferred.agent)worker.executionOverride=selected;
+      this.store.put('superWorkers',worker.id,worker);
       const decision:Decision={id:key,projectId:channel.projectId,eventId:event.id,partKey:'agent_assignment',action:'create',quote:event.payload,hash,
         reason:'explicit_agent_assignment',taskId:worker.taskId,workerId:worker.id,sessionId:worker.sessionId,roleId:worker.roleId,assignments:[this.assignment(worker)]};
       this.store.put('superDecisions',key,decision);
@@ -1741,19 +1819,52 @@ export class LakeSuperagent implements AgentHost {
     const queued = this.store.list<Worker>("superWorkers").filter((worker) => !worker.inline&&!this.stoppingProjects.has(worker.projectId)&& !this.active.has(worker.id) &&
       (worker.state === "queued" && this.dispatchReady(worker) || retries.has(worker.id)));
     queued.sort((a, b) => Number(a.projectId === this.lastProject) - Number(b.projectId === this.lastProject) || a.createdAt.localeCompare(b.createdAt));
-    for (const worker of queued) {
+    for (const candidate of queued) {
       if (this.active.size >= 4) break;
-      if ([...this.active].filter((id) => this.store.require<Worker>("superWorkers", id).projectId === worker.projectId).length >= 2) continue;
-      const goal = this.ledger.get(worker.taskId), retry=retries.get(worker.id);
+      let worker = this.store.require<Worker>("superWorkers",candidate.id);
+      const retry=retries.get(worker.id);
+      const ready=()=>!this.stoppingProjects.has(worker.projectId)&&!this.active.has(worker.id)&&worker.generation===candidate.generation&&
+        (worker.state==="queued"&&this.dispatchReady(worker)||!!retry)&&
+        [...this.active].filter(id=>this.store.require<Worker>("superWorkers",id).projectId===worker.projectId).length<2;
+      if(!ready())continue;
+      let goal = this.ledger.get(worker.taskId);
       if (terminal(goal.status) || Date.parse(goal.deadlineAt) <= Date.now()) continue;
-      try { this.role(worker.projectId, worker.roleId); } catch { continue; }
-      try { this.requireSpecialistExecution(worker.roleSnapshot.execution,409); }
-      catch {
+      let role:Role;
+      try { role=this.dispatchRole(worker,this.role(worker.projectId,worker.roleId)); } catch { continue; }
+      let backend:AgentBackendRef;
+      try {
+        const previous=this.workerBackend(worker);
+        this.requireSpecialistExecution(previous,409);
+        const selected=this.roleExecution(role);
+        if(selected.kind==='acp'&&isExternalAgentId(selected.agent)){
+          const registry=this.agents.external.registry,profile=registry.get(worker.projectId,selected.agent);
+          if(previous.kind==='acp'&&previous.agent===selected.agent&&previous.revision!==undefined&&previous.revision<externalConnectionRevision(profile))
+            throw new HttpError(409,'专员冻结的外部 Agent 连接已变化，请核对当前连接后分配新任务');
+          if(profile.enabled&&registry.probe(worker.projectId,selected.agent)?.revision!==profile.revision){
+            await this.refreshSpecialistConnection(worker.projectId);
+            if(this.closed)return;
+            worker=this.store.require<Worker>("superWorkers",candidate.id);
+            goal=this.ledger.get(worker.taskId);
+            if(!ready()||terminal(goal.status)||Date.parse(goal.deadlineAt)<=Date.now())continue;
+            if(this.active.size>=4)break;
+            role=this.dispatchRole(worker,this.role(worker.projectId,worker.roleId));
+            const latest=this.roleExecution(role);
+            if(latest.kind!=='acp'||latest.agent!==selected.agent||latest.revision!==profile.revision){
+              this.schedule();continue;
+            }
+          }
+        }
+        backend=this.freezeRoleExecution(role).execution!;
+      }catch(error){
+        if(this.closed)return;
+        worker=this.store.require<Worker>("superWorkers",candidate.id);
+        goal=this.ledger.get(worker.taskId);
+        if(!ready()||terminal(goal.status))continue;
         this.store.transaction(()=>{
           worker.state="parked";
           this.store.put("superWorkers",worker.id,worker);
           this.store.delete("superWatchdogRetry",worker.id);
-          goal.status="paused";goal.summary=legacySpecialistExecution;this.ledger.save(goal);
+          goal.status="paused";goal.summary=error instanceof Error?this.agents.redact(error.message):legacySpecialistExecution;this.ledger.save(goal);
         });
         this.changed(worker.sessionId);
         continue;
@@ -1771,6 +1882,7 @@ export class LakeSuperagent implements AgentHost {
         });
       }
       worker.state = "active"; worker.generation++; worker.owner = this.owner; worker.leaseUntil = Date.now() + 45000; worker.policyHash = this.policy(worker.projectId);
+      worker.execution={backend,generation:worker.generation};
       worker.lastInvocation=undefined;
       worker.invocationInputIds = retry?.inputIds ?? this.routedInputs(worker);
       const resume = this.resumeControl(worker);
@@ -1795,7 +1907,7 @@ export class LakeSuperagent implements AgentHost {
         resourceIds:targets, mentions:origin.selectedReferences.mentions.filter(m=>m.kind!=="resource" || targets.includes(m.id))} : origin.selectedReferences;
       const input = canonical({ assignment: { projectId: worker.projectId, roleId: worker.roleId, roleRevision: worker.roleSnapshot.revision,
         taskId: publicTaskId, executionId: goal.id, workerId: worker.id, sessionId: worker.sessionId,
-        joint: !!goal.sharedTaskId, ...(targets && {targetResourceIds:targets}) }, roleSnapshot: worker.roleSnapshot,
+        joint: !!goal.sharedTaskId, ...(targets && {targetResourceIds:targets}) }, roleSnapshot: {...worker.roleSnapshot,execution:backend},
         originalRequirement: origin.payload, selectedReferences, attachmentMetadata: origin.attachmentMetadata,
         readOnlyRecheck: goal.readOnlyRecoveryOf ? {sourceTaskId:goal.readOnlyRecoveryOf,
           originalHumanRequirement:this.store.require<InputEvent>("superInputs",this.ledger.get(goal.readOnlyRecoveryOf).sourceEventId).payload,
@@ -1831,7 +1943,7 @@ export class LakeSuperagent implements AgentHost {
     if(worker.inline){const project=this.projectFor(worker.sessionId);if(worker.roleId!=='pilot:'+worker.projectId||project?.projectId!==worker.projectId)throw new HttpError(403,'Pilot 执行身份无效');}
     else {
       this.role(worker.projectId,worker.roleId);
-      this.requireSpecialistExecution(worker.roleSnapshot.execution,409);
+      this.requireSpecialistExecution(this.workerBackend(worker),409);
     }
     if (worker.state !== "active" || worker.owner !== this.owner || worker.generation !== generation || !worker.leaseUntil || worker.leaseUntil <= Date.now())
       throw new HttpError(409, "Worker execution lease changed");
@@ -1941,7 +2053,7 @@ export class LakeSuperagent implements AgentHost {
     return { runtimeMode:this.store.get<any>("agentPlans",worker.taskId)?.active?"plan":"build",version: `${worker.id}:${worker.generation}:host-v3:${managed}`, systemPrompt: superWorkerPrompt,
       taskDeadline: worker.inline?undefined:()=>this.ledger.get(worker.taskId).deadlineAt,
       validateExecution:()=>this.validateWorker(worker.id,worker.generation),
-      execution:worker.roleSnapshot.execution??{kind:'native'},
+      execution:this.workerBackend(worker),
       requestFinalReport: () => this.requestFinalReport(worker),
       wrapHTTP:base=>this.httpPort(worker,base),
       wrapFilesystem:base=>this.filePort(worker,base),
@@ -3350,7 +3462,8 @@ export class LakeSuperagent implements AgentHost {
       const project = this.store.require<SuperProject>("superProjects", worker.projectId), channel = this.store.require<Channel>("superChannels", worker.roleId);
       const pilot=this.groupOfSource(worker.sourceEventId)??project.routerSessionId;
       const presentation = pending.presentation ?? { body: goal.summary ?? "这次检查还没完成。", channelBody: goal.summary ?? "这次检查还没完成。" };
-      const activity = worker.roleSnapshot.execution?.kind==='acp'
+      const execution=this.workerBackend(worker);
+      const activity = execution.kind==='acp'
         ? specialistActivity(this.store.view(worker.sessionId),goal.id,pending.rootTurnId) : [];
       const source = this.reportSourceMessage(worker.projectId, pending.sourceEventId ?? this.reportSourceEventId(worker, pending.inputEventIds));
       this.store.transaction(() => { for (const target of [pilot, channel.sessionId]) {
@@ -3359,7 +3472,7 @@ export class LakeSuperagent implements AgentHost {
         const message: Message = { id: specialistReportMessageId(key, target), sessionId: target, role: "assistant", text: this.agents.redact(body), createdAt: pending.createdAt,
           author: { kind: "specialist", name: worker.roleSnapshot.name, roleId: worker.roleId, workerId: worker.id,
             sessionId: worker.sessionId, taskId: goal.sharedTaskId ?? goal.id, channelSessionId: channel.sessionId,rootTurnId:pending.rootTurnId,
-            execution:worker.roleSnapshot.execution??{kind:'native'},durationMs:pending.durationMs } };
+            execution,durationMs:pending.durationMs } };
         if (activity.some(item=>item.kind!=='text')) message.codexActivity=activity;
         if (source?.sessionId === target) message.replyToMessageId = source.id;
         if (!this.store.get("messages", message.id)) this.store.put("messages", message.id, message);
@@ -3484,7 +3597,7 @@ export class LakeSuperagent implements AgentHost {
       if (terminal(goal.status) || worker.state === "active" || Date.parse(goal.deadlineAt) <= Date.now())
         throw new HttpError(409, "Original task limits prohibit resume");
       if(worker.inline){await this.send(sessionId,'继续当前任务：'+goal.title,goal.id);return this.publicGoal(goal);}
-      this.requireSpecialistExecution(worker.roleSnapshot.execution,409);
+      this.requireSpecialistExecution(this.workerBackend(worker),409);
       this.store.transaction(() => {
         goal.status = "running"; this.ledger.save(goal); worker.state = "queued"; worker.resumeControlId = id();
         this.store.put("superHumanControls", worker.resumeControlId, { sessionId, goalId: goal.id, command: "resume", revision: input.revision, at: now() });
@@ -3867,6 +3980,8 @@ export class LakeSuperagent implements AgentHost {
   }
   async close() {
     this.closed = true; clearInterval(this.heartbeat); clearInterval(this.watchdogTimer);
+    this.contextRestoreAbort.abort();
+    await this.contextRestore;
     await this.conversations.close();
     await this.watchdog.close();
     for (const interaction of this.interactions.values()) interaction.reject(new HttpError(409, "Lake 正在退出"));

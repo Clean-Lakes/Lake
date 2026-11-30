@@ -1,9 +1,11 @@
 import type { ToolEntry } from '../sdk';
 
-import type {ClaudeGateway,CliAuthentication,CodexProjectOverrides,ExternalAgentId,ExternalAgentStatus as PublicAgentStatus,ExternalRuntimeKind,StoredExternalAgentId} from '../../../web-agent/shared/external-agents';
+import type {ClaudeGateway,CliAuthentication,CodexProjectOverrides,ExternalAgentId,ExternalAgentStatus as PublicAgentStatus,ExternalRuntimeKind,StoredExternalAgentId,WorkerContextUsage} from '../../../web-agent/shared/external-agents';
 export type {ExternalAgentId,AgentBackendRef} from '../../../web-agent/shared/external-agents';
 type ProfileFields = CodexProjectOverrides & {
   schemaVersion:3;projectId:string;revision:number;enabled:boolean;sourceFingerprint:string;updatedAt:string;
+  /** First settings revision with these credentials, paths and connection. */
+  connectionRevision?:number;
 };
 export type CodexAgentProfile = ProfileFields & {
   id:'codex';runtimeKind:'codex-app-server';authentication:'codex-local';nodePath?:string;npmPath?:string;
@@ -16,6 +18,9 @@ export type CliAgentProfile = Omit<ProfileFields,'schemaVersion'> & {
   claudeGateway?:ClaudeGateway;
 };
 export type ExternalAgentProfile = CodexAgentProfile | CliAgentProfile;
+export function externalConnectionRevision(profile:Pick<ProfileFields,'revision'|'connectionRevision'>){
+  return profile.connectionRevision??profile.revision;
+}
 export type ExternalAgentStatus = ExternalAgentProfile & PublicAgentStatus & {
   capabilities?: Record<string, unknown>;
 };
@@ -45,6 +50,7 @@ export type CodexConnectionProbe = {
   accountFingerprint?:string;
   checkedAt?:number;
 };
+export type ExternalExecutionConfiguration = {profile:ExternalAgentProfile;probe?:CodexConnectionProbe};
 export type ExternalRunState = 'starting' | 'running' | 'completed' | 'failed' | 'cancelled' | 'interrupted' | 'unknown';
 export type ExternalRun = {
   schemaVersion: 1;
@@ -58,6 +64,7 @@ export type ExternalRun = {
   externalSessionId?: string; createdAt: string; updatedAt: string;
   stopReason?: string; summary?: string; error?: string; events: ExternalEvent[];
   usage: {inputTokens:number;outputTokens:number} | null;
+  context?:WorkerContextUsage;
 };
 export type ExternalEvent = {
   sequence: number; kind: 'text' | 'tool' | 'tool_update' | 'status'; text?: string;
@@ -77,9 +84,11 @@ export type ExternalActor = {
   purpose?: 'worker' | 'child' | 'segment' | 'conversation';
   systemPrompt?: string;
   model?:string;
+  configuration?:ExternalExecutionConfiguration;
   guard: () => void; tools: ToolEntry[];
   executeTool: (name: string, input: unknown, callId: string, signal: AbortSignal) => Promise<unknown>;
   event: (run: ExternalRun, event: ExternalEvent) => void;
+  contextChanged?: () => void;
   inputConsumed?: (inputId:string) => void;
 };
 export type ExternalResult = {

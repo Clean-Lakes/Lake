@@ -1663,11 +1663,13 @@ async function prepareCodexProtocolFixture(app,mode){
  const root=registry.runtimeRoot();await fs.mkdir(join(root,'node_modules/@openai/codex/bin'),{recursive:true});
  await fs.writeFile(registry.engineEntry(),'// owned protocol fixture; launch is overridden below');
  await fs.writeFile(join(root,'node_modules/@openai/codex/package.json'),JSON.stringify({version:'0.170.0'}));
- app.agents.external.launch=async(_profile,directory,_signal,mcp)=>{
+ app.agents.external.launch=async(profile,directory,_signal,mcp,requestedModel)=>{
   const source=registry.local.current(),auth=JSON.parse(await fs.readFile(join(source.home,'auth.json'),'utf8'));
+  const model=requestedModel??profile.modelOverride??'gpt-6.1-sol';
   return {executable:process.execPath,args:[join(__dirname,'test-fixtures/codex-app-server.cjs')],cwd:directory,env:{LAKE_TEST_ACP_SCENARIO:mode,LAKE_TEST_ACP_SOCKET:mcp?.args.at(-1),
+    ...(mode==='super-acp-model-switch'&&{LAKE_TEST_ACP_WINDOW:model==='gpt-6.1-sol'?'65536':'131072'}),
     ...(mode==='super-acp-public-text-finish-gate'&&{LAKE_TEST_ACP_RELEASE_FILE:join(app.store.home,'release-specialist-finish')})},
-    observed:{model:'gpt-6.1-sol',modelProvider:'openai',reasoningEffort:'max',authenticated:!!auth.tokens?.access_token,authMode:auth.tokens?.access_token?'chatgpt':'none'}};
+    observed:{model,modelProvider:'openai',reasoningEffort:'max',authenticated:!!auth.tokens?.access_token,authMode:auth.tokens?.access_token?'chatgpt':'none'}};
  };
 }
 
@@ -2131,6 +2133,9 @@ test("native Pilot creates a stable specialist and independent Worker, with evid
   const snapshot = await f.api(`/api/sessions/${worker.sessionId}/snapshot`);
   assert.equal(snapshot.session.workspaceRole, "worker");
   assert.equal(snapshot.superagent.task.taskId, worker.task.taskId);
+  const {measuredAt,...context}=snapshot.superagent.execution.context;
+  assert.ok(Number.isFinite(Date.parse(measuredAt)));
+  assert.deepEqual(context,{basis:'input',usedTokens:10,windowTokens:128000,outputTokens:3});
   assert.equal(snapshot.superagent.goal.items[0].status, "completed");
   const operations = f.app.store.list("superOperations");
   assert.equal(operations.length, 1);
@@ -2140,13 +2145,21 @@ test("native Pilot creates a stable specialist and independent Worker, with evid
   const routerRequest = f.requests.find((request) => request.tools?.some((tool) => tool.function.name === "route_work"));
   for(const name of ["Bash","Read","Write","Agent"])assert.ok(routerRequest.tools.some(tool=>tool.function.name===name), "Pilot shares general agent capabilities");
   const channel = await f.api(`/api/sessions/${result.channels[0].sessionId}/channel`);
+  assert.deepEqual(channel.workers[0].execution.context,snapshot.superagent.execution.context);
   assert.ok(channel.entries.some((entry) => entry.message?.author?.workerId === worker.id));
   await f.restart();
   const restored = await f.api(`/api/projects/${f.project.id}/superagent`);
   assert.equal(restored.project.routerSessionId, project.routerSessionId);
   assert.equal(restored.channels[0].id, result.channels[0].id);
   assert.equal(restored.workers[0].task.state, "completed");
+  assert.deepEqual(restored.workers[0].execution.context,snapshot.superagent.execution.context);
   const calls = f.calls;
+  f.app.store.delete('workerContextUsage',worker.id);
+  await f.restart();
+  const history = await until(() => f.api(`/api/sessions/${worker.sessionId}/snapshot`), result=>!!result.superagent?.execution?.context);
+  assert.deepEqual(history.superagent.execution.context,{basis:'input',usedTokens:10});
+  const restoredChannel=await f.api(`/api/sessions/${result.channels[0].sessionId}/channel`);
+  assert.deepEqual(restoredChannel.workers[0].execution.context,history.superagent.execution.context);
   await new Promise((resolve) => setTimeout(resolve, 75));
   assert.equal(f.calls, calls, "restart must not replay an accepted task");
 });
@@ -4481,6 +4494,60 @@ async function specialistAssignmentFixture(t,permissions={},mode='super-acp-work
  return {f,path,project,channel,body:{text:'读取当前项目工作区，按真实结果报告。',assignment:{requestId:'assignment-fixture-0001',roleRevision:2,execution:{kind:'acp',agent:'codex',revision:1}}}};
 }
 
+test('saving a specialist model keeps running calls and switches new, queued and resumed tasks at dispatch',{timeout:30000},async t=>{
+ const {f,path,channel,body}=await specialistAssignmentFixture(t,{silentReadFiles:false},'super-acp-model-switch');
+ await f.enableCodexFixture();
+ const config=path+'/external-agents/codex',oldModel='gpt-6.1-sol',newModel='gpt-6.2-sol';
+ await f.api(config+'/prepare','POST',{enabled:true,expectedRevision:0,modelOverride:oldModel});
+ const apiFor=(sessionId,action)=>`/api/sessions/${sessionId}/${action}`;
+ const assign=async(label,revision=1)=>(await f.api(apiFor(channel.sessionId,'messages'),'POST',{
+  ...body,text:label,assignment:{...body.assignment,requestId:`model-switch-${label}`,execution:{...body.assignment.execution,revision}},
+ },202)).assignment;
+ const readTask=async task=>(await f.api(apiFor(task.sessionId,'snapshot'))).superagent;
+ const waitApproval=task=>until(()=>f.api(apiFor(task.sessionId,'ai')),view=>!!view.pending);
+ const control=async(task,command)=>f.api(apiFor(task.sessionId,'ai/workControl'),'POST',{
+  goalId:task.taskId,revision:(await readTask(task)).task.revision,command,
+ });
+ const finish=async task=>{
+  const {pending}=await waitApproval(task);
+  await f.api(apiFor(task.sessionId,'ai/decision'),'POST',{id:pending.id,accept:true});
+  return until(()=>readTask(task),value=>value.task.state==='completed'&&value.execution.runs.at(-1)?.state==='completed');
+ };
+ const paused=await assign('paused');
+ await waitApproval(paused);
+ const pausedContext=(await readTask(paused)).execution.context;
+ assert.equal(pausedContext.windowTokens,65536);
+ await control(paused,'pause');
+
+ const running=await assign('running'),other=await assign('second-running');
+ await Promise.all([waitApproval(running),waitApproval(other)]);
+ const before=(await readTask(running)).execution;
+ const queued=await assign('queued');
+ assert.equal((await readTask(queued)).task.state,'queued');
+ const settings=await f.api(config+'/prepare','POST',{enabled:true,expectedRevision:1,modelOverride:newModel});
+ assert.equal(settings.agents.find(agent=>agent.id==='codex').assignmentReady,true);
+ const fresh=await assign('new',2);
+ assert.equal((await readTask(fresh)).task.state,'queued');
+ await control(paused,'resume');
+
+ const runningResult=await finish(running);
+ assert.deepEqual(runningResult.execution.backend,before.backend);
+ assert.deepEqual(runningResult.execution.context,before.context);
+ assert.equal(f.app.store.require('acpRuns',before.runs[0].id).model,oldModel);
+ await finish(other);
+ for(const task of [paused,queued,fresh]){
+  const {execution}=await finish(task);
+  assert.equal(execution.backend.model.modelId,newModel);
+  assert.equal(execution.context.windowTokens,131072);
+  assert.equal(f.app.store.require('acpRuns',execution.runs.at(-1).id).model,newModel);
+ }
+ const restored=(await readTask(paused)).execution;
+ assert.deepEqual(restored.contextHistory.map(({model,context})=>({model,context})),[{model:oldModel,context:pausedContext}]);
+ await f.restart();
+ assert.deepEqual((await readTask(paused)).execution.contextHistory,restored.contextHistory);
+ assert.deepEqual((await readTask(running)).execution.context,before.context);
+});
+
 test('explicit specialist assignment dispatches the chosen ACP Worker without a routing model and collects its real report',{timeout:30000},async t=>{
  const {f,path,channel,body}=await specialistAssignmentFixture(t);
  await f.enableCodexFixture();
@@ -4803,7 +4870,11 @@ test('removed external backend rejects new configuration and preserves historica
  const receipt=await f.api(`/api/sessions/${channel.sessionId}/messages`,'POST',body,202);await settledSubagentTask(f);
  for(const action of ['prepare','probe'])await f.api(path+'/external-agents/runtime-acp/'+action,'POST',{enabled:true,expectedRevision:0},409);
  await f.api(path+'/external-agents/runtime-acp','PUT',{enabled:true,expectedRevision:0},409);
- const worker=f.app.store.list('superWorkers')[0];worker.roleSnapshot.execution={kind:'acp',agent:'runtime-acp',revision:3};f.app.store.put('superWorkers',worker.id,worker);
+ const worker=f.app.store.list('superWorkers')[0];
+ // This persisted Worker predates per-invocation execution bindings.
+ delete worker.execution;
+ worker.roleSnapshot.execution={kind:'acp',agent:'runtime-acp',revision:3};
+ f.app.store.put('superWorkers',worker.id,worker);
  const old={schemaVersion:1,id:'retired-actual-run',agent:'runtime-acp',profileRevision:3,projectId:f.project.id,taskId:worker.taskId,workerId:worker.id,sessionId:worker.sessionId,generation:worker.generation,scopeHash:'historical',contextId:'historical',requestKey:'historical',inputHash:'historical',state:'unknown',dispatchPhase:'sent',createdAt:worker.createdAt,updatedAt:worker.createdAt,events:[],usage:null};
  f.app.store.put('acpRuns',old.id,old);await f.restart();
  const snapshot=await f.api(`/api/sessions/${receipt.assignment.sessionId}/snapshot`);

@@ -201,7 +201,8 @@ for(const pending of [false,true])test(pending?'real Codex submits partial findi
   }catch(error){fixtureError=error;res.writeHead(500);res.end('Isolated fixture rejected request');}
  });
  await new Promise(resolve=>provider.listen(0,'127.0.0.1',resolve));
- const app=await startLakeServer({home,codexHome:join(home,'local-codex'),data:join(home,'data'),port:0,staticRoot:web});
+ const options={home,codexHome:join(home,'local-codex'),data:join(home,'data'),port:0,staticRoot:web};
+ let app=await startLakeServer(options);
  t.after(async()=>{await app.close();provider.closeAllConnections();await new Promise(resolve=>provider.close(resolve));await rm(home,{recursive:true,force:true});});
  const api=async(path,method='GET',data,expected=200)=>{
   const res=await fetch(app.origin+path,{method,headers:{Authorization:'Bearer '+app.token,'Content-Type':'application/json'},body:data===undefined?undefined:JSON.stringify(data)});
@@ -246,14 +247,36 @@ for(const pending of [false,true])test(pending?'real Codex submits partial findi
  const worker=result.workers[0],run=app.store.list('acpRuns')[0];
  assert.equal(worker?.task.state,'completed',JSON.stringify({worker,run}));assert.equal(worker.task.acceptanceState,'not_evaluated');
  assert.equal(worker.execution.backend.agent,'codex');assert.equal(worker.execution.runs[0].state,'completed');assert.equal(run.purpose,'worker');
+ assert.equal(worker.execution.context?.basis,'input');
+ assert.equal(worker.execution.context.usedTokens,10,'the latest model request supplies context input');
+ assert.equal(worker.execution.context.outputTokens,5);
+ assert.deepEqual((await api(`/api/sessions/${worker.sessionId}/snapshot`)).superagent.execution.context,worker.execution.context);
  assert.equal(worker.execution.backend.model.modelId,'gpt-6.2-astra');assert.equal(run.requestedModel,'gpt-6.2-astra');assert.equal(run.model,'gpt-6.2-astra');
  const observed=app.store.list('superOperations').find(operation=>operation.tool==='Read');assert.equal(observed.externalRunId,run.id);assert.equal(observed.status,'succeeded');
  if(pending){assert.deepEqual(app.store.get('superOperations',originalUnknown.id),originalUnknown);assert.equal(app.store.list('superOperations').length,2);assert.equal(app.store.list('superAcceptance').length,0);assert.equal(requests.length,4);}
  const page=await api(`/api/sessions/${channel.sessionId}/channel`);assert.equal(page.workers[0].execution.runs[0].id,run.id);
+ assert.deepEqual(page.workers[0].execution.context,worker.execution.context);
  assert.ok(page.workers[0].execution.runs[0].summary.includes('ACP_CODEX_ASSIGNED_REPORT'));
  const count=requests.length,again=await api(`/api/sessions/${channel.sessionId}/messages`,'POST',body,202);
  assert.equal(again.assignment.workerId,receipt.assignment.workerId);assert.equal(requests.length,count);assert.equal(app.store.list('superWorkers').length,1);await unchanged();
  assert.ok(requests.every(request=>request.model==='gpt-6.2-astra'&&request.reasoning?.effort==='max'));
+ if(!pending){
+  const {context:liveContext,...oldRun}=run;
+  app.store.put('acpRuns',run.id,oldRun);
+  await app.close();app=await startLakeServer(options);
+  let recovered;
+  for(let attempt=0;attempt<100;attempt++){
+   recovered=(await api(`/api/sessions/${channel.sessionId}/channel`)).workers[0].execution.context;
+   if(recovered)break;
+   await new Promise(resolve=>setTimeout(resolve,30));
+  }
+  assert.equal(recovered?.usedTokens,liveContext.usedTokens);
+  assert.equal(recovered.windowTokens,liveContext.windowTokens);
+  assert.equal(recovered.outputTokens,liveContext.outputTokens);
+  assert.ok(Date.parse(recovered.measuredAt)>=Date.parse(run.createdAt)&&Date.parse(recovered.measuredAt)<=Date.parse(run.updatedAt));
+  assert.deepEqual((await api(`/api/sessions/${worker.sessionId}/snapshot`)).superagent.execution.context,recovered);
+  assert.equal(requests.length,count,'history recovery never sends a model request');
+ }
 });
 
 test('real Codex reads a cached API login and detects logout without a Lake key or model request',{skip:!adapter,timeout:90000},async t=>{

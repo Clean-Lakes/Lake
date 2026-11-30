@@ -9,6 +9,7 @@ import {TaskWatchdog} from './TaskWatchdog';
 import {WorkerExecutionResults,WorkerExecutionTree} from './WorkerExecutionTree';
 import {inspectorGoal} from './sessionInspectorModel';
 import type {SpecialistTaskSources} from './specialistTaskListModel';
+import {WorkerContextDetails} from './WorkerContextUsage';
 
 const tabs=[{id:'results',label:'结果与证据'},{id:'execution',label:'执行过程'}] as const;
 type TaskTab=typeof tabs[number]['id'];
@@ -40,6 +41,7 @@ export function SpecialistTaskDetail({snapshot,worker,connected,onBack,onContinu
    <h1>{task?.title??snapshot.session.title}</h1>
    {task&&goal&&!taskWorker&&<SuperTaskInspector task={task} goal={goal} summaryOnly hideTitle hideStatus/>}
    <SpecialistTaskMetadata snapshot={snapshot} worker={taskWorker} details connected={actionable} sources={sources} onOpenSource={onOpenSource}/>
+   {task&&<WorkerContextDetails execution={snapshot.superagent?.execution??taskWorker?.execution}/>}
   </header>
   <ObjectReferencesProvider resources={snapshot.resources} tasks={snapshot.ai?.agentRuns}>
    {!readOnly&&<SpecialistTaskControls snapshot={snapshot} connected={actionable}/>}
