@@ -37,7 +37,8 @@ import {attachmentMetadata} from './chat-attachments';
 import { listProjectAssets } from "./assets";
 import { loadLegacyView } from "./migration";
 import type { LakeSecurity } from "./security";
-import type {LakeMySQL,MySQLInput} from "./mysql";
+import type {LakeMySQL} from "./mysql";
+import type {LakePostgres, PostgresInput} from "./postgres";
 import type {LakeServiceResources} from "./service-resources";
 import type {GrafanaReadInput,Resource} from "../../web-agent/shared/contracts";
 import type {LakeSSH} from "./ssh";
@@ -107,7 +108,10 @@ const routerTools = [...pilotConfigurationToolNames,"list_specialists", "list_sp
 const workTools = ["work_begin", "work_read", "work_update", "work_finish", "work_wait", "recall_task_context", "recall_memory", "ask_user_question", "list_assets", "list_project_files",
   "list_referenced_task_evidence", "read_referenced_task_evidence", "read_tool_output"];
 const hostTools=["inspect_host"];
-const databaseTools=["list_db_objects","db_table_ddl","read_db_table"];
+const databaseReads=["list_db_objects","db_table_ddl","read_db_table"];
+const postgresInspectionTool = "inspect_postgres";
+const postgresWriteTool = "write_db_rows";
+const databaseTools=[...databaseReads,postgresInspectionTool,postgresWriteTool];
 const grafanaTool="query_grafana";
 type GrafanaToolInput=GrafanaReadInput&{asset_ref:string;configuration_revision:string};
 const extensionTools = ["list_mcp_servers", "list_mcp_tools", "call_mcp_tool", "load_skill"];
@@ -165,7 +169,7 @@ export class LakeSuperagent implements AgentHost {
   private taskStops = new Map<string, Promise<void>>();
   private heartbeat: ReturnType<typeof setInterval>;
   private watchdogTimer: ReturnType<typeof setInterval>;
-  constructor(readonly store: LakeStore, readonly agents: LakeAgents, readonly security?: LakeSecurity, readonly extensions?: LakeExtensions, readonly ssh?:LakeSSH,readonly mysql?:LakeMySQL,readonly execution?:LakeExecution, private readonly watchdogClock = Date.now,readonly configuration?:PilotConfiguration, readonly services?:LakeServiceResources, allowWatchdogModeOverrides = true, catalogChanged?:()=>void) {
+  constructor(readonly store: LakeStore, readonly agents: LakeAgents, readonly security?: LakeSecurity, readonly extensions?: LakeExtensions, readonly ssh?:LakeSSH,readonly mysql?:LakeMySQL,readonly execution?:LakeExecution, private readonly watchdogClock = Date.now,readonly configuration?:PilotConfiguration, readonly services?:LakeServiceResources, allowWatchdogModeOverrides = true, catalogChanged?:()=>void, readonly postgres?:LakePostgres) {
     this.discoveryRecovery = new ProgramDiscoveryRecovery(store, agents.sessions);
     this.operatorReviews = new OperatorEffectReviewService(store, agents.sessions, operation => {
       if (!ssh || !operation.resourceId || !operation.hostConfigurationHash)
@@ -203,11 +207,11 @@ export class LakeSuperagent implements AgentHost {
         return;
       }
       if(operation.databaseConfigurationHash){
-        if(!mysql||!operation.resourceId||!operation.databaseScope)throw new HttpError(409,"MySQL 适配器或操作范围缺失");
-        const resource=store.require<any>("resources",operation.resourceId);
-        const scope=security?.database(operation.projectId,resource.id,operation.databaseScope);
-        if(scope&&(scope.maxRows!==operation.databaseScope.maxRows||scope.maxDurationMS!==operation.databaseScope.maxDurationMS))throw new HttpError(409,"MySQL 原读取范围已被当前策略收紧");
-        if(mysql.revision(resource)!==operation.databaseConfigurationHash||(store.get<number>("resourceRevisions",resource.id)??1)!==operation.resourceRevision)throw new HttpError(409,"MySQL 连接/凭据或版本已变化");return;
+        if(!operation.resourceId||!operation.databaseScope)throw new HttpError(409,"数据库操作缺少原资源或范围");
+        const resource=store.require<Resource>("resources",operation.resourceId);
+        const scope=security?.database(operation.projectId,resource.id,operation.databaseScope,operation.tool===postgresWriteTool?'db.write':'db.read');
+        if(scope&&(scope.maxRows!==operation.databaseScope.maxRows||scope.maxDurationMS!==operation.databaseScope.maxDurationMS))throw new HttpError(409,"原数据库操作范围已被当前策略收紧");
+        if(this.databaseAdapter(resource).revision(resource)!==operation.databaseConfigurationHash||(store.get<number>("resourceRevisions",resource.id)??1)!==operation.resourceRevision)throw new HttpError(409,"数据库连接、凭据或版本已变化");return;
       }
       if(operation.grafanaConfigurationHash){
         if(!services||!operation.resourceId)throw new HttpError(409,'Grafana 查询缺少连接信息');
@@ -1723,7 +1727,7 @@ export class LakeSuperagent implements AgentHost {
           }), resources: this.store.catalog().resources.filter((resource) => resource.projectId === project.projectId).map((resource) =>
             ({ id: resource.id, projectId: resource.projectId, name: resource.name, kind: resource.kind, status: resource.status, driver:typeof resource.settings?.driver==="string"?resource.settings.driver:undefined, revision: this.store.get<number>("resourceRevisions", resource.id) ?? 1 })),
           agentTools:[...agentToolNames,...childControlTools],
-          adapters: { ssh: !!this.ssh, extensions: !!this.extensions,mysql:!!this.mysql } });
+          adapters: { ssh: !!this.ssh, extensions: !!this.extensions, mysql: !!this.mysql, postgres: !!this.postgres } });
         const { input, complete, eventIds } = context;
         this.batches.set(project.routerSessionId, { eventIds, complete, input });
         try { await this.agents.send(project.routerSessionId, events.filter((event) => eventIds.includes(event.id)).map((event) => event.payload).join("\n"), { input, recordUser: false,sourceMessageIds:events.filter(event=>eventIds.includes(event.id)).map(event=>event.messageId), ignoreMemory: events.some(event => event.ignoreMemory) }); }
@@ -1921,6 +1925,7 @@ export class LakeSuperagent implements AgentHost {
   private taskProfile(worker:Worker):HostProfile {
     const managed = this.hostManaged(worker);
     const entries = this.workerEntries(worker).filter((entry) => !managed || !["work_begin", "work_update"].includes(entry.metadata.name));
+    const databaseEntries = this.databaseEntries(worker);
     const mode=worker.inline?(this.store.get<Goal>("superGoals",worker.taskId)?.mode??(this.store.session(worker.sessionId).options.conversationMode==='plan'?'plan':'default')):this.ledger.get(worker.taskId).mode;
     const router = this.store.require<SuperProject>("superProjects", worker.projectId), permissions = this.store.session(router.routerSessionId).options;
     const assignmentAllows=(name:string)=>{
@@ -1944,7 +1949,7 @@ export class LakeSuperagent implements AgentHost {
       subagents: true, get taskId(){return worker.taskId;}, get workerId(){return worker.id;},
       memoryActor: { kind: "worker", projectId: worker.projectId, roleId: worker.roleId },
       projectRequest:request=>projectTaskContext(request,this.contextActor(worker),()=>this.recallContext(worker,{},true)),
-      tools: [...entries,...this.nativeEntries(worker), ...this.extensionEntries(worker),...this.hostEntries(worker),...this.databaseEntries(worker),...this.grafanaEntries(worker)], allowlist: [...entries.map((entry) => entry.metadata.name),...(this.ssh?hostTools:[]),...(this.mysql?databaseTools:[]),...(this.services?[grafanaTool]:[]), ...(this.extensions ? extensionTools : []), ...childControlTools, ...agentToolNames].filter((name) => assignmentAllows(name) && (mode !== "plan" || !["Write","Edit","call_mcp_tool"].includes(name))),
+      tools: [...entries,...this.nativeEntries(worker), ...this.extensionEntries(worker),...this.hostEntries(worker),...databaseEntries,...this.grafanaEntries(worker)], allowlist: [...entries.map((entry) => entry.metadata.name),...(this.ssh?hostTools:[]),...databaseEntries.map(entry=>entry.metadata.name),...(this.services?[grafanaTool]:[]), ...(this.extensions ? extensionTools : []), ...childControlTools, ...agentToolNames].filter((name) => assignmentAllows(name) && (mode !== "plan" || !["Write","Edit","call_mcp_tool",postgresWriteTool].includes(name))),
       permissionRules: operationPermissionRules(permissions),
       configureTool: (entry) => {
         const project = this.store.require<SuperProject>("superProjects", worker.projectId), options = this.store.session(project.routerSessionId).options;
@@ -1985,12 +1990,12 @@ export class LakeSuperagent implements AgentHost {
         this.validateWorker(worker.id, worker.generation);
         if (context.abortSignal.aborted) throw new HttpError(409, "Worker stopped");
         if(!assignmentAllows(entry.metadata.name)) throw new HttpError(403,"此工具无法绑定本次分工的目标资源，请使用资源绑定工具");
-        if(hostTools.includes(entry.metadata.name) || databaseTools.includes(entry.metadata.name))
+        if(hostTools.includes(entry.metadata.name))
           this.requireTarget(worker,(input as {asset_ref?:unknown})?.asset_ref);
         if(entry.metadata.name==='WebFetch')return this.invokeWebFetch(worker,entry,input as any,context);
         if(entry.metadata.name==='Bash')return this.invokeBash(worker,entry,input as ShellInput,context);
         if(['AskUserQuestion','EnterPlanMode','ExitPlanMode','Skill','TodoRead','TodoWrite','ToolSearch','LocalToolSearch','DeferredToolCall'].includes(entry.metadata.name))return entry.handler(input,context);
-        if(databaseTools.includes(entry.metadata.name))return this.invokeDatabase(worker,worker.generation,entry,input as MySQLInput,context);
+        if(databaseTools.includes(entry.metadata.name))return this.invokeDatabase(worker,worker.generation,entry,input as PostgresInput,context);
         if(entry.metadata.name===grafanaTool)return this.invokeGrafana(worker,entry,input as GrafanaToolInput,context);
         if(hostTools.includes(entry.metadata.name))return this.invokeHost(worker,worker.generation,entry,input,context);
         if (extensionTools.includes(entry.metadata.name)) return this.invokeExtension(worker, worker.generation, entry, input, context);
@@ -2215,24 +2220,75 @@ export class LakeSuperagent implements AgentHost {
     entry.resolvePermissionCapability=(input:any)=>{this.requireTarget(worker,input.asset_ref);const project=this.store.require<SuperProject>("superProjects",worker.projectId),options=this.store.session(project.routerSessionId).options;this.security?.host(worker.projectId,input.asset_ref);const approval=operationApproval(options,'silentCommands');return {...approval,permission:{...approval.permission,sideEffectScope:"workspace"}};};
     return [entry];
   }
-  private databaseEntries(worker:Worker):ToolEntry[]{
-    if(!this.mysql)return [];
-    const props={asset_ref:str,configuration_revision:str,db:str,schema:str,query_type:{type:"string",enum:["database","schema","table","view","object"]},table:str,columns:array(str),order_by:array(str),limit:integer,offset:integer,mode:{type:"string",enum:["rows","count"]}};
-    return databaseTools.map(name=>{
-      const description=name==="list_db_objects"?"Read actual MySQL databases or tables. Use query_type database first when no saved db exists, then exact db/schema. This is real bounded metadata, not a connectivity claim.":name==="db_table_ddl"?"Read actual MySQL table DDL for exact db/schema and table.":"Read bounded MySQL table rows (mode rows, limit max 500, order_by exact columns) or an exact row count (mode count). Use explicit stable order for pagination. No raw SQL. Samples/counts are not a full cross-server equality proof.";
-      const entry=this.entry(name,description+" Copy the asset_ref and use the short configuration_pin for configuration_revision from list_assets. Host uses saved credentials and a read-only transaction.",objectSchema(props,["asset_ref","configuration_revision",...(name==='list_db_objects'?[]:['table'])]),(input,context)=>this.mysql!.read(worker.projectId,this.store.require('resources',input.asset_ref),name,input,context.abortSignal,()=>this.validateWorker(worker.id,worker.generation)),false,131072);
-      entry.resolvePermissionCapability=(input:any)=>{this.requireTarget(worker,input.asset_ref);const resource=this.store.require<any>('resources',input.asset_ref);if(resource.projectId!==worker.projectId)throw new HttpError(403,'MySQL 不属于当前项目');this.mysql!.plan(resource,name,input);const project=this.store.require<SuperProject>('superProjects',worker.projectId),options=this.store.session(project.routerSessionId).options;const approval=operationApproval(options,'silentReadSQL');return {...approval,permission:{...approval.permission,sideEffectScope:'workspace'}};};
-      return entry;
-    });
+  private databaseAdapter(resource: Resource) {
+    const driver = resource.kind === "database" ? resource.settings?.driver : undefined;
+    const adapter = driver === "postgres" ? this.postgres : driver === "mysql" ? this.mysql : undefined;
+    if (!adapter) throw new HttpError(409, "此资源的数据库执行适配器不可用");
+    return adapter;
   }
-  private async invokeDatabase(worker:Worker,generation:number,entry:ToolEntry,input:MySQLInput,context:ToolExecutionContext){
-    if(!this.mysql)throw new HttpError(409,'MySQL 适配器未接入');
-    const resource=this.store.require<any>('resources',text(input.asset_ref,'asset_ref',200));
-    if(resource.projectId!==worker.projectId)throw new HttpError(403,'MySQL 不属于当前项目');
-    const project=this.store.require<SuperProject>('superProjects',worker.projectId),options=this.store.session(project.routerSessionId).options;
-    if(options.blockUnreferencedAssets===true)this.requireReference(worker,resource.id);
-    const plan=this.mysql.plan(resource,entry.metadata.name,input),revision=this.mysql.revision(resource);
-    if(!boundResourceRevision(this.store,resource,input.configuration_revision,revision))throw new HttpError(409,'MySQL 配置或凭据版本已变化');
+  private databaseTarget(worker: Worker, name: string, input: PostgresInput) {
+    const resourceId = text(input.asset_ref, "asset_ref", 200);
+    this.requireTarget(worker, resourceId);
+    const resource = this.store.require<Resource>("resources", resourceId);
+    if (resource.projectId !== worker.projectId || resource.status !== "available")
+      throw new HttpError(403, "数据库资源不属于当前项目或配置不可用");
+    const adapter = this.databaseAdapter(resource);
+    const writing = name === postgresWriteTool;
+    if ((writing || name === postgresInspectionTool) && adapter !== this.postgres)
+      throw new HttpError(400, "此工具仅适用于 PostgreSQL 资源");
+    if (name === "read_db_table" && input.where !== undefined && adapter !== this.postgres)
+      throw new HttpError(400, "相等条件查询目前仅适用于 PostgreSQL 资源");
+    const project = this.store.require<SuperProject>("superProjects", worker.projectId);
+    const options = this.store.session(project.routerSessionId).options;
+    if (writing || options.blockUnreferencedAssets === true) this.requireReference(worker, resourceId);
+    if (writing) {
+      const goal = this.store.get<Goal>("superGoals", worker.taskId);
+      if (goal?.mode === "plan" || goal?.readOnlyRecoveryOf || this.store.get<any>("agentPlans", worker.taskId)?.active ||
+          !goal && this.store.session(worker.sessionId).options.conversationMode === "plan")
+        throw new HttpError(403, "当前任务仅允许只读查询");
+    }
+    const plan = adapter.plan(resource, name, input);
+    return {resource, adapter, options, plan};
+  }
+  private databaseEntries(worker: Worker): ToolEntry[] {
+    const identity = {asset_ref: str, configuration_revision: str};
+    const readProps = {...identity, db: str, schema: str, query_type: {type:"string",enum:["database","schema","table","view","object"]}, table: str, columns: array(str), order_by: array(str), limit: integer, offset: integer, mode: {type:"string",enum:["rows","count"]}};
+    const columnValue = objectSchema({column:str,value:{type:["string","number","boolean","null"]}}, ["column","value"]);
+    const required = ["asset_ref", "configuration_revision"];
+    const connection = " For the user-selected @ resource, call list_assets with its exact asset_ref and use configuration_pin as configuration_revision. Lake uses the saved connection and credentials.";
+    const define = (name: string, description: string, schema: ReturnType<typeof objectSchema>) => {
+      const entry = this.entry(name, description + connection, schema, (input: PostgresInput, context) => {
+        const {adapter, resource} = this.databaseTarget(worker, name, input);
+        const guard = () => { this.validateWorker(worker.id, worker.generation); };
+        return "execute" in adapter
+          ? adapter.execute(worker.projectId, resource, name, input, context.abortSignal, guard)
+          : adapter.read(worker.projectId, resource, name, input, context.abortSignal, guard);
+      }, false, 131072);
+      entry.resolvePermissionCapability = input => {
+        const {options} = this.databaseTarget(worker, name, input as PostgresInput);
+        if (name === postgresWriteTool)
+          return {needsApproval:true, permission:{needsApproval:true, alwaysAsk:true, sideEffectScope:"workspace"}};
+        const approval = operationApproval(options, "silentReadSQL");
+        return {...approval, permission:{...approval.permission, sideEffectScope:"workspace"}};
+      };
+      return entry;
+    };
+    const entries = this.mysql || this.postgres ? [
+      define("list_db_objects", "List real MySQL or PostgreSQL databases, schemas, tables or views. PostgreSQL uses its configured database, then schema (default public for table queries). MySQL db and schema are synonyms.", objectSchema(readProps, required)),
+      define("db_table_ddl", "Read the structure of an exact MySQL or PostgreSQL table. MySQL returns CREATE TABLE, PostgreSQL returns column definitions in the specified schema.", objectSchema(readProps, [...required,"table"])),
+      define("read_db_table", "Read bounded MySQL or PostgreSQL table rows (mode rows, limit max 500) or a row count (mode count). PostgreSQL supports where as column/value equality conditions. Use exact schema/table names and stable order_by columns for pagination.", objectSchema({...readProps, where:array(columnValue)}, [...required,"table"])),
+    ] : [];
+    if (this.postgres) {
+      entries.push(define(postgresInspectionTool, "Read an actual PostgreSQL instance observation. Use metric instance for version and primary/standby, connections for current database sessions, locks for waits, and replication for sender/receiver/slot counts. Run only the metrics requested.", objectSchema({...identity, metric:{type:"string", enum:["instance","connections","locks","replication"]}}, required)));
+      entries.push(define(postgresWriteTool, "Propose an INSERT, UPDATE or DELETE of rows in an exact PostgreSQL table on the user's @ resource. Use only when the user requested a write. Provide values as column/value pairs and, for update/delete, a nonempty where list of exact equality conditions. max_rows defaults to 1. Lake asks for confirmation and rolls back changes exceeding the bound. Do not retry a write with an unconfirmed commit.", objectSchema({...identity, schema:str, table:str, action:{type:"string", enum:["insert","update","delete"]}, values:array(columnValue), where:array(columnValue), max_rows:integer}, [...required,"schema","table","action"])));
+    }
+    return entries;
+  }
+  private async invokeDatabase(worker:Worker,generation:number,entry:ToolEntry,input:PostgresInput,context:ToolExecutionContext){
+    const {resource, adapter, plan} = this.databaseTarget(worker, entry.metadata.name, input);
+    const revision = adapter.revision(resource);
+    if (!boundResourceRevision(this.store, resource, input.configuration_revision, revision))
+      throw new HttpError(409, "数据库配置或凭据版本已变化，请重新读取资源目录");
     this.validateWorker(worker.id,generation);
     return this.ledger.operation(worker.taskId,generation,worker.policyHash,context.toolCallId,entry.metadata.name,input,()=>entry.handler(input,context),value=>redactModelValue(value??null,text=>this.agents.redact(text)) as typeof value,{...this.childSource(context),resourceId:resource.id,resourceRevision:this.store.get<number>('resourceRevisions',resource.id)??1,readOnly:plan.provenReadOnly,databaseConfigurationHash:revision,databaseScope:plan.scope});
   }
@@ -2605,6 +2661,7 @@ export class LakeSuperagent implements AgentHost {
           resourceRevision: (resource) => this.store.get<number>("resourceRevisions", resource.id) ?? 1,
           executionRevision:this.execution?(resource)=>this.execution!.revision(resource):undefined,
           databaseRevision:this.mysql?(resource)=>this.mysql!.revision(resource):undefined,
+          postgresRevision:this.postgres?(resource)=>this.postgres!.revision(resource):undefined,
           grafanaRevision:this.services?(resource)=>this.services!.grafanaRevision(resource):undefined,
           sshRevision: this.ssh ? (resource) => this.ssh!.revision(resource) : undefined }, a);
         })),

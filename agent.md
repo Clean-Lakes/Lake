@@ -1,5 +1,7 @@
 # Lake Super-agent 内核与三模块协作约定
 
+2026-11-30 TypeScript 的资源执行移除 Lake 自动生成的旧名单门槛。经旧宿主回执确认属于自动管理的项目，执行时使用 Items 当前目录的资源身份和连接版本，再由 Security 核验具体操作。用户明确设定的资源范围、能力规则与 Pilot 审批继续生效。见[当前运行约定](runtime/typescript/README.md#项目资源范围)。
+
 2026-11-20 Pilot 的纯文字召集使用独立并发容量，每项目 8 个，全局 16 个。多人召集全部收件人结清后，Pilot 依据实际回应给出简短结论。原始回应按同一人工来源和召集轮次归档，界面以多头像入口展开，失败原因可查看。
 
 2026-11-28 TypeScript 专员支持 Codex、Claude Code 和 Google Antigravity。项目共享连接和模型，由用户在「模型配置」中选定每位专员的默认执行器。新任务和协作回复冻结执行器与配置版本。Claude Code 由官方流式 CLI 复用本机登录，Antigravity 由官方 CLI 完成项目 Google 授权并通过 ACP 加载模型。已有项目 API Key 仍可选用。业务工具经原 Task/Worker 的私有 MCP 桥及 ToolExecutor。Pilot 使用项目的协调模型。见[本机执行架构](docs/design/local-agent-runtime.md)。
