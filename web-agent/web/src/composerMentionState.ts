@@ -1,5 +1,6 @@
-import type {MCPServerConfig,Resource,SkillConfig,SpecialistChannelInfo} from "../../shared/contracts";
+import type {MCPServerConfig,Resource,ResourceTreeNode,SkillConfig,SpecialistChannelInfo} from "../../shared/contracts";
 import {referencedExtensions, type MentionKind} from "../../shared/references";
+import {indexResourceTreeChildren} from "./resource-tree-model";
 
 export type MentionOption={id:string;kind:MentionKind;name:string;detail:string;resourceKind?:Resource['kind'];fromJumpServer?:boolean};
 const resourceMentionLabels:Record<Resource['kind'],string>={ssh:'SSH 主机',jumpserver:'JumpServer 资产',database:'数据库',redis:'Redis',docker:'容器',local:'本机',kubernetes:'Kubernetes',apisix:'APISIX',prometheus:'Prometheus',victoriametrics:'VictoriaMetrics',grafana:'Grafana'};
@@ -42,6 +43,59 @@ export function filterMentions(options:MentionOption[],query:string,category:Men
   return `${option.name} ${option.detail} ${option.kind} ${mentionTypeLabel(option)} ${protocol} ${source}`.toLocaleLowerCase().includes(needle);
  });
 }
+
+export type MentionRow = {key: string; depth: number; path: string} & (
+ | {kind: "option"; option: MentionOption}
+ | {kind: "folder"; folderId: string; name: string; expanded: boolean}
+);
+
+const normalizeMentionPath = (path: string) => path.trim().toLocaleLowerCase().replace(/\s*[/／]\s*/g, "/");
+
+export function composerMentionRows(
+ options: MentionOption[], tree: ResourceTreeNode[], expandedFolderIds: string[], query: string, category: MentionCategory,
+): MentionRow[] {
+ const matches = filterMentions(options, query, category);
+ const flatRows = (items: MentionOption[]): MentionRow[] => items.map(option => ({
+  kind: "option", key: `${option.kind}:${option.id}`, option, depth: 0, path: "",
+ }));
+ const resources = new Map(filterMentions(options, "", category)
+  .filter(option => option.kind === "resource").map(option => [option.id, option]));
+ if (!tree.length || !resources.size) return flatRows(matches);
+
+ const needle = normalizeMentionPath(query);
+ const textMatches = new Set(matches);
+ const expanded = new Set(expandedFolderIds);
+ const children = indexResourceTreeChildren(tree);
+ const visited = new Set<string>();
+ const indexed = new Set<string>();
+
+ function walk(parent: string | null, ancestors: string[]): MentionRow[] {
+  return (children.get(parent) ?? []).flatMap((node): MentionRow[] => {
+   if (visited.has(node.id)) return [];
+   visited.add(node.id);
+   if (node.kind === "folder") {
+    const folderPath = [...ancestors, node.name];
+    const descendants = walk(node.id, folderPath);
+    if (!descendants.length || needle) return descendants;
+    const open = expanded.has(node.id);
+    return [
+     {kind: "folder", key: `folder:${node.id}`, folderId: node.id, name: node.name, path: folderPath.join(" / "), depth: ancestors.length, expanded: open},
+     ...(open ? descendants : []),
+    ];
+   }
+   const option = resources.get(node.resourceId ?? "");
+   if (!option) return [];
+   indexed.add(option.id);
+   const path = ancestors.join(" / ");
+   const matchesPath = needle && normalizeMentionPath([...ancestors, option.name].join("/")).includes(needle);
+   if (!textMatches.has(option) && !matchesPath) return [];
+   return [{kind: "option", key: `node:${node.id}`, option, path, depth: needle ? 0 : ancestors.length}];
+  });
+ }
+
+ return [...walk(null, []), ...flatRows(matches.filter(option => option.kind !== "resource" || !indexed.has(option.id)))];
+}
+
 export function mentionInsertion(draft:string,caret:number,option:MentionOption) {
  const before=draft.slice(0,caret),token=before.match(/(?:^|\s)@([^\s@]*)$/);
  const start=token?before.lastIndexOf("@"):caret;

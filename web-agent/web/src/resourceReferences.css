@@ -1,11 +1,11 @@
 /* The icon carries the resolved resource type in both the editor and sent messages. */
 /* Navigation and mention candidates share the label palette without tinting text or actions. */
-:is(.sidebar.workspace-navigation .resource-row,.composer-mentions .mention-item) > .resource-kind-icon:is(.kind-ssh,.kind-apisix) { color:var(--info); }
-:is(.sidebar.workspace-navigation .resource-row,.composer-mentions .mention-item) > .resource-kind-icon:is(.kind-database,.kind-victoriametrics,.kind-prometheus) { color:var(--resource-database-foreground); }
-:is(.sidebar.workspace-navigation .resource-row,.composer-mentions .mention-item) > .resource-kind-icon.kind-redis { color:var(--warning); }
-:is(.sidebar.workspace-navigation .resource-row,.composer-mentions .mention-item) > .resource-kind-icon:is(.kind-docker,.kind-kubernetes) { color:var(--tag-purple); }
-:is(.sidebar.workspace-navigation .resource-row,.composer-mentions .mention-item) > .resource-kind-icon.kind-local { color:var(--text-secondary); }
-.sidebar.workspace-navigation .resource-folder-toggle > .resource-tree-folder-icon { color:var(--warning); }
+:is(.sidebar.workspace-navigation .resource-row,.composer-mentions .mention-row-icon) > .resource-kind-icon:is(.kind-ssh,.kind-apisix) { color:var(--info); }
+:is(.sidebar.workspace-navigation .resource-row,.composer-mentions .mention-row-icon) > .resource-kind-icon:is(.kind-database,.kind-victoriametrics,.kind-prometheus) { color:var(--resource-database-foreground); }
+:is(.sidebar.workspace-navigation .resource-row,.composer-mentions .mention-row-icon) > .resource-kind-icon.kind-redis { color:var(--warning); }
+:is(.sidebar.workspace-navigation .resource-row,.composer-mentions .mention-row-icon) > .resource-kind-icon:is(.kind-docker,.kind-kubernetes) { color:var(--tag-purple); }
+:is(.sidebar.workspace-navigation .resource-row,.composer-mentions .mention-row-icon) > .resource-kind-icon.kind-local { color:var(--text-secondary); }
+:is(.sidebar.workspace-navigation .resource-folder-toggle,.composer-mentions .mention-row-icon) > .resource-tree-folder-icon { color:var(--warning); }
 
 /* Draft references remain removable chips; sent references read as inline names. */
 .resource-kind-icon.kind-jumpserver { object-fit: contain; flex-shrink: 0; }
