@@ -20,5 +20,7 @@ export function ReplyIdentity({identity,author,onSpecialist,hidden=false,continu
  const displayName=nameMotion!==undefined&&(author||identity?.pilot&&motion!=='idle')
   ?<LiveTextMotionLabel active={nameMotion} glow leading className="reply-author-name-motion">{name}</LiveTextMotionLabel>:name;
  const content=<>{avatar&&<span className="response-avatar" aria-hidden="true">{author||identity?<SuperRoleAvatar name={name} roleId={author?.roleId??identity?.roleId} avatarId={author?author.avatarId:identity?.avatarId} pilot={!author&&identity?.pilot} size={28} motion={author?authorMotion:motion}/>:<AgentIcon role="lake" size={28}/>}</span>}<strong>{displayName}</strong><AgentBackendLogo backend={backend}/>{showBackendName&&backend&&<span className="codex-agent-name">{agentTypeName(backend)}</span>}</>;
- return <div className={`response-identity${avatar?'':' without-avatar'}`}>{author&&onSpecialist?<button type="button" className="response-author" onClick={()=>onSpecialist(author)} title={targetLabel} aria-label={targetLabel}>{content}<Glyph name="next" size={12}/></button>:content}</div>;
+ return <div className={`response-identity${avatar?'':' without-avatar'}`}>{author&&onSpecialist
+  ?<button type="button" className="response-author" onClick={()=>onSpecialist(author)} title={targetLabel} aria-label={targetLabel}>{content}<Glyph name="next" size={12}/></button>
+  :content}</div>;
 }

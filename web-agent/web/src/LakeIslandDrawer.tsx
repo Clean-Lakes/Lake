@@ -56,6 +56,7 @@ export type LakeIslandDrawerProps = {
   channels?: readonly SpecialistChannelInfo[];
   agentStatuses?: readonly ExternalAgentStatus[];
   checkingExecutors?: boolean;
+  guest?: boolean;
   inspectorAvailable?: boolean;
   inspectorOpen?: boolean;
   stoppable?: boolean;
@@ -96,6 +97,7 @@ export function LakeIslandDrawer({
   channels = [],
   agentStatuses,
   checkingExecutors = false,
+  guest = false,
   inspectorAvailable = false,
   inspectorOpen = false,
   stoppable = false,
@@ -121,7 +123,7 @@ export function LakeIslandDrawer({
   const readinessLabel = checkingExecutors ? '检测中' : !agentStatuses ? '待确认' : `${readyCount}/${channels.length} 就绪`;
   const movingCount = participants.filter(person => person.moving).length;
   const incomplete = !running && !waiting && participants.some(person => person.phase === 'incomplete');
-  const headline = running && participants.length > 0
+  const headline = running && participants.length > 0 && !guest
     ? `${title} · ${movingCount || participants.length} 位专员协作中`
     : waiting
       ? `${title} · ${statusLabel || '等待确认'}`
@@ -129,7 +131,7 @@ export function LakeIslandDrawer({
       : projectName && projectName !== title
         ? `${title} · ${projectName}`
         : title;
-  const subtitle = running
+  const subtitle = guest ? statusLabel : running
     ? (displayElapsed ? `本次排查已持续 ${displayElapsed}` : statusLabel || '正在协作处理')
     : waiting
       ? participants.some(person => person.phase === 'waiting_input') && !participants.some(person => person.phase === 'waiting_approval')
@@ -160,7 +162,7 @@ export function LakeIslandDrawer({
       {participants.map(person => {
         const executor = executors.find(({channel}) => channel.roleId === person.roleId);
         const label = person.phase ? participantPhaseLabel[person.phase] : person.moving ? '执行中' : person.detail === '已移除' ? '已移除'
-          : executor?.status?.assignmentReady ? '就绪'
+          : guest ? undefined : executor?.status?.assignmentReady ? '就绪'
             : executor?.status ? '待连接' : checkingExecutors ? '检测中' : '待确认';
         const approval = onOpenApproval && person.approvalWorkerId;
         const description = approval ? `处理 ${person.name} 的工具确认` : person.detail ? `${person.name} · ${person.detail}` : person.name;
@@ -180,7 +182,7 @@ export function LakeIslandDrawer({
           <SuperRoleAvatar roleId={person.roleId} name={person.name} avatarId={person.avatarId} size={20} motion={person.moving ? 'working' : 'still'}/>
           <strong className="lake-island-participant-name">{person.name}</strong>
           <span className="lake-island-participant-detail">{person.detail}</span>
-          <span className="lake-island-participant-state" data-moving={person.moving || undefined}>{label}</span>
+          {label&&<span className="lake-island-participant-state" data-moving={person.moving || undefined}>{label}</span>}
         </button>
       </li>;
       })}

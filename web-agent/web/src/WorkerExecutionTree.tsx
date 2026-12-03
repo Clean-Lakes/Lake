@@ -2,6 +2,7 @@ import {createContext,useContext,useState,type ReactNode} from 'react';
 import type {AICard,AgentRun,SessionSnapshot,SuperWorker} from '../../shared/contracts';
 import {DisclosureSummary} from './DisclosureSummary';
 import {AssistantMarkdown,ReplyReferenceScope} from './AssistantMarkdown';
+import {specialistReportMarkdown} from './assistantProse';
 import {Glyph,ResourceIcon} from './Icons';
 import {AgentExecution} from './AgentExecution';
 import {ExecutionAgentIcon} from './ExecutionAgentIcon';
@@ -111,7 +112,7 @@ export function WorkerExecutionResults({snapshot,readMarker}:{snapshot:SessionSn
  return <section className="worker-execution-results" aria-label="任务结果与证据">
   <div className="worker-result-summary">
    <h3 className="worker-result-heading">{member?`${member.roleName}的执行结果`:'结果摘要'}</h3>
-   {task.summary?<ReplyReferenceScope cards={cards}><AssistantMarkdown className="worker-task-report" allowImages={false}>{task.summary}</AssistantMarkdown></ReplyReferenceScope>:<p className="inspector-empty">{task.state==='cancelled'?'此任务已停止，未提交完成结果。':'任务结果尚未提交。'}</p>}
+   {task.summary?<ReplyReferenceScope cards={cards}><AssistantMarkdown className="worker-task-report" allowImages={false}>{specialistReportMarkdown(task.summary)}</AssistantMarkdown></ReplyReferenceScope>:<p className="inspector-empty">{task.state==='cancelled'?'此任务已停止，未提交完成结果。':'任务结果尚未提交。'}</p>}
    {task.summary&&readMarker}
   </div>
   <section className="worker-result-evidence" aria-label="核验依据">

@@ -50,6 +50,7 @@ import {validateRuntimeProfile} from './runtime-profile';
 import { LakeSuperagent } from "./superagent";
 import { LakeGateway, type GatewayAuth } from "./gateway";
 import { GatewayLanIngress } from "./gateway-ingress";
+import { BrowserGroupAccess } from "./browser-group-access";
 import { LakeEventReceiver } from "./event-receiver";
 import { applyLegacyMigration, importLegacySSH, importLegacyMySQL, importLegacyMCP, importLegacyServices, importLegacyWorkflows, loadLegacyView } from "./migration";
 import { digest } from "./tasks";
@@ -88,12 +89,12 @@ async function canonicalNewPath(path: string): Promise<string> {
     return join(await canonicalNewPath(parent), basename(path));
   }
 }
-async function body(request: IncomingMessage): Promise<Record<string, any>> {
+async function body(request: IncomingMessage, maximum = 24 * 1024 * 1024): Promise<Record<string, any>> {
   const chunks: Buffer[] = [];
   let size = 0;
   for await (const chunk of request) {
     size += chunk.length;
-    if (size > 24 * 1024 * 1024) throw new HttpError(413, "请求内容过大");
+    if (size > maximum) throw new HttpError(413, "请求内容过大");
     chunks.push(chunk);
   }
   // Existing Lake DELETE callers intentionally send no JSON body or content type.
@@ -173,6 +174,7 @@ export async function startLakeServer(options: ServerOptions) {
   let superagent: LakeSuperagent | undefined;
   let gateway: LakeGateway | undefined;
   let gatewayIngress: GatewayLanIngress | undefined;
+  let browserGroups: BrowserGroupAccess | undefined;
   let eventReceiver: LakeEventReceiver | undefined;
   let security: LakeSecurity | undefined;
   let memory: LakeMemory | undefined;
@@ -662,6 +664,13 @@ export async function startLakeServer(options: ServerOptions) {
           if(draining)throw new HttpError(503,'服务正在退出');
           result=superagent.updateSpecialist(path[2],path[5],data);
           catalogChanged();
+        }
+        else if(path[4]==='groups'&&path.length===7&&path[6]==='browser-access'){
+          if(!browserGroups||draining)throw new HttpError(503,'群聊浏览器入口未就绪');
+          if(method==='GET')result=browserGroups.status(path[2],path[5]);
+          else if(method==='POST')result=await browserGroups.issue(path[2],path[5]);
+          else if(method==='DELETE')result=browserGroups.revoke(path[2],path[5]);
+          else throw new HttpError(405,'不支持此群聊访问设置操作');
         }
         else if(path[4]==='groups'&&method==='POST'&&(path.length===5||path.length===7&&path[6]==='messages')){
           await agents.prepareRedaction();
@@ -1322,6 +1331,7 @@ export async function startLakeServer(options: ServerOptions) {
     if (closed) return;
     closed = true;
     draining = true;
+    await browserGroups?.close();
     resourceImport?.close();
     for(const stream of catalogStreams)stream.end();
     await jumpServer?.close();
@@ -1385,6 +1395,7 @@ export async function startLakeServer(options: ServerOptions) {
     const configuration=new PilotConfiguration(store,security,extensions,resourceManagement,value=>agents!.redact(ssh!.scrub(extensions!.scrub(value))));
     const allowAutomationOverrides = options.allowAutomationOverrides === true;
     superagent = new LakeSuperagent(store, agents, security, extensions,ssh,mysql,execution,Date.now,configuration,services,allowAutomationOverrides,catalogChanged,postgres);
+    browserGroups = new BrowserGroupAccess(store, superagent, security, options.staticRoot, request => body(request, 64 * 1024));
     memory = new LakeMemory(store, () => security!.check(), value => agents!.redact(ssh!.scrub(extensions!.scrub(value))), allowAutomationOverrides);
     try { await memory.initialize(); } catch { memory.disable("记忆文件需要核实，当前暂停记忆功能；原记录保留，普通新任务仍可运行"); }
     agents.memory = memory;
@@ -1403,6 +1414,7 @@ export async function startLakeServer(options: ServerOptions) {
     const address = server.address();
     if (!address || typeof address === "string") throw new Error("无法确定服务端口");
     origin = `http://localhost:${address.port}`;
+    await browserGroups.restore();
     try {
       if (gateway?.connections().some(connection => connection.enabled && connection.resourceGrants !== undefined)) {
         await gatewayIngress?.ensure(origin);

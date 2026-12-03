@@ -25,6 +25,7 @@ test('Pilot shows each exact dispatched worker and its thinking text below the s
  const before=JSON.stringify(snapshot);
  const html=renderToStaticMarkup(createElement(AITranscript,{snapshot,pilotWorkspace:state,assistantIdentity:{name:'Pilot',pilot:true},onSpecialist(){}}));
  assert.ok(html.indexOf('我会检查这两项。')<html.indexOf('pilot-specialist-reply'));
+ assert.doesNotMatch(html,/pilot-specialist-reply reply-arrival/,'already visible on restore');
  assert.equal((html.match(/data-worker-id=/g)??[]).length,2);
  assert.equal((html.match(/data-live-motion="active"/g)??[]).length,4);
  assert.equal((html.match(/data-live-glow="active"/g)??[]).length,4);
