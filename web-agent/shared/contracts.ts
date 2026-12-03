@@ -495,7 +495,7 @@ export type BrowserGroupTurn = {
   id:string;
   text:string;
   createdAt:string;
-  state:'pending'|'answered'|'failed';
+  state:'pending'|'waiting_approval'|'answered'|'failed';
   replies:BrowserGroupReply[];
   timing?:Omit<ReplyTiming,'messageId'>;
   rounds?:BrowserGroupRound[];

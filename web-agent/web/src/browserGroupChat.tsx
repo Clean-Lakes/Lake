@@ -171,7 +171,9 @@ function GuestChat({token}:{token:string}) {
   const latest=turns[0];
   const connected=connection==='ready';
   const running=connected&&turns.some(turn=>turn.state==='pending');
-  const status:WorkSession['status']=running?'investigating':!connected||!latest?'idle':latest.state==='failed'?'failed':'completed';
+  const waitingApproval=connected&&turns.some(turn=>turn.state==='waiting_approval');
+  const status:WorkSession['status']=running?'investigating':waitingApproval?'waiting_approval':
+    !connected||!latest?'idle':latest.state==='failed'?'failed':'completed';
   const statusLabel={idle:'待命',investigating:'正在回复',waiting_approval:'待确认',completed:'回复结束',failed:'需要关注'}[status];
   const tone=sessionBadgeState(status).tone;
   const title=chat?.title??'Lake 群聊';
@@ -217,6 +219,7 @@ function GuestChat({token}:{token:string}) {
         </div></div>}
         dock={chat&&<ConversationDock conversation={timeline} onLatest={jumpToLatest}>
           {connection==='retrying'&&<p className="browser-group-feedback" role="status">连接暂时中断，正在重连…</p>}
+          {waitingApproval&&<p className="browser-group-feedback" role="status">等待 Lake 客户端确认…</p>}
           {error&&<p className="browser-group-feedback form-error" role="alert">{error}</p>}
           <ConversationComposer sessionId={sessionKey} dragging={false} pinnedOpen={!!draft||sending}
             onSubmit={event=>{event.preventDefault();void send();}}
