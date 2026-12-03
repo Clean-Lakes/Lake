@@ -912,6 +912,7 @@ function AppContent() {
   }, [terminalRevision]);
 
   const activeSnapshot = snapshot?.session.id === sessionId ? snapshot : sessionId && catalog?.sessions.some(session => session.id === sessionId) ? snapshotCache.current.get(sessionId) ?? null : null;
+  const loadedMessageIds=useMemo(()=>new Set(activeSnapshot?.messages.map(message=>message.id)),[activeSnapshot?.messages]);
   const selectedSession = activeSnapshot?.session ?? catalog?.sessions.find(item => item.id === sessionId);
   const isSpecialistTasks=selectedSession?.workspaceRole==='role';
   const isSpecialistExecution=selectedSession?.workspaceRole==='worker'||selectedSession?.workspaceRole==='legacy'&&!!activeSnapshot?.superagent?.task;
@@ -2017,9 +2018,10 @@ function AppContent() {
   const selectedSuperWorker=pilotWorkspace.workspace?.active&&isSpecialistExecution?inspectorWorker(pilotWorkspace.workspace.workers,activeSnapshot)??
     pilotWorkspace.workspace.workers.find(worker=>worker.sessionId===selectedSession?.id):undefined;
   const presentedReports=conversationMode==='conversation'&&pilotReports?.sessionId===sessionId?pilotReports?.ids:
-    new Set(conversationMode==='conversation'?[]:activeSnapshot?.messages.map(message=>message.id));
+    conversationMode==='conversation'?undefined:loadedMessageIds;
   const latestPilotSource=activeSnapshot?.messages.filter(message=>message.role==='user'&&message.sessionId===sessionId).at(-1)?.id;
-  const pilotHeaderActivity=selectedSuperPilot?superPilotActivity(pilotConversation,selectedSession,pilotActivityConnected,presentedReports,latestPilotSource):null;
+  const reportPresentation={loadedMessageIds,presentedReportIds:presentedReports??new Set<string>()};
+  const pilotHeaderActivity=selectedSuperPilot?superPilotActivity(pilotConversation,selectedSession,pilotActivityConnected,reportPresentation,latestPilotSource):null;
   const groupParticipants=selectedChatGroup?.members.map(member=>{
     const active=pilotHeaderActivity?.participants.find(person=>person.roleId===member.roleId);
     return {key:member.roleId,roleId:member.roleId,name:member.roleName,avatarId:member.avatarId,
