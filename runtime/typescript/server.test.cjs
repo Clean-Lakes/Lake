@@ -1114,7 +1114,7 @@ function superReply(request, mode, home) {
     return {content:"检查已结束。"};
   }
   if (router) {
-    if (mode === "super-chat") return { content: "我是 Lake Pilot，可以回答问题，并为实际工作安排专员。" };
+    if (mode === "super-chat") return { content: "我是 Lake，可以回答问题，并为实际工作安排专员。" };
     const raw = [...request.messages].reverse().filter((message) => message.role === "user").map(content).find((text) => text.startsWith("[LAKE ADMITTED HUMAN EVENTS"));
     if (!raw) return { content: "Missing actual admitted event" };
     const event = JSON.parse(raw.split("\n")[1])[0];
@@ -3152,7 +3152,7 @@ test("ordinary Pilot conversation completes in one model request without routing
   assert.equal(f.calls, 1);
   assert.equal(snapshot.ai.replyStatus, "completed");
   assert.ok(snapshot.ai.turnFinishedAt);
-  assert.ok(snapshot.messages.some((message) => message.role === "assistant" && message.text.includes("我是 Lake Pilot")));
+  assert.ok(snapshot.messages.some((message) => message.role === "assistant" && message.text.includes("我是 Lake，")));
   assert.equal(f.app.store.list("superDecisions").length, 0);
   assert.equal(f.app.store.list("superWorkers").length, 0);
   assert.equal(f.app.store.list("superInputs")[0].disposition, "routed");

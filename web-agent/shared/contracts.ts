@@ -480,10 +480,16 @@ export type ChatGroup = {
 };
 export type BrowserGroupAccessState = {enabled:boolean;available:boolean;inviteUrl?:string};
 export type BrowserGroupReply = {
+  id?:string;
+  createdAt?:string;
   author:string;
   text:string;
-  specialist?:{roleId?:string;avatarId?:LakeAvatarName;agent?:import('./external-agents').StoredExternalAgentId|'native'};
+  specialist?:{roleId?:string;avatarId?:LakeAvatarName;agent?:import('./external-agents').StoredExternalAgentId|'native';memberId?:string};
+  conversation?:Omit<NonNullable<Message['conversation']>,'sourceMessageId'>;
   durationMs?:number;
+};
+export type BrowserGroupRound = Pick<SpecialistConversation,'id'|'state'|'createdAt'|'deadlineAt'|'summaryRequested'|'summaryMessageId'> & {
+  members:Pick<SpecialistConversationMember,'id'|'roleId'|'roleName'|'avatarId'|'state'>[];
 };
 export type BrowserGroupTurn = {
   id:string;
@@ -491,6 +497,8 @@ export type BrowserGroupTurn = {
   createdAt:string;
   state:'pending'|'answered'|'failed';
   replies:BrowserGroupReply[];
+  timing?:Omit<ReplyTiming,'messageId'>;
+  rounds?:BrowserGroupRound[];
 };
 export type BrowserGroupChat = {
   title:string;
@@ -568,7 +576,7 @@ export type GatewayInstructionStatus = {
   tasks:GatewayInstructionTask[];
   conversations?:SpecialistConversation[];
   replies:{text:string;taskId?:string;conversationId?:string;roleName?:string;createdAt:string;from:'specialist'|'pilot';
-    specialist?:BrowserGroupReply['specialist'];durationMs?:number}[];
+    specialist?:BrowserGroupReply['specialist'];durationMs?:number;webMessage?:Pick<BrowserGroupReply,'id'|'conversation'>}[];
   error?:string;
 };
 export type SRESnapshot = {featureVersion:number;enabled:boolean;tasks:SRETask[];pilot?:PilotSettings};

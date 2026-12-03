@@ -159,10 +159,22 @@ test('LAN browser invitations bind to one group and expose only the link’s tex
  await guest({input:{text:'全员报数',requestId:'guest-message-02'},status:202});
  const dialogue=await until(guest,value=>value.turns[0]?.state==='answered'&&value.turns.length===2);
  const specialistReplies=dialogue.turns[0].replies.filter(reply=>reply.specialist).sort((a,b)=>a.author.localeCompare(b.author));
- assert.deepEqual(specialistReplies.map(({author,specialist})=>({author,...specialist})),
+ assert.deepEqual(specialistReplies.map(({author,specialist:{roleId,avatarId,agent}})=>({author,roleId,avatarId,agent})),
   roster.map(({roleId,roleName,avatarId})=>({author:roleName,roleId,avatarId,agent:'native'})));
+ const [round]=dialogue.turns[0].rounds;
+ assert.equal(round.state,'completed');
+ assert.deepEqual(round.members.map(member=>member.roleId),roster.map(member=>member.roleId));
+ assert.ok(round.members.every(member=>!('sessionId' in member)&&!('channelSessionId' in member)&&!('execution' in member)));
+ for(const reply of specialistReplies){
+  assert.equal(reply.conversation.id,round.id);
+  assert.equal(reply.conversation.kind,'reply');
+  assert.ok(round.members.some(member=>member.id===reply.specialist.memberId&&member.roleId===reply.specialist.roleId));
+  assert.ok(reply.id&&reply.createdAt);
+ }
+ assert.ok(!JSON.stringify(dialogue).includes('PRIVATE_GROUP_'));
  assert.ok(f.requests.every(request=>!JSON.stringify(request).includes('PRIVATE_GROUP_')));
  const router=f.requests.find(request=>request.messages.some(message=>content(message).includes('browser guest conversation')));
+ assert.match(router.messages.filter(message=>message.role==='system').map(content).join('\n'),/You are Lake, the user's assistant and coordinator/);
  assert.deepEqual(router.tools.map(tool=>tool.function.name).sort(),['convene_specialists','inspect_specialist_conversation','list_specialists']);
  assert.equal(f.app.store.list('superGoals').length,0);
  assert.equal(f.app.store.list('superOperations').length,0);
@@ -322,6 +334,7 @@ test('Lake main chat can create a specialist and a fixed group, and group chat c
  await until(()=>f.api(groupSession+'/snapshot'),view=>view.messages.some(message=>message.text==='请在 Lake 主对话新建专员和群组。'));
  const groupRequests=f.requests.filter(request=>pilotTurn(request).event.text===denied);
  assert.ok(groupRequests.length);
+ assert.match(groupRequests[0].messages.filter(message=>message.role==='system').map(content).join('\n'),/You are Lake, the user's assistant and coordinator/);
  assert.ok(groupRequests.every(request=>!request.tools?.some(tool=>['create_chat_group','manage_specialist'].includes(tool.function.name))));
  assert.match(JSON.stringify(groupRequests.map(pilotTurn).flatMap(turn=>turn.reply)),/群组只可派单给固定成员/);
  const after=await f.api(f.path);
