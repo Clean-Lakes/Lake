@@ -11,7 +11,10 @@ import {Glyph} from './Icons';
 import {AITranscript} from './AIPanel';
 import {TextOnlyReplies} from './AssistantMarkdown';
 import {ConversationComposer,ConversationDock,ConversationHeader,ConversationPane,ConversationSendButton} from './ConversationView';
-import {browserGroupSnapshot} from './browserGroupSnapshot';
+import {browserGroupSnapshot,browserGroupWorkspace} from './browserGroupSnapshot';
+import {ReplyProcessSelect,SessionInspector} from './SessionInspector';
+import {SessionInspectorProvider,useSessionInspector,type InspectSpecialist} from './SessionInspectorContext';
+import {superPilotActivity} from './superPilotActivity';
 import {HeaderSweep} from './HeaderSweep';
 import {LakeIslandCompactLive,LakeIslandDrawer} from './LakeIslandDrawer';
 import {SessionStateBadge} from './SessionPresentation';
@@ -44,6 +47,7 @@ async function request<T>(token:string,path:string,init:RequestInit={}):Promise<
 const accessLost=(error:unknown)=>error instanceof ChatError&&[401,403,404].includes(error.status);
 
 function GuestChat({token}:{token:string}) {
+  const inspector=useSessionInspector()!;
   const sessionKey=useId();
   const [chat,setChat]=useState<BrowserGroupChat>();
   const [turns,setTurns]=useState<BrowserGroupTurn[]>([]);
@@ -78,6 +82,7 @@ function GuestChat({token}:{token:string}) {
     let timer:ReturnType<typeof setTimeout>;
     let reading=false;
     let refreshQueued=false;
+    let pollDelay=2000;
 
     async function poll(){
       reading=true;
@@ -86,6 +91,7 @@ function GuestChat({token}:{token:string}) {
         if(controller.signal.aborted||unavailable.current)return;
         setChat(next);
         setConnection('ready');
+        pollDelay=next.turns.some(turn=>turn.state==='pending')?450:2000;
         setTurns(old=>{
           const ids=new Set(next.turns.map(turn=>turn.id));
           return [...next.turns,...old.filter(turn=>!ids.has(turn.id))];
@@ -98,7 +104,7 @@ function GuestChat({token}:{token:string}) {
       }finally{
         reading=false;
         if(!controller.signal.aborted&&!unavailable.current){
-          timer=setTimeout(()=>void poll(),refreshQueued?0:2000);
+          timer=setTimeout(()=>void poll(),refreshQueued?0:pollDelay);
           refreshQueued=false;
         }
       }
@@ -178,11 +184,25 @@ function GuestChat({token}:{token:string}) {
   const tone=sessionBadgeState(status).tone;
   const title=chat?.title??'Lake 群聊';
   const snapshot=useMemo(()=>browserGroupSnapshot(sessionKey,title,turns,status),[sessionKey,title,turns,status]);
+  const {workspace,workerSnapshots}=useMemo(()=>browserGroupWorkspace(snapshot,turns),[snapshot,turns]);
+  const activity=superPilotActivity(workspace,snapshot.session,connected);
+  const participants=new Map(activity?.participants.map(member=>[member.roleId,member]));
   const roster=chat?.roster??chat?.members.map((roleName,index)=>({roleId:`guest-member-${index}`,roleName,avatarId:undefined}))??[];
-  const liveRoles=new Set(running?snapshot.chatGroupRounds?.flatMap(round=>round.members.filter(member=>member.state==='running').map(member=>member.roleId)):[]);
-  const members=roster.map(member=>({
-    key:member.roleId,roleId:member.roleId,name:member.roleName,avatarId:member.avatarId,detail:'',moving:liveRoles.has(member.roleId),
-  }));
+  const members=roster.map(member=>{
+    const active=participants.get(member.roleId);
+    return {key:member.roleId,roleId:member.roleId,name:member.roleName,avatarId:member.avatarId,
+      detail:active?.detail??'',phase:active?.phase,moving:active?.moving??false};
+  });
+  const inspectSpecialist:InspectSpecialist=(author,pilot)=>{
+    if(!workerSnapshots.has(author.sessionId))return;
+    inspector.open({sessionId:author.sessionId,canonicalGoalId:author.taskId,tab:'execution',
+      ...(pilot&&{replySources:{pilot,specialist:author}})});
+  };
+  const selected=inspector.selection??inspector.lastSelection;
+  const inspected=selected?.sessionId===sessionKey?snapshot:selected&&workerSnapshots.get(selected.sessionId);
+  const inspectorView=chat&&inspected&&<SessionInspector key={inspected.session.id} snapshot={inspected} connected={connected}
+    readOnly onUpdated={()=>refreshRecent.current?.()} worker={workspace.workers.find(worker=>worker.sessionId===inspected.session.id)}
+    taskNavigation={<ReplyProcessSelect sessionId={sessionKey} onSpecialist={inspectSpecialist}/>}/>;
   const readyToSend=!!draft.trim()&&connected;
   function jumpToLatest(){
     const container=timeline.current;
@@ -202,15 +222,14 @@ function GuestChat({token}:{token:string}) {
         tone={tone} pilot running={running} participants={members} guest onClose={close}/>:undefined}
     />
     <main className="workspace has-floating-header">
-      <ConversationPane backdrop conversationRef={timeline} onScroll={event=>{
+      <ConversationPane backdrop conversationRef={timeline} inspector={inspectorView} onScroll={event=>{
         const node=event.currentTarget;
         nearBottom.current=node.scrollHeight-node.clientHeight-node.scrollTop<64;
       }} content={chat
         ?<div className="timeline-list">
-          <TextOnlyReplies.Provider value={true}>
-            <AITranscript snapshot={snapshot} assistantIdentity={lake} connected={connected} onFollowLatest={jumpToLatest}
-              history={{loadOlder:hasOlder?()=>void loadEarlier():undefined,loading:loadingOlder}}/>
-          </TextOnlyReplies.Provider>
+          <AITranscript snapshot={snapshot} assistantIdentity={lake} connected={connected} onFollowLatest={jumpToLatest}
+            pilotWorkspace={workspace} pilotConnected={connected} workerSnapshots={workerSnapshots} onInspectSpecialist={inspectSpecialist}
+            history={{loadOlder:hasOlder?()=>void loadEarlier():undefined,loading:loadingOlder}}/>
         </div>
         :<div className="timeline-list"><div className="timeline-empty" role="status">
           <Glyph name={connection==='closed'?'link':'chat'} size={22}/>
@@ -250,7 +269,9 @@ function BrowserGroupPage(){
     window.addEventListener('hashchange',changed);
     return()=>window.removeEventListener('hashchange',changed);
   },[]);
-  return <GuestChat key={token} token={token}/>;
+  return <TextOnlyReplies.Provider value={true}>
+    <SessionInspectorProvider key={token}><GuestChat token={token}/></SessionInspectorProvider>
+  </TextOnlyReplies.Provider>;
 }
 
 window.lakeAppearance='system';
