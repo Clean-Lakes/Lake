@@ -31,7 +31,7 @@ export function browserGroupSnapshot(sessionId: string, title: string, newestFir
   const latest=turns.at(-1);
   const createdAt=turns[0]?.createdAt??'';
   const messages=turns.flatMap(turn=>{
-    const user:Message={id:turn.id,sessionId,role:'user',text:turn.text,createdAt:turn.createdAt,external:{kind:'web'}};
+    const user:Message={id:turn.id,sessionId,role:'user',text:turn.text,createdAt:turn.createdAt};
     return [user,...turn.replies.map((reply,index)=>turnReply(sessionId,turn,reply,index))];
   });
   return {

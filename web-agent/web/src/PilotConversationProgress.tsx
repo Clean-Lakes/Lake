@@ -40,7 +40,10 @@ export function PilotConversationProgress({round,replies,replyMemberIds,summaryD
   const missing=round.members.filter(member=>!['queued','running','replied'].includes(member.state));
   const pending=[...queued,...missing];
   const shown=running.length?running:reported;
-  const hasReportDisclosure=shown.length>0||replies.length>0;
+  // An individual reply uses the regular transcript layout. During a group
+  // round, keep its progress controls until the rest of the speakers settle.
+  const inlineReply=replies.length===1&&reported.length<=1&&(!live||round.members.length===1);
+  const hasReportDisclosure=!inlineReply&&(shown.length>0||replies.length>0);
   const headline=running.length?`${running.length} 位回复中`:reported.length||!live?`${reported.length} 份专员报告`:'正在召集';
   const waitingLabel=[queued.length?`${queued.length} 位排队`:'',missing.length?`${missing.length} 位未回应`:''].filter(Boolean).join(' · ');
   const state=!connected&&live?'正在重连':live&&round.state==='summarizing'?'Pilot 正在总结':round.state==='cancelled'?'召集已停止':round.state==='interrupted'?'召集已中断':undefined;
@@ -48,7 +51,7 @@ export function PilotConversationProgress({round,replies,replyMemberIds,summaryD
     (round.state==='summarizing'||round.state==='completed');
   // Session replies and workspace status can arrive in either order.
   const awaitingReplies=connected&&observedLive.current&&round.state==='completed'&&!summaryDelivered&&replies.length<reported.length;
-  const defaultOpen=replies.length>0&&(live&&!autoFold||awaitingReplies);
+  const defaultOpen=inlineReply||replies.length>0&&(live&&!autoFold||awaitingReplies);
   const keepReading=!defaultOpen&&pane===undefined&&readingPilotReport(body.current);
   const repliesOpen=pane==='replies'||pane===undefined&&(defaultOpen||keepReading);
   const waitingOpen=pane==='waiting';
@@ -63,11 +66,11 @@ export function PilotConversationProgress({round,replies,replyMemberIds,summaryD
     <span>{headline}</span>
   </>;
   const strip=<div className="pilot-conversation-bar">
-      {hasReportDisclosure?<button type="button" className="pilot-conversation-toggle" data-active={connected&&running.length>0||undefined}
+      {!inlineReply&&(hasReportDisclosure?<button type="button" className="pilot-conversation-toggle" data-active={connected&&running.length>0||undefined}
         aria-expanded={repliesOpen} aria-controls={`${id}-replies`} aria-describedby={shown.length?`${id}-speakers`:undefined} onClick={()=>setPane(repliesOpen?null:'replies')}>
         {status}<Glyph name="next" size={12} className="pilot-conversation-chevron"/>
-      </button>:<span className="pilot-conversation-static">{status}</span>}
-      {shown.length>0&&<span className="visually-hidden" id={`${id}-speakers`}>{shown.map(member=>member.roleName).join('、')}</span>}
+      </button>:<span className="pilot-conversation-static">{status}</span>)}
+      {!inlineReply&&shown.length>0&&<span className="visually-hidden" id={`${id}-speakers`}>{shown.map(member=>member.roleName).join('、')}</span>}
       {(waitingLabel||waitingOpen)&&<button type="button" className="pilot-conversation-toggle is-secondary" data-missing={missing.length>0||undefined}
         aria-expanded={waitingOpen} aria-controls={`${id}-waiting`} onClick={()=>setPane(waitingOpen?null:'waiting')}>
         {waitingLabel||'排队情况'}<Glyph name="next" size={12} className="pilot-conversation-chevron"/>
@@ -77,13 +80,13 @@ export function PilotConversationProgress({round,replies,replyMemberIds,summaryD
     </div>;
   return <section className="pilot-conversation-progress" aria-label="专员协作" data-conversation-id={round.id} data-state={round.state}>
     <PilotReportFold id={`${id}-replies`} bodyRef={body} open={!hasReportDisclosure||repliesOpen}
-      strip={strip} connected={connected} automatic={autoFold&&pane===undefined} onFold={settled=>{
+      strip={strip} stripHidden={inlineReply&&!waitingLabel&&!waitingOpen&&!state} connected={connected} automatic={autoFold&&pane===undefined} onFold={settled=>{
         if (!folds) return;
         folds.set(round.id, settled);
         void settled.then(()=>{if(folds.get(round.id)===settled)folds.delete(round.id);});
       }}>
       {process&&<div className="pilot-conversation-process">{process}</div>}
-      <div className="pilot-conversation-replies">{replies}</div>
+      <div className={inlineReply?undefined:'pilot-conversation-replies'}>{replies}</div>
       {repliesOpen&&!replies.length&&<Participants members={shown} roundId={round.id} onSpecialist={onSpecialist}/>}
     </PilotReportFold>
     <div className="pilot-conversation-waiting" id={`${id}-waiting`} hidden={!waitingOpen}>
