@@ -62,6 +62,7 @@ function GuestChat({token}:{token:string}) {
   const historyLoaded=useRef(false);
   const unavailable=useRef(false);
   const lifetime=useRef<AbortController>(null);
+  const refreshRecent=useRef<()=>void>(null);
 
   function closeAccess(){
     unavailable.current=true;
@@ -75,7 +76,11 @@ function GuestChat({token}:{token:string}) {
     const controller=new AbortController();
     lifetime.current=controller;
     let timer:ReturnType<typeof setTimeout>;
+    let reading=false;
+    let refreshQueued=false;
+
     async function poll(){
+      reading=true;
       try{
         const next=await request<BrowserGroupChat>(token,'/api/chat',{signal:controller.signal});
         if(controller.signal.aborted||unavailable.current)return;
@@ -90,11 +95,23 @@ function GuestChat({token}:{token:string}) {
         if(controller.signal.aborted||unavailable.current)return;
         if(accessLost(reason)){closeAccess();return;}
         setConnection('retrying');
+      }finally{
+        reading=false;
+        if(!controller.signal.aborted&&!unavailable.current){
+          timer=setTimeout(()=>void poll(),refreshQueued?0:2000);
+          refreshQueued=false;
+        }
       }
-      timer=setTimeout(()=>void poll(),2000);
     }
+    refreshRecent.current=()=>{
+      if(controller.signal.aborted||unavailable.current)return;
+      // A read started before the send receipt may not contain the new message.
+      if(reading){refreshQueued=true;return;}
+      clearTimeout(timer);
+      void poll();
+    };
     void poll();
-    return()=>{clearTimeout(timer);controller.abort();};
+    return()=>{refreshRecent.current=null;clearTimeout(timer);controller.abort();};
   },[token]);
 
   useLayoutEffect(()=>{
@@ -139,10 +156,12 @@ function GuestChat({token}:{token:string}) {
     setError('');
     try{
       await request(token,'/api/chat',{method:'POST',body:JSON.stringify(operation.current),signal:lifetime.current?.signal});
+      if(unavailable.current||lifetime.current?.signal.aborted)return;
       operation.current=undefined;
       setDraft(current=>current.trim()===text?'':current);
       nearBottom.current=true;
       composer.current?.focus({preventScroll:true});
+      refreshRecent.current?.();
     }catch(reason){
       if(accessLost(reason))closeAccess();
       else if(!lifetime.current?.signal.aborted)setError(reason instanceof ChatError?reason.message:'发送暂未确认，请重试。');
