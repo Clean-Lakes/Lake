@@ -205,7 +205,8 @@ export function AITranscript(props: TranscriptProps) {
   </ObjectReferencesProvider>;
 }
 function AITranscriptContent({ history,proseInChannel=false,pilotWorkspace,pilotTaskDirectory,subscribeWorkerEvents,workerSnapshots,presentedPilotReports,onPilotReportsPresented,superTask,onSpecialist,onInspectSpecialist,assistantIdentity,onOpenMemory,snapshot, renderAction, onInspect, onFollowLatest, onStopTurn, stopping = false, disabled = false, connected = !disabled, pilotConnected = connected, mode = "conversation", refresh, onOpenPlans }: TranscriptProps) {
-  const {rows:dispatchRows,onObservedTurn}=usePilotSpecialistRows(mode==='conversation'&&assistantIdentity?.pilot?pilotWorkspace:undefined,snapshot.session.id,snapshot.messages);
+  const {rows:dispatchRows,arriving:arrivingSpecialists,onObservedTurn}=usePilotSpecialistRows(
+    mode==='conversation'&&assistantIdentity?.pilot?pilotWorkspace:undefined,snapshot.session.id,snapshot.messages,connected&&pilotConnected);
   const dispatchesBySource=new Map<string,PilotSpecialistParticipant[]>();
   for(const {dispatch} of snapshot.messages){
     if(!dispatch)continue;
@@ -446,7 +447,7 @@ function AITranscriptContent({ history,proseInChannel=false,pilotWorkspace,pilot
       const footerReport=lastMessage?.role==='assistant'&&hasTaskProcess(lastMessage.author)&&onInspectSpecialist?lastMessage:undefined;
       const specialistReplies=(turnDispatchRows.length>0||savedReports.length>0)&&
         <PilotReportGroup members={participants} count={reports.length} fold={fold} connected={pilotConnected&&connected}>
-          <PilotSpecialistConversation rows={turnDispatchRows} onSpecialist={onSpecialist} onInspectSpecialist={onInspectSpecialist} connected={pilotConnected} subscribeWorkerEvents={subscribeWorkerEvents} workerSnapshots={workerSnapshots} onObservedTurn={onObservedTurn} onReportPresented={onPilotReportsPresented?onReportPresented:undefined} reportArrives={replyArrives} taskLabels={taskLabels} onInspectProcess={onInspect}/>
+          <PilotSpecialistConversation rows={turnDispatchRows} arriving={arrivingSpecialists} onSpecialist={onSpecialist} onInspectSpecialist={onInspectSpecialist} connected={pilotConnected} subscribeWorkerEvents={subscribeWorkerEvents} workerSnapshots={workerSnapshots} onObservedTurn={onObservedTurn} onReportPresented={onPilotReportsPresented?onReportPresented:undefined} reportArrives={replyArrives} taskLabels={taskLabels} onInspectProcess={onInspect}/>
           {savedReports.map(message=><TranscriptMessage key={message.id} message={message} sessionId={snapshot.session.id} arrive={replyArrives(message.id)} assistantIdentity={assistantIdentity} onSpecialist={onSpecialist} onInspectSpecialist={onInspectSpecialist} hideIdentity={hideReplyIdentity} taskLabel={taskLabels.get(message.author!.workerId)}
             foldSpecialistProcess={foldSpecialistProcess} onInspectProcess={onInspect}/>)}
         </PilotReportGroup>;
