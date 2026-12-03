@@ -31,7 +31,7 @@ import { LakeAgents } from "./agent";
 import { HttpError, id, LakeStore, now, type StoredSession } from "./store";
 import { canonical, digest, TaskLedger, terminal, text, type Goal, type Operation } from "./tasks";
 import { hasReportedExecution } from "./joint-tasks";
-import { finalSummaryGuidance, superRouterPrompt, superWorkerPrompt } from "./super-prompts";
+import { finalSummaryGuidance, lakeCoordinatorIdentity, superRouterPrompt, superWorkerPrompt } from "./super-prompts";
 import { buildRouterContext, normalizeSpecialistText, projectRouterHistory, type RouterMessage } from "./router-context";
 import {messageReferences, type MessageInput, type MessageReferences} from './message-input';
 import {attachmentMetadata} from './chat-attachments';
@@ -111,7 +111,7 @@ type InputDelivery = { id:string; workerId:string; sessionId:string; taskId:stri
 const permissionKeys = ["silentReadFiles", "silentWriteFiles", "silentReadSQL", "silentCommands", "silentTerminalCreation", "silentMCPCalls", "denyLocalExecution", "blockUnreferencedAssets", "permissions", "permissionRevision", "securityPolicyRevision"];
 const routerTools = [...pilotConfigurationToolNames,"list_specialists", "list_specialist_avatars", "list_specialist_execution_options", "manage_specialist", "create_chat_group", "search_super_tasks", "route_work", "read_super_object", "inspect_watchdog", "convene_specialists", "inspect_specialist_conversation"];
 const browserGroupTools = new Set(["list_specialists", "convene_specialists", "inspect_specialist_conversation"]);
-const browserGroupPrompt = "You are Lake Pilot in a browser guest conversation with a fixed group roster. Reply in the guest's language using only this conversation. For a request to hear from members, call convene_specialists with the admitted event and exact quote. Use audience=all for the whole group or exact role_ids for selected members. Confirm the invitation once, then let the members speak in their own replies. You can discuss and explain in text. Business execution, resources, and private workbench history are outside this conversation.";
+const browserGroupPrompt = `${lakeCoordinatorIdentity} This is a browser guest conversation with a fixed group roster. Reply in the guest's language using only this conversation. For a request to hear from members, call convene_specialists with the admitted event and exact quote. Use audience=all for the whole group or exact role_ids for selected members. Confirm the invitation once, then let the members speak in their own replies. You can discuss and explain in text. Business execution, resources, and private workbench history are outside this conversation.`;
 const workTools = ["work_begin", "work_read", "work_update", "work_finish", "work_wait", "recall_task_context", "recall_memory", "ask_user_question", "list_assets", "list_project_files",
   "list_referenced_task_evidence", "read_referenced_task_evidence", "read_tool_output"];
 const hostTools=["inspect_host"];
@@ -2083,7 +2083,7 @@ export class LakeSuperagent implements AgentHost {
       }
       const worker=this.pilotTemplate(project);
       const group=this.conversations.group(project.projectId,sessionId);
-      const systemPrompt=group?superRouterPrompt+'\nThis Pilot conversation has a fixed group roster. Use only existing members listed for this conversation. An explicit request for everyone refers to this group. If the roster cannot cover the work, explain it or use Pilot’s ordinary direct-work path if the user explicitly requests it. Creating groups or creating or changing specialists requires the Lake main conversation. Direct those requests there; do not attempt them with a different tool.':superRouterPrompt;
+      const systemPrompt=group?superRouterPrompt+'\nThis conversation has a fixed group roster. Use only existing members listed for this conversation. An explicit request for everyone refers to this group. If the roster cannot cover the work, explain it or use Pilot’s ordinary direct-work path if the user explicitly requests it. Creating groups or creating or changing specialists requires the Lake main conversation. Direct those requests there; do not attempt them with a different tool.':superRouterPrompt;
       if(!worker)return {version:'pilot:idle:'+sessionId,systemPrompt,tools:entries,allowlist:names};
       const common=this.taskProfile(worker);
       return {...common,get taskId(){return worker.taskId;},get workerId(){return worker.id;},version:'pilot:agent:'+worker.id+':'+worker.generation,systemPrompt,
@@ -3862,7 +3862,7 @@ export class LakeSuperagent implements AgentHost {
     for(const source of events){const reply=this.store.get<GatewayReply>('superGatewayReplies',source.id);if(reply)messages.push({id:'gateway_reply_'+source.id,
       sessionId:event.sessionId,role:'assistant',text:reply.text,createdAt:reply.createdAt});}
     return messages.sort((a,b)=>a.createdAt.localeCompare(b.createdAt)||a.id.localeCompare(b.id)).slice(-10)
-      .map(message=>({speaker:message.role==='user'?'user':message.author?.name??'Pilot',text:message.text}));
+      .map(message=>({speaker:message.role==='user'?'user':message.author?.name??'Lake',text:message.text}));
   }
   private gatewayScope(sessionId:string) {
     const batch=this.batches.get(sessionId), event=batch?.eventIds[0] ? this.store.get<InputEvent>('superInputs',batch.eventIds[0]) : undefined;
@@ -4047,11 +4047,15 @@ export class LakeSuperagent implements AgentHost {
       .filter(round=>round.projectId===event.projectId&&round.sourceMessageId===event.messageId).map(round=>this.conversations.read(event.projectId,round.id)) : [];
     if(conversations.length)for(const reply of this.store.messages(routerSessionId).filter(message=>message.conversation?.sourceMessageId===event.messageId&&conversations.some(round=>round.id===message.conversation!.id))){
       const author=reply.author;
+      const {id:roundId,kind,summaryRequested}=reply.conversation!;
       replies.push({text:reply.text,createdAt:reply.createdAt,from:author?'specialist':'pilot',conversationId:reply.conversation!.id,
         ...(author&&{roleName:author.name}),
-        ...(event.external?.kind==='web'&&author&&{
-          specialist:{roleId:author.roleId,avatarId:author.avatarId,agent:author.execution?.kind==='acp'?author.execution.agent:author.execution?.kind},
-          durationMs:author.durationMs,
+        ...(event.external?.kind==='web'&&{
+          webMessage:{id:reply.id,conversation:{id:roundId,kind,summaryRequested}},
+          ...(author&&{
+            specialist:{roleId:author.roleId,avatarId:author.avatarId,agent:author.execution?.kind==='acp'?author.execution.agent:author.execution?.kind,memberId:author.workerId},
+            durationMs:author.durationMs,
+          }),
         })});
     }
     // A stopped or failed task still delivers its signed notice into the

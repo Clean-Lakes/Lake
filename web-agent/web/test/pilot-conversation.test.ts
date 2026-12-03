@@ -2,17 +2,46 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {createElement} from 'react';
 import {renderToStaticMarkup} from 'react-dom/server';
-import type {AICard,SpecialistConversation,SuperWorkspace,SessionSnapshot,Message} from '../../shared/contracts';
+import type {AICard,BrowserGroupTurn,SpecialistConversation,SuperWorkspace,SessionSnapshot,Message} from '../../shared/contracts';
 import {PilotConversationProgress} from '../src/PilotConversationProgress';
 import {ReplyFooter} from '../src/ReplyFooter';
 import {superPilotActivity} from '../src/superPilotActivity';
 import {AITranscript} from '../src/AIPanel';
+import {TextOnlyReplies} from '../src/AssistantMarkdown';
+import {browserGroupSnapshot} from '../src/browserGroupSnapshot';
 
 const round:SpecialistConversation={id:'round',projectId:'project',sessionId:'pilot',sourceMessageId:'human',title:'全员报数',state:'running',createdAt:'2026-11-13T00:00:00Z',deadlineAt:'2026-11-13T00:02:00Z',
  members:[{id:'a',roleId:'a',roleName:'运维专员',sessionId:'speaker-a',channelSessionId:'channel-a',state:'replied'},
  {id:'b',roleId:'b',roleName:'数据库专员',sessionId:'speaker-b',channelSessionId:'channel-b',state:'running'},
  {id:'c',roleId:'c',roleName:'发布专员',sessionId:'speaker-c',channelSessionId:'channel-c',state:'queued'}]};
 const workspace:SuperWorkspace={active:true,project:{projectId:'project',routerSessionId:'pilot',version:1},workers:[],conversations:[round]};
+
+test('the guest snapshot renders the same specialist disclosure with scoped text and stable reply ownership',()=>{
+ const invited:BrowserGroupTurn={
+  id:'invited',text:'请运维专员回复',createdAt:round.createdAt,state:'answered',
+  rounds:[{id:'guest-round',state:'completed',createdAt:round.createdAt,deadlineAt:round.deadlineAt,members:[
+   {id:'member',roleId:'a',roleName:'运维专员',avatarId:'beaver',state:'replied'},
+  ]}],
+  replies:[{id:'guest-report',createdAt:'2026-11-13T00:00:03Z',author:'运维专员',
+   text:'运维专员到！ [参考](https://example.invalid/) ![图片](https://example.invalid/image.png)',
+   conversation:{id:'guest-round',kind:'reply'},specialist:{roleId:'a',avatarId:'beaver',agent:'codex',memberId:'member'}}],
+ };
+ const later:BrowserGroupTurn={id:'later',text:'另一个问题',createdAt:'2026-11-13T00:00:02Z',state:'answered',replies:[
+  {author:'Pilot',text:'你好，我是 Lake。'},
+ ]};
+ const snapshot=browserGroupSnapshot('invite','受邀群组',[later,invited],'completed');
+ const html=renderToStaticMarkup(createElement(TextOnlyReplies.Provider,{value:true},
+  createElement(AITranscript,{snapshot,assistantIdentity:{name:'Lake',pilot:true}})));
+ assert.match(html,/浏览器访客/);
+ assert.match(html,/data-conversation-id="guest-round"/);
+ assert.match(html,/1 份专员报告/);
+ assert.match(html,/<strong>运维专员<\/strong>/);
+ assert.match(html,/<strong>Lake<\/strong>/);
+ assert.match(html,/你好，我是 Lake。/);
+ assert.equal((html.match(/运维专员到！/g)??[]).length,1);
+ assert.ok(html.indexOf('运维专员到！')<html.indexOf('另一个问题'));
+ assert.doesNotMatch(html,/example\.invalid/);
+});
 
 test('the round groups waiting specialists behind one control and keeps recorded failures',()=>{
  const html=renderToStaticMarkup(createElement(PilotConversationProgress,{round,replies:[]}));

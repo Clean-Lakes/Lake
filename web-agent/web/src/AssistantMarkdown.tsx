@@ -20,6 +20,7 @@ import type {LakeAvatarName} from './lakeAvatarCatalog';
 
 const emptyCatalog = objectCatalog();
 const References = createContext<{catalog: ObjectCatalog; open?: (reference: ObjectReference) => void}>({catalog: emptyCatalog});
+export const TextOnlyReplies = createContext(false);
 
 function ReferenceDetails({reference, onClose}: {reference: ObjectReference; onClose: () => void}) {
   const dialog = useRef<HTMLDialogElement>(null);
@@ -109,18 +110,18 @@ const components: Components = {
 const textImageComponents:Components={...components,img:({alt})=>alt?<span>{alt}</span>:null};
 const plainLink=({children}:ExtraProps&{children?:ReactNode})=><>{children}</>;
 
-export const AssistantMarkdown = memo(function AssistantMarkdown({children, className = '', allowImages = true,allowLinks = true,liveMotion,reveal,animateInitial,finishPending,paceBursts,cursorAvatar,pilotCursor=false,arrive=false}: {children: string; className?: string; allowImages?: boolean;allowLinks?:boolean;liveMotion?:boolean;reveal?:boolean;animateInitial?:boolean;finishPending?:boolean;paceBursts?:boolean;cursorAvatar?:LakeAvatarName;pilotCursor?:boolean;arrive?:boolean}) {
+const textOnlyComponents:Components={...textImageComponents,a:plainLink};
+
+export const AssistantMarkdown = memo(function AssistantMarkdown({children, className = '', allowImages = true,liveMotion,reveal,animateInitial,finishPending,paceBursts,cursorAvatar,pilotCursor=false,arrive=false}: {children: string; className?: string; allowImages?: boolean;liveMotion?:boolean;reveal?:boolean;animateInitial?:boolean;finishPending?:boolean;paceBursts?:boolean;cursorAvatar?:LakeAvatarName;pilotCursor?:boolean;arrive?:boolean}) {
   const {catalog} = useContext(References);
+  const textOnly=useContext(TextOnlyReplies);
   const body = useRef<HTMLDivElement>(null);
   useReplyEntrance(body,arrive);
   useReplyWaitingMotion(body,children,!!cursorAvatar);
   const decorateObjects = useMemo(() => remarkObjectReferences(catalog), [catalog]);
   const proseClass=`ai-markdown assistant-prose${className ? ` ${className}` : ''}`;
   const decorateMotion=liveMotion!==undefined;
-  const renderers=useMemo(()=>{
-    const defaults=allowImages?components:textImageComponents;
-    return allowLinks?defaults:{...defaults,a:plainLink};
-  },[allowImages,allowLinks]);
+  const renderers=textOnly?textOnlyComponents:allowImages?components:textImageComponents;
   const render=useCallback((paintedThrough?:number)=><Markdown remarkPlugins={[
     remarkGfm, remarkAssistantProse, remarkReplyInfo, decorateObjects,
     ...(decorateMotion?[remarkLiveTextMotion]:[]),

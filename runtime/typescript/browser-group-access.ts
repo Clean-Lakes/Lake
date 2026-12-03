@@ -179,8 +179,16 @@ export class BrowserGroupAccess {
               createdAt: message.createdAt,
               state: ["routing", "running"].includes(message.state) ? "pending" :
                 ["replied", "waiting_input"].includes(message.state) ? "answered" : "failed",
+              timing: timing && {startedAt: timing.startedAt, finishedAt: timing.finishedAt, status: timing.status},
+              rounds: message.conversations?.filter(round => round.kind !== "task-summary" && round.sessionId === share.sessionId && round.sourceMessageId === message.instructionId)
+                .map(({id, state, createdAt, deadlineAt, summaryRequested, summaryMessageId, members}) => ({
+                  id, state, createdAt, deadlineAt, summaryRequested, summaryMessageId,
+                  members: members.map(({id, roleId, roleName, avatarId, state}) => ({id, roleId, roleName, avatarId, state})),
+                })),
               replies: message.replies.sort((left, right) => left.createdAt.localeCompare(right.createdAt))
                 .map(reply => ({
+                  ...reply.webMessage,
+                  createdAt: reply.createdAt,
                   author: reply.roleName ?? "Pilot",
                   text: reply.text,
                   specialist: reply.specialist,
