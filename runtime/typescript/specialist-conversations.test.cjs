@@ -177,6 +177,9 @@ test('LAN browser invitations bind to one group and isolate its dialogue',async 
  assert.match(router.messages.filter(message=>message.role==='system').map(content).join('\n'),/You are Lake, the user's assistant and coordinator/);
  assert.deepEqual(router.tools.map(tool=>tool.function.name).sort(),
   ['convene_specialists','inspect_specialist_conversation','list_specialists','read_super_object','route_work','search_super_tasks']);
+ const {capabilities}=pilotTurn(router).context;
+ assert.ok(capabilities.workerTools.includes('Bash'));
+ assert.ok(capabilities.workerTools.includes('call_mcp_tool'));
  assert.equal(f.app.store.list('superGoals').length,0);
  assert.equal(f.app.store.list('superOperations').length,0);
  const snapshot=await f.api('/api/sessions/'+group.sessionId+'/snapshot');

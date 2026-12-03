@@ -1802,7 +1802,6 @@ export class LakeSuperagent implements AgentHost {
         if(this.agents.isRunning(project.routerSessionId))continue;
         this.routing.add(project.projectId);
         const external=events[0].external?.connectionId ? events[0] : undefined;
-        const browser=external?.external?.kind==='web';
         const threadEvents=external ? this.store.list<InputEvent>('superInputs').filter(event=>this.sameGatewayThread(external,event)) : [];
         const threadWorkers=external ? this.gatewayThreadWorkers(external) : [];
         const threadWorkerIds=new Set(threadWorkers.map(worker=>worker.id));
@@ -1859,7 +1858,7 @@ export class LakeSuperagent implements AgentHost {
                 ({ detail: this.agents.redact(item.reason), recordUpdatedAt: goal.updatedAt })) };
           }), resources: this.store.catalog().resources.filter((resource) => resource.projectId === project.projectId).map((resource) =>
             ({ id: resource.id, projectId: resource.projectId, name: resource.name, kind: resource.kind, status: resource.status, driver:typeof resource.settings?.driver==="string"?resource.settings.driver:undefined, revision: this.store.get<number>("resourceRevisions", resource.id) ?? 1 })),
-          agentTools:browser ? [...browserGroupTools] : [...agentToolNames,...childControlTools],
+          agentTools:[...agentToolNames,...childControlTools],
           adapters: { ssh: !!this.ssh, extensions: !!this.extensions, mysql: !!this.mysql, postgres: !!this.postgres } });
         const { input, complete, eventIds } = context;
         this.batches.set(project.routerSessionId, { eventIds, complete, input });
