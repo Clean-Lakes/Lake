@@ -110,6 +110,8 @@ type InputDelivery = { id:string; workerId:string; sessionId:string; taskId:stri
   state:'queued'|'consumed'|'deferred'; via:'guide'|'question'; createdAt:string; consumedAt?:string };
 const permissionKeys = ["silentReadFiles", "silentWriteFiles", "silentReadSQL", "silentCommands", "silentTerminalCreation", "silentMCPCalls", "denyLocalExecution", "blockUnreferencedAssets", "permissions", "permissionRevision", "securityPolicyRevision"];
 const routerTools = [...pilotConfigurationToolNames,"list_specialists", "list_specialist_avatars", "list_specialist_execution_options", "manage_specialist", "create_chat_group", "search_super_tasks", "route_work", "read_super_object", "inspect_watchdog", "convene_specialists", "inspect_specialist_conversation"];
+const browserGroupTools = new Set(["list_specialists", "convene_specialists", "inspect_specialist_conversation"]);
+const browserGroupPrompt = "You are Lake Pilot in a browser guest conversation with a fixed group roster. Reply in the guest's language using only this conversation. For a request to hear from members, call convene_specialists with the admitted event and exact quote. Use audience=all for the whole group or exact role_ids for selected members. Confirm the invitation once, then let the members speak in their own replies. You can discuss and explain in text. Business execution, resources, and private workbench history are outside this conversation.";
 const workTools = ["work_begin", "work_read", "work_update", "work_finish", "work_wait", "recall_task_context", "recall_memory", "ask_user_question", "list_assets", "list_project_files",
   "list_referenced_task_evidence", "read_referenced_task_evidence", "read_tool_output"];
 const hostTools=["inspect_host"];
@@ -1640,6 +1642,17 @@ export class LakeSuperagent implements AgentHost {
     return this.conversations.priorGroupMessage(sessionId,requestId,hash)??
       this.send(sessionId,value,undefined,false,undefined,undefined,undefined,{key:digest([sessionId,requestId]),hash,group:true});
   }
+  async sendBrowserGroupMessage(projectId:string,sessionId:string,shareId:string,input:Record<string,unknown>,guard:()=>void) {
+    guard();
+    if(!this.conversations.group(projectId,sessionId))throw new HttpError(404,'当前项目找不到该群组');
+    if(Object.keys(input).some(key=>key!=='text'&&key!=='requestId'))throw new HttpError(400,'群聊消息字段无效');
+    const value=text(input.text,'消息',16384), requestId=text(input.requestId,'发送请求',128);
+    if(!/^[A-Za-z0-9_-]{8,128}$/.test(requestId))throw new HttpError(400,'发送请求身份无效');
+    const message=await this.send(sessionId,value,undefined,true,undefined,undefined,
+      {kind:'web',connectionId:shareId,connectionName:'浏览器访客',threadId:shareId,clientMessageId:requestId},
+      {key:digest(['browserGroup',shareId,requestId]),hash:digest(value),guard}) as {id:string};
+    return {id:message.id};
+  }
   async send(sessionId: string, value: string, explicitTaskId?: string, ignoreMemory = false, inputDetails?: MessageInput, assignment?:unknown, external?:import('../../web-agent/shared/contracts').ExternalMessageOrigin, receipt?: InputReceipt) {
     text(value, "message", 256000);
     await this.agents.prepareRedaction(sessionId);
@@ -1781,6 +1794,7 @@ export class LakeSuperagent implements AgentHost {
         if(this.agents.isRunning(project.routerSessionId))continue;
         this.routing.add(project.projectId);
         const external=events[0].external?.connectionId ? events[0] : undefined;
+        const browser=external?.external?.kind==='web';
         const threadEvents=external ? this.store.list<InputEvent>('superInputs').filter(event=>this.sameGatewayThread(external,event)) : [];
         const threadWorkers=external ? this.gatewayThreadWorkers(external) : [];
         const threadWorkerIds=new Set(threadWorkers.map(worker=>worker.id));
@@ -1835,10 +1849,10 @@ export class LakeSuperagent implements AgentHost {
               resourceIds: [...new Set([...(goal.resourceIds ?? []), ...(goal.resourceBindings ?? []).map((binding: any) => binding.assetRef).filter(Boolean)])] as string[],
               blockers: (goal.items ?? []).filter((item: any) => item.reason && ["blocked", "failed", "waiting_user"].includes(item.status)).map((item: any) =>
                 ({ detail: this.agents.redact(item.reason), recordUpdatedAt: goal.updatedAt })) };
-          }), resources: this.store.catalog().resources.filter((resource) => resource.projectId === project.projectId).map((resource) =>
+          }), resources: browser ? [] : this.store.catalog().resources.filter((resource) => resource.projectId === project.projectId).map((resource) =>
             ({ id: resource.id, projectId: resource.projectId, name: resource.name, kind: resource.kind, status: resource.status, driver:typeof resource.settings?.driver==="string"?resource.settings.driver:undefined, revision: this.store.get<number>("resourceRevisions", resource.id) ?? 1 })),
-          agentTools:[...agentToolNames,...childControlTools],
-          adapters: { ssh: !!this.ssh, extensions: !!this.extensions, mysql: !!this.mysql, postgres: !!this.postgres } });
+          agentTools:browser ? [...browserGroupTools] : [...agentToolNames,...childControlTools],
+          adapters: { ssh: !browser&&!!this.ssh, extensions: !browser&&!!this.extensions, mysql: !browser&&!!this.mysql, postgres: !browser&&!!this.postgres } });
         const { input, complete, eventIds } = context;
         this.batches.set(project.routerSessionId, { eventIds, complete, input });
         try { await this.agents.send(project.routerSessionId, events.filter((event) => eventIds.includes(event.id)).map((event) => event.payload).join("\n"), { input, recordUser: false,sourceMessageIds:events.filter(event=>eventIds.includes(event.id)).map(event=>event.messageId), ignoreMemory: events.some(event => event.ignoreMemory) }); }
@@ -2051,8 +2065,23 @@ export class LakeSuperagent implements AgentHost {
     const conversation=this.conversations.profile(sessionId);if(conversation)return conversation;
     const project=this.projectFor(sessionId);
     if(project){
-      const worker=this.pilotTemplate(project);
       const entries=this.routerEntries(sessionId),names=entries.map(entry=>entry.metadata.name);
+      if(this.gatewayScope(sessionId)?.external?.kind==='web'){
+        const check=()=>{
+          this.security?.check();
+          if(this.gatewayScope(sessionId)?.external?.kind!=='web')throw new HttpError(409,'浏览器群聊的当前输入已结束');
+        };
+        return {version:'pilot:browser:'+sessionId,systemPrompt:browserGroupPrompt,subagents:false,
+          tools:entries.filter(entry=>browserGroupTools.has(entry.metadata.name)),allowlist:[...browserGroupTools],
+          projectRequest:request=>this.projectRouterRequest(project.projectId,request,sessionId),
+          beforeModel:check,
+          invoke:async(entry,input,context)=>{
+            check();
+            if(!browserGroupTools.has(entry.metadata.name))throw new HttpError(403,'浏览器访客仅可参与群聊');
+            return entry.handler(input,context);
+          }};
+      }
+      const worker=this.pilotTemplate(project);
       const group=this.conversations.group(project.projectId,sessionId);
       const systemPrompt=group?superRouterPrompt+'\nThis Pilot conversation has a fixed group roster. Use only existing members listed for this conversation. An explicit request for everyone refers to this group. If the roster cannot cover the work, explain it or use Pilot’s ordinary direct-work path if the user explicitly requests it. Creating groups or creating or changing specialists requires the Lake main conversation. Direct those requests there; do not attempt them with a different tool.':superRouterPrompt;
       if(!worker)return {version:'pilot:idle:'+sessionId,systemPrompt,tools:entries,allowlist:names};
@@ -3214,7 +3243,7 @@ export class LakeSuperagent implements AgentHost {
       event.disposition = success ? "routed" : "blocked"; event.error = error;
       this.store.put("superInputs", event.id, event);
       const actions = decisions.filter(decision => decision.eventId === event.id).map(decision => decision.action);
-      if (event.external && success && response?.trim() && (actions.includes('ask') || actions.includes('respond'))) {
+      if (event.external && success && response?.trim() && (event.external.kind==='web' || actions.includes('ask') || actions.includes('respond'))) {
         // Bind the actual settled response to this admitted batch. Timestamps
         // cannot distinguish a previous turn that finishes after a new input.
         this.store.put<GatewayReply>("superGatewayReplies", event.id, {sessionId, rootTurnId: view.rootTurnId,
@@ -3594,7 +3623,8 @@ export class LakeSuperagent implements AgentHost {
   private projectRouterRequest<T>(projectId: string, request: T, sessionId=this.store.require<SuperProject>("superProjects",projectId).routerSessionId): T {
     // Current input already contains bounded channel dialogue and report facts.
     // Remove only acknowledged complete SDK groups, retaining original archives.
-    if(this.gatewayScope(sessionId)){
+    const external=this.gatewayScope(sessionId);
+    if(external){
       // All relevant thread history is already in the bounded host working
       // set. Retain this invocation's tool rounds, not another caller's SDK
       // transcript (including previous failed/unacknowledged turns).
@@ -3602,7 +3632,11 @@ export class LakeSuperagent implements AgentHost {
       if(Array.isArray(value?.messages)&&input){
         const content=(message:any)=>typeof message.content==='string'?message.content:Array.isArray(message.content)?message.content.filter((part:any)=>part.type==='text').map((part:any)=>part.text).join(''):'';
         const at=value.messages.findLastIndex((message:any)=>message.role==='user'&&content(message)===input);
-        if(at>=0)return {...value,messages:value.messages.filter((message:any,index:number)=>index>=at||['system','developer'].includes(message.role))};
+        if(at>=0){
+          if(external.external?.kind==='web')
+            return {...value,messages:[{role:'system',content:browserGroupPrompt},...value.messages.slice(at)]};
+          return {...value,messages:value.messages.filter((message:any,index:number)=>index>=at||['system','developer'].includes(message.role))};
+        }
       }
       throw new HttpError(409,'接入会话的当前输入缺失，已停止发送模型请求');
     }
@@ -3984,6 +4018,7 @@ export class LakeSuperagent implements AgentHost {
     const message = this.store.get<Message>("messages", event.messageId)!;
     const role = event.preferredRoleId ? this.role(event.projectId, event.preferredRoleId, true) : undefined;
     const project = this.store.require<SuperProject>("superProjects", event.projectId);
+    const routerSessionId = this.groupOfEvent(event) ?? project.routerSessionId;
     const channel = role && this.store.get<Channel>("superChannels", role.id);
     const decisions = this.store.list<Decision>("superDecisions").filter(decision => decision.eventId === event.id);
     const workers = this.store.list<Worker>("superWorkers").filter(worker => worker.projectId === event.projectId &&
@@ -4010,7 +4045,7 @@ export class LakeSuperagent implements AgentHost {
       .map(reply => ({ text: reply.text, taskId: reply.author!.taskId, createdAt: reply.createdAt, from: "specialist" as const })) : [];
     const conversations=event.external?.connectionId ? this.store.list<import('../../web-agent/shared/contracts').SpecialistConversation>('superConversations')
       .filter(round=>round.projectId===event.projectId&&round.sourceMessageId===event.messageId).map(round=>this.conversations.read(event.projectId,round.id)) : [];
-    if(conversations.length)for(const reply of this.store.messages(project.routerSessionId).filter(message=>message.conversation?.sourceMessageId===event.messageId&&conversations.some(round=>round.id===message.conversation!.id)))
+    if(conversations.length)for(const reply of this.store.messages(routerSessionId).filter(message=>message.conversation?.sourceMessageId===event.messageId&&conversations.some(round=>round.id===message.conversation!.id)))
       replies.push({text:reply.text,createdAt:reply.createdAt,from:reply.author?'specialist':'pilot',conversationId:reply.conversation!.id,...(reply.author&&{roleName:reply.author.name})});
     // A stopped or failed task still delivers its signed notice into the
     // channel. It informs the caller but never counts as a fulfilled reply.
@@ -4021,7 +4056,7 @@ export class LakeSuperagent implements AgentHost {
       return !task || !["cancelled", "failed"].includes(task.goalState);
     });
     const savedReply = this.store.get<GatewayReply>("superGatewayReplies", event.id);
-    const pilotReply = savedReply?.sessionId === project.routerSessionId ? savedReply : undefined;
+    const pilotReply = savedReply?.sessionId === routerSessionId ? savedReply : undefined;
     if (pilotReply) replies.push({text: pilotReply.text, createdAt: pilotReply.createdAt, from: "pilot"});
     const waiting = tasks.find(task => task.waitingInput) ?? tasks.find(task => task.waitingApproval);
     const running = tasks.some(task => ["queued", "active"].includes(task.state) || task.activity) || conversations.some(round=>['queued','running','summarizing'].includes(round.state));

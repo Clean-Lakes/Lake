@@ -96,9 +96,9 @@ export type ExternalSpecialistNotice = {
   execution?: AgentBackendRef;
   resourceNames?: string[];
 };
-/** An instruction that entered Lake from an external developer agent client. */
+/** A message delivered through a scoped external channel. */
 export type ExternalMessageOrigin = {
-  kind:'mcp';
+  kind:'mcp'|'web';
   connectionId?:string;
   connectionName?:string;
   threadId?:string;
@@ -478,6 +478,15 @@ export type ChatGroup = {
   cursor?:number;
   latest?:{text:string;author?:string};
 };
+export type BrowserGroupAccessState = {enabled:boolean;available:boolean;inviteUrl?:string};
+export type BrowserGroupTurn = {
+  id:string;
+  text:string;
+  createdAt:string;
+  state:'pending'|'answered'|'failed';
+  replies:{author:string;text:string}[];
+};
+export type BrowserGroupChat = {title:string;members:string[];turns:BrowserGroupTurn[];nextCursor?:string};
 export type SpecialistQuestion = {author:SpecialistReplyAuthor;taskTitle:string;request:AIQuestionRequest;pilotSessionId?:string};
 export type GatewayApprovalPolicy = 'always_approve' | 'auto_in_scope';
 export type GatewayResourceGrant = {resourceId:string;approvalPolicy?:GatewayApprovalPolicy;expiresAt?:string};

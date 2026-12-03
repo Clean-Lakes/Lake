@@ -1,8 +1,8 @@
 const test=require('node:test');
 const assert=require('node:assert/strict');
 const {createServer}=require('node:http');
-const {mkdtemp,mkdir,writeFile,rm}=require('node:fs/promises');
-const {tmpdir}=require('node:os');
+const {mkdtemp,mkdir,writeFile,realpath,rm}=require('node:fs/promises');
+const {networkInterfaces,tmpdir}=require('node:os');
 const {join}=require('node:path');
 process.env.LAKE_TS_IMPORT_ONLY='1';
 const {startLakeServer}=require('../../bin/lake-runtime/server.cjs');
@@ -24,6 +24,7 @@ async function until(read,predicate){
 async function fixture(t,{count=6,failRole,hold=false,acp=false,acpScenario='conversation',summarize=false,streamReplies=false,pilotReply}={}){
  const home=await mkdtemp(join(tmpdir(),'lake-dialogue-sdk-')),web=join(home,'web');
  await mkdir(web);await writeFile(join(web,'index.html'),'<html>dialogue fixture</html>');
+ await writeFile(join(web,'group-chat.html'),'<html>guest group fixture</html>');
  const requests=[];let release;const gate=new Promise(resolve=>{release=resolve;});
  const provider=createServer(async(req,res)=>{
   const chunks=[];for await(const chunk of req)chunks.push(chunk);
@@ -58,11 +59,11 @@ async function fixture(t,{count=6,failRole,hold=false,acp=false,acpScenario='con
  await new Promise(resolve=>provider.listen(0,'127.0.0.1',resolve));
  const codexHome=join(home,'local-codex');
  if(acp){await mkdir(codexHome);await writeFile(join(codexHome,'config.toml'),'model = "gpt-6.1-sol"\nmodel_reasoning_effort = "max"\n');await writeFile(join(codexHome,'auth.json'),JSON.stringify({tokens:{access_token:'synthetic-protocol-token'}}),{mode:0o600});}
- const app=await startLakeServer({home,codexHome,data:join(home,'data'),port:0,staticRoot:web});
+ const app=await startLakeServer({home,codexHome,data:join(home,'data'),port:0,staticRoot:await realpath(web)});
  if(!acp)enableNativeSpecialistFixture(app.superagent);
  t.after(async()=>{release();await app.close();await new Promise(resolve=>provider.close(resolve));await rm(home,{recursive:true,force:true});});
- const api=async(path,method='GET',body,expected=200)=>{
-  const response=await fetch(app.origin+path,{method,headers:{Authorization:`Bearer ${app.token}`,...(body===undefined?{}:{'Content-Type':'application/json'})},body:body===undefined?undefined:JSON.stringify(body)});
+ const api=async(path,method='GET',body,expected=200,token=app.token)=>{
+  const response=await fetch(app.origin+path,{method,headers:{Authorization:`Bearer ${token}`,...(body===undefined?{}:{'Content-Type':'application/json'})},body:body===undefined?undefined:JSON.stringify(body)});
   const value=await response.json();assert.equal(response.status,expected,JSON.stringify(value));return value;
  };
  await api('/api/settings/model','PUT',{url:`http://127.0.0.1:${provider.address().port}/v1/chat/completions`,name:'fixture',apiKey:'synthetic-dialogue-key'});
@@ -88,6 +89,83 @@ async function fixture(t,{count=6,failRole,hold=false,acp=false,acpScenario='con
  const start=()=>api(`/api/sessions/${pilot.routerSessionId}/messages`,'POST',{text:summarize?'全部干员亲自回应，最后请 Pilot 综合各位的意见。':summarize===false?'全部干员给我报数，各自回应即可。':'全部干员给我报数！'},202);
  return {app,api,project,pilot,roles,path,requests,launches,start,release};
 }
+
+test('LAN browser invitations bind to one group and expose only the link’s text conversation',async t=>{
+ const hasLan=Object.values(networkInterfaces()).flat().some(address=>address.family==='IPv4'&&!address.internal&&
+  /^(10\.|172\.(1[6-9]|2[0-9]|3[01])\.|192\.168\.)/.test(address.address));
+ if(!hasLan){t.skip('a private LAN address is required for the browser listener');return;}
+ const f=await fixture(t,{count:3,pilotReply:({event,reply})=>{
+  if(event.text==='全员报数'&&!reply.some(message=>message.role==='tool'))
+   return toolCall('convene_specialists',{event_id:event.id,part_key:'guest-attendance',quote:event.text,instruction:'请各自报数',audience:'all'},'guest-'+event.id);
+  return {content:event.text==='全员报数'?'已邀请群成员。':'收到访客问候。'};
+ }});
+ const [group,other]=await Promise.all([
+  f.api(f.path+'/groups','POST',{title:'受邀群组',roleIds:f.roles.slice(0,2).map(role=>role.id),requestId:'guest-group'},201),
+  f.api(f.path+'/groups','POST',{title:'另一群组',roleIds:f.roles.slice(1).map(role=>role.id),requestId:'other-guest-group'},201),
+ ]);
+ const path=f.path+'/groups/'+group.sessionId+'/browser-access';
+ const otherPath=f.path+'/groups/'+other.sessionId+'/browser-access';
+ f.app.store.addMessage(group.sessionId,'user','PRIVATE_GROUP_HISTORY_FIXTURE');
+ const session=f.app.store.session(group.sessionId);
+ f.app.store.put('sessions',session.id,{...session,options:{...session.options,userPrompt:'PRIVATE_GROUP_PROMPT_FIXTURE'}});
+ assert.deepEqual(await f.api(path),{enabled:false,available:false});
+ const workbench=await fetch(f.app.origin);
+ assert.match(await workbench.text(),/dialogue fixture/);
+ const link=new URL((await f.api(path,'POST',{})).inviteUrl);
+ const token=link.hash.slice(1);
+ assert.notEqual(link.origin,f.app.origin);
+ assert.deepEqual(await f.api(path),{enabled:true,available:true});
+ const guest=async({url=link,bearer=token,route='/api/chat',input,origin,status=200}={})=>{
+  const response=await fetch(url.origin+route,{
+   method:input===undefined?'GET':'POST',
+   headers:{...(bearer&&{Authorization:'Bearer '+bearer}),...(origin&&{Origin:origin}),...(input!==undefined&&{'Content-Type':'application/json'})},
+   body:input===undefined?undefined:JSON.stringify(input),
+  });
+  assert.equal(response.status,status);
+  return response.json();
+ };
+ const page=await fetch(link.origin);
+ assert.match(await page.text(),/guest group fixture/);
+ assert.match(page.headers.get('content-security-policy'),/frame-ancestors 'none'/);
+ await guest({bearer:null,status:401});
+ await guest({bearer:f.app.token,status:401});
+ await guest({origin:'http://unrelated.invalid',status:403});
+ await guest({route:'/api/bootstrap',status:404});
+ await guest({route:'/api/sessions/'+other.sessionId+'/snapshot',status:404});
+ await guest({route:'/api/gateway/connections',status:404});
+ await f.api('/api/settings/gateway/connections','GET',undefined,401,token);
+ assert.deepEqual(await guest(),{title:group.title,members:['干员1','干员2'],turns:[]});
+ await guest({input:{text:'你好',requestId:'guest-invalid',sessionId:other.sessionId},status:400});
+ const hello={text:'你好',requestId:'guest-message-01'};
+ const [sent,retry]=await Promise.all([guest({input:hello,status:202}),guest({input:hello,status:202})]);
+ assert.deepEqual(retry,sent);
+ await guest({input:{...hello,text:'内容已改变'},status:409});
+ const greeting=await until(guest,value=>value.turns[0]?.state==='answered');
+ assert.equal(greeting.turns[0].id,sent.id);
+ assert.deepEqual(greeting.turns[0].replies.map(reply=>reply.text),['收到访客问候。']);
+ await guest({input:{text:'全员报数',requestId:'guest-message-02'},status:202});
+ const dialogue=await until(guest,value=>value.turns[0]?.state==='answered'&&value.turns.length===2);
+ assert.deepEqual(dialogue.turns[0].replies.filter(reply=>reply.author!=='Pilot').map(reply=>reply.author).sort(),['干员1','干员2']);
+ assert.ok(f.requests.every(request=>!JSON.stringify(request).includes('PRIVATE_GROUP_')));
+ const router=f.requests.find(request=>request.messages.some(message=>content(message).includes('browser guest conversation')));
+ assert.deepEqual(router.tools.map(tool=>tool.function.name).sort(),['convene_specialists','inspect_specialist_conversation','list_specialists']);
+ assert.equal(f.app.store.list('superGoals').length,0);
+ assert.equal(f.app.store.list('superOperations').length,0);
+ const snapshot=await f.api('/api/sessions/'+group.sessionId+'/snapshot');
+ assert.equal(snapshot.messages.filter(message=>message.id===sent.id&&message.external?.kind==='web').length,1);
+ assert.ok(snapshot.messages.some(message=>message.replyToMessageId===sent.id&&message.text==='收到访客问候。'));
+ assert.deepEqual((await f.api('/api/sessions/'+other.sessionId+'/snapshot')).messages,[]);
+
+ const otherLink=new URL((await f.api(otherPath,'POST',{})).inviteUrl);
+ assert.deepEqual((await guest({url:otherLink,bearer:otherLink.hash.slice(1)})).turns,[]);
+ await guest({url:otherLink,bearer:otherLink.hash.slice(1),route:'/api/chat?cursor='+sent.id,status:400});
+ const rotated=new URL((await f.api(path,'POST',{})).inviteUrl);
+ await guest({status:401});
+ assert.deepEqual((await guest({url:rotated,bearer:rotated.hash.slice(1)})).turns,[]);
+ assert.equal((await f.api(path,'DELETE')).enabled,false);
+ await guest({url:rotated,bearer:rotated.hash.slice(1),status:401});
+ assert.equal((await guest({url:otherLink,bearer:otherLink.hash.slice(1)})).title,other.title);
+});
 
 test('HTTP and actual SDK deliver six independent replies without another Pilot summary call for roll call',async t=>{
  const f=await fixture(t);await f.start();

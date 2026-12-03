@@ -181,6 +181,22 @@
   width:min(416px,calc(100vw - 32px));
 }
 .chat-group-edit-dialog .workbench-dialog-header p { overflow-wrap:anywhere; }
+.chat-group-share-body > p {
+  margin:0 0 12px;
+  color:var(--text-secondary);
+  line-height:1.55;
+}
+.chat-group-share-body > p:last-child { margin-bottom:0; }
+.chat-group-share-body > .form-error { color:var(--danger); }
+.chat-group-share-link {
+  display:flex;
+  align-items:center;
+  gap:8px;
+  margin-top:6px;
+}
+.chat-group-share-link input { flex:1; min-width:0; }
+.chat-group-share-link button { flex:none; }
+.chat-group-share-body > .field-label + p { margin-top:12px; }
 .chat-group-edit-dialog .field-label textarea {
   display:block;
   width:100%;
