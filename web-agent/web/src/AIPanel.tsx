@@ -11,8 +11,6 @@ import {PilotReportFoldScope} from './PilotReportFold';
 import {PilotSummaryReply} from './PilotSummaryReply';
 import {pilotReportParticipants,pilotSpecialistCount,redundantJointReports,type PilotSpecialistParticipant} from './pilotReportGroups';
 import {hasTaskProcess,SpecialistProcessLink} from './SpecialistProcessLink';
-import {readSpecialistReportSnapshot,SpecialistConversationExecution,type SpecialistReportReader} from './SpecialistConversationExecution';
-import {specialistReportSource} from './specialistConversationExecutionModel';
 import type {InspectSpecialist} from './SessionInspectorContext';
 import {usePilotSpecialistRows} from './usePilotSpecialistRows';
 import {PilotConversationProgress} from './PilotConversationProgress';
@@ -138,11 +136,10 @@ type TranscriptMessageProps = {
  onSpecialist?: (author: SpecialistReplyAuthor)=>void; onInspectSpecialist?: InspectSpecialist; onInspectProcess?: ()=>void;
  hideIdentity?: boolean; continued?: boolean; roleBreak?: boolean;
  motion?: AvatarMotion; nameMotion?: boolean; taskLabel?: string; foldSpecialistProcess?: boolean;
- reportExecution?: {projectId:string;available:boolean;readReport?:SpecialistReportReader;snapshot?:SessionSnapshot};
 };
 export function TranscriptMessage({
  message,sessionId,resources,arrive=false,pendingImages,assistantIdentity,onSpecialist,onInspectSpecialist,onInspectProcess,
- hideIdentity=false,continued=false,roleBreak=false,motion='idle',nameMotion,taskLabel,foldSpecialistProcess=false,reportExecution,
+ hideIdentity=false,continued=false,roleBreak=false,motion='idle',nameMotion,taskLabel,foldSpecialistProcess=false,
 }:TranscriptMessageProps) {
  const [animate]=useState(()=>arrive&&message.role==='user'&&!document.hidden&&!window.matchMedia("(prefers-reduced-motion: reduce)").matches);
  // Handoffs belong to execution records, not the human-facing conversation.
@@ -186,7 +183,6 @@ export function TranscriptMessage({
  const replyText=message.role==='assistant'&&message.text?planMarkdown(message.text):'';
  const reportText=message.author?.kind==='specialist'&&!message.conversation?specialistReportMarkdown(replyText):replyText;
  const collapseProcess=!!activity&&foldSpecialistProcess&&!!reportText.trim();
- const reportSource=reportExecution&&specialistReportSource(reportExecution.projectId,message);
  const process=activity&&<SpecialistExecutionProcess key="process" items={activity} report={message} collapse={collapseProcess} onInspect={onInspectProcess}/>;
  const reply=<Fragment key="reply">
   {message.text && (message.role === 'assistant' ? <AssistantMarkdown arrive={arrive}>{reportText}</AssistantMarkdown> : <div className={message.role==='user'?'user-message-text':undefined}>{message.role === "system" ? displayAiError(message.text) : <MessageText text={message.text} mentions={message.mentions} resources={resources}/>}</div>)}
@@ -194,7 +190,6 @@ export function TranscriptMessage({
  </Fragment>;
    return <div className={`ai-chat-message ai-role-${message.role}${roleBreak?' is-role-break':''}${continued?' is-reply-continuation':''}${message.images?.length?" has-message-images":""}${animate?" user-message-arrival":""}`}>
           {message.role === "system" && <small>系统</small>}{message.role === "assistant" && <ReplyIdentity identity={assistantIdentity} author={message.author} showBackendName={message.codexActivity?.some(item=>item.kind!=='text')} onSpecialist={onSpecialist} hidden={hideIdentity} continued={continued} motion={motion} nameMotion={nameMotion}/> }{message.role === "user" && message.external && <ExternalMessageBadge origin={message.external}/>}{taskLabel&&<small className="pilot-specialist-task-label">{taskLabel}</small>}{message.role==='user'&&message.taskReference&&<div className="message-task-context"><PilotTaskReferenceChip task={message.taskReference}/></div>}
-          {reportSource&&<SpecialistConversationExecution source={reportSource} snapshot={reportExecution?.snapshot} readReport={reportExecution?.readReport} available={reportExecution?.available}/>}
           {collapseProcess?[reply,process]:[process,reply]}
           {message.role==='assistant'&&!collapseProcess&&<SpecialistProcessLink author={message.author} reportId={message.id} onInspect={onInspectSpecialist}/>}
           {pendingImages!==undefined&&<small className="supplement-delivery-status" role="status">补充已发送 · 等待接入{pendingImages>0?` · ${pendingImages} 张图片`:''}</small>}
@@ -220,11 +215,6 @@ function AITranscriptContent({ history,proseInChannel=false,pilotWorkspace,pilot
     dispatchesBySource.set(dispatch.sourceMessageId,dispatches);
   }
   const foldSpecialistProcess=mode==='conversation'&&!!assistantIdentity?.pilot;
-  const reportExecutionFor=(message:SessionSnapshot['messages'][number])=>{
-    if(!foldSpecialistProcess||!snapshot.session.projectId||!message.author)return;
-    return {projectId:snapshot.session.projectId,available:connected,
-      readReport:workerSnapshots?undefined:readSpecialistReportSnapshot,snapshot:workerSnapshots?.get(message.author.sessionId)};
-  };
   // Restoring a session shows existing text immediately. Replies first observed
   // after mount reveal their first packet too (cards mount only once nonempty).
   const restoredMessageIds=useRef(new Set(snapshot.messages.map(message=>message.id)));
@@ -403,7 +393,7 @@ function AITranscriptContent({ history,proseInChannel=false,pilotWorkspace,pilot
         }
         if (entry.card && ["thinking", "operation", "shell"].includes(entry.card.type)) return <ThinkingTimeline key={entry.id} cards={group.map(item => item.card!)} live={thinkingVisible && group.at(-1)?.id === visibleEntries.at(-1)?.id} onInspect={onInspect}/>;
         if (entry.message) return entry.message.role==='user'?null:<TranscriptMessage key={entry.id} sessionId={snapshot.session.id} message={entry.message} arrive={entry.message.role==='assistant'&&replyArrives(entry.id)} roleBreak={!!entry.message.author&&roleBreaks.has(entry.id)} assistantIdentity={assistantIdentity} onSpecialist={onSpecialist} onInspectSpecialist={onInspectSpecialist} hideIdentity={hideReplyIdentity} continued={continuations.has(entry.id)} motion={replyMotion(entry.id)}
-          foldSpecialistProcess={foldSpecialistProcess} onInspectProcess={onInspect} reportExecution={reportExecutionFor(entry.message)}/>;
+          foldSpecialistProcess={foldSpecialistProcess} onInspectProcess={onInspect}/>;
         if (entry.action) return <div key={entry.id}>{renderAction?.(entry.action)}</div>;
         const card=entry.card!;
         const freshText=connected&&turn===currentTurn&&!restoredText.current.has(card.id);
@@ -459,7 +449,7 @@ function AITranscriptContent({ history,proseInChannel=false,pilotWorkspace,pilot
         <PilotReportGroup members={participants} count={reports.length} fold={fold} connected={pilotConnected&&connected}>
           <PilotSpecialistConversation rows={turnDispatchRows} arriving={arrivingSpecialists} onSpecialist={onSpecialist} onInspectSpecialist={onInspectSpecialist} connected={pilotConnected} subscribeWorkerEvents={subscribeWorkerEvents} workerSnapshots={workerSnapshots} onObservedTurn={onObservedTurn} onReportPresented={onPilotReportsPresented?onReportPresented:undefined} reportArrives={replyArrives} taskLabels={taskLabels} onInspectProcess={onInspect}/>
           {savedReports.map(message=><TranscriptMessage key={message.id} message={message} sessionId={snapshot.session.id} arrive={replyArrives(message.id)} assistantIdentity={assistantIdentity} onSpecialist={onSpecialist} onInspectSpecialist={onInspectSpecialist} hideIdentity={hideReplyIdentity} taskLabel={taskLabels.get(message.author!.workerId)}
-            foldSpecialistProcess={foldSpecialistProcess} onInspectProcess={onInspect} reportExecution={reportExecutionFor(message)}/>)}
+            foldSpecialistProcess={foldSpecialistProcess} onInspectProcess={onInspect}/>)}
         </PilotReportGroup>;
       const collaboration=turnConversations.length?(footer:ReactNode)=>turnConversations.map((round,index)=>{
         const messages=dialogueReplies.get(round.id)??[];

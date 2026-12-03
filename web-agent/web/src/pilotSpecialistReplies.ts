@@ -129,7 +129,7 @@ export function pilotSpecialistPresentation(row:PilotSpecialistRow,snapshot:Sess
  return pilotSpecialistReply(row,snapshot);
 }
 
-export function pilotWorkerInvocation(row:PilotSpecialistRow,snapshot:SessionSnapshot){
+function pilotWorkerInvocation(row:PilotSpecialistRow,snapshot:SessionSnapshot){
  if(!specialistSnapshotMatches(row,snapshot)||row.activity.phase==='queued')return undefined;
  const view=snapshot.ai;
  if(!view?.turnStartedAt||!view.rootTurnId)return undefined;

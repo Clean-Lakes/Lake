@@ -22,7 +22,6 @@
 @import "./replyInfo.css";
 @import "./strategyCorrection.css";
 @import "./pilotSpecialistConversation.css";
-@import "./specialistConversationExecution.css";
 @import "./specialistReplyCursor.css";
 
 :root { font-family: var(--font-ui); font-size: var(--font-size-body); font-weight:var(--font-weight-ui); color: var(--foreground); background: var(--background); font-synthesis: none; text-rendering: optimizeLegibility; -webkit-font-smoothing: antialiased; }

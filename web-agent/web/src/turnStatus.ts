@@ -5,7 +5,7 @@ import {quietCoordination} from './coordinationActivity';
 
 export type TurnStatusPhase='thinking'|'compacting'|'delegating'|'tool'|'streaming'|'waiting'|'settled';
 const terminalLabels:Record<string,string>={cancelled:'已停止',failed:'未完成',interrupted:'记录已中断',paused:'已暂停',blocked:'已暂停',completed:'回复结束'};
-export function replyActivityStatus(view?:AIView){
+function replyActivityStatus(view?:AIView){
  const explicit=view?.status;
  // A new reply can run over an older blocked task; explicit interaction/stop states win.
  return explicit&&['queued','waiting_approval','waiting_input','waiting_external','paused','cancelled','failed','interrupted'].includes(explicit)?explicit:view?.replyStatus||explicit;

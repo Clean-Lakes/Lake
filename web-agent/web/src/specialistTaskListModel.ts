@@ -44,14 +44,11 @@ export function specialistTaskMembers(worker:SuperWorker,moving:boolean,collabor
  return [own,...[...members.values()].filter(member=>member!==own).sort((a,b)=>a.key.localeCompare(b.key))];
 }
 
-export function specialistTaskSteps(snapshot:SessionSnapshot,{cards=snapshot.ai?.cards??[],includeGoal=true}:{
- cards?:AICard[];includeGoal?:boolean;
-}={}){
+export function specialistTaskSteps(snapshot:SessionSnapshot){
  const task=snapshot.superagent?.task;
  if(!task||task.sessionId!==snapshot.session.id)return [];
- const todos=turnTodos(cards,task.executionGoalId??task.taskId);
- if(todos.length)return todos.map((todo,index)=>({id:`todo-${index}`,title:todo.content,status:todo.status==='in_progress'?'running':todo.status}));
- return includeGoal?snapshot.superagent?.goal?.items??[]:[];
+ const todos=turnTodos(snapshot.ai?.cards??[],task.executionGoalId??task.taskId);
+ return todos.length?todos.map((todo,index)=>({id:`todo-${index}`,title:todo.content,status:todo.status==='in_progress'?'running':todo.status})):(snapshot.superagent?.goal?.items??[]);
 }
 
 /** Display metadata from the same project, never an asset identity or permission. */

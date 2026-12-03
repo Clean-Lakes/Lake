@@ -16,8 +16,6 @@ import {conversationPlanEntry} from './planConversation';
 import {PlanReference,planMarkdown} from './PlanMode';
 import {MessageAttachments} from './MessageAttachments';
 import {SpecialistProcessLink} from './SpecialistProcessLink';
-import {readSpecialistReportSnapshot,SpecialistConversationExecution,type SpecialistReportReader} from './SpecialistConversationExecution';
-import {liveSpecialistExecution,specialistReportSource} from './specialistConversationExecutionModel';
 import type {InspectSpecialist} from './SessionInspectorContext';
 import {allowsAnimalThinking,turnStatus} from './turnStatus';
 import {useSpecialistAppearance} from './SuperRoleAvatar';
@@ -130,7 +128,7 @@ function PilotSpecialistReply({row,connected,subscribeWorkerEvents,...props}:Spe
 }){
  const visible=usePageVisible(),state=useSpecialistReply(row,connected,visible,subscribeWorkerEvents);
  return <PilotSpecialistReplyView {...props} row={row} snapshot={state?.snapshot} livePacket={state?.livePacket}
-  available={connected&&!state?.failed} visible={visible} reviewInInspector readReport={readSpecialistReportSnapshot}/>;
+  available={connected&&!state?.failed} visible={visible}/>;
 }
 
 function PilotReplyProse({text,active,animateInitial,cursorAvatar}:{text:string;active:boolean;animateInitial?:boolean;cursorAvatar?:LakeAvatarName}){
@@ -140,9 +138,8 @@ function PilotReplyProse({text,active,animateInitial,cursorAvatar}:{text:string;
 /** Public reply presentation is separate from the exact-worker live subscription. */
 export function PilotSpecialistReplyView({
  row,snapshot,livePacket,available=true,visible=true,onSpecialist,onInspectSpecialist,onInspectProcess,onObservedTurn,onReportPresented,
- arrive=false,arriveReport,taskLabel,reviewInInspector=false,readReport,
-}:SpecialistReplyProps&{snapshot?:SessionSnapshot;livePacket?:boolean;available?:boolean;visible?:boolean;
- reviewInInspector?:boolean;readReport?:SpecialistReportReader}){
+ arrive=false,arriveReport,taskLabel,
+}:SpecialistReplyProps&{snapshot?:SessionSnapshot;livePacket?:boolean;available?:boolean;visible?:boolean}){
  const canAnimate=available&&visible;
  const [entering,setEntering]=useState(()=>arrive&&canAnimate&&typeof window!=='undefined'&&
   !window.matchMedia('(prefers-reduced-motion: reduce)').matches);
@@ -206,15 +203,6 @@ export function PilotSpecialistReplyView({
  const inlineWait=text&&available&&!report&&!awaitingReport&&!updating?waitingLabel:undefined;
  const bodyStatus=toolLabel??label;
  const planState=!failure&&projected?.card?.type==='plan_reference'?(projected.card.data as {state:'saved'|'writing'|'incomplete'}).state:undefined;
- const reportSource=report&&specialistReportSource(row.projectId,report);
- const execution=!planState&&!report?liveSpecialistExecution({
-  row,snapshot:statusSnapshot,available,working,finished:!!failure||awaitingReport||row.continuity==='terminal',
- }):undefined;
- const showExecution=!!execution&&(!!execution.action||execution.steps.length>0);
- // The step card takes over ordinary tool progress. Keep the original prose
- // and exceptional operations in the reply and the full records in inspection.
- const visibleTranscript=execution?.steps.length&&onInspectSpecialist?transcript.filter(item=>
-  item.kind==='text'||!['running','completed'].includes(item.status)):transcript;
  const contentState:PilotReplyContentState={
   binding,
   kind:planState?'plan':text||report?'prose':'status',id:report?.id??entry?.card?.id??'',
@@ -223,11 +211,11 @@ export function PilotSpecialistReplyView({
   liveToolProgress:!!toolLabel,
   arrive:!!text&&(report?arriveReport:working&&(!!livePacket||observed)),
  };
- const process=showsTranscript&&!planState&&visibleTranscript.length>0&&<SpecialistExecutionProcess key="process" items={visibleTranscript} live={working&&visible}
+ const process=showsTranscript&&!planState&&<SpecialistExecutionProcess key="process" items={transcript} live={working&&visible}
   animateInitial={livePacket||observed} report={report} cursorAvatar={working&&!awaitingReport?appearance.icon:undefined}
   collapse={collapseProcess} connected={available&&visible} onInspect={onInspectProcess}/>;
  const reply=<PilotReplyContent key="reply" state={contentState} onPresented={report?reportPresented:undefined} active={(moving||!!report&&!['failed','cancelled'].includes(row.worker.task.state))&&available&&visible}>
-   {planState?<PlanReference state={planState}/>:showsTranscript&&!report?null:text?<PilotReplyProse text={text} active={working&&visible&&!awaitingReport} animateInitial={livePacket} cursorAvatar={working&&!awaitingReport?appearance.icon:undefined}/>:report||awaitingReport||showExecution?null:thinking?<ReplyProcessStatus><LiveTextMotionLabel active={statusMotion} glow className="pilot-specialist-thinking-label">{lakeAvatarThinking[appearance.icon].label}</LiveTextMotionLabel></ReplyProcessStatus>:<ReplyProcessStatus active={statusMotion}>{bodyStatus}</ReplyProcessStatus>}
+   {planState?<PlanReference state={planState}/>:showsTranscript&&!report?null:text?<PilotReplyProse text={text} active={working&&visible&&!awaitingReport} animateInitial={livePacket} cursorAvatar={working&&!awaitingReport?appearance.icon:undefined}/>:report||awaitingReport?null:thinking?<ReplyProcessStatus><LiveTextMotionLabel active={statusMotion} glow className="pilot-specialist-thinking-label">{lakeAvatarThinking[appearance.icon].label}</LiveTextMotionLabel></ReplyProcessStatus>:<ReplyProcessStatus active={statusMotion}>{bodyStatus}</ReplyProcessStatus>}
    {report&&<MessageAttachments message={report} sessionId={report.sessionId}/>}
  </PilotReplyContent>;
  return <section className={`ai-chat-message ai-role-assistant pilot-specialist-reply${entering&&canAnimate?' reply-arrival':''}`}
@@ -236,12 +224,9 @@ export function PilotSpecialistReplyView({
   onAnimationEnd={entering?event=>{if(event.target===event.currentTarget&&event.animationName==='reply-arrival')setEntering(false);}:undefined}>
   <ReplyIdentity identity={pilotIdentity} author={report?.author??row.author} showBackendName={hasActivity} authorMotion={moving?'working':'still'} nameMotion={statusMotion} onSpecialist={onSpecialist}/>
   {taskLabel&&<small className="pilot-specialist-task-label">{taskLabel}</small>}
-  {(showExecution||reportSource)&&<SpecialistConversationExecution key={binding} action={execution?.action} steps={execution?.steps}
-   phase={execution?.phase} source={reportSource} snapshot={snapshot} readReport={readReport} available={available} visible={visible}
-   author={row.author} onInspect={reviewInInspector?onInspectSpecialist:undefined}/>}
   {collapseProcess?[reply,process]:[process,reply]}
   {!collapseProcess&&<SpecialistProcessLink author={report?.author??row.author} reportId={report?.id} onInspect={onInspectSpecialist}
-   active={statusMotion} liveStatus={execution?.action?undefined:showsTranscript?waitingLabel:inlineWait}/>}
+   active={statusMotion} liveStatus={showsTranscript?waitingLabel:inlineWait}/>}
   {!report&&text&&(!available||updating&&!awaitingReport)&&<small className="pilot-specialist-connection" role="status">{label}</small>}
  </section>;
 }
