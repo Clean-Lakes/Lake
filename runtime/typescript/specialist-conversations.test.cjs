@@ -178,7 +178,7 @@ test('LAN browser invitations bind to one group and isolate its dialogue',async 
  const router=f.requests.find(request=>request.messages.some(message=>content(message).includes('browser guest conversation')));
  assert.match(router.messages.filter(message=>message.role==='system').map(content).join('\n'),/You are Lake, the user's assistant and coordinator/);
  assert.deepEqual(router.tools.map(tool=>tool.function.name).sort(),
-  ['convene_specialists','inspect_specialist_conversation','list_specialists','read_super_object','route_work','search_super_tasks']);
+  ['convene_specialists','inspect_specialist_conversation','list_resource_config','list_specialists','manage_resource','read_super_object','route_work','search_super_tasks']);
  const {capabilities}=pilotTurn(router).context;
  assert.ok(capabilities.workerTools.includes('Bash'));
  assert.ok(capabilities.workerTools.includes('call_mcp_tool'));

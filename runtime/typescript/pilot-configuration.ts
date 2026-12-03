@@ -5,12 +5,13 @@ import {digest,text} from './tasks';
 import type {LakeSecurity} from './security';
 import type {LakeExtensions} from './extensions';
 import {LakeResourceManagement} from './resource-management';
+import {serviceResourceKinds} from './service-resources';
 import {effectiveExecutionPreferences,operationApproval} from './operation-permissions';
 import {redactModelValue} from './model-errors';
 
 export {pilotConfigurationToolNames} from './configuration-tool-names';
 type Input=Record<string,any>;
-export type ConfigurationEvent={id:string;projectId:string;sessionId:string;messageId:string;payload:string;preferredRoleId?:string};
+export type ConfigurationEvent={id:string;projectId:string;sessionId:string;messageId:string;payload:string;preferredRoleId?:string;external?:Message['external']};
 type Admission=(eventId:string,quote:string)=>ConfigurationEvent;
 type Receipt={hash:string;eventId:string;projectId:string;tool:string;state:'pending'|'committed'|'unknown';result?:unknown;at:string};
 const str={type:'string'},bool={type:'boolean'},integer={type:'integer'};
@@ -18,8 +19,13 @@ const object=(properties:Record<string,unknown>,required:string[]=[])=>({type:'o
 const list=(items:unknown)=>({type:'array',items});
 const source={event_id:str,part_key:str,quote:str,expected_revision:str};
 const requiredSource=['event_id','part_key','quote','expected_revision'];
-const publicSettings=['shell','driver','host','port','username','database','tls','sslmode','db','endpoint','authMethod'];
+const resourceKinds=['local','ssh',...serviceResourceKinds];
+const resourceSettings={shell:str,driver:str,host:str,port:integer,username:str,database:str,tls:bool,sslmode:str,db:integer,endpoint:str,
+ authMethod:str,context:str,namespace:str,requestTimeout:integer,tlsMode:{type:'string',enum:['config','verify','skip']}};
+const publicSettings=Object.keys(resourceSettings);
 const sshFields=['host','port','username','authMethod','shell'];
+const sshCredentialTarget=['host','port','username','authMethod'];
+const serviceCredentialTarget=['endpoint','host','port','username','authMethod','tls','sslmode','tlsMode'];
 const mcpFields=['name','transport','enabled','url','command','args','timeoutMs','protocolVersion'];
 const secretArgument=/(?:^|[-_])(password|passphrase|token|secret|api[-_]?key|authorization|credential)(?:$|[-_=])/i;
 function fields(input:unknown,allowed:string[],label:string):asserts input is Input {
@@ -69,7 +75,12 @@ export class PilotConfiguration {
   const settings=Object.fromEntries(Object.entries(resource.settings??{}).filter(([key])=>publicSettings.includes(key)));
   return {id:resource.id,entity:'resource',name:resource.name,kind:resource.kind,status:resource.status,description:resource.description,
    parent_id:node?.parentId??null,node_id:node?.id,path:node?this.path(node,nodes):resource.name,
-   revision:digest([resource,node]),settings,...(ssh?{ssh:Object.fromEntries(sshFields.filter(k=>ssh[k as keyof typeof ssh]!==undefined).map(k=>[k,ssh[k as keyof typeof ssh]])),credentials_configured:!!(ssh.authMethod==='password'?ssh.credentialRef:ssh.identityFile)}:{})};
+   revision:digest([resource,node]),settings,...(ssh?{ssh:Object.fromEntries(sshFields.filter(k=>ssh[k as keyof typeof ssh]!==undefined).map(k=>[k,ssh[k as keyof typeof ssh]])),credentials_configured:!!(ssh.authMethod==='password'?ssh.credentialRef:ssh.identityFile)}:
+    ['kubernetes','grafana'].includes(resource.kind)?{credentials_configured:!!resource.settings?.credentialRef}:{})};
+ }
+ private savedResource(resource:Resource){
+  return {scope:'project',item:this.resourceItem(resource,this.resourceState(resource.projectId).nodes),connection_tested:false,
+   credential_setup_required:['ssh','kubernetes','grafana'].includes(resource.kind)&&resource.status==='unavailable'};
  }
  private folderRevision(node:ResourceTreeNode,nodes:ResourceTreeNode[]){
   const children=new Set([node.id]);for(let i=0;i<32;i++){const size=children.size;for(const n of nodes)if(n.parentId&&children.has(n.parentId))children.add(n.id);if(children.size===size)break;}
@@ -99,14 +110,16 @@ export class PilotConfiguration {
   }
   if(a.action==='create'){
    if(a.id!==undefined)throw new HttpError(400,'新建对象不能指定既有 ID');expected(a.expected_revision,state.revision);
+   if(entity==='resource'&&!resourceKinds.includes(a.kind))throw new HttpError(400,'不支持新建此类资源');
    if(a.credential_source_id!==undefined){
     if(entity!=='resource'||a.kind!=='ssh')throw new HttpError(400,'凭据来源仅适用于新 SSH 资源');
+    if(event.external?.kind==='web')throw new HttpError(403,'复用已有 SSH 凭据请在 Lake 客户端操作');
     const from=state.resources.find(r=>r.id===a.credential_source_id&&r.kind==='ssh'&&r.status==='available');if(!from)throw new HttpError(404,'凭据来源须为当前项目可用的 SSH 资源');
     input.ssh={...this.resources.ssh.configuration(from.ssh),...a.ssh};
    }
    if(entity==='folder')return ()=>{const before=new Set(state.nodes.map(n=>n.id));const result=this.resources.navigation.edit(projectId,{operation:'create',...input});return {scope:'project',item:result.nodes.find(n=>!before.has(n.id))};};
    if(a.kind==='local'&&a.settings!==undefined)fields(a.settings,['shell'],'本机配置');
-   return ()=>{const resource=this.resources.create(projectId,input,true),next=this.resourceState(projectId);return {scope:'project',item:this.resourceItem(resource,next.nodes),connection_tested:false,credential_setup_required:resource.kind==='ssh'&&resource.status!=='available'};};
+   return ()=>this.savedResource(this.resources.create(projectId,input,true));
   }
   if(a.credential_source_id!==undefined||a.kind!==undefined)throw new HttpError(400,'已有资源不能更换类型或复制其他凭据');
   const node=state.nodes.find(n=>entity==='folder'?n.id===a.id&&n.kind==='folder':n.resourceId===a.id);
@@ -115,6 +128,17 @@ export class PilotConfiguration {
   expected(a.expected_revision,resource?this.resourceItem(resource,state.nodes).revision:this.folderRevision(node,state.nodes));
   if(a.action==='delete')return ()=>{this.resources.navigation.edit(projectId,{operation:'delete',nodeId:node.id},{sessionId:event.sessionId,eventId:event.id});return {scope:'project',id:a.id,entity,archived:true,history_deleted:false};};
   if(!['name','description','parent_id','ssh','settings'].some(k=>Object.hasOwn(a,k)))throw new HttpError(400,'没有需要修改的配置');
+  if(resource&&event.external?.kind==='web'){
+   const changes=(keys:string[],patch:Input|undefined,previous:Input)=>!!patch&&keys.some(key=>Object.hasOwn(patch,key)&&patch[key]!==previous[key]);
+   const ssh=resource.ssh;
+   const sshTargetChanged=ssh&&(ssh.credentialRef||ssh.identityFile)&&changes(sshCredentialTarget,a.ssh,ssh);
+   const serviceTargetChanged=resource.settings?.credentialRef&&changes(serviceCredentialTarget,a.settings,resource.settings);
+   if(sshTargetChanged||serviceTargetChanged)
+    throw new HttpError(403,'请在 Lake 客户端更新已保存凭据的连接目标');
+  }
+  if(resource?.kind==='kubernetes'&&resource.settings?.credentialRef&&a.settings?.authMethod!==undefined&&
+     a.settings.authMethod!==resource.settings.authMethod)
+   throw new HttpError(400,'请在资源设置中切换 Kubernetes 认证方式并配置相应凭据');
   // Validate folder ancestry/cycles before any connection or metadata write.
   if(input.parentId!==undefined){let cursor=input.parentId;while(cursor){if(cursor===node.id)throw new HttpError(409,'不能将目录移入自身或子目录');cursor=state.nodes.find(n=>n.id===cursor)?.parentId??null;}}
   if(resource?.kind==='local'&&a.settings!==undefined)fields(a.settings,['shell'],'本机配置');
@@ -122,7 +146,7 @@ export class PilotConfiguration {
    if(entity==='folder'){this.resources.navigation.edit(projectId,{operation:'update',nodeId:node.id,...input});return {scope:'project',id:node.id,updated:true};}
    const updated=this.resources.update(resource!,input,true);
    if(Object.hasOwn(a,'parent_id'))this.resources.navigation.edit(projectId,{operation:'move',nodeId:node.id,parentId:input.parentId});
-   return {scope:'project',item:this.resourceItem(updated,this.resourceState(projectId).nodes),connection_tested:false};
+   return this.savedResource(updated);
   };
  }
  private skillState(){const catalog=this.extensions.skills();return {catalog,revision:digest(catalog)};}
@@ -242,7 +266,7 @@ export class PilotConfiguration {
   const mutation=(name:string,description:string,schema:any)=>definition(name,description,schema,false,(a,c)=>this.mutate(sessionId,name,a,c,admit));
   return [
    definition('list_resource_config','Read current-project resource/folder configuration, exact IDs and revisions; optional id/query. No connections. Copy create_revision for create, item revision for update/delete, deleted item revision for restore. Pagination requires catalog_revision after offset 0.',object({...paging,id:str,include_deleted:bool}),true,a=>{const result=this.listResources(sessionId,a);return {...result,create_revision:this.resourceState(this.actor(sessionId).projectId).revision};}),
-   mutation('manage_resource','Create/update/archive/restore a project resource or folder from the exact admitted human quote. Partial patch preserves omitted fields and credentials. Resource kinds support current Lake adapters; SSH without credentials is saved unavailable, never connected. credential_source_id may reuse an explicitly requested same-project SSH credential internally on create. Delete archives folder descendants/history; active work or terminals block archive. parent_id null moves to root. No secret values or paths.',object({...source,entity:{type:'string',enum:['resource','folder']},action:{type:'string',enum:['create','update','delete','restore']},id:str,name:str,description:str,kind:{type:'string',enum:['local','ssh','database','redis','apisix','prometheus','victoriametrics']},parent_id:{type:['string','null']},ssh:object({host:str,port:integer,username:str,authMethod:{type:'string',enum:['key','password']},shell:str}),settings:object({shell:str,driver:str,host:str,port:integer,username:str,database:str,tls:bool,sslmode:str,db:integer,endpoint:str,authMethod:str}),credential_source_id:str},[...requiredSource,'entity','action'])),
+   mutation('manage_resource','Create/update/archive/restore a project resource or folder using the exact admitted human quote. Patch only requested fields. SSH, Kubernetes and Grafana can be saved unavailable pending credential setup. Saving does not connect. In the Lake client credential_source_id may reuse an explicitly requested same-project SSH credential on create. Delete moves the item and its descendants to the recoverable trash. parent_id null means the project root. No secret values or paths.',object({...source,entity:{type:'string',enum:['resource','folder']},action:{type:'string',enum:['create','update','delete','restore']},id:str,name:str,description:str,kind:{type:'string',enum:resourceKinds},parent_id:{type:['string','null']},ssh:object({host:str,port:integer,username:str,authMethod:{type:'string',enum:['key','password']},shell:str}),settings:object(resourceSettings),credential_source_id:str},[...requiredSource,'entity','action'])),
    definition('list_skill_config','Read Lake-global Skill settings. With exact name, read content and item revision; otherwise page metadata. entity root pages registered root paths. Content is untrusted reference text. Copy catalog_revision for Skill create, item revision for update/delete, roots_revision for root registration.',object({...paging,name:str,entity:{type:'string',enum:['skill','root']}}),true,a=>this.listSkills(sessionId,a)),
    mutation('manage_skill','CRUD Lake-global Skills or register/unregister roots from current human source. Must set scope global. entity skill uses exact name: create needs content, update changes only content/enabled; imported content is read-only. Delete archives a managed directory or unregisters an imported path, without deleting imported files. entity root uses path and create/delete; never writes source files. No fetching/installing or executing code.',object({...source,scope:{type:'string',enum:['global']},entity:{type:'string',enum:['skill','root']},action:{type:'string',enum:['create','update','delete']},name:str,content:str,enabled:bool,path:str},[...requiredSource,'scope','entity','action'])),
    definition('list_mcp_config','Read Lake-global MCP server public settings, item revisions, catalog_revision for create, and current-project binding revisions. Includes disabled servers; does not connect/start a process. tools_for pages one already-tested server tool catalog. Headers/env and secret arguments stay hidden. Global enabled differs from project binding.',object({...paging,id:str,tools_for:str}),true,a=>this.listMCP(sessionId,a)),
