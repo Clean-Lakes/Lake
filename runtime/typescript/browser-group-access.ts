@@ -3,6 +3,7 @@ import { readFile, realpath } from "node:fs/promises";
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
 import { extname, join, sep } from "node:path";
 import type { BrowserGroupAccessState, BrowserGroupChat } from "../../web-agent/shared/contracts";
+import type { LakeAvatarName } from "../../web-agent/shared/specialist-avatars";
 import { detectLanIPv4, isLocalOrPrivateIPv4 } from "./gateway-ingress";
 import type { LakeSecurity } from "./security";
 import { HttpError, id, type LakeStore } from "./store";
@@ -158,21 +159,35 @@ export class BrowserGroupAccess {
       const group = this.group(share.projectId, share.sessionId);
       if (request.method === "GET") {
         const page = this.superagent.gatewayMessages(share.id, { cursor: url.searchParams.get("cursor") ?? undefined });
+        const timings = new Map(this.store.view(share.sessionId).replyTimings?.map(timing => [timing.messageId, timing]));
+        const roster = group.roleIds.flatMap(roleId => {
+          const role = this.store.get<{ name: string; projectId: string; avatarId?: LakeAvatarName; deletedAt?: string }>("superRoles", roleId);
+          return role?.projectId === share.projectId && !role.deletedAt
+            ? [{ roleId, roleName: role.name, avatarId: role.avatarId }] : [];
+        });
         const view: BrowserGroupChat = {
           title: this.store.session(share.sessionId).title,
-          members: group.roleIds.flatMap(roleId => {
-            const role = this.store.get<{ name: string; projectId: string; deletedAt?: string }>("superRoles", roleId);
-            return role?.projectId === share.projectId && !role.deletedAt ? [role.name] : [];
+          members: roster.map(member => member.roleName),
+          roster,
+          turns: page.messages.map(message => {
+            const timing = timings.get(message.instructionId);
+            const elapsedMs = timing?.status === "completed" ? Date.parse(timing.finishedAt) - Date.parse(timing.startedAt) : NaN;
+            const pilotDuration = Number.isFinite(elapsedMs) && elapsedMs >= 0 ? elapsedMs : undefined;
+            return {
+              id: message.instructionId,
+              text: message.text,
+              createdAt: message.createdAt,
+              state: ["routing", "running"].includes(message.state) ? "pending" :
+                ["replied", "waiting_input"].includes(message.state) ? "answered" : "failed",
+              replies: message.replies.sort((left, right) => left.createdAt.localeCompare(right.createdAt))
+                .map(reply => ({
+                  author: reply.roleName ?? "Pilot",
+                  text: reply.text,
+                  specialist: reply.specialist,
+                  durationMs: reply.from === "pilot" && !reply.conversationId ? pilotDuration : reply.durationMs,
+                })),
+            };
           }),
-          turns: page.messages.map(message => ({
-            id: message.instructionId,
-            text: message.text,
-            createdAt: message.createdAt,
-            state: ["routing", "running"].includes(message.state) ? "pending" :
-              ["replied", "waiting_input"].includes(message.state) ? "answered" : "failed",
-            replies: message.replies.sort((left, right) => left.createdAt.localeCompare(right.createdAt))
-              .map(reply => ({ author: reply.roleName ?? "Pilot", text: reply.text })),
-          })),
           nextCursor: page.nextCursor,
         };
         json(response, 200, view);
@@ -196,8 +211,9 @@ export class BrowserGroupAccess {
 
   private async servePage(path: string, method: string | undefined, response: ServerResponse) {
     const entry = path === "/";
-    const type = entry ? "text/html; charset=utf-8" : assetTypes[extname(path)];
-    if (!entry && (!type || !/^\/assets\/[\w.-]+$/.test(path))) throw new HttpError(404, "页面不存在");
+    const providerIcon = /^\/providers\/(?:openai|claude|antigravity)\.svg$/.test(path);
+    const type = entry ? "text/html; charset=utf-8" : providerIcon ? "image/svg+xml" : assetTypes[extname(path)];
+    if (!entry && !providerIcon && (!type || !/^\/assets\/[\w.-]+$/.test(path))) throw new HttpError(404, "页面不存在");
     if (method !== "GET" && method !== "HEAD") throw new HttpError(405, "不支持此页面请求");
     const root = await realpath(this.staticRoot);
     const file = await realpath(join(root, entry ? "group-chat.html" : path.slice(1))).catch(() => undefined);
