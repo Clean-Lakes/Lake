@@ -17,7 +17,7 @@ import {inspectorGoal,hasInspectorTask,inspectedTask,inspectedCanonicalTask,insp
 import {inspectorExitMs,retainConversation,sessionInspectorId,useSessionInspector,type InspectSpecialist,type InspectorSelection} from './SessionInspectorContext';
 import {TabSelectionIndicator} from "./TabSelectionIndicator";
 import {AppSelect} from './AppSelect';
-import {SpecialistTaskSteps} from './SpecialistTaskList';
+import {SpecialistTaskExecution} from './SpecialistTaskExecution';
 import {WorkerContextDetails} from './WorkerContextUsage';
 
 export function ReplyProcessSelect({sessionId,onSpecialist,onPilot}:{sessionId?:string;onSpecialist:InspectSpecialist;onPilot?:()=>void}){
@@ -116,7 +116,7 @@ export function SessionInspector({snapshot,connected,onUpdated,worker,readOnly=f
       </details>
      </>}
      {canonical&&<>
-      {taskPage?<><SpecialistTaskSteps snapshot={snapshot} worker={worker} connected={connected}/><details className="specialist-inspector-records"><DisclosureSummary><Glyph name="layers" size={14}/><span>完整执行记录</span>{!!snapshot.ai?.agentRuns?.length&&<small>协作 Agent · {snapshot.ai.agentRuns.length}</small>}</DisclosureSummary><WorkerExecutionTree snapshot={snapshot} worker={worker} connected={connected&&!readOnly} onUpdated={onUpdated}/></details></>:<><TaskProgress cards={snapshot.ai?.cards??[]} executionId={canonical.executionGoalId??canonical.taskId} historical={!hasCurrentTaskProgress(canonical.state)}/><WorkerExecutionTree snapshot={snapshot} worker={worker} connected={connected&&!readOnly} onUpdated={onUpdated}/></>}
+      {taskPage?<SpecialistTaskExecution snapshot={snapshot} worker={worker} connected={connected&&!readOnly} onUpdated={onUpdated}/>:<><TaskProgress cards={snapshot.ai?.cards??[]} executionId={canonical.executionGoalId??canonical.taskId} historical={!hasCurrentTaskProgress(canonical.state)}/><WorkerExecutionTree snapshot={snapshot} worker={worker} connected={connected&&!readOnly} onUpdated={onUpdated}/></>}
       {goal&&<SuperTaskInspector task={canonical} goal={goal} worker={worker} controlsOnly connected={connected&&!readOnly} onUpdated={onUpdated}/>}
      </>}
      {goal && canonical && snapshot.superagent?.watchdog && <TaskWatchdog
