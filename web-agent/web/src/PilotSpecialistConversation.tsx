@@ -118,6 +118,7 @@ type SpecialistReplyProps={
  onInspectProcess?:()=>void;
  onObservedTurn?:ObservedTurn;
  onReportPresented?:ReportPresented;
+ arrive?:boolean;
  arriveReport?:boolean;
  taskLabel?:string;
 };
@@ -137,8 +138,19 @@ function PilotReplyProse({text,active,animateInitial,cursorAvatar}:{text:string;
 /** Public reply presentation is separate from the exact-worker live subscription. */
 export function PilotSpecialistReplyView({
  row,snapshot,livePacket,available=true,visible=true,onSpecialist,onInspectSpecialist,onInspectProcess,onObservedTurn,onReportPresented,
- arriveReport,taskLabel,
+ arrive=false,arriveReport,taskLabel,
 }:SpecialistReplyProps&{snapshot?:SessionSnapshot;livePacket?:boolean;available?:boolean;visible?:boolean}){
+ const canAnimate=available&&visible;
+ const [entering,setEntering]=useState(()=>arrive&&canAnimate&&typeof window!=='undefined'&&
+  !window.matchMedia('(prefers-reduced-motion: reduce)').matches);
+ useLayoutEffect(()=>{
+  if(!entering)return;
+  const preference=window.matchMedia('(prefers-reduced-motion: reduce)');
+  if(!canAnimate||preference.matches){setEntering(false);return;}
+  const changed=(event:MediaQueryListEvent)=>{if(event.matches)setEntering(false);};
+  preference.addEventListener('change',changed);
+  return ()=>preference.removeEventListener('change',changed);
+ },[canAnimate,entering]);
  const appearance=useSpecialistAppearance(row.author);
  const previous=useRef<PilotReplyPresentation&{observed:boolean}>(undefined),binding=pilotSpecialistBinding(row);
  const entry=pilotSpecialistPresentation(row,snapshot,previous.current);
@@ -206,7 +218,10 @@ export function PilotSpecialistReplyView({
    {planState?<PlanReference state={planState}/>:showsTranscript&&!report?null:text?<PilotReplyProse text={text} active={working&&visible&&!awaitingReport} animateInitial={livePacket} cursorAvatar={working&&!awaitingReport?appearance.icon:undefined}/>:report||awaitingReport?null:thinking?<ReplyProcessStatus><LiveTextMotionLabel active={statusMotion} glow className="pilot-specialist-thinking-label">{lakeAvatarThinking[appearance.icon].label}</LiveTextMotionLabel></ReplyProcessStatus>:<ReplyProcessStatus active={statusMotion}>{bodyStatus}</ReplyProcessStatus>}
    {report&&<MessageAttachments message={report} sessionId={report.sessionId}/>}
  </PilotReplyContent>;
- return <section className="ai-chat-message ai-role-assistant pilot-specialist-reply" data-worker-id={row.worker.id} data-task-id={row.worker.task.taskId} data-phase={report?'settled':failure?'incomplete':row.activity.phase} data-report-id={report?.id} aria-label={`${row.author.name}的回复`}>
+ return <section className={`ai-chat-message ai-role-assistant pilot-specialist-reply${entering&&canAnimate?' reply-arrival':''}`}
+  data-worker-id={row.worker.id} data-task-id={row.worker.task.taskId} data-phase={report?'settled':failure?'incomplete':row.activity.phase} data-report-id={report?.id} aria-label={`${row.author.name}的回复`}
+  onFocus={entering?()=>setEntering(false):undefined}
+  onAnimationEnd={entering?event=>{if(event.target===event.currentTarget&&event.animationName==='reply-arrival')setEntering(false);}:undefined}>
   <ReplyIdentity identity={pilotIdentity} author={report?.author??row.author} showBackendName={hasActivity} authorMotion={moving?'working':'still'} nameMotion={statusMotion} onSpecialist={onSpecialist}/>
   {taskLabel&&<small className="pilot-specialist-task-label">{taskLabel}</small>}
   {collapseProcess?[reply,process]:[process,reply]}
@@ -217,16 +232,17 @@ export function PilotSpecialistReplyView({
 }
 
 export function PilotSpecialistConversation({
- rows,connected=true,reportArrives,taskLabels,subscribeWorkerEvents,workerSnapshots,...props
-}:Omit<SpecialistReplyProps,'row'|'arriveReport'|'taskLabel'>&{
+ rows,connected=true,arriving,reportArrives,taskLabels,subscribeWorkerEvents,workerSnapshots,...props
+}:Omit<SpecialistReplyProps,'row'|'arrive'|'arriveReport'|'taskLabel'>&{
  rows:PilotSpecialistRow[];connected?:boolean;reportArrives?:(id:string)=>boolean;
+ arriving?:ReadonlySet<string>;
  taskLabels?:ReadonlyMap<string,string>;subscribeWorkerEvents?:SubscribePilotWorkerEvents;
  workerSnapshots?:ReadonlyMap<string,SessionSnapshot>;
 }){
  const visible=usePageVisible();
  if(!rows.length)return null;
  return <div className="pilot-specialist-conversation">{rows.map(row=>{
-  const replyProps={...props,row,arriveReport:!!row.finalReport&&reportArrives?.(row.finalReport.id),taskLabel:taskLabels?.get(row.worker.id)};
+  const replyProps={...props,row,arrive:arriving?.has(row.worker.id),arriveReport:!!row.finalReport&&reportArrives?.(row.finalReport.id),taskLabel:taskLabels?.get(row.worker.id)};
   return workerSnapshots
    ? <PilotSpecialistReplyView key={row.worker.id} {...replyProps} snapshot={workerSnapshots.get(row.worker.sessionId)}
       visible={visible} available={connected} onSpecialist={props.onSpecialist??props.onInspectSpecialist}/>
