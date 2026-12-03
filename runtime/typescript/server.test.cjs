@@ -1160,6 +1160,25 @@ function superReply(request, mode, home) {
       if(names.filter(n=>n===read).length<2)return call(read,readArgs);
       return {content:'配置已按保存回执更新。'};
     }
+    if(mode==='super-config-resource-group'){
+      const query='对话验证集群',read='list_resource_config',write='manage_resource';
+      const messages=request.messages.slice(currentStart),calls=messages.flatMap(message=>message.tool_calls??[]);
+      const action={新建:'create',修改:'update',删除:'delete',恢复:'restore'}[event.text.slice(0,2)];
+      const changeTarget=event.text.includes('连接目标');
+      if(!names.includes(read))return call(read,{query,include_deleted:true});
+      const result=name=>content(messages.find(message=>message.role==='tool'&&message.tool_call_id===calls.find(invocation=>invocation.function.name===name)?.id));
+      const catalog=JSON.parse(result(read));
+      const item=catalog.items.find(row=>row.name===query&&!!row.deleted===(action==='restore'));
+      if(!action)return {content:item?`已查到${item.name}，命名空间 ${item.settings.namespace}。`:'当前项目没有该资源。'};
+      if(names.includes(write)){
+       if(changeTarget){assert.match(result(write),/请在 Lake 客户端更新已保存凭据的连接目标/);return {content:'请在客户端资源设置更新连接目标。'};}
+       return {content:'已按保存回执更新项目资源。'};
+      }
+      const source={event_id:event.id,part_key:'group-resource',quote:event.text,entity:'resource',action};
+      if(action==='create')return call(write,{...source,kind:'kubernetes',name:query,expected_revision:catalog.create_revision});
+      const settings=changeTarget?{endpoint:'https://other.fixture.invalid:6443'}:{namespace:'qa'};
+      return call(write,{...source,id:item.id,expected_revision:item.revision,...(action==='update'&&{settings})});
+    }
     if(mode==='super-meta-config'){
       const messages=request.messages.slice(currentStart),calls=messages.flatMap(message=>message.tool_calls??[]);
       const result=name=>{const id=calls.findLast(item=>item.function.name===name)?.id;const message=messages.findLast(item=>item.role==='tool'&&item.tool_call_id===id);return message?JSON.parse(content(message)):undefined;};
@@ -3267,6 +3286,57 @@ test("a browser group Worker uses inherited MCP including mutations with local a
   assert.deepEqual((await replacement()).turns,[]);
   await f.api(revokedAi+"/decision","POST",{id:oldApproval.id,accept:true},409);
   assert.equal(mcp.requests.filter(entry=>entry.rpc.method==="tools/call").length,1);
+});
+
+test('a browser group and the desktop group share project resource CRUD through Pilot',async t=>{
+ if(!browserTaskListenerAvailable(t))return;
+ const f=await fixture(t,'super-config-resource-group'),{group,project,invite}=await browserTaskGroup(f);
+ const name='对话验证集群',ai='/api/sessions/'+group.sessionId+'/ai',preferences='/api/sessions/'+project.routerSessionId+'/ai/configure';
+ const lookup=async()=>(await f.api('/api/catalog')).resources.find(resource=>resource.name===name);
+ await f.api(preferences,'POST',{silentReadFiles:true,silentWriteFiles:false});
+ const guest=await invite();let sequence=0;
+ const send=async text=>guest('/api/chat',{text,requestId:'browser-resource-'+(++sequence)},202);
+ const settled=id=>until(guest,page=>page.turns[0]?.id===id&&page.turns[0].state==='answered');
+ const {id}=await send('新建 Kubernetes 资源 '+name);
+ const waiting=await until(guest,page=>page.turns[0]?.id===id&&page.turns[0].state==='waiting_approval');
+ assert.equal(waiting.turns[0].pilot.status,'waiting_approval');assert.equal(await lookup(),undefined);
+ const {pending}=await f.api(ai);assert.equal(pending.call.name,'manage_resource');
+ await f.api(ai+'/decision','POST',{id:pending.id,accept:true});await settled(id);
+ const draft=await lookup();assert.equal(draft.kind,'kubernetes');assert.equal(draft.status,'unavailable');
+ await f.api(preferences,'POST',{silentReadFiles:true,silentWriteFiles:true});
+ await f.api('/api/sessions/'+group.sessionId+'/messages','POST',{text:'修改'+name+'的命名空间为 qa'},202);
+ await until(lookup,resource=>resource?.settings?.namespace==='qa');
+ await until(()=>f.api(ai),view=>view.status==='completed');
+ const secret='synthetic-group-cluster-token';
+ const saved=await f.api('/api/resources/'+draft.id,'PATCH',{settings:{endpoint:'https://cluster.fixture.invalid:6443',authMethod:'token',token:secret}});
+ assert.equal(saved.status,'available');assert.equal(saved.settings.namespace,'qa');
+ const read=await settled((await send('查看'+name)).id);
+ assert.match(read.turns[0].replies[0].text,/命名空间 qa/);
+ await settled((await send('修改'+name+'的连接目标')).id);
+ assert.equal((await lookup()).settings.endpoint,saved.settings.endpoint);
+ await settled((await send('删除'+name)).id);
+ assert.equal(await lookup(),undefined);
+ assert.equal(f.app.store.list('navigationTrash').find(record=>record.id===draft.id).kind,'resource');
+ await settled((await send('恢复'+name)).id);
+ assert.equal((await lookup()).id,draft.id);
+ await f.api(preferences,'POST',{silentWriteFiles:false});
+ const queued=(await send('删除'+name)).id;
+ await until(guest,page=>page.turns[0]?.id===queued&&page.turns[0].state==='waiting_approval');
+ const stale=(await f.api(ai)).pending;
+ const replacement=await invite();
+ await guest('/api/chat',undefined,401);
+ assert.deepEqual((await replacement()).turns,[]);
+ await f.api(ai+'/decision','POST',{id:stale.id,accept:true},409);
+ assert.equal((await lookup()).id,draft.id);
+ const browserRequests=f.requests.filter(request=>request.messages.some(message=>message.role==='system'&&String(message.content).includes('browser guest conversation')));
+ assert.ok(browserRequests.length&&browserRequests.every(request=>{
+  const names=request.tools.map(tool=>tool.function.name);
+  return names.includes('manage_resource')&&names.includes('list_resource_config')&&!names.includes('manage_mcp')&&!names.includes('manage_skill');
+ }));
+ assert.ok(!JSON.stringify(f.requests).includes(secret));
+ assert.ok(!JSON.stringify(f.requests).includes(saved.settings.credentialRef));
+ assert.equal(f.app.store.list('superWorkers').length,0);
+ assert.equal(f.app.store.list('superOperations').length,0);
 });
 
 test("explicit MCP service opt-out overrides global inheritance and a stale inheritance edit cannot widen scope", async (t) => {

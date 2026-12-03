@@ -195,7 +195,7 @@ export class BrowserGroupAccess {
               id: message.instructionId,
               text: message.text,
               createdAt: message.createdAt,
-              state: message.state === "waiting_approval" ? "waiting_approval" :
+              state: message.state === "waiting_approval" || pilot?.status === "waiting_approval" ? "waiting_approval" :
                 ["routing", "running"].includes(message.state) ? "pending" :
                 ["replied", "waiting_input"].includes(message.state) ? "answered" : "failed",
               timing: timing && {startedAt: timing.startedAt, finishedAt: timing.finishedAt, status: timing.status},
