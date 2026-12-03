@@ -9,6 +9,7 @@ import {awaitingPilotReport,pilotSpecialistBinding,pilotSpecialistPresentation,p
 import {pilotIdentity} from './superAgentPresentation';
 import {ReplyIdentity} from './ReplyIdentity';
 import {AssistantMarkdown} from './AssistantMarkdown';
+import {specialistReportMarkdown} from './assistantProse';
 import {ReplyProcessStatus} from './ReplyProcessStatus';
 import {usePageVisible} from './usePageVisible';
 import {conversationPlanEntry} from './planConversation';
@@ -162,7 +163,7 @@ export function PilotSpecialistReplyView({
  const reportEntry=report?conversationPlanEntry({id:report.id,at:report.createdAt,message:report},{planMode:snapshot?.conversationMode==='plan',live:false,currentPlanId:snapshot?.ai?.proposedPlan?.id}):undefined;
  const projected=reportEntry??(entry?.card?conversationPlanEntry({id:entry.card.id,at:entry.createdAt,card:entry.card},{planMode:snapshot?.conversationMode==='plan',live:moving,currentPlanId:snapshot?.ai?.proposedPlan?.id}):undefined);
  const failure=report?undefined:pilotWorkerFailure(row.worker);
- const text=failure??(projected?.card?.type==='plan_reference'?'':report?planMarkdown(report.text):
+ const text=failure??(projected?.card?.type==='plan_reference'?'':report?specialistReportMarkdown(planMarkdown(report.text)):
   specialistInterimText(entry?.card?.content??''));
  useLayoutEffect(()=>{
   if(entry?.reply?.turnId)onObservedTurn?.(row,entry.reply.turnId);
@@ -216,14 +217,19 @@ export function PilotSpecialistReplyView({
 }
 
 export function PilotSpecialistConversation({
- rows,connected=true,reportArrives,taskLabels,subscribeWorkerEvents,...props
+ rows,connected=true,reportArrives,taskLabels,subscribeWorkerEvents,workerSnapshots,...props
 }:Omit<SpecialistReplyProps,'row'|'arriveReport'|'taskLabel'>&{
  rows:PilotSpecialistRow[];connected?:boolean;reportArrives?:(id:string)=>boolean;
  taskLabels?:ReadonlyMap<string,string>;subscribeWorkerEvents?:SubscribePilotWorkerEvents;
+ workerSnapshots?:ReadonlyMap<string,SessionSnapshot>;
 }){
+ const visible=usePageVisible();
  if(!rows.length)return null;
- return <div className="pilot-specialist-conversation">{rows.map(row=><PilotSpecialistReply
-  {...props} key={row.worker.id} row={row} connected={connected} subscribeWorkerEvents={subscribeWorkerEvents}
-  arriveReport={!!row.finalReport&&reportArrives?.(row.finalReport.id)} taskLabel={taskLabels?.get(row.worker.id)}
- />)}</div>;
+ return <div className="pilot-specialist-conversation">{rows.map(row=>{
+  const replyProps={...props,row,arriveReport:!!row.finalReport&&reportArrives?.(row.finalReport.id),taskLabel:taskLabels?.get(row.worker.id)};
+  return workerSnapshots
+   ? <PilotSpecialistReplyView key={row.worker.id} {...replyProps} snapshot={workerSnapshots.get(row.worker.sessionId)}
+      visible={visible} available={connected} onSpecialist={props.onSpecialist??props.onInspectSpecialist}/>
+   : <PilotSpecialistReply key={row.worker.id} {...replyProps} connected={connected} subscribeWorkerEvents={subscribeWorkerEvents}/>;
+ })}</div>;
 }

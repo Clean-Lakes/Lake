@@ -25,6 +25,8 @@ import type { GatewaySpecialistRef, GatewayConnection, GatewayMessage, GatewayMe
 import { activeResourceGrants } from "./gateway";
 import { resolveGatewayResourceScope } from "./gateway-approvals";
 import { isCurrentBrowserGroupShare } from "./browser-group-access";
+import { browserGroupProcess, browserToolActivity } from "./browser-group-process";
+import type { AIView, BrowserGroupWorker, ReplyTiming } from "../../web-agent/shared/contracts";
 import type { AgentHost, HostProfile, HostToolContext, TurnOutcome } from "./agent-host";
 import {TaskDeadlineReached} from "./task-deadline";
 import {chooseSpecialistExecution,isExternalModelId,specialistExecutionOptions,type SpecialistExecutionOption} from './specialist-execution';
@@ -4012,6 +4014,65 @@ export class LakeSuperagent implements AgentHost {
   private gatewayMessageView(event:InputEvent):GatewayMessage {
     return {...this.instructionView(event),text:event.payload,createdAt:event.receivedAt,connectionId:event.external!.connectionId!,
       threadId:event.external!.threadId!,...(event.external?.threadTitle&&{threadTitle:event.external.threadTitle}),...(event.replyTo&&{replyTo:event.replyTo})};
+  }
+  browserGroupProgress(message:GatewayMessage, view:AIView, timing?:ReplyTiming) {
+    const event=this.store.require<InputEvent>('superInputs',message.eventId);
+    if(event.external?.kind!=='web'||event.external.connectionId!==message.connectionId||event.messageId!==message.instructionId||
+      event.sessionId!==view.session)
+      throw new HttpError(404,'消息不属于当前浏览器会话');
+    const redact=(value:string)=>this.agents.redact(value);
+    const routing=this.gatewayScope(event.sessionId)?.id===event.id&&view.sourceMessageIds?.includes(event.messageId);
+    const sourceCard=view.cards.findLast(card=>(card.data as {source_message_id?:string})?.source_message_id===event.messageId);
+    const pilotRoot=routing?view.rootTurnId:this.store.get<GatewayReply>('superGatewayReplies',event.id)?.rootTurnId ??
+      (sourceCard?.data as {root_turn_id?:string}|undefined)?.root_turn_id;
+    const pilot=typeof pilotRoot==='string'?browserGroupProcess(view,pilotRoot,{
+      status:routing?view.status:timing?.status??'completed',
+      turnStartedAt:timing?.startedAt,turnFinishedAt:timing?.finishedAt,
+    },redact,{messageId:event.messageId}):undefined;
+    const activityByReport=new Map<string,CodexActivityItem[]>();
+    const workers=message.tasks.flatMap(({taskId}):BrowserGroupWorker[]=>{
+      const goal=this.ledger.get(taskId), worker=this.store.get<Worker>('superWorkers',goal.workerId);
+      if(!worker||worker.inline||worker.projectId!==event.projectId)return [];
+      const origin=this.store.get<InputEvent>('superInputs',worker.sourceEventId);
+      if(!origin||origin.external?.kind!=='web'||origin.sessionId!==event.sessionId||!this.sameGatewayThread(event,origin))return [];
+      const reply=message.replies.find(item=>item.specialist?.memberId===worker.id&&item.webMessage?.id);
+      const saved=reply?.webMessage?.id&&this.store.get<Message>('messages',reply.webMessage.id);
+      const report=saved&&saved.sessionId===event.sessionId&&saved.author?.workerId===worker.id&&saved.author.sessionId===worker.sessionId&&
+        (!saved.replyToMessageId||saved.replyToMessageId===event.messageId)?this.reportMessage(saved):undefined;
+      const current=this.workerView(worker,[]);
+      const live=current.activity;
+      const activity=live?.sourceMessageId===event.messageId&&live.sourceSessionId===event.sessionId
+        ? {phase:live.phase,label:redact(live.label),toolName:live.toolName,updatedAt:live.updatedAt}:undefined;
+      const awaiting=current.pilotReport&&this.reportSourceEventId(worker,worker.invocationInputIds??worker.settledInputIds)===event.id
+        ? current.pilotReport:undefined;
+      if(!report&&!activity&&!awaiting)return [];
+      if(report?.codexActivity?.length)activityByReport.set(report.id,browserToolActivity(report.codexActivity,redact));
+      const workerView=this.store.view(worker.sessionId);
+      const root=report?.author?.rootTurnId ?? ((awaiting||activity&&activity.phase!=='queued')&&
+        Date.parse(workerView.turnStartedAt??'')>=Date.parse(event.receivedAt)?workerView.rootTurnId:undefined);
+      const sameInvocation=root===workerView.rootTurnId;
+      const process=root?browserGroupProcess(workerView,root,{
+        status:report?'completed':workerView.status,
+        turnStartedAt:sameInvocation?workerView.turnStartedAt:undefined,
+        turnFinishedAt:sameInvocation?workerView.turnFinishedAt:undefined,
+      },redact,{taskId:goal.id,displayId:worker.id}):undefined;
+      const backend=report?.author?.execution??this.workerBackend(worker);
+      const runs=(process?.cards??[]).flatMap(card=>{
+        if((card.data as {source?:string})?.source!=='external_agent')return [];
+        const run=this.store.get<ExternalRun>('acpRuns',card.id);
+        if(!run||run.purpose!=='worker'||run.rootTurnId!==root||run.sessionId!==worker.sessionId||run.taskId!==goal.id)return [];
+        return [{id:run.id,agent:run.agent,runtimeKind:run.runtimeKind,state:run.state,dispatchPhase:run.dispatchPhase,
+          scope:'worker' as const,createdAt:run.createdAt,updatedAt:run.updatedAt,usage:null}];
+      });
+      const state=report&&root!==workerView.rootTurnId?'completed':this.memberState(goal);
+      return [{id:worker.id,roleId:worker.roleId,roleName:worker.roleSnapshot.name,avatarId:worker.roleSnapshot.avatarId,
+        assignmentState:report?'parked':worker.state,activity,process,
+        task:{title:redact(goal.title),state,revision:goal.revision,deadlineAt:goal.deadlineAt,updatedAt:goal.updatedAt},
+        pilotReport:report?{messageId:report.id,executionSettled:true}:awaiting,
+        execution:{backend:backend.kind==='acp'?{kind:'acp',agent:backend.agent}:{kind:'native'},source:'specialist_default',
+          assignedAt:worker.createdAt,runs,totalRuns:runs.length}}];
+    });
+    return {pilot,workers,activityByReport};
   }
   async gatewayMessageStatus(connectionId:string,messageId:unknown,waitSeconds=0,guard?:()=>void):Promise<GatewayMessage> {
     if(!Number.isSafeInteger(waitSeconds)||waitSeconds<0||waitSeconds>60)throw new HttpError(400,'waitSeconds 须为 0–60 的整数');

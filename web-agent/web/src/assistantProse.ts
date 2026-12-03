@@ -6,6 +6,22 @@ type ProseNode = {
   data?: {hProperties?: Record<string, unknown>};
 };
 
+/** Give long, single-line legacy reports paragraph breaks at sentence boundaries. */
+export function specialistReportMarkdown(text: string): string {
+  if (text.length < 240 || /[\r\n`*\[\]<>\\]/u.test(text)) return text;
+  const paragraphs: string[] = [];
+  let start = 0;
+  for (const end of text.matchAll(/[。！？]+[”’」』】）]*(?=\s*[^\s。！？ ”’」』】）])/gu)) {
+    const offset = end.index! + end[0].length;
+    paragraphs.push(text.slice(start, offset).trim());
+    start = offset;
+  }
+  if (!paragraphs.length) return text;
+  const tail = text.slice(start).trim();
+  if (tail) paragraphs.push(tail);
+  return paragraphs.join("\n\n");
+}
+
 // Models sometimes use the legal section shorthand in Chinese document
 // references. Spell it out in prose without changing stored Markdown or code.
 function sectionReferences(text: string): string {

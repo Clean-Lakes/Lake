@@ -168,7 +168,8 @@ export class BrowserGroupAccess {
       const group = this.group(share.projectId, share.sessionId);
       if (request.method === "GET") {
         const page = this.superagent.gatewayMessages(share.id, { cursor: url.searchParams.get("cursor") ?? undefined });
-        const timings = new Map(this.store.view(share.sessionId).replyTimings?.map(timing => [timing.messageId, timing]));
+        const pilotView = this.store.view(share.sessionId);
+        const timings = new Map(pilotView.replyTimings?.map(timing => [timing.messageId, timing]));
         const roster = group.roleIds.flatMap(roleId => {
           const role = this.store.get<{ name: string; projectId: string; avatarId?: LakeAvatarName; deletedAt?: string }>("superRoles", roleId);
           return role?.projectId === share.projectId && !role.deletedAt
@@ -180,6 +181,7 @@ export class BrowserGroupAccess {
           roster,
           turns: page.messages.map(message => {
             const timing = timings.get(message.instructionId);
+            const { pilot, workers, activityByReport } = this.superagent.browserGroupProgress(message, pilotView, timing);
             const elapsedMs = timing?.status === "completed" ? Date.parse(timing.finishedAt) - Date.parse(timing.startedAt) : NaN;
             const pilotDuration = Number.isFinite(elapsedMs) && elapsedMs >= 0 ? elapsedMs : undefined;
             return {
@@ -190,6 +192,8 @@ export class BrowserGroupAccess {
                 ["routing", "running"].includes(message.state) ? "pending" :
                 ["replied", "waiting_input"].includes(message.state) ? "answered" : "failed",
               timing: timing && {startedAt: timing.startedAt, finishedAt: timing.finishedAt, status: timing.status},
+              pilot,
+              ...(workers.length && { workers }),
               rounds: message.conversations?.filter(round => round.kind !== "task-summary" && round.sessionId === share.sessionId && round.sourceMessageId === message.instructionId)
                 .map(({id, state, createdAt, deadlineAt, summaryRequested, summaryMessageId, members}) => ({
                   id, state, createdAt, deadlineAt, summaryRequested, summaryMessageId,
@@ -202,6 +206,7 @@ export class BrowserGroupAccess {
                   author: reply.roleName ?? "Pilot",
                   text: reply.text,
                   specialist: reply.specialist,
+                  codexActivity: reply.webMessage?.id ? activityByReport.get(reply.webMessage.id) : undefined,
                   durationMs: reply.from === "pilot" && !reply.conversationId ? pilotDuration : reply.durationMs,
                 })),
             };

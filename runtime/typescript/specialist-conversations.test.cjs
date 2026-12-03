@@ -77,7 +77,7 @@ async function fixture(t,{count=6,failRole,hold=false,acp=false,acpScenario='con
   app.agents.external.launch=async(_profile,directory,_signal,mcp,model)=>{
    launches.push({mcp,model});
    return {executable:process.execPath,args:[join(__dirname,'test-fixtures/codex-app-server.cjs')],cwd:directory,env:{LAKE_TEST_ACP_SCENARIO:acpScenario,LAKE_TEST_ACP_SOCKET:mcp?.args.at(-1),
-    ...(acpScenario==='group-partial-continuation'&&{LAKE_TEST_ACP_RELEASE_FILE:join(home,'release-first-report')})},observed:{model:model??'gpt-6.1-sol',modelProvider:'fixture',reasoningEffort:'max',authenticated:true,authMode:'chatgpt'}};
+    ...(['group-partial-continuation','group-browser-progress'].includes(acpScenario)&&{LAKE_TEST_ACP_RELEASE_FILE:join(home,'release-first-report')})},observed:{model:model??'gpt-6.1-sol',modelProvider:'fixture',reasoningEffort:'max',authenticated:true,authMode:'chatgpt'}};
   };
   await registry.save(project.id,'codex',{enabled:true,expectedRevision:0,nodePath:process.execPath});
   await app.agents.external.probe(project.id,'codex',AbortSignal.timeout(5000));
@@ -499,6 +499,50 @@ test('an explicit group invitation uses text-only Codex for the selected roster'
  assert.equal(new Set(runs.map(run=>run.externalSessionId)).size,2);
  assert.ok(runs.every(run=>run.purpose==='conversation'&&run.conversationId===round.id));
  assert.deepEqual(f.app.store.messages(f.pilot.routerSessionId),[]);
+});
+
+test('a browser group shares the actual coordinator and specialist process on the originating turn',async t=>{
+ const lan=Object.values(networkInterfaces()).flat().some(address=>address.family==='IPv4'&&!address.internal&&
+  /^(10\.|172\.(1[6-9]|2[0-9]|3[01])\.|192\.168\.)/.test(address.address));
+ if(!lan){t.skip('a private LAN address is required for the browser listener');return;}
+ const f=await fixture(t,{count:2,acp:true,acpScenario:'group-browser-progress',pilotReply:({event,reply})=>
+  reply.some(message=>message.role==='tool')?{content:'已请核对专员处理。'}:
+   toolCall('route_work',{event_id:event.id,part_key:'inspect',action:'create',role_id:'role-0',
+    title:'核对项目目录',quote:event.text,reason:'查询项目目录'},'dispatch-'+event.id)});
+ const group=await f.api(f.path+'/groups','POST',{title:'共享执行验证群',roleIds:['role-0','role-1'],requestId:'browser-process-group'},201);
+ const view=f.app.store.view(group.sessionId);
+ view.cards.push({id:'private-route',type:'message',status:'completed',at:new Date().toISOString(),
+  content:'PRIVATE_WORKBENCH_PROCESS',data:{root_turn_id:'private-root',source_message_id:'private-message'}});
+ f.app.store.put('views',group.sessionId,view);
+ const link=new URL((await f.api(f.path+'/groups/'+group.sessionId+'/browser-access','POST',{})).inviteUrl);
+ async function guest(input){
+  const response=await fetch(link.origin+'/api/chat',{method:input?'POST':'GET',
+   headers:{Authorization:'Bearer '+link.hash.slice(1),...(input&&{'Content-Type':'application/json'})},
+   body:input&&JSON.stringify(input)});
+  assert.equal(response.status,input?202:200);
+  return response.json();
+ }
+ const sent=await guest({text:'请核对项目目录。',requestId:'browser-process-fixture'});
+ const live=await until(guest,page=>page.turns[0]?.workers?.[0]?.process?.cards.some(card=>
+  card.data?.codex_activity?.some(item=>item.kind==='integration'&&item.status==='completed')));
+ const [turn]=live.turns,[worker]=turn.workers;
+ assert.equal(turn.id,sent.id);
+ assert.equal(turn.state,'pending');
+ assert.equal(turn.timing.status,'completed');
+ assert.ok(turn.pilot.cards.some(card=>card.title==='route_work'));
+ assert.equal(worker.roleId,'role-0');
+ assert.equal(worker.execution.backend.agent,'codex');
+ const operation=worker.process.cards.find(card=>card.data?.source==='external_agent');
+ assert.ok(operation.data.codex_activity.some(item=>item.kind==='text'&&item.text==='正在核对项目目录。'));
+ assert.doesNotMatch(JSON.stringify(live),/PRIVATE_WORKBENCH_PROCESS|external_session_id|"arguments"|"output"/);
+ const savedWorker=(await f.api(f.path)).workers.find(row=>row.id===worker.id);
+ assert.ok(!JSON.stringify(live).includes(savedWorker.sessionId));
+ await writeFile(join(f.app.store.home,'release-first-report'),'release');
+ const settled=await until(guest,page=>page.turns[0]?.replies.some(reply=>reply.specialist?.roleId==='role-0'));
+ const report=settled.turns[0].replies.find(reply=>reply.specialist);
+ assert.equal(report.text,'项目目录已核对。\n\n### 核对结果\n\n- 已读取项目文件清单。\n\n### 待确认\n\n- 文件内容待逐项核对。');
+ assert.ok(report.codexActivity.some(item=>item.kind==='integration'&&item.status==='completed'));
+ assert.equal(settled.turns[0].workers[0].pilotReport.messageId,report.id);
 });
 
 test('group Pilot runs Codex work for a member and keeps the task, events and report in that group',async t=>{
