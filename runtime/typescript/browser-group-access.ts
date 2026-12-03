@@ -1,10 +1,10 @@
-import { createHash, randomBytes, timingSafeEqual } from "node:crypto";
+import { createHash, createHmac, randomBytes, timingSafeEqual } from "node:crypto";
 import { readFile, realpath } from "node:fs/promises";
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
 import { extname, join, sep } from "node:path";
 import type { BrowserGroupAccessState, BrowserGroupChat } from "../../web-agent/shared/contracts";
 import type { LakeAvatarName } from "../../web-agent/shared/specialist-avatars";
-import { detectLanIPv4, isLocalOrPrivateIPv4 } from "./gateway-ingress";
+import { detectLanIPv4, localOrPrivateIPv4 } from "./gateway-ingress";
 import type { LakeSecurity } from "./security";
 import { HttpError, id, type LakeStore } from "./store";
 import type { LakeSuperagent } from "./superagent";
@@ -155,7 +155,8 @@ export class BrowserGroupAccess {
       "default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self'; connect-src 'self'; base-uri 'none'; frame-ancestors 'none'; form-action 'none'");
     try {
       const origin = this.origin;
-      if (!origin || request.headers.host !== origin.host || !isLocalOrPrivateIPv4(request.socket.remoteAddress) ||
+      const sourceAddress = localOrPrivateIPv4(request.socket.remoteAddress);
+      if (!origin || request.headers.host !== origin.host || !sourceAddress ||
           request.headers.origin && request.headers.origin !== origin.origin)
         throw new HttpError(403, "请通过 Lake 群聊的内网邀请链接访问");
       const url = new URL(request.url ?? "/", origin);
@@ -166,8 +167,13 @@ export class BrowserGroupAccess {
       }
       const share = this.authenticate(request);
       const group = this.group(share.projectId, share.sessionId);
+      // Keep the thread stable across restarts without storing the source IP.
+      const threadId = createHmac("sha256", share.id).update(sourceAddress).digest("hex");
+      const expectedThread = request.headers["x-lake-chat-thread"];
+      if (expectedThread !== undefined && expectedThread !== threadId)
+        throw new HttpError(409, "浏览器会话已切换，请在当前会话重试");
       if (request.method === "GET") {
-        const page = this.superagent.gatewayMessages(share.id, { cursor: url.searchParams.get("cursor") ?? undefined });
+        const page = this.superagent.gatewayMessages(share.id, { threadId, cursor: url.searchParams.get("cursor") ?? undefined });
         const pilotView = this.store.view(share.sessionId);
         const timings = new Map(pilotView.replyTimings?.map(timing => [timing.messageId, timing]));
         const roster = group.roleIds.flatMap(roleId => {
@@ -176,6 +182,7 @@ export class BrowserGroupAccess {
             ? [{ roleId, roleName: role.name, avatarId: role.avatarId }] : [];
         });
         const view: BrowserGroupChat = {
+          threadId,
           title: this.store.session(share.sessionId).title,
           members: roster.map(member => member.roleName),
           roster,
@@ -221,7 +228,9 @@ export class BrowserGroupAccess {
           this.group(share.projectId, share.sessionId);
         };
         const input = await this.readMessage(request);
-        const message = await this.superagent.sendBrowserGroupMessage(share.projectId, share.sessionId, share.id, input, guard);
+        const message = await this.superagent.sendBrowserGroupMessage({
+          projectId: share.projectId, sessionId: share.sessionId, shareId: share.id, threadId,
+        }, input, guard);
         json(response, 202, { id: message.id });
       } else throw new HttpError(405, "不支持此群聊请求");
     } catch (error) {

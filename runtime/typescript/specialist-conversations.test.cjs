@@ -1,6 +1,6 @@
 const test=require('node:test');
 const assert=require('node:assert/strict');
-const {createServer}=require('node:http');
+const {createServer,request:httpRequest}=require('node:http');
 const {mkdtemp,mkdir,writeFile,realpath,rm}=require('node:fs/promises');
 const {networkInterfaces,tmpdir}=require('node:os');
 const {join}=require('node:path');
@@ -147,7 +147,9 @@ test('LAN browser invitations bind to one group and isolate its dialogue',async 
  await guest({route:'/api/sessions/'+other.sessionId+'/snapshot',status:404});
  await guest({route:'/api/gateway/connections',status:404});
  await f.api('/api/settings/gateway/connections','GET',undefined,401,token);
- assert.deepEqual(await guest(),{title:group.title,members:roster.map(member=>member.roleName),roster,turns:[]});
+ const empty=await guest();
+ assert.match(empty.threadId,/^[a-f0-9]{64}$/);
+ assert.deepEqual(empty,{threadId:empty.threadId,title:group.title,members:roster.map(member=>member.roleName),roster,turns:[]});
  await guest({input:{text:'你好',requestId:'guest-invalid',sessionId:other.sessionId},status:400});
  const hello={text:'你好',requestId:'guest-message-01'};
  const [sent,retry]=await Promise.all([guest({input:hello,status:202}),guest({input:hello,status:202})]);
@@ -501,31 +503,63 @@ test('an explicit group invitation uses text-only Codex for the selected roster'
  assert.deepEqual(f.app.store.messages(f.pilot.routerSessionId),[]);
 });
 
-test('a browser group shares the actual coordinator and specialist process on the originating turn',async t=>{
+test('a browser group isolates messages, execution steps and reports by source IP',async t=>{
  const lan=Object.values(networkInterfaces()).flat().some(address=>address.family==='IPv4'&&!address.internal&&
   /^(10\.|172\.(1[6-9]|2[0-9]|3[01])\.|192\.168\.)/.test(address.address));
  if(!lan){t.skip('a private LAN address is required for the browser listener');return;}
- const f=await fixture(t,{count:2,acp:true,acpScenario:'group-browser-progress',pilotReply:({event,reply})=>
-  reply.some(message=>message.role==='tool')?{content:'已请核对专员处理。'}:
-   toolCall('route_work',{event_id:event.id,part_key:'inspect',action:'create',role_id:'role-0',
-    title:'核对项目目录',quote:event.text,reason:'查询项目目录'},'dispatch-'+event.id)});
+ const firstText='请核对项目目录。',secondText='访客 B 的独立请求。',reviewText='回顾刚才的记录。';
+ const f=await fixture(t,{count:2,acp:true,acpScenario:'group-browser-progress',pilotReply:({event,reply})=>{
+  if(event.text!==firstText)return {content:`已收到 ${event.text}`};
+  if(reply.some(message=>message.role==='tool'))return {content:'已请核对专员处理。'};
+  return toolCall('route_work',{event_id:event.id,part_key:'inspect',action:'create',role_id:'role-0',
+   title:'核对项目目录',quote:event.text,reason:'查询项目目录'},'dispatch-'+event.id);
+ }});
  const group=await f.api(f.path+'/groups','POST',{title:'共享执行验证群',roleIds:['role-0','role-1'],requestId:'browser-process-group'},201);
  const view=f.app.store.view(group.sessionId);
  view.cards.push({id:'private-route',type:'message',status:'completed',at:new Date().toISOString(),
   content:'PRIVATE_WORKBENCH_PROCESS',data:{root_turn_id:'private-root',source_message_id:'private-message'}});
  f.app.store.put('views',group.sessionId,view);
- const link=new URL((await f.api(f.path+'/groups/'+group.sessionId+'/browser-access','POST',{})).inviteUrl);
- async function guest(input){
-  const response=await fetch(link.origin+'/api/chat',{method:input?'POST':'GET',
-   headers:{Authorization:'Bearer '+link.hash.slice(1),...(input&&{'Content-Type':'application/json'})},
-   body:input&&JSON.stringify(input)});
-  assert.equal(response.status,input?202:200);
-  return response.json();
+ const access=f.path+'/groups/'+group.sessionId+'/browser-access';
+ const link=new URL((await f.api(access,'POST',{})).inviteUrl);
+ const {id:shareId}=f.app.store.require('browserGroupShares',group.sessionId);
+ const external={kind:'web',connectionId:shareId,connectionName:'浏览器访客',threadId:shareId,clientMessageId:'legacy-message'};
+ const legacy=f.app.store.addMessage(group.sessionId,'user','LEGACY_SHARED_HISTORY',{external});
+ f.app.store.put('superInputs','legacy-browser-event',{id:'legacy-browser-event',projectId:f.project.id,sessionId:group.sessionId,
+  messageId:legacy.id,payload:legacy.text,external,disposition:'routed',receivedAt:legacy.createdAt,revision:1,ignoreMemory:true});
+ function client(localAddress){
+  return async ({input,headers,route='/api/chat',status=input?202:200}={})=>{
+   const response=await new Promise((resolve,reject)=>{
+    const req=httpRequest(new URL(route,link),{localAddress,agent:false,method:input?'POST':'GET',
+     headers:{Authorization:'Bearer '+link.hash.slice(1),...(input&&{'Content-Type':'application/json'}),...headers}},resolve);
+    req.on('error',reject).end(input&&JSON.stringify(input));
+   });
+   assert.equal(response.statusCode,status);
+   const chunks=[];for await(const chunk of response)chunks.push(chunk);
+   return JSON.parse(Buffer.concat(chunks).toString());
+  };
  }
- const sent=await guest({text:'请核对项目目录。',requestId:'browser-process-fixture'});
+ const guest=client(link.hostname),otherGuest=client('127.0.0.1');
+ const [first,second]=await Promise.all([guest(),otherGuest()]);
+ assert.notEqual(first.threadId,second.threadId);
+ assert.deepEqual(first.turns,[]);
+ assert.deepEqual(second.turns,[]);
+ const requestId='browser-process-fixture';
+ const firstInput={text:firstText,requestId},secondInput={text:secondText,requestId};
+ const [sent,otherSent]=await Promise.all([guest({input:firstInput}),otherGuest({input:secondInput})]);
+ assert.notEqual(sent.id,otherSent.id);
+ assert.deepEqual(await guest({input:firstInput}),sent);
+ assert.deepEqual(await otherGuest({input:secondInput}),otherSent);
+ const otherView=await until(otherGuest,page=>page.turns[0]?.state==='answered');
+ assert.deepEqual(otherView.turns.map(turn=>turn.id),[otherSent.id]);
+ assert.deepEqual(await otherGuest({headers:{'X-Forwarded-For':link.hostname,Forwarded:`for=${link.hostname}`}}),otherView);
+ await otherGuest({route:'/api/chat?cursor='+sent.id,status:400});
+ await otherGuest({input:{text:'来自旧会话的草稿',requestId:'stale-thread-draft'},headers:{'X-Lake-Chat-Thread':first.threadId},status:409});
+ assert.deepEqual(await otherGuest(),otherView);
+
  const live=await until(guest,page=>page.turns[0]?.workers?.[0]?.process?.cards.some(card=>
   card.data?.codex_activity?.some(item=>item.kind==='integration'&&item.status==='completed')));
  const [turn]=live.turns,[worker]=turn.workers;
+ assert.equal(live.turns.length,1);
  assert.equal(turn.id,sent.id);
  assert.equal(turn.state,'pending');
  assert.equal(turn.timing.status,'completed');
@@ -543,6 +577,22 @@ test('a browser group shares the actual coordinator and specialist process on th
  assert.equal(report.text,'项目目录已核对。\n\n### 核对结果\n\n- 已读取项目文件清单。\n\n### 待确认\n\n- 文件内容待逐项核对。');
  assert.ok(report.codexActivity.some(item=>item.kind==='integration'&&item.status==='completed'));
  assert.equal(settled.turns[0].workers[0].pilotReport.messageId,report.id);
+ assert.deepEqual(await otherGuest(),otherView);
+ const review=await guest({input:{text:reviewText,requestId:'browser-process-review'},headers:{'X-Lake-Chat-Thread':first.threadId}});
+ const reopened=await until(guest,page=>page.turns[0]?.id===review.id&&page.turns[0].state==='answered');
+ assert.equal(reopened.threadId,first.threadId);
+ assert.deepEqual(reopened.turns.map(turn=>turn.id),[review.id,sent.id]);
+ for(const request of f.requests){
+  const {event}=pilotTurn(request),serialized=JSON.stringify(request);
+  assert.ok(!serialized.includes(legacy.text));
+  assert.ok(!serialized.includes(event.text===secondText?firstText:secondText));
+  if(event.text===secondText)assert.ok(!serialized.includes(report.text));
+  if(event.text===reviewText)assert.ok(serialized.includes(firstText));
+ }
+ const snapshot=await f.api('/api/sessions/'+group.sessionId+'/snapshot');
+ assert.ok([sent.id,otherSent.id,legacy.id,report.id].every(id=>snapshot.messages.some(message=>message.id===id)));
+ await f.api(access,'DELETE');
+ await Promise.all([guest({status:401}),otherGuest({status:401})]);
 });
 
 test('group Pilot runs Codex work for a member and keeps the task, events and report in that group',async t=>{
