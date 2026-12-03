@@ -479,14 +479,26 @@ export type ChatGroup = {
   latest?:{text:string;author?:string};
 };
 export type BrowserGroupAccessState = {enabled:boolean;available:boolean;inviteUrl?:string};
+export type BrowserGroupReply = {
+  author:string;
+  text:string;
+  specialist?:{roleId?:string;avatarId?:LakeAvatarName;agent?:import('./external-agents').StoredExternalAgentId|'native'};
+  durationMs?:number;
+};
 export type BrowserGroupTurn = {
   id:string;
   text:string;
   createdAt:string;
   state:'pending'|'answered'|'failed';
-  replies:{author:string;text:string}[];
+  replies:BrowserGroupReply[];
 };
-export type BrowserGroupChat = {title:string;members:string[];turns:BrowserGroupTurn[];nextCursor?:string};
+export type BrowserGroupChat = {
+  title:string;
+  members:string[];
+  roster?:Pick<ChatGroupMember,'roleId'|'roleName'|'avatarId'>[];
+  turns:BrowserGroupTurn[];
+  nextCursor?:string;
+};
 export type SpecialistQuestion = {author:SpecialistReplyAuthor;taskTitle:string;request:AIQuestionRequest;pilotSessionId?:string};
 export type GatewayApprovalPolicy = 'always_approve' | 'auto_in_scope';
 export type GatewayResourceGrant = {resourceId:string;approvalPolicy?:GatewayApprovalPolicy;expiresAt?:string};
@@ -555,7 +567,8 @@ export type GatewayInstructionStatus = {
   disposition:'pending'|'routed'|'blocked'|'stopped';
   tasks:GatewayInstructionTask[];
   conversations?:SpecialistConversation[];
-  replies:{text:string;taskId?:string;conversationId?:string;roleName?:string;createdAt:string;from:'specialist'|'pilot'}[];
+  replies:{text:string;taskId?:string;conversationId?:string;roleName?:string;createdAt:string;from:'specialist'|'pilot';
+    specialist?:BrowserGroupReply['specialist'];durationMs?:number}[];
   error?:string;
 };
 export type SRESnapshot = {featureVersion:number;enabled:boolean;tasks:SRETask[];pilot?:PilotSettings};

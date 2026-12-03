@@ -4045,8 +4045,15 @@ export class LakeSuperagent implements AgentHost {
       .map(reply => ({ text: reply.text, taskId: reply.author!.taskId, createdAt: reply.createdAt, from: "specialist" as const })) : [];
     const conversations=event.external?.connectionId ? this.store.list<import('../../web-agent/shared/contracts').SpecialistConversation>('superConversations')
       .filter(round=>round.projectId===event.projectId&&round.sourceMessageId===event.messageId).map(round=>this.conversations.read(event.projectId,round.id)) : [];
-    if(conversations.length)for(const reply of this.store.messages(routerSessionId).filter(message=>message.conversation?.sourceMessageId===event.messageId&&conversations.some(round=>round.id===message.conversation!.id)))
-      replies.push({text:reply.text,createdAt:reply.createdAt,from:reply.author?'specialist':'pilot',conversationId:reply.conversation!.id,...(reply.author&&{roleName:reply.author.name})});
+    if(conversations.length)for(const reply of this.store.messages(routerSessionId).filter(message=>message.conversation?.sourceMessageId===event.messageId&&conversations.some(round=>round.id===message.conversation!.id))){
+      const author=reply.author;
+      replies.push({text:reply.text,createdAt:reply.createdAt,from:author?'specialist':'pilot',conversationId:reply.conversation!.id,
+        ...(author&&{roleName:author.name}),
+        ...(event.external?.kind==='web'&&author&&{
+          specialist:{roleId:author.roleId,avatarId:author.avatarId,agent:author.execution?.kind==='acp'?author.execution.agent:author.execution?.kind},
+          durationMs:author.durationMs,
+        })});
+    }
     // A stopped or failed task still delivers its signed notice into the
     // channel. It informs the caller but never counts as a fulfilled reply.
     const cancelled = tasks.some(task => task.goalState === "cancelled");

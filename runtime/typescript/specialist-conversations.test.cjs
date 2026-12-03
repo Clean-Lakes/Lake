@@ -87,7 +87,7 @@ async function fixture(t,{count=6,failRole,hold=false,acp=false,acpScenario='con
  for(const role of roles)app.store.put('superRoles',role.id,role);
  const path=`/api/projects/${project.id}/superagent`;
  const start=()=>api(`/api/sessions/${pilot.routerSessionId}/messages`,'POST',{text:summarize?'全部干员亲自回应，最后请 Pilot 综合各位的意见。':summarize===false?'全部干员给我报数，各自回应即可。':'全部干员给我报数！'},202);
- return {app,api,project,pilot,roles,path,requests,launches,start,release};
+ return {app,api,project,pilot,roles,path,requests,launches,start,release,web};
 }
 
 test('LAN browser invitations bind to one group and expose only the link’s text conversation',async t=>{
@@ -99,6 +99,11 @@ test('LAN browser invitations bind to one group and expose only the link’s tex
    return toolCall('convene_specialists',{event_id:event.id,part_key:'guest-attendance',quote:event.text,instruction:'请各自报数',audience:'all'},'guest-'+event.id);
   return {content:event.text==='全员报数'?'已邀请群成员。':'收到访客问候。'};
  }});
+ const roster=f.roles.slice(0,2).map((role,index)=>{
+  const avatarId=['heron','beaver'][index];
+  f.app.store.put('superRoles',role.id,{...role,avatarId});
+  return {roleId:role.id,roleName:role.name,avatarId};
+ });
  const [group,other]=await Promise.all([
   f.api(f.path+'/groups','POST',{title:'受邀群组',roleIds:f.roles.slice(0,2).map(role=>role.id),requestId:'guest-group'},201),
   f.api(f.path+'/groups','POST',{title:'另一群组',roleIds:f.roles.slice(1).map(role=>role.id),requestId:'other-guest-group'},201),
@@ -127,6 +132,14 @@ test('LAN browser invitations bind to one group and expose only the link’s tex
  const page=await fetch(link.origin);
  assert.match(await page.text(),/guest group fixture/);
  assert.match(page.headers.get('content-security-policy'),/frame-ancestors 'none'/);
+ await mkdir(join(f.web,'providers'));
+ const badge='<svg xmlns="http://www.w3.org/2000/svg"/>';
+ await writeFile(join(f.web,'providers','claude.svg'),badge);
+ await writeFile(join(f.web,'providers','other.svg'),badge);
+ const icon=await fetch(link.origin+'/providers/claude.svg');
+ assert.equal(icon.headers.get('content-type'),'image/svg+xml');
+ assert.equal(await icon.text(),badge);
+ assert.equal((await fetch(link.origin+'/providers/other.svg')).status,404);
  await guest({bearer:null,status:401});
  await guest({bearer:f.app.token,status:401});
  await guest({origin:'http://unrelated.invalid',status:403});
@@ -134,7 +147,7 @@ test('LAN browser invitations bind to one group and expose only the link’s tex
  await guest({route:'/api/sessions/'+other.sessionId+'/snapshot',status:404});
  await guest({route:'/api/gateway/connections',status:404});
  await f.api('/api/settings/gateway/connections','GET',undefined,401,token);
- assert.deepEqual(await guest(),{title:group.title,members:['干员1','干员2'],turns:[]});
+ assert.deepEqual(await guest(),{title:group.title,members:roster.map(member=>member.roleName),roster,turns:[]});
  await guest({input:{text:'你好',requestId:'guest-invalid',sessionId:other.sessionId},status:400});
  const hello={text:'你好',requestId:'guest-message-01'};
  const [sent,retry]=await Promise.all([guest({input:hello,status:202}),guest({input:hello,status:202})]);
@@ -142,10 +155,12 @@ test('LAN browser invitations bind to one group and expose only the link’s tex
  await guest({input:{...hello,text:'内容已改变'},status:409});
  const greeting=await until(guest,value=>value.turns[0]?.state==='answered');
  assert.equal(greeting.turns[0].id,sent.id);
- assert.deepEqual(greeting.turns[0].replies.map(reply=>reply.text),['收到访客问候。']);
+ assert.deepEqual(greeting.turns[0].replies.map(({author,text})=>[author,text]),[['Pilot','收到访客问候。']]);
  await guest({input:{text:'全员报数',requestId:'guest-message-02'},status:202});
  const dialogue=await until(guest,value=>value.turns[0]?.state==='answered'&&value.turns.length===2);
- assert.deepEqual(dialogue.turns[0].replies.filter(reply=>reply.author!=='Pilot').map(reply=>reply.author).sort(),['干员1','干员2']);
+ const specialistReplies=dialogue.turns[0].replies.filter(reply=>reply.specialist).sort((a,b)=>a.author.localeCompare(b.author));
+ assert.deepEqual(specialistReplies.map(({author,specialist})=>({author,...specialist})),
+  roster.map(({roleId,roleName,avatarId})=>({author:roleName,roleId,avatarId,agent:'native'})));
  assert.ok(f.requests.every(request=>!JSON.stringify(request).includes('PRIVATE_GROUP_')));
  const router=f.requests.find(request=>request.messages.some(message=>content(message).includes('browser guest conversation')));
  assert.deepEqual(router.tools.map(tool=>tool.function.name).sort(),['convene_specialists','inspect_specialist_conversation','list_specialists']);

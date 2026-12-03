@@ -107,8 +107,9 @@ const components: Components = {
 };
 
 const textImageComponents:Components={...components,img:({alt})=>alt?<span>{alt}</span>:null};
+const plainLink=({children}:ExtraProps&{children?:ReactNode})=><>{children}</>;
 
-export const AssistantMarkdown = memo(function AssistantMarkdown({children, className = '', allowImages = true,liveMotion,reveal,animateInitial,finishPending,paceBursts,cursorAvatar,pilotCursor=false,arrive=false}: {children: string; className?: string; allowImages?: boolean;liveMotion?:boolean;reveal?:boolean;animateInitial?:boolean;finishPending?:boolean;paceBursts?:boolean;cursorAvatar?:LakeAvatarName;pilotCursor?:boolean;arrive?:boolean}) {
+export const AssistantMarkdown = memo(function AssistantMarkdown({children, className = '', allowImages = true,allowLinks = true,liveMotion,reveal,animateInitial,finishPending,paceBursts,cursorAvatar,pilotCursor=false,arrive=false}: {children: string; className?: string; allowImages?: boolean;allowLinks?:boolean;liveMotion?:boolean;reveal?:boolean;animateInitial?:boolean;finishPending?:boolean;paceBursts?:boolean;cursorAvatar?:LakeAvatarName;pilotCursor?:boolean;arrive?:boolean}) {
   const {catalog} = useContext(References);
   const body = useRef<HTMLDivElement>(null);
   useReplyEntrance(body,arrive);
@@ -116,14 +117,18 @@ export const AssistantMarkdown = memo(function AssistantMarkdown({children, clas
   const decorateObjects = useMemo(() => remarkObjectReferences(catalog), [catalog]);
   const proseClass=`ai-markdown assistant-prose${className ? ` ${className}` : ''}`;
   const decorateMotion=liveMotion!==undefined;
+  const renderers=useMemo(()=>{
+    const defaults=allowImages?components:textImageComponents;
+    return allowLinks?defaults:{...defaults,a:plainLink};
+  },[allowImages,allowLinks]);
   const render=useCallback((paintedThrough?:number)=><Markdown remarkPlugins={[
     remarkGfm, remarkAssistantProse, remarkReplyInfo, decorateObjects,
     ...(decorateMotion?[remarkLiveTextMotion]:[]),
     ...(paintedThrough===undefined?[]:[remarkRevealText(paintedThrough)]),
     ...(cursorAvatar?[remarkSpecialistReplyCursor(cursorAvatar)]:[]),
     ...(pilotCursor?[remarkPilotSummaryCursor]:[]),
-  ]} components={allowImages?components:textImageComponents} skipHtml>{children}</Markdown>,
-  [children,decorateObjects,decorateMotion,allowImages,cursorAvatar,pilotCursor]);
+  ]} components={renderers} skipHtml>{children}</Markdown>,
+  [children,decorateObjects,decorateMotion,renderers,cursorAvatar,pilotCursor]);
   const prose=reveal===undefined?render():<MarkdownReveal source={children} active={reveal} animateInitial={animateInitial} finishPending={finishPending} paceBursts={paceBursts} render={render}/>;
   return liveMotion===undefined?<div ref={body} className={proseClass}>{prose}</div>:<LiveTextMotionBoundary ref={body} active={liveMotion} className={proseClass}>{prose}</LiveTextMotionBoundary>;
 });

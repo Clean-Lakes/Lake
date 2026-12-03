@@ -1,17 +1,51 @@
-import {useEffect,useLayoutEffect,useRef,useState} from 'react';
+import {useEffect,useId,useLayoutEffect,useRef,useState} from 'react';
 import {createRoot} from 'react-dom/client';
-import type {BrowserGroupChat,BrowserGroupTurn} from '../../shared/contracts';
+import type {BrowserGroupChat,BrowserGroupReply,BrowserGroupTurn,WorkSession} from '../../shared/contracts';
+import type {AgentBackendRef} from '../../shared/external-agents';
 import {initializeAppearance} from './appearance';
+import {initializeFocusModality} from './focusModality';
+import {initializeScrollbarVisibility} from './scrollbarVisibility';
+import {ComposerSurface} from './ComposerSurface';
 import {ComposerTextInput,type ComposerInputHandle} from './ComposerTextInput';
 import {CompositionGuard,isSendKey} from './composerKeyboard';
 import type {ComposerReference} from './composerMentionState';
 import {Glyph} from './Icons';
-import './theme.css';
+import {AssistantMarkdown} from './AssistantMarkdown';
+import {ConversationDirectory,conversationTurnId} from './ConversationDirectory';
+import {ConversationLatest} from './ConversationLatest';
+import {ExternalMessageBadge} from './ExternalMessageBadge';
+import {HeaderSweep} from './HeaderSweep';
+import {LakeIslandCompactLive,LakeIslandDrawer} from './LakeIslandDrawer';
+import {PilotActiveSpecialists} from './PilotActiveSpecialists';
+import {PilotHeaderState} from './PilotHeaderState';
+import {ReplyFooter} from './ReplyFooter';
+import {ReplyIdentity} from './ReplyIdentity';
+import {specialistElapsed} from './replyDurationState';
+import {SessionStateBadge} from './SessionPresentation';
+import {sessionBadgeState} from './sessionBadgeState';
+import {SuperRoleAvatar} from './SuperRoleAvatar';
+import {UserMessageCopy} from './UserMessageCopy';
+import {WorkbenchIsland} from './WorkbenchIsland';
+import './sreCollaboration.css';
+import './styles.css';
+import './conversationBubbles.css';
+import './floatingHeader.css';
+import './sessionEntrance.css';
+import './sessionInspector.css';
+import './sessionPresentation.css';
+import './conversationDirectory.css';
+import './pilotWorkspace.css';
+import './pilotIsland.css';
+import './specialistAvatars.css';
+import './assistantProse.css';
+import './composerCompletion.css';
+import './chatAttachments.css';
+import './providerIcon.css';
 import './browserGroupChat.css';
 
 const emptyReferences:ComposerReference[]=[];
 const invalidLink='邀请链接无效或访问已关闭。';
-const time=new Intl.DateTimeFormat('zh-CN',{hour:'2-digit',minute:'2-digit'});
+const guestOrigin={kind:'web'} as const;
 
 class ChatError extends Error {
   constructor(message:string,readonly status:number){super(message);}
@@ -31,7 +65,22 @@ async function request<T>(token:string,path:string,init:RequestInit={}):Promise<
 
 const accessLost=(error:unknown)=>error instanceof ChatError&&[401,403,404].includes(error.status);
 
+function BrowserGroupReplyRow({reply,roleBreak}:{reply:BrowserGroupReply;roleBreak:boolean}){
+  const {specialist}=reply;
+  const pilot=!specialist&&reply.author==='Pilot';
+  const agent=specialist?.agent;
+  const execution:AgentBackendRef|undefined=agent==='native'?{kind:'native'}:agent?{kind:'acp',agent}:undefined;
+  const duration=reply.durationMs!==undefined&&reply.durationMs>=1000?specialistElapsed(reply.durationMs):undefined;
+  return <div className={`ai-chat-message ai-role-assistant${roleBreak?' is-role-break':''}`}>
+    <ReplyIdentity identity={{name:pilot?'Lake':reply.author,pilot,roleId:specialist?.roleId,avatarId:specialist?.avatarId,execution}}
+      showAvatar staticBadge={!pilot} showBackendName={!!execution}/>
+    <AssistantMarkdown allowImages={false} allowLinks={false}>{reply.text}</AssistantMarkdown>
+    <ReplyFooter duration={duration}/>
+  </div>;
+}
+
 function GuestChat({token}:{token:string}) {
+  const sessionKey=useId();
   const [chat,setChat]=useState<BrowserGroupChat>();
   const [turns,setTurns]=useState<BrowserGroupTurn[]>([]);
   const [hasOlder,setHasOlder]=useState(false);
@@ -136,56 +185,102 @@ function GuestChat({token}:{token:string}) {
     }finally{setSending(false);}
   }
 
-  return <main className="browser-group">
-    <header className="browser-group-header">
-      <div className="browser-group-icon"><Glyph name="users" size={20}/></div>
-      <div><h1>{chat?.title??'Lake 群聊'}</h1>{chat?.members.length ? <p>{chat.members.join(' · ')}</p> : null}</div>
-    </header>
-    {chat ? <>
-      <div ref={timeline} onScroll={event=>{
-        const node=event.currentTarget;
-        nearBottom.current=node.scrollHeight-node.clientHeight-node.scrollTop<64;
-      }} className="browser-group-timeline" aria-label="群聊消息" tabIndex={0}>
-        <div className="browser-group-feed" role="log" aria-live="polite">
-          {hasOlder&&<button type="button" className="browser-group-earlier" onClick={()=>void loadEarlier()} disabled={loadingOlder}>
-            {loadingOlder?'正在载入…':'载入更早的消息'}
-          </button>}
-          {!turns.length&&<div className="browser-group-empty"><Glyph name="chat" size={28}/><p>向群组发送第一条消息</p></div>}
-          {[...turns].reverse().map(turn=><article className="browser-group-turn" key={turn.id}>
-            <time dateTime={turn.createdAt}>{time.format(new Date(turn.createdAt))}</time>
-            <p className="browser-group-user">{turn.text}</p>
-            {turn.replies.map((reply,index)=><div className="browser-group-reply" key={index}>
-              <strong>{reply.author}</strong><p>{reply.text}</p>
-            </div>)}
-            {turn.state==='pending'&&<span className="browser-group-status"><Glyph name="clock" size={14}/>正在等待回复…</span>}
-            {turn.state==='failed'&&<span className="browser-group-status"><Glyph name="circleAlert" size={14}/>{turn.replies.length?'部分回复未完成':'本轮未收到回复'}</span>}
-          </article>)}
+  const chronological=[...turns].reverse();
+  const latest=turns[0];
+  const running=connection==='ready'&&turns.some(turn=>turn.state==='pending');
+  const status:WorkSession['status']=running?'investigating':connection!=='ready'||!latest?'idle':latest.state==='failed'?'failed':'completed';
+  const statusLabel={idle:'待命',investigating:'正在回复',waiting_approval:'待确认',completed:'回复结束',failed:'需要关注'}[status];
+  const tone=sessionBadgeState(status).tone;
+  const title=chat?.title??'Lake 群聊';
+  const roster=chat?.roster??chat?.members.map((roleName,index)=>({roleId:`guest-member-${index}`,roleName,avatarId:undefined}))??[];
+  const members=roster.map(member=>({
+    key:member.roleId,roleId:member.roleId,name:member.roleName,avatarId:member.avatarId,detail:'',moving:false,
+  }));
+  const directoryItems=chronological.map((turn,index)=>({id:turn.id,number:index+1,label:turn.text.replace(/\s+/g,' ').trim()}));
+  function jumpToLatest(){
+    const container=timeline.current;
+    if(container)container.scrollTop=container.scrollHeight;
+  }
+
+  return <div className="app-shell browser-group has-workbench-conversation has-docked-conversation">
+    <WorkbenchIsland
+      sessionKey={sessionKey} activity={<HeaderSweep active={running}/>} terminal={null} terminalOpen={false} pilotTone={tone}
+      conversation={controls=><header className="workspace-header" data-pilot-island-tone={tone} inert={controls.expanded}>
+        <div className={`breadcrumbs${members.length?' has-pilot-participants':''}`}>
+          <strong><SuperRoleAvatar pilot size={20} motion={running?'working':'idle'}/><span className="crumb-title" title={title}>{title}</span></strong>
+          <PilotActiveSpecialists participants={members} fixedRoster popover={controls.specialists}/>
         </div>
-      </div>
-      <div className="browser-group-dock">
-        {connection==='retrying'&&<p className="browser-group-status" role="status">连接暂时中断，正在重连…</p>}
-        {error&&<p className="browser-group-error" role="alert">{error}</p>}
-        <form className="browser-group-composer" onSubmit={event=>{event.preventDefault();void send();}}>
-          <ComposerTextInput ref={composer} value={draft} references={emptyReferences} renderReference={()=>null}
-            aria-label="群聊消息输入框" placeholder="发消息给群组" onChange={setDraft}
-            onCompositionStart={()=>composition.current.start()} onCompositionEnd={()=>composition.current.end()}
-            onBlur={()=>{composition.current=new CompositionGuard();}}
-            onKeyDown={event=>{
-              if(!composition.current.ignores(event.nativeEvent)&&isSendKey(event.nativeEvent,'enter')){
-                event.preventDefault();
-                event.currentTarget.closest('form')?.requestSubmit();
-              }
-            }}/>
-          <button type="submit" className="browser-group-send" aria-label="发送消息" title="发送消息"
-            disabled={!draft.trim()||sending||connection!=='ready'}><Glyph name="send" size={17}/></button>
-        </form>
-      </div>
-    </> : <div className="browser-group-empty" role="status">
-      <Glyph name={connection==='closed'?'link':'chat'} size={28}/>
-      <p>{connection==='closed'?(token?invalidLink:'请使用 Lake 发出的群聊邀请链接。'):
-        connection==='retrying'?'暂时无法连接群聊，正在重连…':'正在连接群聊…'}</p>
-    </div>}
-  </main>;
+        <PilotHeaderState model={null} status={status} normal={running
+          ?<LakeIslandCompactLive active resetKey={sessionKey} label={statusLabel}/>
+          :<SessionStateBadge session={{status}} iconOnly/>}/>
+      </header>}
+      expandedPanel={chat?({close})=><LakeIslandDrawer title={title} sessionKey={sessionKey} statusLabel={statusLabel}
+        tone={tone} pilot running={running} participants={members} guest onClose={close}/>:undefined}
+    />
+    <main className="workspace has-floating-header">
+      <div className="session-layout"><div className="session-view">
+        <span className="conversation-header-backdrop" aria-hidden="true"/>
+        <div className="conversation-stage">
+          <section id="session-view-panel" ref={timeline} tabIndex={-1} className="conversation" aria-label="会话记录"
+            onScroll={event=>{
+              const node=event.currentTarget;
+              nearBottom.current=node.scrollHeight-node.clientHeight-node.scrollTop<64;
+            }}>
+            {chat ? <div className="timeline-list">
+              <div className="ai-transcript" data-transcript-mode="conversation" role="log" aria-live="polite">
+                <ConversationDirectory sessionId={sessionKey} items={directoryItems} onLatest={jumpToLatest}
+                  onJump={id=>document.getElementById(conversationTurnId(sessionKey,id))?.scrollIntoView({block:'start'})}
+                  onLoadOlder={hasOlder?()=>void loadEarlier():undefined} loading={loadingOlder}/>
+                {chronological.map(turn=><article className="ai-turn" id={conversationTurnId(sessionKey,turn.id)} key={turn.id}>
+                  <div className="ai-chat-message ai-role-user">
+                    <ExternalMessageBadge origin={guestOrigin}/>
+                    <div className="user-message-text">{turn.text}</div>
+                    <UserMessageCopy text={turn.text}/>
+                  </div>
+                  {turn.replies.map((reply,index)=><BrowserGroupReplyRow key={index} reply={reply}
+                    roleBreak={index>0&&turn.replies[index-1]?.author!==reply.author}/>)}
+                  {turn.state==='pending'&&<ReplyFooter liveStatus="正在等待回复…"/>}
+                  {turn.state==='failed'&&<ReplyFooter status={turn.replies.length?'部分回复未完成':'本轮未收到回复'}/>}
+                </article>)}
+              </div>
+            </div> : <div className="timeline-list"><div className="timeline-empty" role="status">
+              <Glyph name={connection==='closed'?'link':'chat'} size={22}/>
+              <p>{connection==='closed'?(token?invalidLink:'请使用 Lake 发出的群聊邀请链接。'):
+                connection==='retrying'?'暂时无法连接群聊，正在重连…':'正在连接群聊…'}</p>
+            </div></div>}
+          </section>
+        </div>
+        {chat&&<div className="composer-dock">
+          <ConversationLatest container={timeline} onJump={jumpToLatest}/>
+          {connection==='retrying'&&<p className="browser-group-feedback" role="status">连接暂时中断，正在重连…</p>}
+          {error&&<p className="browser-group-feedback form-error" role="alert">{error}</p>}
+          <form className="composer" onSubmit={event=>{event.preventDefault();void send();}}>
+            <ComposerSurface sessionId={sessionKey} dragging={false} pinnedOpen={!!draft||sending}>
+              <div className="composer-body">
+                <ComposerTextInput ref={composer} value={draft} references={emptyReferences} renderReference={()=>null}
+                  aria-label="群聊消息输入框" placeholder="想让 Lake 帮你做什么？" onChange={setDraft}
+                  onCompositionStart={()=>composition.current.start()} onCompositionEnd={()=>composition.current.end()}
+                  onBlur={()=>{composition.current=new CompositionGuard();}}
+                  onKeyDown={event=>{
+                    if(!composition.current.ignores(event.nativeEvent)&&isSendKey(event.nativeEvent,'enter')){
+                      event.preventDefault();
+                      event.currentTarget.closest('form')?.requestSubmit();
+                    }
+                  }}/>
+              </div>
+              <div className="composer-foot"><div className="composer-foot-actions"><div className="composer-send-actions">
+                {sending&&<span className="composer-send-feedback" role="status">正在发送…</span>}
+                <button type="submit" className="send-button" data-send-ready={!!draft.trim()||undefined} data-sending={sending||undefined}
+                  aria-label="发送消息" title="发送消息" disabled={!draft.trim()||sending||connection!=='ready'}>
+                  <Glyph name={sending?'loader':'up'} size={16}/>
+                </button>
+              </div></div></div>
+            </ComposerSurface>
+          </form>
+        </div>}
+      </div></div>
+    </main>
+  </div>;
 }
 
 function BrowserGroupPage(){
@@ -200,4 +295,6 @@ function BrowserGroupPage(){
 
 window.lakeAppearance='system';
 initializeAppearance();
+initializeFocusModality();
+initializeScrollbarVisibility();
 createRoot(document.getElementById('root')!).render(<BrowserGroupPage/>);
