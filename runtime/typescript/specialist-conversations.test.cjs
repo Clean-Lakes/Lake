@@ -90,7 +90,7 @@ async function fixture(t,{count=6,failRole,hold=false,acp=false,acpScenario='con
  return {app,api,project,pilot,roles,path,requests,launches,start,release,web};
 }
 
-test('LAN browser invitations bind to one group and expose only the link’s text conversation',async t=>{
+test('LAN browser invitations bind to one group and isolate its dialogue',async t=>{
  const hasLan=Object.values(networkInterfaces()).flat().some(address=>address.family==='IPv4'&&!address.internal&&
   /^(10\.|172\.(1[6-9]|2[0-9]|3[01])\.|192\.168\.)/.test(address.address));
  if(!hasLan){t.skip('a private LAN address is required for the browser listener');return;}
@@ -175,7 +175,8 @@ test('LAN browser invitations bind to one group and expose only the link’s tex
  assert.ok(f.requests.every(request=>!JSON.stringify(request).includes('PRIVATE_GROUP_')));
  const router=f.requests.find(request=>request.messages.some(message=>content(message).includes('browser guest conversation')));
  assert.match(router.messages.filter(message=>message.role==='system').map(content).join('\n'),/You are Lake, the user's assistant and coordinator/);
- assert.deepEqual(router.tools.map(tool=>tool.function.name).sort(),['convene_specialists','inspect_specialist_conversation','list_specialists']);
+ assert.deepEqual(router.tools.map(tool=>tool.function.name).sort(),
+  ['convene_specialists','inspect_specialist_conversation','list_specialists','read_super_object','route_work','search_super_tasks']);
  assert.equal(f.app.store.list('superGoals').length,0);
  assert.equal(f.app.store.list('superOperations').length,0);
  const snapshot=await f.api('/api/sessions/'+group.sessionId+'/snapshot');

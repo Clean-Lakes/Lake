@@ -19,12 +19,23 @@ const assetTypes: Record<string, string> = {
   ".css": "text/css; charset=utf-8",
 };
 
+function shareAuthority(security: LakeSecurity) {
+  const current = security.authority();
+  return current && `${current.storeID}:${current.recoveryEpoch}`;
+}
+
+export function isCurrentBrowserGroupShare(store: LakeStore, security: LakeSecurity, projectId: string, sessionId: string, shareId: string) {
+  const share = store.get<Share>(shareKind, sessionId);
+  return share?.id === shareId && share.projectId === projectId && share.sessionId === sessionId &&
+    share.authority === shareAuthority(security);
+}
+
 function json(response: ServerResponse, status: number, value: unknown) {
   response.writeHead(status, { "Content-Type": "application/json; charset=utf-8" });
   response.end(JSON.stringify(value));
 }
 
-/** The browser listener owns its routes and never dispatches to the workbench. */
+/** Admit messages to the invited group through its own listener. */
 export class BrowserGroupAccess {
   private listener?: Server;
   private origin?: URL;
@@ -51,30 +62,28 @@ export class BrowserGroupAccess {
     return { enabled: !!this.store.get<Share>(shareKind, sessionId), available: !!this.origin && this.origin.hostname === detectLanIPv4() };
   }
 
-  private authority() {
-    const current = this.security.authority();
-    return current && `${current.storeID}:${current.recoveryEpoch}`;
-  }
-
   async issue(projectId: string, sessionId: string): Promise<BrowserGroupAccessState> {
     this.security.check();
     this.group(projectId, sessionId);
     const previous = this.store.get<Share>(shareKind, sessionId);
     const origin = await this.ensure();
     if (this.closed) throw new HttpError(503, "Lake 服务正在退出");
-    const authority = this.authority();
+    const authority = shareAuthority(this.security);
     this.group(projectId, sessionId);
     if (previous?.id !== this.store.get<Share>(shareKind, sessionId)?.id)
       throw new HttpError(409, "群组访问设置已更新，请重新打开后操作");
     const secret = randomBytes(32).toString("base64url");
     this.store.put<Share>(shareKind, sessionId, { id: id(), projectId, sessionId, tokenHash: tokenHash(secret), authority });
+    if (previous) this.superagent.stopBrowserGroupWork(projectId, sessionId, previous.id);
     return { enabled: true, available: true, inviteUrl: `${origin.href}#${sessionId}.${secret}` };
   }
 
   revoke(projectId: string, sessionId: string): BrowserGroupAccessState {
     this.security.check();
     this.group(projectId, sessionId);
+    const previous = this.store.get<Share>(shareKind, sessionId);
     this.store.delete(shareKind, sessionId);
+    if (previous) this.superagent.stopBrowserGroupWork(projectId, sessionId, previous.id);
     return this.status(projectId, sessionId);
   }
 
@@ -133,7 +142,7 @@ export class BrowserGroupAccess {
     const share = match && this.store.get<Share>(shareKind, match[1]);
     if (!share || !/^[0-9a-f]{64}$/.test(share.tokenHash) ||
         !timingSafeEqual(Buffer.from(share.tokenHash, "hex"), Buffer.from(tokenHash(match[2]), "hex")) ||
-        share.authority !== this.authority())
+        share.authority !== shareAuthority(this.security))
       throw new HttpError(401, "邀请链接无效或已关闭");
     return share;
   }
@@ -177,7 +186,8 @@ export class BrowserGroupAccess {
               id: message.instructionId,
               text: message.text,
               createdAt: message.createdAt,
-              state: ["routing", "running"].includes(message.state) ? "pending" :
+              state: message.state === "waiting_approval" ? "waiting_approval" :
+                ["routing", "running"].includes(message.state) ? "pending" :
                 ["replied", "waiting_input"].includes(message.state) ? "answered" : "failed",
               timing: timing && {startedAt: timing.startedAt, finishedAt: timing.finishedAt, status: timing.status},
               rounds: message.conversations?.filter(round => round.kind !== "task-summary" && round.sessionId === share.sessionId && round.sourceMessageId === message.instructionId)

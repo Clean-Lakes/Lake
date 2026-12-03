@@ -64,7 +64,7 @@ export function BrowserGroupAccessDialog({group,disabled,returnFocus,onClose}:{
         <button ref={closeButton} type="button" className="icon-button" aria-label="关闭" disabled={busy} onClick={()=>requestClose()}><Glyph name="close" size={16}/></button>
       </header>
       <div className="workbench-dialog-body chat-group-share-body">
-        <p>内网访客可凭链接向此群组发送文字，并查看该链接里的对话。</p>
+        <p>内网访客可凭链接与此群组对话，并通过专员使用项目已开放的 MCP 和服务器资源。需要审批的操作在 Lake 客户端确认。</p>
         {loading&&<p role="status">正在读取访问状态…</p>}
         {access?.inviteUrl&&<label className="field-label">邀请链接
           <span className="chat-group-share-link">

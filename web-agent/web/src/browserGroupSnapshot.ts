@@ -19,7 +19,7 @@ function turnReply(sessionId: string, turn: BrowserGroupTurn, reply: BrowserGrou
 function turnTiming(turn: BrowserGroupTurn): ReplyTiming {
   const saved=turn.timing;
   const startedAt=saved?.startedAt??turn.createdAt;
-  if(turn.state==='pending')return {messageId:turn.id,startedAt,finishedAt:'',status:'running'};
+  if(turn.state==='pending'||turn.state==='waiting_approval')return {messageId:turn.id,startedAt,finishedAt:'',status:'running'};
   const status=turn.state==='answered'?'completed':saved?.status==='cancelled'||saved?.status==='interrupted'?saved.status:'failed';
   return {messageId:turn.id,startedAt,finishedAt:saved?.finishedAt??'',status};
 }
