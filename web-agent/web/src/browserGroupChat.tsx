@@ -1,4 +1,4 @@
-import {useEffect,useId,useLayoutEffect,useMemo,useRef,useState} from 'react';
+import {useCallback,useEffect,useId,useLayoutEffect,useMemo,useRef,useState} from 'react';
 import {createRoot} from 'react-dom/client';
 import type {BrowserGroupChat,BrowserGroupTurn,WorkSession} from '../../shared/contracts';
 import {initializeAppearance} from './appearance';
@@ -32,10 +32,10 @@ class ChatError extends Error {
   constructor(message:string,readonly status:number){super(message);}
 }
 
-async function request<T>(token:string,path:string,init:RequestInit={}):Promise<T>{
+async function request<T>(token:string,path:string,init:RequestInit={},threadId?:string):Promise<T>{
   const response=await fetch(path,{
     ...init,cache:'no-store',credentials:'omit',
-    headers:{Authorization:`Bearer ${token}`,...(init.body&&{'Content-Type':'application/json'})},
+    headers:{Authorization:`Bearer ${token}`,...(init.body&&{'Content-Type':'application/json'}),...(threadId&&{'X-Lake-Chat-Thread':threadId})},
   });
   if(!response.ok){
     const {error}=await response.json().catch(()=>({error:undefined}));
@@ -45,8 +45,9 @@ async function request<T>(token:string,path:string,init:RequestInit={}):Promise<
 }
 
 const accessLost=(error:unknown)=>error instanceof ChatError&&[401,403,404].includes(error.status);
+const conflict=(error:unknown)=>error instanceof ChatError&&error.status===409;
 
-function GuestChat({token}:{token:string}) {
+function GuestChat({token,onThreadChange}:{token:string;onThreadChange:()=>void}) {
   const inspector=useSessionInspector()!;
   const sessionKey=useId();
   const [chat,setChat]=useState<BrowserGroupChat>();
@@ -83,12 +84,19 @@ function GuestChat({token}:{token:string}) {
     let reading=false;
     let refreshQueued=false;
     let pollDelay=2000;
+    let threadId:string|undefined;
 
     async function poll(){
       reading=true;
       try{
         const next=await request<BrowserGroupChat>(token,'/api/chat',{signal:controller.signal});
         if(controller.signal.aborted||unavailable.current)return;
+        if(threadId!==undefined&&threadId!==next.threadId){
+          unavailable.current=true;
+          onThreadChange();
+          return;
+        }
+        threadId=next.threadId;
         setChat(next);
         setConnection('ready');
         pollDelay=next.turns.some(turn=>turn.state==='pending')?450:2000;
@@ -118,7 +126,7 @@ function GuestChat({token}:{token:string}) {
     };
     void poll();
     return()=>{refreshRecent.current=null;clearTimeout(timer);controller.abort();};
-  },[token]);
+  },[onThreadChange,token]);
 
   useLayoutEffect(()=>{
     const region=timeline.current;
@@ -131,12 +139,12 @@ function GuestChat({token}:{token:string}) {
 
   async function loadEarlier(){
     const cursor=turns.at(-1)?.id;
-    if(!cursor||loadingOlder)return;
+    if(unavailable.current||!cursor||loadingOlder)return;
     setLoadingOlder(true);
     setError('');
     try{
-      const next=await request<BrowserGroupChat>(token,`/api/chat?cursor=${encodeURIComponent(cursor)}`,{signal:lifetime.current?.signal});
-      if(unavailable.current)return;
+      const next=await request<BrowserGroupChat>(token,`/api/chat?cursor=${encodeURIComponent(cursor)}`,{signal:lifetime.current?.signal},chat?.threadId);
+      if(unavailable.current||lifetime.current?.signal.aborted)return;
       earlierHeight.current=timeline.current?.scrollHeight;
       historyLoaded.current=true;
       setHasOlder(!!next.nextCursor);
@@ -146,13 +154,14 @@ function GuestChat({token}:{token:string}) {
       });
     }catch(reason){
       if(accessLost(reason))closeAccess();
+      else if(conflict(reason))refreshRecent.current?.();
       else if(!lifetime.current?.signal.aborted)setError('暂时无法载入更早的消息。');
     }finally{setLoadingOlder(false);}
   }
 
   async function send(){
     const text=draft.trim();
-    if(!text||sending||connection!=='ready')return;
+    if(unavailable.current||!text||sending||connection!=='ready')return;
     if(new TextEncoder().encode(text).length>16384){setError('单条消息最多 16 KB。');return;}
     if(operation.current?.text!==text){
       const requestId=Array.from(crypto.getRandomValues(new Uint8Array(16)),byte=>byte.toString(16).padStart(2,'0')).join('');
@@ -161,7 +170,7 @@ function GuestChat({token}:{token:string}) {
     setSending(true);
     setError('');
     try{
-      await request(token,'/api/chat',{method:'POST',body:JSON.stringify(operation.current),signal:lifetime.current?.signal});
+      await request(token,'/api/chat',{method:'POST',body:JSON.stringify(operation.current),signal:lifetime.current?.signal},chat?.threadId);
       if(unavailable.current||lifetime.current?.signal.aborted)return;
       operation.current=undefined;
       setDraft(current=>current.trim()===text?'':current);
@@ -170,7 +179,10 @@ function GuestChat({token}:{token:string}) {
       refreshRecent.current?.();
     }catch(reason){
       if(accessLost(reason))closeAccess();
-      else if(!lifetime.current?.signal.aborted)setError(reason instanceof ChatError?reason.message:'发送暂未确认，请重试。');
+      else if(!lifetime.current?.signal.aborted){
+        setError(reason instanceof ChatError?reason.message:'发送暂未确认，请重试。');
+        if(conflict(reason))refreshRecent.current?.();
+      }
     }finally{setSending(false);}
   }
 
@@ -264,13 +276,15 @@ function GuestChat({token}:{token:string}) {
 
 function BrowserGroupPage(){
   const [token,setToken]=useState(()=>window.location.hash.slice(1));
+  const [conversationVersion,setConversationVersion]=useState(0);
+  const onThreadChange=useCallback(()=>setConversationVersion(version=>version+1),[]);
   useEffect(()=>{
     const changed=()=>setToken(window.location.hash.slice(1));
     window.addEventListener('hashchange',changed);
     return()=>window.removeEventListener('hashchange',changed);
   },[]);
   return <TextOnlyReplies.Provider value={true}>
-    <SessionInspectorProvider key={token}><GuestChat token={token}/></SessionInspectorProvider>
+    <SessionInspectorProvider key={`${token}:${conversationVersion}`}><GuestChat token={token} onThreadChange={onThreadChange}/></SessionInspectorProvider>
   </TextOnlyReplies.Provider>;
 }
 

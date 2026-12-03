@@ -510,6 +510,7 @@ export type BrowserGroupTurn = {
   workers?:BrowserGroupWorker[];
 };
 export type BrowserGroupChat = {
+  threadId:string;
   title:string;
   members:string[];
   roster?:Pick<ChatGroupMember,'roleId'|'roleName'|'avatarId'>[];
