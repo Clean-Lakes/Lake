@@ -53,7 +53,9 @@ export function captureSpecialistActivity(run:ExternalRun,event:ExternalEvent,ca
     const previous=old?.kind==='text'?undefined:old;
     const status=activityCallStatus(event.status);
     if(previous&&previous.status!=='running'&&status==='running')return;
+    const displayTarget=event.displayTarget??previous?.displayTarget;
     item={kind:event.displayKind,id,text:event.detail||previous?.text||'调用工具',status,at:previous?.at??event.at,
+      ...(event.displayKind==='integration'&&displayTarget&&{displayTarget}),
       ...((event.createdTask||event.title==='TaskCreate')&&{createdTask:true}),...(event.taskState&&{taskState:event.taskState}),
       output:event.preview??previous?.output,...(status!=='running'&&{endedAt:previous?.endedAt??event.at})};
   }else return;

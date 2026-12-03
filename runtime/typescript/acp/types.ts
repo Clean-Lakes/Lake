@@ -74,6 +74,7 @@ export type ExternalEvent = {
   toolSource?:'lake-bridge'|'agent-plan';
   completionDeferred?:true;
   displayKind?:import('../../../web-agent/shared/codex-activity').CodexAction; detail?:string; preview?:string;
+  displayTarget?:import('../../../web-agent/shared/codex-activity').CodexActivityTarget;
   taskState?:import('../../../web-agent/shared/codex-activity').CodexTaskState; createdTask?:boolean;
 };
 /** Constructed by Lake's current task or conversation host. Never deserialized from tool arguments. */

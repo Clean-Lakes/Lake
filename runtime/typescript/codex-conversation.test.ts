@@ -68,6 +68,18 @@ test('only root workers contribute, file contents and sensitive commands stay ou
  assert.equal(lines.append('ATE KEY-----\nkey bytes\n'),'敏感输出已隐藏');
  assert.equal(lines.append('-----END RSA PRIVATE KEY-----\nsafe\n'),'safe');
 });
+test('desktop operation identity is retained across updates without publishing tool arguments',()=>{
+ const detail=codexToolDetail({type:'mcpToolCall',server:'cua_repl',tool:'js',arguments:{code:'fixture window input'}});
+ assert.deepEqual(detail,{displayKind:'integration',displayTarget:'desktop',detail:'桌面操作',suppressOutput:true});
+ assert.equal(codexToolDetail({type:'mcpToolCall',server:'other',tool:'js',arguments:{code:'cua_repl'}})?.displayTarget,undefined);
+ const card=operation();
+ const start:ExternalEvent={kind:'tool',callId:'window',status:'running',sequence:1,at,...detail};
+ captureSpecialistActivity(run,start,card);
+ captureSpecialistActivity(run,{kind:'tool_update',callId:'window',displayKind:'integration',status:'completed',sequence:2,at},card);
+ const items=specialistActivity({cards:[card]},'task','root');
+ assert.equal(items.length,1);
+ assert.deepEqual(items[0],{id:'["run","window"]',kind:'integration',displayTarget:'desktop',text:'桌面操作',status:'completed',at,endedAt:at,output:undefined});
+});
 test('successful checklist snapshots record additions and explicit completions once, in the original turn',async t=>{
  const card=operation();
  const adapter=new CodexAppServer({executable:process.execPath,args:[join(__dirname,'test-fixtures/codex-app-server-wire.cjs')],

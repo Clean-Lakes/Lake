@@ -36,23 +36,37 @@ test('live and saved transcripts start with collapsed call groups in message ord
  assert.equal(finished.length,5);
  const saved=renderToStaticMarkup(createElement(CodexActivity,{items:finished,reportText:'核对日志'}));
  assert.equal(saved.match(/aria-expanded="false"/g)?.length,2);
- assert.equal(saved.match(/data-complete="true"/g)?.length,2);
+ assert.match(saved,/data-glyph="lakeFile".*data-glyph="lakeTerminal"/s);
+ assert.doesNotMatch(saved,/data-active="true"|codex-operation-prompt/);
  assert.match(saved,/已运行 1 条命令/);
  assert.doesNotMatch(saved,/>核对日志<|journalctl|>done</);
 });
-test('the group ring counts successful calls and stays incomplete after a failure, stop or unknown result',()=>{
+test('the inline summary keeps completed and unresolved calls visible while details are collapsed',()=>{
  const command={id:'one',kind:'command',at,status:'completed',text:'pwd'} as const;
+ const labels={running:'正在运行',failed:'失败 · 运行',unknown:'待确认 · 运行',stopped:'已停止 · 运行',completed:'已运行'};
  for(const status of ['running','failed','unknown','stopped','completed'] as const){
   const items=[command,{...command,id:'two',status}];
   const html=renderToStaticMarkup(createElement(CodexActivity,{items,live:true}));
   assert.equal(html.match(/class="codex-tool-group"/g)?.length,1);
-  const complete=status==='completed';
-  assert.ok(html.includes(`data-complete="${complete}"`));
-  assert.ok(html.includes(`stroke-dasharray="${complete?100:50} 100"`));
+  const label=status==='completed'?'已运行 2 条命令':`已运行 1 条命令，${labels[status]} 1 条命令`;
+  assert.ok(html.includes(`class="codex-group-label">${label}<`));
   assert.doesNotMatch(html,/data-kind="command"/);
  }
 });
-test('the active cursor stays on the latest paragraph when tool timers are paused',()=>{
+test('the latest tool selects the active glyph without animating earlier groups or history',()=>{
+ const items:CodexActivityItem[]=[
+   {id:'shell',kind:'command',text:'pwd',status:'running',at},
+   {id:'prose',kind:'text',text:'正在检查桌面。'},
+   {id:'window',kind:'integration',displayTarget:'desktop',text:'桌面操作',status:'running',at},
+ ];
+ const live=renderToStaticMarkup(createElement(CodexActivity,{items,live:true}));
+ assert.equal(live.match(/class="codex-operation-icon"[^>]*data-active="true"/g)?.length,1);
+ assert.match(live,/class="codex-operation-icon" data-glyph="local" data-active="true"/);
+ assert.match(live,/codex-operation-scan.*正在执行 1 次桌面操作/s);
+ assert.doesNotMatch(live,/codex-operation-prompt/);
+ assert.doesNotMatch(renderToStaticMarkup(createElement(CodexActivity,{items})),/codex-operation-scan|data-active="true"/);
+});
+test('the active cursor stays on the latest paragraph when tool motion is paused',()=>{
  const items:CodexActivityItem[]=[{id:'opening',kind:'text',text:'先整理材料'},{id:'current',kind:'text',text:'继续核对'},
    {id:'tool',kind:'integration',text:'查阅记录',status:'running',at}];
  const html=renderToStaticMarkup(createElement(CodexActivity,{items,cursorAvatar:'kingfisher'}));

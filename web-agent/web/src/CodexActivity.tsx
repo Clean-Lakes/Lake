@@ -1,8 +1,8 @@
-import {useContext,useEffect,useId,useLayoutEffect,useRef,useState,type ComponentProps} from 'react';
+import {useContext,useId,useLayoutEffect,useRef,useState,type ComponentProps} from 'react';
 import type {CodexActivityItem,CodexAction} from '../../shared/codex-activity';
 import type {Message} from '../../shared/contracts';
 import {AssistantMarkdown} from './AssistantMarkdown';
-import {Glyph} from './Icons';
+import {Glyph,type GlyphName} from './Icons';
 import {bindConversationFollow} from './followScroll';
 import type {LakeAvatarName} from './lakeAvatarCatalog';
 import {PilotReportFold} from './PilotReportFold';
@@ -10,27 +10,46 @@ import {ReplyFooter,ReplyProcessContext} from './ReplyFooter';
 import {specialistElapsed} from './replyDurationState';
 
 type Call=Exclude<CodexActivityItem,{kind:'text'}>;
-const verbs:Record<Exclude<CodexAction,'task'>,[string,string,string]>={
-  command:['运行','条','命令'],read:['读取','个','文件'],edit:['编辑','个','文件'],integration:['调用','个','工具'],
+type ActionPresentation={verb:string;unit:string;glyph:GlyphName};
+const actions:Record<CodexAction,ActionPresentation>={
+  command:{verb:'运行',unit:'条命令',glyph:'lakeTerminal'},
+  read:{verb:'读取',unit:'个文件',glyph:'lakeFile'},
+  edit:{verb:'编辑',unit:'个文件',glyph:'edit'},
+  integration:{verb:'调用',unit:'个工具',glyph:'lakeNetwork'},
+  task:{verb:'更新',unit:'项任务',glyph:'listTasks'},
 };
+const desktop:ActionPresentation={verb:'执行',unit:'次桌面操作',glyph:'local'};
+const actionFor=(call:Call)=>call.kind==='integration'&&call.displayTarget==='desktop'?desktop:actions[call.kind];
+
+function callVerb(call:Call,live:boolean){
+  const prefix=call.status==='running'?(live?'正在':'待确认 · '):call.status==='completed'?'已':
+    call.status==='failed'?'失败 · ':call.status==='stopped'?'已停止 · ':'待确认 · ';
+  return prefix+actionFor(call).verb;
+}
+
 function groupLabel(calls:Call[],live:boolean){
   const counts=new Map<string,number>();
   for(const call of calls){
-    if(call.kind==='task')continue;
-    const [verb,unit,object]=verbs[call.kind];
-    const prefix=call.status==='running'?(live?'正在':'待确认 · '):call.status==='completed'?'已':call.status==='failed'?'失败 · ':call.status==='stopped'?'已停止 · ':'待确认 · ';
-    const key=prefix+verb+'|'+unit+object;
+    const key=callVerb(call,live)+'|'+actionFor(call).unit;
     counts.set(key,(counts.get(key)??0)+1);
   }
   return [...counts].map(([key,count])=>{const [action,unit]=key.split('|');return action+' '+count+' '+unit;}).join('，');
 }
-function Elapsed({start}:{start:string}){
-  const [now,setNow]=useState(()=>Date.now());
-  useEffect(()=>{const timer=setInterval(()=>setNow(Date.now()),1000);return()=>clearInterval(timer);},[]);
-  return <small>{Math.max(0,Math.floor((now-Date.parse(start))/1000))} 秒</small>;
+
+function OperationIcon({call,active=false}:{call:Call;active?:boolean}){
+  const {glyph}=actionFor(call);
+  const size=glyph==='local'?15:glyph==='lakeTerminal'||glyph==='lakeFile'?18:16;
+  return <span className="codex-operation-icon" data-glyph={glyph} data-active={active||undefined} aria-hidden="true">
+    <Glyph name={glyph} size={size}/>
+    {active&&(glyph==='local'?<span className="codex-operation-scan"/>:
+      <span className={glyph==='lakeTerminal'?'codex-operation-prompt':'codex-operation-water lake-forward-water'}>
+        <Glyph name={glyph} size={size}/>
+      </span>)}
+  </span>;
 }
-function ToolGroup({calls,live}:{calls:Call[];live:boolean}){
-  const current=calls.find(call=>call.status==='running'), active=!!current&&live;
+
+function ToolGroup({calls,live,activeId}:{calls:Call[];live:boolean;activeId?:string}){
+  const featured=calls.find(call=>call.id===activeId)??calls.filter(call=>call.status==='running').at(-1)??calls.at(-1)!;
   const [details,setDetails]=useState<'closed'|'live'|'saved'>('closed');
   const open=details!=='closed';
   const bodyId=useId();
@@ -44,32 +63,24 @@ function ToolGroup({calls,live}:{calls:Call[];live:boolean}){
     scroll.follower.jump();
     return ()=>{scroll.dispose();body.style.removeProperty('block-size');};
   },[details]);
-  const icons={command:'terminal',read:'document',edit:'edit',integration:'plug',task:'listTasks'} as const;
-  const completed=calls.filter(call=>call.status==='completed').length;
-  const finished=completed===calls.length;
   const label=groupLabel(calls,live);
-  // Leave a visible blue starting mark before the first result arrives.
-  const arc=Math.max(10,100*completed/calls.length);
   return <div className="codex-tool-group">
     <button type="button" title={label} aria-expanded={open} aria-controls={bodyId} className="codex-group-toggle" onClick={()=>setDetails(open?'closed':live?'live':'saved')}>
-      <svg className="codex-group-ring" data-complete={finished} viewBox="0 0 16 16" width="15" height="15" aria-hidden="true" fill="none" strokeWidth="2">
-        <circle className="codex-ring-track" cx="8" cy="8" r="6"/>
-        <circle className="codex-ring-progress" cx="8" cy="8" r="6" stroke="currentColor" pathLength="100" strokeDasharray={`${arc} 100`} transform="rotate(-90 8 8)"/>
-      </svg>
-      <span className="codex-group-label">{label}</span><Glyph name={open?'chevron':'next'} size={12}/>
-      {active&&<Elapsed start={current.at}/>}
+      <OperationIcon call={featured} active={featured.id===activeId}/>
+      <span className="codex-group-label">{label}</span><Glyph name="chevron" size={13} className="codex-group-chevron"/>
     </button>
     <ul ref={list} id={bodyId} hidden={!open} aria-label="调用明细" tabIndex={details==='live'?0:undefined} className={details==='live'?'codex-live-details':undefined}>{open&&calls.map(call=>{
       const body=call.text==='内容已隐藏'?'旧记录未保存可展示的正文':call.text;
-      const status=call.status==='failed'?'失败':call.status==='stopped'?'已停止':
-        call.status==='unknown'||(call.status==='running'&&!live)?'待确认':call.status==='running'?'进行中':'已完成';
-      return <li key={call.id} data-kind={call.kind}>
-        <Glyph name={icons[call.kind]} size={13}/>
+      const verb=callVerb(call,live);
+      const multiline=body.includes('\n');
+      const active=call.id===activeId;
+      return <li key={call.id} data-kind={call.kind} data-status={call.status} aria-current={active?'step':undefined}>
+        <OperationIcon call={call} active={active}/>
         <div className="codex-call-body">
-          {call.kind!=='command'&&body.includes('\n')?<pre className="codex-call-script" tabIndex={0} aria-label="执行记录正文">{body}</pre>:<code>{body}</code>}
+          <span className="codex-call-label" title={multiline?undefined:`${verb} ${body}`}>{verb}{!multiline&&` ${body}`}</span>
+          {multiline&&<pre className="codex-call-script" tabIndex={0} aria-label="执行记录正文">{body}</pre>}
           {call.output&&<pre className="codex-call-output">{call.output}</pre>}
         </div>
-        <small aria-label={status} className={status==='已完成'?'visually-hidden':undefined}>{status}</small>
       </li>;
     })}</ul>
   </div>;
@@ -89,7 +100,7 @@ function TaskEvent({call}:{call:Call}){
     prefix={failed:'任务更新失败',running:'正在更新任务',stopped:'任务更新已停止',unknown:'任务状态待确认',
       completed:createdTask?'添加了任务':'更新了任务'}[status];
   }
-  return <div className="codex-task-event"><Glyph name="listTasks" size={15}/><span>{prefix}</span>
+  return <div className="codex-task-event"><Glyph name={actions.task.glyph} size={15}/><span>{prefix}</span>
     <span className="codex-task-chip">{taskState&&<span className="codex-task-mark" data-state={taskState} aria-hidden="true">
       {taskState==='completed'&&<Glyph name="check" size={8}/>}
     </span>}{text}</span>{suffix&&<span>{suffix}</span>}
@@ -99,6 +110,7 @@ function TaskEvent({call}:{call:Call}){
 export function CodexActivity({items,live=false,animateInitial,reportText,cursorAvatar}:{items:CodexActivityItem[];live?:boolean;animateInitial?:boolean;reportText?:string;cursorAvatar?:LakeAvatarName}){
   const groups:(CodexActivityItem|Call[])[]=[];
   let latestProse:CodexActivityItem|undefined;
+  let activeId:string|undefined;
   for(const item of items){
     if(item.kind==='text'){
       if(!item.text.trim()||item.text.trim()===reportText?.trim())continue;
@@ -106,6 +118,7 @@ export function CodexActivity({items,live=false,animateInitial,reportText,cursor
       latestProse=item;
     }else if(item.kind==='task')groups.push(item);
     else {
+      if(live&&item.status==='running')activeId=item.id;
       const last=groups.at(-1);
       if(Array.isArray(last))last.push(item);else groups.push([item]);
     }
@@ -122,9 +135,9 @@ export function CodexActivity({items,live=false,animateInitial,reportText,cursor
   }
   useLayoutEffect(()=>{previousGroups.current=keys;});
   if(!groups.length)return null;
-  return <div className="codex-activity" aria-label="Codex 执行记录">{groups.map(group=>{
+  return <div className="codex-activity" aria-label="专员执行记录">{groups.map(group=>{
     if(Array.isArray(group)){
-      return <ToolGroup key={keys.get(group[0]!.id)} calls={group} live={live}/>;
+      return <ToolGroup key={keys.get(group[0]!.id)} calls={group} live={live} activeId={activeId}/>;
     }
     // The caller owns the current cursor. Tool timers can pause separately.
     if(group.kind==='text'){
