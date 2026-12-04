@@ -3,6 +3,7 @@ import test from 'node:test';
 import {createElement} from 'react';
 import {renderToStaticMarkup} from 'react-dom/server';
 import type {Message,SessionSnapshot,SuperWorker,SuperWorkspace} from '../../shared/contracts';
+import type {CodexActivityItem} from '../../shared/codex-activity';
 import {awaitingPilotReport,continuePilotSpecialistTimeline,continuousPilotDispatchRows,pilotDispatchRows,pilotSpecialistBinding,pilotSpecialistPresentation,pilotSpecialistReply,pilotSpecialistTimeline,type PilotSpecialistRow} from '../src/pilotSpecialistReplies';
 import {PilotSpecialistReplyView} from '../src/PilotSpecialistConversation';
 import {ReplyExecutionSource} from '../src/TaskExecutionRecords';
@@ -39,6 +40,47 @@ test('the running reply appends public stages around real operations and gives t
  assert.match(finished,/aria-expanded="false".*用时 23 秒.*正式结果/s);
  assert.match(finished,/class="response-identity[^"]*">(?:(?!<\/div>).)*data-inline="true".*用时 23 秒/s);
  assert.doesNotMatch(finished,/第一阶段|第二阶段|正在运行命令/);
+});
+
+test('completed calls before the first public text stay in execution records during the streamed reply',()=>{
+ const row=advance([],workspace())[0]!,state=snapshot(row);
+ const taskId=row.worker.task.executionGoalId!,rootTurnId=state.ai!.rootTurnId!;
+ const activity:CodexActivityItem[]=[
+  {kind:'integration',id:'lookup',text:'lookup_fixture',status:'completed',at},
+  {kind:'command',id:'read',text:'样例命令',status:'completed',at},
+  {kind:'text',id:'result',text:'样例记录一致，未发现遗漏。'},
+ ];
+ state.ai!.cards=[{id:'run',type:'operation',at,status:'running',data:{source:'external_agent',external_agent:'claude-code',
+  external_run_id:'run',taskId,root_turn_id:rootTurnId,codex_activity:activity}}];
+ state.ai!.specialistReplyPhase={taskId,rootTurnId,phase:'writing'};
+ const streamed=html(row,state);
+ assert.match(streamed.replace(/<[^>]*>/g,''),/样例记录一致，未发现遗漏/);
+ assert.doesNotMatch(streamed,/codex-group-toggle|运行命令/);
+ assert.deepEqual(pilotSpecialistTimeline(state.ai,taskId,rootTurnId),activity);
+});
+
+test('writing takes over the last tool row, and completing the checklist folds earlier summaries',()=>{
+ const row=advance([],workspace())[0]!,state=snapshot(row);
+ const taskId=row.worker.task.executionGoalId!,rootTurnId=state.ai!.rootTurnId!;
+ const activity:CodexActivityItem[]=[
+  {kind:'text',id:'first',text:'开始核对样例。'},
+  {kind:'command',id:'read',text:'样例命令',status:'completed',at},
+  {kind:'text',id:'result',text:'样例记录一致，未发现遗漏。'},
+  {kind:'integration',id:'compare',text:'compare_fixture',status:'completed',at},
+ ];
+ state.ai!.cards=[{id:'run',type:'operation',at,status:'running',data:{source:'external_agent',external_agent:'claude-code',
+  external_run_id:'run',taskId,root_turn_id:rootTurnId,codex_activity:activity}}];
+ state.ai!.specialistReplyPhase={taskId,rootTurnId,phase:'writing'};
+ const continuing=html(row,state);
+ assert.match(continuing.replace(/<[^>]*>/g,''),/开始核对样例.*运行命令.*样例记录一致/s);
+ assert.doesNotMatch(continuing,/codex-group-label">核对结果/,'a tool recorded after a reused prose ID does not resurface while writing');
+ state.ai!.specialistSteps={source:'checklist',taskId,rootTurnId,steps:[{id:'check',title:'核对样例',status:'completed'}]};
+ const concluding=html(row,state);
+ assert.match(concluding.replace(/<[^>]*>/g,''),/开始核对样例.*样例记录一致/s);
+ assert.doesNotMatch(concluding,/codex-group-toggle|运行命令|核对结果/);
+ state.ai!.specialistReplyPhase.phase='working';
+ activity.push({kind:'integration',id:'verify-again',text:'verify_fixture',status:'running',at});
+ assert.match(html(row,state),/样例记录一致.*codex-group-label">正在核对结果/s,'a new real call can start the next stage');
 });
 
 test('native public stages use real card order and never display earlier invocations',()=>{

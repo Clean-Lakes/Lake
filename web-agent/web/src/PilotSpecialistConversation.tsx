@@ -247,7 +247,13 @@ export function PilotSpecialistReplyView({
  let body:ReactNode;
  if(planState)body=<PlanReference state={planState}/>;
  else if(showTimeline){
-  const stages=(activeStep?transcript.slice(0,stageEnd+1):transcript).filter(item=>item.kind!=='task')
+  // Work before the first public stage belongs to the execution disclosure.
+  // Writing can extend an existing message ID without moving it past its tools.
+  const firstStage=transcript.findIndex(item=>item.kind==='text'&&!!item.text.trim());
+  const end=activeStep||writing||awaitingReport?stageEnd+1:undefined;
+  const checklistComplete=!!progress?.steps.length&&progress.steps.every(step=>step.status==='completed');
+  const foldOperations=awaitingReport||writing&&checklistComplete;
+  const stages=transcript.slice(firstStage,end).filter(item=>item.kind==='text'||!foldOperations&&item.kind!=='task')
    .map(item=>item.kind==='text'?{...item,text:specialistInterimText(item.text)}:item);
   body=<div className="ai-card ai-message"><CodexActivity items={stages} live={proseMotion}
    animateInitial={!!livePacket||observed} animateOperations={statusMotion} stageSummary
