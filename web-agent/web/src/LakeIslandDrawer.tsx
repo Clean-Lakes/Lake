@@ -203,11 +203,6 @@ export function LakeIslandDrawer({
         : <span className="lake-island-idle-pill"><span className="lake-island-idle-dot" data-ready={allReady || undefined} aria-hidden="true"/>{channels.length ? readinessLabel : statusLabel}</span>}
     </header>
 
-    {stage === 'working' && participants.length > 0 && <div className="lake-island-route-trace">
-      <SuperRoleAvatar pilot size={14} motion="still"/>
-      <span>Lake 已分派</span>
-    </div>}
-
     {participants.length > 0 ? <ul className="lake-island-participants" aria-label="协同专员">
       {participants.map(person => {
         const executor = executors.find(({channel}) => channel.roleId === person.roleId);

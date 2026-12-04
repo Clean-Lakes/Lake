@@ -261,8 +261,7 @@ test('LakeIslandDrawer and PilotActiveSpecialists reflect intake, handoff, stand
     onClose() {},
   }));
   assert.match(workingDrawer, /data-lake-island-stage="working"/);
-  assert.match(workingDrawer, /class="lake-island-route-trace"/);
-  assert.match(workingDrawer, /Lake 已分派/);
+  assert.doesNotMatch(workingDrawer, /lake-island-route-trace|Lake 已分派/);
   assert.match(workingDrawer, /data-role="coordinator"[^>]*data-motion="still"/);
   assert.match(workingDrawer, /data-standby="true"/);
 
@@ -300,10 +299,13 @@ test('LakeIslandDrawer and PilotActiveSpecialists reflect intake, handoff, stand
   assert.match(focusStrip, /data-active="true"/);
 });
 
-test('island and avatar stylesheets include stage halo, shimmer, roster focus, and reduced-motion rules', () => {
+test('island and avatar stylesheets omit halo and route-trace clutter and keep smooth shimmer, compact transitions, and reduced-motion rules', () => {
   const islandCss = readFileSync(new URL('../src/workbenchIsland.css', import.meta.url), 'utf8');
   assert.match(islandCss, /\.lake-island-compact-text\[data-shimmer="true"\]/);
-  assert.match(islandCss, /\.lake-island-route-trace/);
+  assert.match(islandCss, /background-repeat:\s*no-repeat/);
+  assert.match(islandCss, /background-position:\s*100%\s+0/);
+  assert.match(islandCss, /\[data-island-phase="compact"\]:not\(\[data-island-collapsing="true"\]\)/);
+  assert.doesNotMatch(islandCss, /lake-island-route-trace/);
   assert.match(islandCss, /\.lake-island-participant-row\[data-standby="true"\]/);
   assert.match(islandCss, /@media \(prefers-reduced-motion:reduce\)/);
 
@@ -313,8 +315,6 @@ test('island and avatar stylesheets include stage halo, shimmer, roster focus, a
   assert.match(pilotCss, /@media\(prefers-reduced-motion:reduce\)/);
 
   const avatarCss = readFileSync(new URL('../src/specialistAvatars.css', import.meta.url), 'utf8');
-  assert.match(avatarCss, /\[data-lake-island-stage="intake"\]/);
-  assert.match(avatarCss, /\[data-lake-island-stage="summarizing"\]/);
-  assert.match(avatarCss, /@keyframes lake-pilot-halo/);
+  assert.doesNotMatch(avatarCss, /lake-pilot-halo/);
   assert.match(avatarCss, /@media \(prefers-reduced-motion:reduce\)/);
 });

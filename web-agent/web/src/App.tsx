@@ -2150,7 +2150,10 @@ function AppContent() {
   });
   const activeCompactStage=lakeIsland.stage!=='idle'?lakeIsland.stage:undefined;
   const islandRunning=!!(sessionHeader&&(pilotHeaderActivity?.animated??(avatarActivity?.state==='running')));
-  const headerSweep=sessionHeader&&<HeaderSweep key={`sweep-${selectedSession.id}`} active={pilotHeaderActivity?.animated??(avatarActivity?.state==='running')}/>;
+  const islandSweepActive=selectedSuperPilot
+    ?(lakeIsland.stage==='intake'||lakeIsland.stage==='working'||lakeIsland.stage==='summarizing')
+    :(pilotHeaderActivity?.animated??(avatarActivity?.state==='running'));
+  const headerSweep=sessionHeader&&<HeaderSweep key={`sweep-${selectedSession.id}`} active={islandSweepActive}/>;
   const lakeIslandStageTone=lakeIsland.stage==='waiting'?'attention':lakeIsland.stage==='idle'?undefined:'active';
   const pilotTone=sessionHeader&&selectedSuperPilot&&!headerPilot&&!headerPilotMode?
     (lakeIslandStageTone??sessionBadgeState(superHeaderPresentation?.status??selectedSession.status,superHeaderPresentation?.label).tone):undefined;

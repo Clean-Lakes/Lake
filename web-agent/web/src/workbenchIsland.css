@@ -227,6 +227,13 @@ html.lake-windows-chrome .app-shell.has-workbench-island .terminal-session .xter
     box-shadow 320ms ease,
     transform 240ms var(--island-spring) !important;
 }
+.lake-workbench-island.island-conversation[data-island-interactive="true"][data-island-phase="compact"]:not([data-island-collapsing="true"]) {
+  transition:
+    left 280ms cubic-bezier(.22,1,.36,1),
+    width 280ms cubic-bezier(.22,1,.36,1),
+    box-shadow 320ms ease,
+    transform 240ms var(--island-spring) !important;
+}
 @supports not (transition-timing-function: linear(0,1)) {
   .lake-workbench-island.island-conversation[data-island-interactive="true"] {
     --island-spring:cubic-bezier(.22,1.18,.36,1);
@@ -368,16 +375,17 @@ html.lake-windows-chrome .app-shell.has-workbench-island .terminal-session .xter
   background:linear-gradient(
     105deg,
     var(--text-muted) 0%,
-    var(--text-muted) 38%,
+    var(--text-muted) 42%,
     var(--foreground) 50%,
-    var(--text-muted) 62%,
+    var(--text-muted) 58%,
     var(--text-muted) 100%
   );
-  background-size:220% 100%;
+  background-size:260% 100%;
+  background-repeat:no-repeat;
   -webkit-background-clip:text;
   background-clip:text;
   color:transparent;
-  animation:lake-island-text-shimmer 2.4s linear infinite;
+  animation:lake-island-text-shimmer var(--live-light-period, 2.8s) linear infinite;
 }
 .lake-island-compact-live[data-stage="waiting"] .lake-island-compact-text {
   color:var(--warning);
@@ -402,13 +410,6 @@ html.lake-windows-chrome .app-shell.has-workbench-island .terminal-session .xter
   font-size:var(--font-size-toolbar);
   font-variant-numeric:tabular-nums;
   color:var(--text-secondary);
-}
-.lake-island-route-trace {
-  display:inline-flex;
-  align-items:center;
-  gap:6px;
-  font-size:var(--font-size-toolbar);
-  color:var(--text-muted);
 }
 
 .lake-island-drawer {
@@ -435,10 +436,9 @@ html.lake-windows-chrome .app-shell.has-workbench-island .terminal-session .xter
   align-items:center;
   justify-content:center;
   flex:none;
-  width:34px;
-  height:34px;
-  border-radius:50%;
-  background:var(--surface-muted);
+  width:24px;
+  height:24px;
+  background:transparent;
 }
 .lake-island-drawer-titles {
   display:flex;
@@ -658,8 +658,8 @@ html.lake-windows-chrome .app-shell.has-workbench-island .terminal-session .xter
   to { transform:rotate(360deg); }
 }
 @keyframes lake-island-text-shimmer {
-  0% { background-position:120% 0; }
-  100% { background-position:-120% 0; }
+  0% { background-position:100% 0; }
+  100% { background-position:0% 0; }
 }
 @media (prefers-reduced-motion:reduce) {
   .lake-workbench-island.island-conversation[data-island-interactive="true"],
