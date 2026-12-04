@@ -108,15 +108,19 @@ function snapshot(base: SessionSnapshot, worker?: SuperWorker): SessionSnapshot 
     ], totalCards:0,
   };
   if(ai&&taskSummary&&!worker&&workers().length){
-    const assignments=workers().map(({id,roleId,sessionId})=>({workerId:id,roleId,sessionId,dispatch:{state:'queued'}}));
+    const assignments=workers().map(({id,roleId,sessionId})=>({workerId:id,roleId,sessionId,
+      dispatch:{state:'queued',...(stopped&&{unresolvedOperations:true})}}));
     const routed=!dispatchRace||routingResult;
+    const action=stopped?'followup':'create';
     ai.cards.unshift({id:'pilot-joint-route',type:'operation',title:'route_work',status:routed?'completed':'running',at:at(80),
-      data:{root_turn_id:root,source_message_id:source.id,arguments:{event_id:'ops-event',part_key:'check',action:'create',role_ids:assignments.map(item=>item.roleId)}},
-      content:routed?JSON.stringify({id:'ops-receipt',eventId:'ops-event',partKey:'check',action:'create',taskId:'output-task',assignments}):''});
+      data:{root_turn_id:root,source_message_id:source.id,arguments:{event_id:'ops-event',part_key:'check',action,
+        ...(stopped&&{task_id:'output-task'}),role_ids:assignments.map(item=>item.roleId)}},
+      content:routed?JSON.stringify({id:'ops-receipt',eventId:'ops-event',partKey:'check',action,taskId:'output-task',assignments,
+        ...(stopped&&{handoff:{recorded:true}})}):''});
     for(const {id,roleId,roleName,sessionId} of workers())messages.push({
       id:`fixture-dispatch-${id}`,sessionId:router,role:'assistant',createdAt:at(85),text:'内部派单记录',
       dispatch:{id:'ops-receipt',sourceMessageId:source.id,workerId:id,roleId,roleName,sessionId,
-        taskId:'output-task',instruction:'核对样例记录',action:'create'},
+        taskId:'output-task',instruction:'核对样例记录',action},
     });
     if(!dispatchRace||routingAcknowledgement){
       ai.status='completed';ai.replyStatus='completed';ai.turnFinishedAt=at(2500);

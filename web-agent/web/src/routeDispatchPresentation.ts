@@ -1,7 +1,7 @@
 import type {AICard,Message,SpecialistConversation} from '../../shared/contracts';
 import type {TranscriptEntry} from './timeline';
 
-import {record,routingCall,confirmsDispatch} from '../../shared/route-dispatch';
+import {record,routingCall,routeDispatchReceipt} from '../../shared/route-dispatch';
 export {recoveredRouteFailures} from '../../shared/route-dispatch';
 
 const normal=new Set(['running','completed','succeeded','success']);
@@ -11,9 +11,9 @@ const settled=new Set(['completed','succeeded','success']);
 const handoffTools=new Set(['list_specialists','manage_specialist','search_super_tasks','route_work']);
 const rootOf=(card:AICard)=>{const root=record(card.data)?.root_turn_id;return typeof root==='string'&&root.trim()?root:undefined};
 
-export function confirmedRouteReceipt(card:AICard){
+export function confirmedRouteReceipt(card:AICard,options?:{allowRecordedHandoff?:boolean}){
  const call=routingCall(card);
- return settled.has(card.status)&&call&&confirmsDispatch(card,call)?record(card.content):undefined;
+ return settled.has(card.status)&&call?routeDispatchReceipt(card,call,options):undefined;
 }
 
 /** Only forwarding emitted by the confirmed receipt can bridge tool prose. */
@@ -75,8 +75,11 @@ export function pilotDelegationPresentation(turn:readonly TranscriptEntry[]){
      !['message','text','thinking'].includes(card.type)&&
      (card.type!=='operation'||!handoffTools.has(card.title??'')||!settled.has(card.status))))continue;
   const routes=invocation.filter(card=>card.type==='operation'&&card.title==='route_work');
+  // An unresolved operation can still have a saved routing receipt. Allow it
+  // to own a dispatch-only turn without folding any Lake prose on that basis.
+  const hasPublicProse=invocation.some(card=>['message','text'].includes(card.type)&&card.content?.trim());
   if(!routes.length||!routes.every(card=>{
-   const receipt=confirmedRouteReceipt(card);
+   const receipt=confirmedRouteReceipt(card,{allowRecordedHandoff:!hasPublicProse});
    if(!receipt)return false;
    const matching=forwards.filter(message=>matchesPilotForwarding(message,user,receipt));
    const recipients=Array.isArray(receipt.assignments)?receipt.assignments.length:1;

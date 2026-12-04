@@ -207,10 +207,12 @@ test('a confirmed dispatch owns the turn before its acknowledgement arrives',()=
  assert.match(mainReply(handoffHTML(snapshot)),/正在执行工具…/,'another root retains its own live status');
 });
 
-test('a stopped pure followup shows the specialist first and keeps the dispatch records with the request',()=>{
- const result={...receipt(),id:'receipt',action:'followup',roleId:'ops',sessionId:'worker-session'};
+test('a stopped pure followup with unresolved specialist operations keeps the dispatch records with the request',()=>{
+ const assignment={workerId:'worker',roleId:'ops',sessionId:'worker-session',dispatch:{state:'queued',unresolvedOperations:true}};
+ const result={...receipt(),...assignment,id:'receipt',action:'followup',assignments:[assignment],handoff:{recorded:true}};
  const routing=bound({...route('dispatch','completed',2),content:JSON.stringify(result),
   data:{source_message_id:'user',arguments:{event_id:'event',part_key:'host',action:'followup',task_id:'task',role_id:'ops'}}});
+ assert.equal(confirmsDispatch(routing,routingCall(routing)!),false,'a recorded handoff does not resolve previously started operations');
  const thinking=bound({id:'thinking',type:'thinking',status:'cancelled',at:at(3),content:'已记录的内部思考'});
  const snapshot=handoffSnapshot([routing,thinking],'cancelled');
  snapshot.ai={...snapshot.ai!,rootTurnId:'root',sourceMessageIds:['user'],turnStartedAt:at(0),turnFinishedAt:at(7)};
@@ -234,6 +236,17 @@ test('a stopped pure followup shows the specialist first and keeps the dispatch 
 
  snapshot.messages=[snapshot.messages[0]!,{...forward,dispatch:{...dispatch,id:'different-receipt'}},report];
  assert.match(mainReply(handoffHTML(snapshot)),/<strong>Pilot<\/strong>[\s\S]*用时 7 秒/);
+
+ snapshot.messages=[snapshot.messages[0]!,forward,report];
+ for(const changed of [{...result,handoff:undefined},{...result,eventId:'other-event'},
+  {...result,assignments:[{...assignment,dispatch:{state:'needs_input',unresolvedOperations:true}}]}]){
+  snapshot.ai.cards=[{...routing,content:JSON.stringify(changed)},thinking];
+  assert.match(mainReply(handoffHTML(snapshot)),/<strong>Pilot<\/strong>[\s\S]*用时 7 秒/);
+  assert.doesNotMatch(handoffHTML(snapshot),/aria-label="查看派单记录"/);
+ }
+
+ snapshot.ai.cards=[routing,prose('partial',4,'上次检查还有一项未结束。')];
+ assert.match(mainReply(handoffHTML(snapshot)),/<strong>Pilot<\/strong>[\s\S]*上次检查还有一项未结束。/);
 });
 
 test('joint handoff folds only with all requested members and each exact forwarded session',()=>{

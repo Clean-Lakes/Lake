@@ -23,31 +23,40 @@ export function routingCall(card:AICard) {
  return {identity:JSON.stringify([record(card.data)?.root_turn_id,stable(request)]),eventId:event_id,partKey:part_key,action,roles,taskId:task_id};
 }
 
-function dispatchReady(dispatch:Record<string,unknown>|undefined,recorded:boolean) {
+function dispatchReady(dispatch:Record<string,unknown>|undefined,recorded:boolean,allowUnresolvedOperations:boolean) {
  const state=dispatch?.state;
  if(state!==undefined&&state!=='queued'&&state!=='running')return false;
- if(dispatch?.unresolvedOperations===true||typeof dispatch?.unresolvedOperations==='number'&&dispatch.unresolvedOperations>0)return false;
+ const unresolved=dispatch?.unresolvedOperations;
+ if(!allowUnresolvedOperations&&(unresolved===true||typeof unresolved==='number'&&unresolved>0))return false;
  return recorded||state==='queued'||state==='running';
 }
 
-export function confirmsDispatch(card:AICard,call:NonNullable<ReturnType<typeof routingCall>>):boolean {
+/** A recorded handoff can identify who owns the conversation before their
+ * earlier operations settle. The caller must also match the saved forwards. */
+export function routeDispatchReceipt(card:AICard,call:NonNullable<ReturnType<typeof routingCall>>,{allowRecordedHandoff=false}={}) {
  const result=record(card.content);
- if(!result||result.eventId!==call.eventId||result.partKey!==call.partKey||!nonempty(result.taskId))return false;
+ if(!result||result.eventId!==call.eventId||result.partKey!==call.partKey||!nonempty(result.taskId))return;
  const recheck=call.action==='followup'&&nonempty(call.taskId)&&result.action==='create'&&result.recoveryOfTaskId===call.taskId&&result.taskId!==call.taskId&&
    Array.isArray(result.assignments)&&result.assignments.length===1&&record(result.assignments[0])?.executionId===result.taskId;
- if(!recheck&&(result.action!==call.action||call.taskId&&call.taskId!==result.taskId))return false;
+ if(!recheck&&(result.action!==call.action||call.taskId&&call.taskId!==result.taskId))return;
  const recorded=record(result.handoff)?.recorded===true;
+ const allowUnresolvedOperations=allowRecordedHandoff&&recorded;
  if(result.assignments!==undefined){
-  if(!Array.isArray(result.assignments)||!result.assignments.length)return false;
+  if(!Array.isArray(result.assignments)||!result.assignments.length)return;
   const members=result.assignments.map(record);
   if(members.some(member=>!member||!nonempty(member.workerId)||!nonempty(member.sessionId)||!nonempty(member.roleId)||
-   !dispatchReady(record(member.dispatch),recorded)))return false;
-  for(const key of ['roleId','workerId','sessionId'])if(new Set(members.map(member=>member![key])).size!==members.length)return false;
+   !dispatchReady(record(member.dispatch),recorded,allowUnresolvedOperations)))return;
+  for(const key of ['roleId','workerId','sessionId'])if(new Set(members.map(member=>member![key])).size!==members.length)return;
   const roles=members.map(member=>member!.roleId).sort();
-  return !call.roles.length||JSON.stringify(roles)===JSON.stringify(call.roles);
+  if(!call.roles.length||JSON.stringify(roles)===JSON.stringify(call.roles))return result;
+  return;
  }
- if(!nonempty(result.workerId)||call.roles.length&&(call.roles.length!==1||result.roleId!==call.roles[0]))return false;
- return dispatchReady(record(result.dispatch),recorded);
+ if(!nonempty(result.workerId)||call.roles.length&&(call.roles.length!==1||result.roleId!==call.roles[0]))return;
+ if(dispatchReady(record(result.dispatch),recorded,allowUnresolvedOperations))return result;
+}
+
+export function confirmsDispatch(card:AICard,call:NonNullable<ReturnType<typeof routingCall>>):boolean {
+ return !!routeDispatchReceipt(card,call);
 }
 
 /** Only a single missing recipient may be corrected. All other request fields,
