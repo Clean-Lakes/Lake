@@ -10,6 +10,7 @@ process.env.LAKE_TS_IMPORT_ONLY = "1";
 const { startLakeServer, previewLegacyMigration, rollbackMigration, sessionArchiveName, legacySessionArchiveName } = require("../../bin/lake-runtime/server.cjs");
 
 function isIndependentWorkerRequest(request){return request.tools?.some(tool=>tool.function?.name==='work_finish')&&!request.tools?.some(tool=>tool.function?.name==='route_work');}
+function isTaskSummaryRequest(request){return request.messages.some(message=>message.role==='system'&&JSON.stringify(message.content).includes("Give the task's outcome"));}
 
 test('the packaged TypeScript version matches the native updater contract without starting a Home',()=>{
  const version=require('node:fs').readFileSync(join(__dirname,'../../VERSION'),'utf8').trim();
@@ -1044,7 +1045,7 @@ function fullAgentReply(request,mode,home){
 
 function superReply(request, mode, home) {
   const content = (message) => typeof message.content === "string" ? message.content : (message.content ?? []).map((part) => part.text ?? "").join("");
-  if(request.messages.some(message=>message.role==='system'&&content(message).includes("Give the task's outcome"))){
+  if(isTaskSummaryRequest(request)){
     assert.equal((request.tools??[]).length,0);
     const {reports}=JSON.parse(content(request.messages.findLast(message=>message.role==='user')));
     if(mode==='super-single-conclusion'){
@@ -1738,7 +1739,8 @@ async function startSubagentTask(t, mode, memory = false, legacyMaxSteps = 24, p
 
 async function settledSubagentTask(f) {
   return until(() => f.api(`/api/projects/${f.project.id}/superagent`), (value) =>
-    value.workers.length === 1 && value.workers[0].assignmentState === "parked");
+    value.workers.length === 1 && value.workers[0].assignmentState === "parked" &&
+    !value.conversations?.some(round=>round.kind==='task-summary'&&['queued','summarizing'].includes(round.state)));
 }
 
 function assertNativeRun(run, worker, goal) {
@@ -1751,7 +1753,7 @@ function assertNativeRun(run, worker, goal) {
 }
 
 function childRequests(f) {
-  return f.requests.filter((request) => !request.tools?.some((tool) => ["route_work", "work_finish"].includes(tool.function?.name)));
+  return f.requests.filter((request) => !isTaskSummaryRequest(request)&&!request.tools?.some((tool) => ["route_work", "work_finish"].includes(tool.function?.name)));
 }
 
 function executionRecordBytes(f) {
