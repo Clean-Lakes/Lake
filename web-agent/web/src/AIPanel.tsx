@@ -19,7 +19,7 @@ import {pendingUserSupplements} from "./messageQueue";
 import {canonicalGoalForExecution} from './sessionInspectorModel';
 import {MiniBoxCompletionNotice} from './MiniBox';
 import {hasMultipleMiniResources,isTerminalCommand} from './miniBoxModel';
-import {UserMessageCopy} from './UserMessageCopy';
+import {UserMessageCopy,type UserMessageProcess} from './UserMessageCopy';
 import {ReplyActions} from './ReplyActions';
 import {ReplyProcessHeader} from './ReplyFooter';
 import {MemoryAccessSummary} from "./MemoryAccessSummary";
@@ -51,7 +51,7 @@ import type {SRETask} from '../../shared/contracts';
 import {Glyph} from './Icons';
 import type {SREPlanStep} from '../../shared/contracts';
 import { AgentQuestion } from "./AgentQuestion";
-import { ReplyDuration, type ReplyDurationProps } from "./ReplyDuration";
+import { ReplyDuration } from "./ReplyDuration";
 import {TurnExecutionDetails} from "./TurnExecutionDetails";
 import {turnStatus} from './turnStatus';
 import { timingForTurn } from "./replyDurationState";
@@ -142,11 +142,11 @@ type TranscriptMessageProps = {
  hideIdentity?: boolean; continued?: boolean; roleBreak?: boolean;
  motion?: AvatarMotion; nameMotion?: boolean; taskLabel?: string; foldSpecialistProcess?: boolean;
  showReplyActions?:boolean; processHeaderId?:string;
- dispatchRecords?:ReplyDurationProps['disclosure'];
+ requestProcess?:UserMessageProcess;
 };
 export function TranscriptMessage({
  message,sessionId,resources,arrive=false,pendingImages,assistantIdentity,onSpecialist,onInspectProcess,
- hideIdentity=false,continued=false,roleBreak=false,motion='idle',nameMotion,taskLabel,foldSpecialistProcess=false,showReplyActions=true,processHeaderId=message.id,dispatchRecords,
+ hideIdentity=false,continued=false,roleBreak=false,motion='idle',nameMotion,taskLabel,foldSpecialistProcess=false,showReplyActions=true,processHeaderId=message.id,requestProcess,
 }:TranscriptMessageProps) {
  const [animate]=useState(()=>arrive&&message.role==='user'&&!document.hidden&&!window.matchMedia("(prefers-reduced-motion: reduce)").matches);
  // Handoffs belong to execution records, not the human-facing conversation.
@@ -214,7 +214,7 @@ export function TranscriptMessage({
           {process}{reply}
           {message.role==='assistant'&&showReplyActions&&<ReplyActions sessionId={sessionId} id={message.id} text={reportText} createdAt={message.createdAt}/>}
           {pendingImages!==undefined&&<small className="supplement-delivery-status" role="status">补充已发送 · 等待接入{pendingImages>0?` · ${pendingImages} 张图片`:''}</small>}
-          {message.role==='user'&&(!!message.text||dispatchRecords)&&<UserMessageCopy text={message.text} dispatchRecords={dispatchRecords}/>}
+          {message.role==='user'&&(!!message.text||requestProcess)&&<UserMessageCopy text={message.text} process={requestProcess}/>}
         </div>;
 }
 type TranscriptProps = {connected?:boolean;history?:{loadOlder?:()=>void;loading:boolean};proseInChannel?:boolean;pilotWorkspace?:SuperWorkspace|null;pilotTaskDirectory?:Pick<PilotTaskDirectoryData,'currentTaskId'|'error'|'onContinue'>;pilotConnected?:boolean;subscribeWorkerEvents?:SubscribePilotWorkerEvents;workerSnapshots?:ReadonlyMap<string,SessionSnapshot>;presentedPilotReports?:ReadonlySet<string>;onPilotReportsPresented?:(sessionId:string,ids:readonly string[])=>void;superTask?:SuperTask;onSpecialist?:(author:SpecialistReplyAuthor)=>void;assistantIdentity?:AssistantIdentity;onOpenMemory?:()=>void;onOpenPlans?:()=>void; refresh?: () => Promise<unknown>; mode?: "conversation" | "activity" | "evidence"; snapshot: SessionSnapshot; renderAction?: (action: SessionSnapshot["actions"][number]) => ReactNode; onInspect?: () => void; onFollowLatest?: () => void; onStopTurn?: () => void; stopping?: boolean; disabled?: boolean};
@@ -520,6 +520,10 @@ function AITranscriptContent({ history,proseInChannel=false,pilotWorkspace,pilot
         pilotTurnStatus?.phase==='settled'&&pilotTurnStatus.state&&pilotTurnStatus.state!=='回复结束';
       const hideDelegationStatus=dispatchOnly&&!pilotNeedsAttention&&
         (pilotTurnLive||turn===currentTurn&&!!snapshot.pilotWorkPending||turnDispatchRows.length>0||!!footerReport);
+      // Lake Island carries group routing even before the first tool or receipt.
+      const quietGroupRouting=snapshot.session.workspaceRole==='group'&&!!assistantIdentity?.pilot&&!!sourceUser&&!replyHeaderId&&
+        (pilotTurnStatus?.phase==='thinking'||pilotTurnStatus?.phase==='compacting'||
+         pilotTurnStatus?.phase==='settled'&&pilotTurnStatus.state==='回复结束');
       const hasPilotReplyAvatar=assistantIdentity?.pilot&&!hideReplyIdentity&&(dialogueSummaries.length>0||replyGroups.some(({entries:[entry]})=>
         entry&&isAssistantProse(entry)&&!continuations.has(entry.id)));
       const placedSummaries=new Set<string>();
@@ -559,9 +563,9 @@ function AITranscriptContent({ history,proseInChannel=false,pilotWorkspace,pilot
       return <ReplyReferenceScope key={turn[0]!.id} cards={turn.flatMap(entry => entry.card ? [entry.card] : [])}><div className="ai-turn" id={conversationTurnId(snapshot.session.id, turn[0]!.id)}>
       {mode==='activity'&&<ReplyDuration assistantIdentity={assistantIdentity} {...timingProps}/>}
       {mode==='conversation'?<TurnExecutionDetails {...timingProps}
-        delegated={dispatchOnly} renderUser={dispatchRecords=>turn.filter(entry=>entry.message?.role==='user').map(entry=><TranscriptMessage
+        delegated={dispatchOnly} quietGroupRouting={quietGroupRouting} renderUser={requestProcess=>turn.filter(entry=>entry.message?.role==='user').map(entry=><TranscriptMessage
           key={entry.id} sessionId={snapshot.session.id} message={entry.message!} resources={snapshot.resources} assistantIdentity={assistantIdentity}
-          onSpecialist={onSpecialist} hideIdentity={hideReplyIdentity} dispatchRecords={dispatchRecords}
+          onSpecialist={onSpecialist} hideIdentity={hideReplyIdentity} requestProcess={requestProcess}
           arrive={entry.id===latestUser?.id&&!restoredMessageIds.current.has(entry.id)}/>)}
         assistantIdentity={assistantIdentity} showThinkingAvatar={!hasPilotReplyAvatar}
         presentingReply={presentingReply} hideStatus={hideDialogueStatus||hideDelegationStatus} hideLive={turn.some(entry=>entry.sre?.task.pilot)}

@@ -3,7 +3,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {createElement} from 'react';
 import {renderToStaticMarkup} from 'react-dom/server';
-import type {Message,SessionSnapshot,SpecialistConversation,SuperWorkspace} from '../../shared/contracts';
+import type {AICard,Message,SessionSnapshot,SpecialistConversation,SuperWorkspace} from '../../shared/contracts';
 import {AITranscript} from '../src/AIPanel';
 import {PilotSpecialistReplyView} from '../src/PilotSpecialistConversation';
 import {pilotDispatchRows} from '../src/pilotSpecialistReplies';
@@ -45,6 +45,41 @@ test('a completed consultation cannot silence an actually thinking or waiting Pi
   const snapshot=pilot(status);snapshot.ai!.cards=[];
   assert.ok(markup(snapshot).includes(label!),`${status} remains visible even without a saved process card`);
  }
+});
+
+test('group routing keeps the transcript quiet from submission until there is actual activity to show',t=>{
+ t.mock.method(Date,'now',()=>Date.parse(at)+5000);
+ const snapshot=pilot('running');
+ snapshot.session.workspaceRole='group';
+ snapshot.replyTimings=[{messageId:user.id,startedAt:at,finishedAt:'',status:'running'}];
+ const route:AICard={id:'route',type:'operation',title:'route_work',status:'running',at};
+ const search:AICard={...route,id:'search',title:'search_super_tasks',status:'completed'};
+ const compact:AICard={id:'compact',type:'compaction',status:'running',at};
+ const invite:AICard={...route,id:'invite',title:'convene_specialists'};
+ for(const cards of [[],[compact],[search],[search,route],[search,{...route,status:'completed'}],
+  [search,{...route,status:'failed'}],[invite]]){
+  snapshot.ai!.cards=cards;
+  const html=markup(snapshot);
+  assert.doesNotMatch(html,/turn-thinking-avatar|class="reply-duration|已处理|正在思考|正在执行工具|正在压缩上下文/);
+  if(cards.includes(search)||cards.includes(invite)){
+   assert.match(html,/class="user-message-dispatch" aria-label="查看执行过程"[^>]*aria-expanded="false"/);
+   assert.match(html,/class="turn-execution-details" aria-hidden="true"/);
+  }
+ }
+
+ snapshot.ai!.cards=[search];
+ snapshot.ai!.status='completed';
+ assert.doesNotMatch(markup(snapshot),/class="reply-duration|回复结束/,'settlement before the timing update does not restore a placeholder');
+
+ for(const [status,label] of [['waiting_approval','等待确认'],['waiting_input','等待你补充信息'],['waiting_external','等待外部结果'],['queued','排队等待']]){
+  snapshot.ai!.status=status!;
+  assert.ok(markup(snapshot).includes(label!));
+ }
+ snapshot.ai!.status='running';
+ snapshot.ai!.cards=[{...route,title:'inspect_host'}];
+ assert.match(markup(snapshot),/正在执行工具/);
+ snapshot.ai!.cards=[search,{id:'direct',type:'message',status:'running',at,content:'这是 Lake 的实际回复。'}];
+ assert.match(markup(snapshot),/<strong>Pilot<\/strong>[\s\S]*这是 Lake 的实际回复。/);
 });
 
 test('the current Pilot turn keeps a compact live status and preserves task-specific disclosures',t=>{
