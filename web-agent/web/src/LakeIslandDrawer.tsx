@@ -2,7 +2,8 @@ import {useEffect, useState} from 'react';
 import type {SpecialistChannelInfo} from '../../shared/contracts';
 import type {ExternalAgentStatus} from '../../shared/external-agents';
 import {Glyph} from './Icons';
-import type {LakeIslandStage} from './lakeIslandStage';
+import {LakeIslandQuestionCard} from './LakeIslandQuestionCard';
+import type {IslandQuestionTarget, LakeIslandStage} from './lakeIslandStage';
 import {SuperRoleAvatar} from './SuperRoleAvatar';
 import type {PilotParticipant} from './superPilotActivity';
 
@@ -58,15 +59,19 @@ export function LakeIslandCompactLive({
   }
   return <span className="lake-island-compact-live" data-stage={stage} title={label}>
     <span className="lake-island-compact-divider" aria-hidden="true"/>
-    <span className="lake-island-compact-text" data-shimmer={stage !== 'waiting' || undefined}>{summary || label}</span>
+    <span className="lake-island-compact-mask">
+      <span key={`${stage}:${summary || label}`} className="lake-island-compact-text" data-shimmer={stage !== 'waiting' && stage !== 'choose' || undefined}>{summary || label}</span>
+    </span>
     {stage === 'intake' && <span className="lake-island-elapsed">{elapsed}</span>}
     <span className="lake-island-compact-mark" data-stage={stage} role="img" aria-label={label}>
       {stage === 'waiting'
         ? <Glyph name="shieldOutline" size={14}/>
-        : <svg className="lake-island-spinner" width={15} height={15} viewBox="0 0 16 16" fill="none" aria-hidden="true">
-          <circle cx="8" cy="8" r="6" stroke="currentColor" strokeOpacity="0.22" strokeWidth="1.8"/>
-          <path d="M8 2a6 6 0 0 1 6 6" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round"/>
-        </svg>}
+        : stage === 'choose'
+          ? <span className="lake-island-choose-dot" aria-hidden="true"/>
+          : <svg className="lake-island-spinner" width={15} height={15} viewBox="0 0 16 16" fill="none" aria-hidden="true">
+            <circle cx="8" cy="8" r="6" stroke="currentColor" strokeOpacity="0.22" strokeWidth="1.8"/>
+            <path d="M8 2a6 6 0 0 1 6 6" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round"/>
+          </svg>}
     </span>
   </span>;
 }
@@ -92,6 +97,10 @@ export type LakeIslandDrawerProps = {
   inspectorOpen?: boolean;
   stoppable?: boolean;
   stopping?: boolean;
+  question?: IslandQuestionTarget;
+  questionCount?: number;
+  questionConnected?: boolean;
+  onAnswerQuestion?: () => Promise<unknown>;
   onToggleInspector?: () => void;
   onStop?: () => void;
   onOpenSpecialist?: (roleId: string) => void;
@@ -135,6 +144,10 @@ export function LakeIslandDrawer({
   inspectorOpen = false,
   stoppable = false,
   stopping = false,
+  question,
+  questionCount,
+  questionConnected = true,
+  onAnswerQuestion,
   onToggleInspector,
   onStop,
   onOpenSpecialist,
@@ -188,6 +201,19 @@ export function LakeIslandDrawer({
     : stage === 'working' || stage === 'waiting'
       ? 'still'
       : running ? 'working' : 'still';
+
+  if (question && onAnswerQuestion) {
+    return <section className="lake-island-drawer" data-tone={tone} data-lake-island-stage={stage && stage !== 'idle' ? stage : undefined} data-decision="true" aria-label={`${title} 选择决策`}>
+      <LakeIslandQuestionCard
+        target={question}
+        pendingCount={questionCount}
+        connected={questionConnected}
+        showIcon={showIcon}
+        onAnswered={onAnswerQuestion}
+        onClose={onClose}
+      />
+    </section>;
+  }
 
   return <section className="lake-island-drawer" data-tone={tone} data-lake-island-stage={stage && stage !== 'idle' ? stage : undefined} aria-label={`${title} 实时协同`}>
     <header className="lake-island-drawer-head">

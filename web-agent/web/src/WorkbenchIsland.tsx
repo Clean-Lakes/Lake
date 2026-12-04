@@ -34,6 +34,7 @@ export function WorkbenchIsland({
   terminalOpen,
   pilotTone,
   sessionKey,
+  autoExpandKey,
   expandedPanel,
 }: {
   conversation:(controls:WorkbenchIslandHeaderControls)=>ReactNode;
@@ -42,6 +43,7 @@ export function WorkbenchIsland({
   terminalOpen:boolean;
   pilotTone?:string;
   sessionKey?:string;
+  autoExpandKey?:string;
   expandedPanel?:(controls:{close:()=>void})=>ReactNode;
 }){
  const root=useRef<HTMLDivElement>(null),conversationIsland=useRef<HTMLDivElement>(null),terminalIsland=useRef<HTMLDivElement>(null);
@@ -75,7 +77,34 @@ export function WorkbenchIsland({
   pressState.current.active=false;
   setPress('idle');
  };
- useEffect(()=>{setOpenPanel(null);cancelPress();},[sessionKey,interactive]);
+ const prevSession=useRef(sessionKey),lastAutoExpandedKey=useRef<string|undefined>(undefined);
+ useEffect(()=>{
+  const sessionChanged=prevSession.current!==sessionKey;
+  prevSession.current=sessionKey;
+  if(sessionChanged){
+   cancelPress();
+   lastAutoExpandedKey.current=undefined;
+  }
+  if(!interactive){
+   lastAutoExpandedKey.current=undefined;
+   setOpenPanel(null);
+   return;
+  }
+  if(!autoExpandKey){
+   const wasAutoExpanded=lastAutoExpandedKey.current!==undefined;
+   lastAutoExpandedKey.current=undefined;
+   if(sessionChanged||wasAutoExpanded){
+    setOpenPanel(current=>sessionChanged||current==='details'?null:current);
+   }
+   return;
+  }
+  if(lastAutoExpandedKey.current!==autoExpandKey){
+   lastAutoExpandedKey.current=autoExpandKey;
+   setOpenPanel('details');
+  }else if(sessionChanged){
+   setOpenPanel(null);
+  }
+ },[sessionKey,interactive,autoExpandKey]);
  useEffect(()=>{
   window.clearTimeout(collapseTimer.current);
   const prev=collapsePrev.current;
@@ -372,6 +401,7 @@ export function WorkbenchIsland({
    data-pilot-island-tone={pilotTone}
    data-island-interactive={interactive?'true':undefined}
    data-island-phase={interactive?(expanded?'expanded':'compact'):undefined}
+   data-island-decision={interactive&&expanded&&!!autoExpandKey?'true':undefined}
    data-island-collapsing={interactive&&collapsing?'true':undefined}
    data-island-press={interactive?press:undefined}
    onPointerDown={interactive?handleIslandPointerDown:undefined}

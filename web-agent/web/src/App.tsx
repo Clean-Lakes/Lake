@@ -22,7 +22,7 @@ import {useMenuMotion} from './useMenuMotion';
 import {WorkbenchIsland,useWideWorkbench,type WorkbenchIslandHeaderControls} from './WorkbenchIsland';
 import {ConversationComposer,ConversationDock,ConversationHeader,ConversationPane,ConversationSendButton} from './ConversationView';
 import {LakeIslandCompactLive,LakeIslandDrawer} from './LakeIslandDrawer';
-import {deriveLakeIslandPresentation} from './lakeIslandStage';
+import {deriveLakeIslandPresentation,resolveIslandQuestionTarget} from './lakeIslandStage';
 import {useInspectorWindow} from './inspectorWindow';
 import {inspectorExitMs,retainConversation,SessionInspectorProvider,useSessionInspector} from './SessionInspectorContext';
 import {SessionInspector} from './SessionInspector';
@@ -2141,6 +2141,12 @@ function AppContent() {
   const dockedConversation=detachedConversation&&!terminalVisible;
   const hasProjectSpecialists=!!((selectedChatGroup?.members?.length??0)>0||(pilotWorkspace.workspace?.channels?.length??0)>0);
   const fallbackAvatarMotion=pilotHeaderActivity?.motion??conversationAvatarMotion(avatarActivity?.state??'idle',activeSnapshot?.superagent?.task?.state??selectedSuperWorker?.task.state);
+  const activeIslandQuestion=resolveIslandQuestionTarget({
+    selectedSuperPilot:!!selectedSuperPilot,
+    specialistQuestions:pilotConversation?.questions,
+    sessionId:activeSnapshot?.session.id,
+    sessionQuestion:activeSnapshot?.ai?.question,
+  });
   const lakeIsland=deriveLakeIslandPresentation({
     selectedSuperPilot:!!selectedSuperPilot,
     pilotHeaderActivity,
@@ -2149,6 +2155,8 @@ function AppContent() {
     sessionStatus:superHeaderPresentation?.status??selectedSession?.status,
     participants:pilotParticipants??[],
     hasSpecialists:hasProjectSpecialists,
+    hasPendingQuestion:!!activeIslandQuestion,
+    questionAuthorName:activeIslandQuestion?.author?.name,
   });
   const activeCompactStage=lakeIsland.stage!=='idle'?lakeIsland.stage:undefined;
   const islandRunning=!!(sessionHeader&&(pilotHeaderActivity?.animated??(avatarActivity?.state==='running')));
@@ -2485,6 +2493,7 @@ function AppContent() {
 
     {detachedConversation&&<WorkbenchIsland activity={headerSweep} conversation={workspaceHeading} terminal={sharedIsland?terminalHeading:null}
       terminalOpen={sharedIsland&&terminalOpen} pilotTone={pilotTone} sessionKey={selectedSession?.id}
+      autoExpandKey={activeIslandQuestion?.key}
       expandedPanel={selectedSession?({close})=><LakeIslandDrawer
         title={(superHeaderIdentity&&!selectedSuperPilot?selectedRoleName:headerTitle)??selectedSession.title}
         sessionKey={selectedSession.id}
@@ -2504,6 +2513,10 @@ function AppContent() {
         inspectorOpen={inspectorOpen}
         stoppable={executionStoppable}
         stopping={stoppingTurn}
+        question={activeIslandQuestion}
+        questionCount={activeIslandQuestion?.isSpecialist?pilotConversation?.questions?.length:1}
+        questionConnected={activeIslandQuestion?.isSpecialist?pilotWorkspaceConnected:sessionConnected}
+        onAnswerQuestion={activeIslandQuestion?.isSpecialist?pilotWorkspace.refresh:refreshCurrent}
         onToggleInspector={()=>inspectorOpen?inspector.close():reopenInspector()}
         onStop={()=>void stopCurrentTurn()}
         onOpenSpecialist={roleId=>{const channel=pilotWorkspace.workspace?.channels?.find(row=>row.roleId===roleId);if(channel)openSpecialistTaskList(channel);}}
@@ -2539,7 +2552,7 @@ function AppContent() {
           </div> : emptyConversation}
           {isPilotConversation&&activeSnapshot&&<ConversationReadMarker session={activeSnapshot.session.id} state={activeSnapshot.messageRead} enabled={sessionConnected&&!historyPending}/>}
         </>}
-        dock={isLegacyHistory?<div className="pilot-history-notice"><span>历史记录只读，原操作与证据保留。</span><button type="button" className="button secondary" onClick={()=>void openProjectPilot(selectedSession.projectId)}>前往 Pilot 继续沟通<Glyph name="arrow" size={14}/></button></div>:!canCompose?null:<ConversationDock conversation={conversationRef} latestKey={`${sessionId}:${conversationMode}`} onLatest={isSpecialistTasks?undefined:jumpToLatest}>{activeSnapshot?.ai && <div className="composer-session-controls">{selectedSuperPilot&&<PilotSpecialistQuestions questions={pilotConversation?.questions} connected={pilotWorkspaceConnected} onAnswered={pilotWorkspace.refresh}/>}<AIControls snapshot={activeSnapshot} refresh={refreshCurrent} optionsOpen={agentOptionsOpen} onCloseOptions={() => setAgentOptionsOpen(false)} permissionsOpen={permissionsOpen&&activeSnapshot.session.workspaceRole!=="role"&&activeSnapshot.session.workspaceRole!=="worker"} permissionAnchor={permissionButtonRef} onClosePermissions={() => setPermissionsOpen(false)}/></div>}<PendingMessages key={sessionId} supplementRootTurnId={conversationMode==='conversation'?activeSnapshot?.ai?.rootTurnId:undefined} sessionId={sessionId} queue={activeSnapshot?.messageQueue ?? {paused:false,revision:0,lastError:"",items:[]}} disabled={!sessionConnected} active={turnActive} sendShortcut={sendShortcut} resourceIds={mentionedResourceIds} onUpdated={messageQueue => setSnapshot(current => current?.session.id===sessionId && messageQueue.revision>=(current.messageQueue?.revision ?? 0) ? {...current,messageQueue} : current)}/>{activeSnapshot?.conversationMode==='plan'&&<p className="plan-mode-hint" role="status">Plan 模式 · 只读调查与制定方案，确认计划后再执行。{activeSnapshot.sre?.enabled?'SRE 协作将在退出 Plan 模式后恢复。':''}</p>}<ConversationComposer onSubmit={sendMessage} sessionId={sessionId} dragging={attachmentDragOver}
+        dock={isLegacyHistory?<div className="pilot-history-notice"><span>历史记录只读，原操作与证据保留。</span><button type="button" className="button secondary" onClick={()=>void openProjectPilot(selectedSession.projectId)}>前往 Pilot 继续沟通<Glyph name="arrow" size={14}/></button></div>:!canCompose?null:<ConversationDock conversation={conversationRef} latestKey={`${sessionId}:${conversationMode}`} onLatest={isSpecialistTasks?undefined:jumpToLatest}>{activeSnapshot?.ai && <div className="composer-session-controls">{selectedSuperPilot&&(!detachedConversation||!activeIslandQuestion?.isSpecialist)&&<PilotSpecialistQuestions questions={pilotConversation?.questions} connected={pilotWorkspaceConnected} onAnswered={pilotWorkspace.refresh}/>}<AIControls snapshot={activeSnapshot} refresh={refreshCurrent} hideQuestion={detachedConversation&&!!activeIslandQuestion&&!activeIslandQuestion.isSpecialist} optionsOpen={agentOptionsOpen} onCloseOptions={() => setAgentOptionsOpen(false)} permissionsOpen={permissionsOpen&&activeSnapshot.session.workspaceRole!=="role"&&activeSnapshot.session.workspaceRole!=="worker"} permissionAnchor={permissionButtonRef} onClosePermissions={() => setPermissionsOpen(false)}/></div>}<PendingMessages key={sessionId} supplementRootTurnId={conversationMode==='conversation'?activeSnapshot?.ai?.rootTurnId:undefined} sessionId={sessionId} queue={activeSnapshot?.messageQueue ?? {paused:false,revision:0,lastError:"",items:[]}} disabled={!sessionConnected} active={turnActive} sendShortcut={sendShortcut} resourceIds={mentionedResourceIds} onUpdated={messageQueue => setSnapshot(current => current?.session.id===sessionId && messageQueue.revision>=(current.messageQueue?.revision ?? 0) ? {...current,messageQueue} : current)}/>{activeSnapshot?.conversationMode==='plan'&&<p className="plan-mode-hint" role="status">Plan 模式 · 只读调查与制定方案，确认计划后再执行。{activeSnapshot.sre?.enabled?'SRE 协作将在退出 Plan 模式后恢复。':''}</p>}<ConversationComposer onSubmit={sendMessage} sessionId={sessionId} dragging={attachmentDragOver}
           pinnedOpen={composerPinnedOpen} modelBrand={composerPreviewBrand} running={executionStoppable}
           beforeSurface={groupStartMembers.length>0&&<ChatGroupStart key={sessionId} members={groupStartMembers} disabled={!canMentionFromGroupStart} inert={!!mention} onMention={mentionGroupMember}/>}
           beforeInput={<>

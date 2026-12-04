@@ -3,9 +3,9 @@ import {readFileSync} from 'node:fs';
 import test from 'node:test';
 import {createElement} from 'react';
 import {renderToStaticMarkup} from 'react-dom/server';
-import type {WorkSession} from '../../shared/contracts';
+import type {AIQuestionRequest,SpecialistQuestion,WorkSession} from '../../shared/contracts';
 import type {PilotParticipant, SuperPilotActivity} from '../src/superPilotActivity';
-import {deriveLakeIslandPresentation} from '../src/lakeIslandStage';
+import {deriveLakeIslandPresentation,resolveIslandQuestionTarget} from '../src/lakeIslandStage';
 import {LakeIslandCompactLive, LakeIslandDrawer} from '../src/LakeIslandDrawer';
 import {PilotActiveSpecialists} from '../src/PilotActiveSpecialists';
 import {defaultGroupOrWorkspaceSession} from '../src/sidebarState';
@@ -177,6 +177,57 @@ test('deriveLakeIslandPresentation transitions cleanly across idle, intake, work
     compactSummary: '汇总结果…',
     rosterMode: 'idle',
   });
+
+  const choose = deriveLakeIslandPresentation({
+    selectedSuperPilot: true,
+    pilotHeaderActivity: workingActivity,
+    avatarState: 'running',
+    fallbackMotion: 'still',
+    sessionStatus: 'waiting_approval',
+    participants: activeParticipants,
+    hasSpecialists: true,
+    hasPendingQuestion: true,
+    questionAuthorName: '发布专员',
+  });
+  assert.deepEqual(choose, {
+    stage: 'choose',
+    dropletLeading: false,
+    dropletMotion: 'still',
+    compactSummary: '发布专员 · 待你选择',
+    rosterMode: 'focus',
+  });
+
+  const specialistReq: AIQuestionRequest = {
+    id: 'q-spec',
+    questions: [{id: 'q1', title: '怎么继续检查？', options: [{label: '走跳板机', recommended: true}, {label: '查安全组'}]}],
+  };
+  const sessionReq: AIQuestionRequest = {
+    id: 'q-sess',
+    questions: [{id: 'q2', title: '确认目标'}],
+  };
+  const specQ: SpecialistQuestion = {
+    author: {kind: 'specialist', name: '发布专员', roleId: 'release', workerId: 'w1', sessionId: 's-spec'},
+    taskTitle: '排查 GOS',
+    request: specialistReq,
+  };
+  assert.equal(resolveIslandQuestionTarget({
+    selectedSuperPilot: true,
+    specialistQuestions: [specQ],
+    sessionId: 's-pilot',
+    sessionQuestion: sessionReq,
+  })?.key, 's-spec:q-spec');
+  assert.equal(resolveIslandQuestionTarget({
+    selectedSuperPilot: true,
+    specialistQuestions: [],
+    sessionId: 's-pilot',
+    sessionQuestion: sessionReq,
+  })?.key, 's-pilot:q-sess');
+  assert.equal(resolveIslandQuestionTarget({
+    selectedSuperPilot: false,
+    specialistQuestions: [specQ],
+    sessionId: 's-pilot',
+    sessionQuestion: undefined,
+  }), undefined);
 });
 
 test('LakeIslandCompactLive renders stage-aware copy, spinner, shield, and preserves legacy dots markup', () => {
@@ -216,6 +267,18 @@ test('LakeIslandCompactLive renders stage-aware copy, spinner, shield, and prese
   assert.doesNotMatch(waitingHtml, /data-shimmer="true"/);
   assert.doesNotMatch(waitingHtml, /lake-island-spinner/);
   assert.match(waitingHtml, /class="lake-island-compact-mark" data-stage="waiting"/);
+
+  const chooseHtml = renderToStaticMarkup(createElement(LakeIslandCompactLive, {
+    active: false,
+    resetKey: 's1',
+    label: '待你选择',
+    stage: 'choose',
+    summary: '发布专员 · 待你选择',
+  }));
+  assert.match(chooseHtml, /data-stage="choose"/);
+  assert.match(chooseHtml, /class="lake-island-compact-mask"/);
+  assert.match(chooseHtml, /class="lake-island-choose-dot"/);
+  assert.doesNotMatch(chooseHtml, /data-shimmer="true"|lake-island-spinner/);
 
   const summaryHtml = renderToStaticMarkup(createElement(LakeIslandCompactLive, {
     active: true,
@@ -312,11 +375,45 @@ test('LakeIslandDrawer and PilotActiveSpecialists reflect intake, handoff, stand
   }));
   assert.match(focusStrip, /data-roster-mode="focus"/);
   assert.match(focusStrip, /data-active="true"/);
+  assert.match(focusStrip, /class="pilot-specialist-presence-dot"/);
+  assert.match(focusStrip, /data-phase="tool"/);
+
+  const decisionDrawer = renderToStaticMarkup(createElement(LakeIslandDrawer, {
+    title: '服务器运维群',
+    statusLabel: '待你选择',
+    stage: 'choose',
+    pilot: true,
+    showIcon: false,
+    participants: workingParticipants,
+    question: {
+      key: 's-spec:q1',
+      sessionId: 's-spec',
+      taskTitle: 'SSH 复核',
+      isSpecialist: true,
+      author: {kind: 'specialist', name: '运维专员', roleId: 'ops', workerId: 'w1', sessionId: 's-spec'},
+      request: {id: 'q1', questions: [{id: 'q1', title: 'SSH 连接超时，下一步如何处理？', options: [{label: '改走跳板机', recommended: true}, {label: '先查安全组'}]}]},
+    },
+    questionCount: 2,
+    questionConnected: true,
+    async onAnswerQuestion() {},
+    onClose() {},
+  }));
+  assert.match(decisionDrawer, /data-decision="true"/);
+  assert.match(decisionDrawer, /data-lake-island-stage="choose"/);
+  assert.match(decisionDrawer, /待答 2 项/);
+  assert.match(decisionDrawer, /SSH 连接超时，下一步如何处理？/);
+  assert.match(decisionDrawer, /改走跳板机/);
+  assert.match(decisionDrawer, /输入其他要求/);
+  assert.match(decisionDrawer, />收起</);
 });
 
 test('island and avatar stylesheets omit halo and route-trace clutter and keep smooth shimmer, compact transitions, and reduced-motion rules', () => {
   const islandCss = readFileSync(new URL('../src/workbenchIsland.css', import.meta.url), 'utf8');
   assert.match(islandCss, /\.lake-island-compact-text\[data-shimmer="true"\]/);
+  assert.match(islandCss, /\.lake-island-compact-mask/);
+  assert.match(islandCss, /@keyframes lake-island-text-roll/);
+  assert.match(islandCss, /\.lake-island-question-option/);
+  assert.match(islandCss, /\.lake-island-choose-dot/);
   assert.match(islandCss, /background-repeat:\s*no-repeat/);
   assert.match(islandCss, /background-position:\s*100%\s+0/);
   assert.match(islandCss, /\[data-island-phase="compact"\]:not\(\[data-island-collapsing="true"\]\)/);
@@ -327,6 +424,9 @@ test('island and avatar stylesheets omit halo and route-trace clutter and keep s
   const pilotCss = readFileSync(new URL('../src/pilotIsland.css', import.meta.url), 'utf8');
   assert.match(pilotCss, /\.pilot-active-specialists-strip\[data-roster-mode="intake"\]/);
   assert.match(pilotCss, /\.pilot-active-specialists-strip\[data-roster-mode="focus"\]/);
+  assert.match(pilotCss, /@keyframes lake-island-roster-breath/);
+  assert.match(pilotCss, /\.pilot-specialist-presence-dot/);
+  assert.doesNotMatch(pilotCss, /data-active="true"\]\s*\{[^}]*scale\(1\.06\)/);
   assert.match(pilotCss, /@media\(prefers-reduced-motion:reduce\)/);
 
   const avatarCss = readFileSync(new URL('../src/specialistAvatars.css', import.meta.url), 'utf8');

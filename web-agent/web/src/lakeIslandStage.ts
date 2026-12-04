@@ -1,9 +1,52 @@
-import type {WorkSession} from '../../shared/contracts';
+import type {AIQuestionRequest,SpecialistQuestion,SpecialistReplyAuthor,WorkSession} from '../../shared/contracts';
 import type {AvatarMotion, ConversationActivity} from './superAgentPresentation';
 import type {PilotParticipant, SuperPilotActivity} from './superPilotActivity';
 
-export type LakeIslandStage = 'idle' | 'intake' | 'working' | 'waiting' | 'summarizing';
+export type LakeIslandStage = 'idle' | 'intake' | 'working' | 'choose' | 'waiting' | 'summarizing';
 export type LakeIslandRosterMode = 'idle' | 'intake' | 'focus';
+
+export type IslandQuestionTarget = {
+  key: string;
+  sessionId: string;
+  request: AIQuestionRequest;
+  author?: SpecialistReplyAuthor;
+  taskTitle?: string;
+  isSpecialist: boolean;
+};
+
+/** Resolves the highest-priority pending question to host inside the floating island. */
+export function resolveIslandQuestionTarget({
+  selectedSuperPilot,
+  specialistQuestions,
+  sessionId,
+  sessionQuestion,
+}: {
+  selectedSuperPilot: boolean;
+  specialistQuestions?: readonly SpecialistQuestion[];
+  sessionId?: string | null;
+  sessionQuestion?: AIQuestionRequest;
+}): IslandQuestionTarget | undefined {
+  if (selectedSuperPilot && specialistQuestions?.length) {
+    const first = specialistQuestions[0]!;
+    return {
+      key: `${first.author.sessionId}:${first.request.id}`,
+      sessionId: first.author.sessionId,
+      request: first.request,
+      author: first.author,
+      taskTitle: first.taskTitle,
+      isSpecialist: true,
+    };
+  }
+  if (sessionId && sessionQuestion) {
+    return {
+      key: `${sessionId}:${sessionQuestion.id}`,
+      sessionId,
+      request: sessionQuestion,
+      isSpecialist: false,
+    };
+  }
+  return undefined;
+}
 
 export type LakeIslandPresentation = {
   stage: LakeIslandStage;
@@ -19,7 +62,7 @@ function cleanSpecialistDetail(detail?: string): string {
   return trimmed;
 }
 
-/** Derives Lake Island's first-response, handoff, confirmation, and summary visual states. */
+/** Derives Lake Island's first-response, handoff, choice, confirmation, and summary visual states. */
 export function deriveLakeIslandPresentation({
   selectedSuperPilot,
   pilotHeaderActivity,
@@ -28,6 +71,8 @@ export function deriveLakeIslandPresentation({
   sessionStatus,
   participants = [],
   hasSpecialists = false,
+  hasPendingQuestion = false,
+  questionAuthorName,
 }: {
   selectedSuperPilot: boolean;
   pilotHeaderActivity: SuperPilotActivity | null;
@@ -36,6 +81,8 @@ export function deriveLakeIslandPresentation({
   sessionStatus?: WorkSession['status'];
   participants?: readonly PilotParticipant[];
   hasSpecialists?: boolean;
+  hasPendingQuestion?: boolean;
+  questionAuthorName?: string;
 }): LakeIslandPresentation {
   if (!selectedSuperPilot) {
     return {
@@ -43,6 +90,16 @@ export function deriveLakeIslandPresentation({
       dropletLeading: false,
       dropletMotion: fallbackMotion,
       rosterMode: 'idle',
+    };
+  }
+
+  if (hasPendingQuestion) {
+    return {
+      stage: 'choose',
+      dropletLeading: false,
+      dropletMotion: 'still',
+      compactSummary: questionAuthorName ? `${questionAuthorName} · 待你选择` : '待你选择 · 点击展开',
+      rosterMode: participants.length > 0 ? 'focus' : 'idle',
     };
   }
 

@@ -66,8 +66,9 @@ export function PilotActiveSpecialists({participants, visible = true, fixedRoste
         <span className="pilot-active-specialists-strip" data-roster-mode={rosterMode !== 'idle' ? rosterMode : undefined} aria-hidden="true">
           {preview.map(person => {
             const focused = person.moving || person.phase === 'waiting_approval' || person.phase === 'waiting_input';
-            return <span className="pilot-active-specialist-avatar" key={person.key} data-active={focused || undefined}>
+            return <span className="pilot-active-specialist-avatar" key={person.key} data-active={focused || undefined} data-phase={person.phase}>
               <SuperRoleAvatar roleId={person.roleId} name={person.name} avatarId={person.avatarId} motion={expanded && person.moving ? 'working' : 'still'} size={20}/>
+              <span className="pilot-specialist-presence-dot" aria-hidden="true"/>
             </span>;
           })}
           {remaining > 0 && <span className="pilot-active-specialists-count">+{remaining}</span>}
