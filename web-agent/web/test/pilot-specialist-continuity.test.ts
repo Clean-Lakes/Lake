@@ -242,7 +242,7 @@ test('the live specialist process is hidden as the formal report first arrives',
  }));
  for(const arrives of [true,false]){
   const html=render(arrives);
-  assert.match(html,/正式结果[\s\S]*aria-label="查看服务器专员的执行过程"[^>]*aria-expanded="false"[\s\S]*2 分钟 15 秒[\s\S]*aria-hidden="true" inert="" hidden=""[\s\S]*正在核对记录。/);
+  assert.match(html,/aria-label="查看服务器专员的执行过程"[^>]*aria-expanded="false"[\s\S]*用时 2 分钟 15 秒[\s\S]*aria-hidden="true" inert="" hidden=""[\s\S]*正在核对记录。[\s\S]*正式结果[\s\S]*aria-label="回复操作"/);
   assert.doesNotMatch(html,/data-placement="side"/);
  }
 });

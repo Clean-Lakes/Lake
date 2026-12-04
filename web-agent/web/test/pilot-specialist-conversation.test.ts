@@ -206,7 +206,7 @@ function renderedReport(messages:Message[],status='completed',pilotWorkspace=wor
 const collapsedExecution=/<button[^>]*data-placement="inline"[^>]*aria-label="查看[^"]+的执行过程"[^>]*aria-expanded="false"/;
 const hiddenExecution=/class="pilot-report-body" aria-hidden="true" inert="" hidden=""/;
 
-test('a finished single-specialist report has one inline process footer after the conclusion and attachments',()=>{
+test('a finished single-specialist report has one process header and one reply action row',()=>{
  const state=workspace();
  state.workers=[];
  state.channels!.push(...workspace([worker('database')]).channels!);
@@ -215,7 +215,8 @@ test('a finished single-specialist report has one inline process footer after th
  assert.ok(footer);
  assert.equal(html.match(/aria-label="查看发布专员的执行过程"/g)?.length,1);
  const attachment=html.indexOf('aria-label="下载 发布记录.txt"');
- assert.ok(attachment>html.indexOf('发布记录核对完成。')&&attachment<footer.index!);
+ assert.ok(footer.index!<html.indexOf('发布记录核对完成。')&&html.indexOf('发布记录核对完成。')<attachment);
+ assert.ok(attachment<html.indexOf('aria-label="回复操作"'));
  const duration=html.indexOf('4 分钟 42 秒');
  const hiddenProcess=html.search(hiddenExecution);
  assert.ok(footer.index!<duration&&duration<hiddenProcess&&hiddenProcess<html.indexOf('正在读取发布记录。'));
@@ -250,7 +251,7 @@ test('multiple saved reports have independent closed execution details',()=>{
  };
  const html=renderedReport([releaseReport,second]);
  assert.match(html,/2 份专员报告/);
- assert.match(html,/发布记录核对完成。[\s\S]*aria-label="查看发布专员的执行过程"[^>]*aria-expanded="false"/);
- assert.match(html,/数据库核对完成。[\s\S]*aria-label="查看数据库专员的执行过程"[^>]*aria-expanded="false"/);
+ assert.match(html,/aria-label="查看发布专员的执行过程"[^>]*aria-expanded="false"[\s\S]*发布记录核对完成。/);
+ assert.match(html,/aria-label="查看数据库专员的执行过程"[^>]*aria-expanded="false"[\s\S]*数据库核对完成。/);
  assert.equal(html.match(new RegExp(hiddenExecution.source,'g'))?.length,2);
 });

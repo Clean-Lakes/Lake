@@ -12,7 +12,7 @@ export const RoutingRecoveryContext=createContext<ReadonlySet<string>>(new Set()
 export function canonicalExecutionSelected(selection:InspectorSelection|null|undefined,sessionId:string,canonicalGoalId:string){
  return selection?.sessionId===sessionId&&selection.canonicalGoalId===canonicalGoalId&&selection.tab==='execution';
 }
-export function TurnExecutionDetails({details,processNotices,onInspect,presentingReply=false,hideLive=false,hideStatus=false,hideIdentity:_hideIdentity=false,sessionId,latest=false,latestTaskId,canonicalGoalId,compactLiveStatus=false,children,specialistReplies,collaboration,footerReportId,progress:_progress,...timing}:{hideStatus?:boolean;hideIdentity?:boolean;latest?:boolean;latestTaskId?:string;canonicalGoalId?:string;compactLiveStatus?:boolean;progress?:{text:string;active:boolean};hideLive?:boolean;sessionId?:string;children?:ReactNode;specialistReplies?:ReactNode;collaboration?:(footer:ReactNode)=>ReactNode;footerReportId?:string;details:ReactNode[];processNotices?:readonly {status:string;label:string}[];onInspect?:()=>void;presentingReply?:boolean}&ReplyDurationProps){
+export function TurnExecutionDetails({details,processNotices,onInspect,presentingReply=false,hideLive=false,hideStatus=false,hideIdentity:_hideIdentity=false,sessionId,latest=false,latestTaskId,canonicalGoalId,compactLiveStatus=false,children,specialistReplies,collaboration,footerReportId,replyHeaderId,progress:_progress,...timing}:{hideStatus?:boolean;hideIdentity?:boolean;latest?:boolean;latestTaskId?:string;canonicalGoalId?:string;compactLiveStatus?:boolean;progress?:{text:string;active:boolean};hideLive?:boolean;sessionId?:string;children?:ReactNode;specialistReplies?:ReactNode;collaboration?:(footer:ReactNode)=>ReactNode;footerReportId?:string;replyHeaderId?:string;details:ReactNode[];processNotices?:readonly {status:string;label:string}[];onInspect?:()=>void;presentingReply?:boolean}&ReplyDurationProps){
  const id=useId();
  const inspector=useSessionInspector();
  const selection=inspector?.selection;
@@ -45,7 +45,7 @@ export function TurnExecutionDetails({details,processNotices,onInspect,presentin
  const footerStatus=foldFailure?undefined:settledStatus;
  const footerDuration=preview&&timing.timing?replyElapsed(timing.timing,replyClock.at):duration;
  const summary=live&&!preview?<ReplyDuration {...timing} latestStep={latestStep} detailNotice={liveNotice} disclosure={inlineDisclosure}/>
-  :!combinedReportId&&<ReplyFooter preview={preview} status={preview?liveNotice:footerStatus} duration={summaryDisclosure||!timing.assistantIdentity?.pilot?footerDuration:undefined} action={inlineDisclosure&&{
+  :!combinedReportId&&<ReplyFooter preview={preview} status={preview?liveNotice:footerStatus} duration={summaryDisclosure||replyHeaderId||!timing.assistantIdentity?.pilot?footerDuration:undefined} action={inlineDisclosure&&{
    text:timing.processLabel,controls:inlineDisclosure.controls,expanded:inlineDisclosure.open,side:inlineDisclosure.side,onClick:inlineDisclosure.onToggle
   }}/>;
  const detailNotice=processNotices?.map(item=>item.label).join(' · ')??timing.detailNotice;
@@ -54,7 +54,9 @@ export function TurnExecutionDetails({details,processNotices,onInspect,presentin
  const body=canonicalGoalId?null:inspector&&sessionId?showRecords&&inspector.host&&createPortal(<ExecutionDetailsOpen.Provider value={true}><div className="inspector-turn-details">{records}</div></ExecutionDetailsOpen.Provider>,inspector.host)
   :details.length>0&&<div id={id} className={`turn-execution-details${open?' is-open':''}`} aria-hidden={!open} inert={!open} role="region" aria-label="执行详细过程"><div className="turn-execution-content"><div className="turn-execution-body"><ExecutionDetailsOpen.Provider value={open}>{records}</ExecutionDetailsOpen.Provider></div></div></div>;
  const footer=!hideStatus&&(!live||!hideLive)&&summary;
- return <RoutingRecoveryContext.Provider value={recoveredRouting}><ReplyProcessContext.Provider value={{pilot,footer:combinedReportId?{reportId:combinedReportId,status:footerStatus}:undefined}}>
-  {children}{(!collaboration||live)&&footer}{specialistReplies}{collaboration?.(live?undefined:footer)}
+ const header=(!live||preview)&&replyHeaderId&&footer?{id:replyHeaderId,node:footer}:undefined;
+ const standalone=header?undefined:footer;
+ return <RoutingRecoveryContext.Provider value={recoveredRouting}><ReplyProcessContext.Provider value={{pilot,footer:combinedReportId?{reportId:combinedReportId,status:footerStatus}:undefined,header}}>
+  {children}{(!collaboration||live)&&standalone}{specialistReplies}{collaboration?.(live?undefined:standalone)}
  </ReplyProcessContext.Provider>{body}</RoutingRecoveryContext.Provider>;
 }

@@ -235,8 +235,9 @@ test('recorded process remains available while generated prose retires the live 
  const s={session:{id:'s'},messages:[user.message],actions:[],resources:[],ai:{session:'s',status:'running',cardsOffset:0,turns:1,cards:entries.flatMap(e=>e.card?[e.card]:[])}} as SessionSnapshot;
  const html=renderToStaticMarkup(createElement(AITranscript,{snapshot:s}));
  assert.ok(html.includes('is-continuing'));
- assert.ok(html.includes('is-preview')&&!html.includes('reply-duration-spinner'),'elapsed preview stays after public prose without a second live status');
- assert.ok(html.indexOf('正在汇总结果。')<html.indexOf('class="reply-duration '));
+ assert.ok(html.includes('is-preview')&&!html.includes('reply-duration-spinner'),'elapsed preview stays with the final prose without a second live status');
+ assert.ok(html.indexOf('class="reply-duration ')<html.indexOf('正在汇总结果。'));
+ assert.doesNotMatch(html,/aria-label="回复操作"/);
  const done=renderToStaticMarkup(createElement(AITranscript,{snapshot:{...s,ai:{...s.ai!,status:'completed'}}}));
  assert.ok(!done.includes('is-continuing')&&!done.includes('status-text--active'));
  for(const status of ['failed','pending','unknown','not_executed','interrupted','cancelled','background_running']){
@@ -252,9 +253,10 @@ test('collapsed process retains commands and alerts without hiding prose or pend
  const html=renderToStaticMarkup(createElement(AITranscript,{snapshot:s}));
  assert.ok(html.includes('aria-expanded="false"')&&html.includes('执行详细过程'));
  const bodyStart=html.indexOf('class="turn-execution-details"'),replyEnd=html.indexOf('data-conversation-entry="reply"');
- assert.ok(replyEnd<bodyStart,'final reply remains above the elapsed line and process disclosure');
+ assert.ok(replyEnd<bodyStart,'the final reply remains outside the collapsed execution records');
  const footer=html.slice(replyEnd,bodyStart);
- assert.match(footer,/<button[^>]*aria-label="查看执行过程"[^>]*>[\s\S]*?<\/button><span class="turn-status-elapsed"[^>]*>9 分钟 54 秒<\/span>/);
+ assert.match(footer,/<button[^>]*aria-label="查看执行过程"[^>]*><span class="turn-status-elapsed"[^>]*>用时 9 分钟 54 秒<\/span>/);
+ assert.match(footer,/用时 9 分钟 54 秒[\s\S]*最终结果仍然可见[\s\S]*aria-label="复制回复"[\s\S]*aria-label="反馈"[\s\S]*aria-label="朗读回复"[\s\S]*aria-label="更多回复操作"[\s\S]*<time /);
  assert.doesNotMatch(footer,/项失败/);
  assert.match(html.slice(bodyStart),/1 项失败/);
  assert.ok(html.slice(bodyStart).includes('执行失败'),'recorded tool summary remains inside the hidden process body');

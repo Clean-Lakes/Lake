@@ -16,6 +16,7 @@ import {conversationPlanEntry} from './planConversation';
 import {PlanReference,planMarkdown} from './PlanMode';
 import {MessageAttachments} from './MessageAttachments';
 import {SpecialistProcessLink} from './SpecialistProcessLink';
+import {ReplyActions} from './ReplyActions';
 import type {InspectSpecialist} from './SessionInspectorContext';
 import {allowsAnimalThinking,turnStatus} from './turnStatus';
 import {useSpecialistAppearance} from './SuperRoleAvatar';
@@ -218,15 +219,16 @@ export function PilotSpecialistReplyView({
    {planState?<PlanReference state={planState}/>:showsTranscript&&!report?null:text?<PilotReplyProse text={text} active={working&&visible&&!awaitingReport} animateInitial={livePacket} cursorAvatar={working&&!awaitingReport?appearance.icon:undefined}/>:report||awaitingReport?null:thinking?<ReplyProcessStatus><LiveTextMotionLabel active={statusMotion} glow className="pilot-specialist-thinking-label">{lakeAvatarThinking[appearance.icon].label}</LiveTextMotionLabel></ReplyProcessStatus>:<ReplyProcessStatus active={statusMotion}>{bodyStatus}</ReplyProcessStatus>}
    {report&&<MessageAttachments message={report} sessionId={report.sessionId}/>}
  </PilotReplyContent>;
+ const processLink=!collapseProcess&&<SpecialistProcessLink key="process-link" author={report?.author??row.author} reportId={report?.id} onInspect={onInspectSpecialist}
+  active={statusMotion} liveStatus={showsTranscript?waitingLabel:inlineWait}/>;
  return <section className={`ai-chat-message ai-role-assistant pilot-specialist-reply${entering&&canAnimate?' reply-arrival':''}`}
   data-worker-id={row.worker.id} data-task-id={row.worker.task.taskId} data-phase={report?'settled':failure?'incomplete':row.activity.phase} data-report-id={report?.id} aria-label={`${row.author.name}的回复`}
   onFocus={entering?()=>setEntering(false):undefined}
   onAnimationEnd={entering?event=>{if(event.target===event.currentTarget&&event.animationName==='reply-arrival')setEntering(false);}:undefined}>
   <ReplyIdentity identity={pilotIdentity} author={report?.author??row.author} showBackendName={hasActivity} authorMotion={moving?'working':'still'} nameMotion={statusMotion} onSpecialist={onSpecialist}/>
   {taskLabel&&<small className="pilot-specialist-task-label">{taskLabel}</small>}
-  {collapseProcess?[reply,process]:[process,reply]}
-  {!collapseProcess&&<SpecialistProcessLink author={report?.author??row.author} reportId={report?.id} onInspect={onInspectSpecialist}
-   active={statusMotion} liveStatus={showsTranscript?waitingLabel:inlineWait}/>}
+  {report?[processLink,process,reply]:[process,reply,processLink]}
+  {report&&!planState&&<ReplyActions sessionId={report.sessionId} id={report.id} text={text} createdAt={report.createdAt}/>}
   {!report&&text&&(!available||updating&&!awaitingReport)&&<small className="pilot-specialist-connection" role="status">{label}</small>}
  </section>;
 }

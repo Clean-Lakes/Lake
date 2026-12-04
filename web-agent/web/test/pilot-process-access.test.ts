@@ -79,7 +79,8 @@ test('specialist process remains accessible in the live slot, adopted report and
   const html=renderToStaticMarkup(createElement(PilotSpecialistReplyView,{row:{...row,finalReport},onInspectSpecialist}));
   assert.equal((html.match(/data-specialist-process="task"/g)??[]).length,1);
   assert.match(html,/查看检查专员的执行过程/);
-  assert.match(html,/<\/div><\/div><div class="reply-duration reply-process-text specialist-process-link"/,'process entry stays outside the animated body');
+  const process=html.indexOf('class="reply-duration reply-process-text specialist-process-link"');
+  assert.ok(finalReport?process<html.indexOf('唯一最终结论'):html.indexOf('正在分析')<process,'the process entry is separate from the animated body');
   if(finalReport)assert.equal((html.replace(/<[^>]*>/g,'').match(/唯一最终结论/g)??[]).length,1);
  }
  const restored=pilot();restored.messages.push({...report,replyToMessageId:user.id});
@@ -105,10 +106,10 @@ test('each specialist footer uses its own duration and keeps the exact task targ
  const html=render();
  assert.equal((html.match(/turn-duration-disclosure/g)??[]).length,2);
  assert.equal((html.match(/turn-status-elapsed/g)??[]).length,2);
- const positions=['第一份报告','data-specialist-process="task"','13 秒','第二份报告','data-specialist-process="task-two"','1 分钟 22 秒'].map(text=>html.indexOf(text));
+ const positions=['data-specialist-process="task"','13 秒','第一份报告','data-specialist-process="task-two"','1 分钟 22 秒','第二份报告'].map(text=>html.indexOf(text));
  assert.ok(positions.every((n,i)=>n>=0&&(!i||n>positions[i-1]!)));
  assert.doesNotMatch(html,/29 秒/);
- assert.doesNotMatch(html.match(/<button[^>]*data-specialist-process="task-two"[^>]*>[\s\S]*?<\/button>/)?.[0]??'',/用时/);
+ assert.match(html.match(/<button[^>]*data-specialist-process="task-two"[^>]*>[\s\S]*?<\/button>/)?.[0]??'',/用时 1 分钟 22 秒/);
  snapshot.messages=[user];snapshot.ai!.cards=[];
  const timeOnly=render();assert.doesNotMatch(timeOnly,/turn-status-elapsed|turn-duration-disclosure/);
  snapshot.messages.push({...last,replyToMessageId:undefined});

@@ -291,7 +291,7 @@ test('Pilot shows timing beside execution history and leaves a plain acknowledgm
  const plain=renderToStaticMarkup(createElement(TurnExecutionDetails,{assistantIdentity:pilot,timing,details:[],children:body}));
  assert.equal(plain,'<p>专员正文</p>');
  const ended=renderToStaticMarkup(createElement(TurnExecutionDetails,{assistantIdentity:pilot,timing,details:[createElement('span',{key:'record'},'原始记录')],children:body}));
- assert.match(ended,/<\/button><span class="turn-status-elapsed"[^>]*>1 分钟 13 秒<\/span>/);
+ assert.match(ended,/<button[^>]*><span class="turn-status-elapsed"[^>]*>用时 1 分钟 13 秒<\/span>/);
  assert.ok(ended.indexOf('专员正文')<ended.indexOf('查看执行过程'));
 });
 

@@ -80,7 +80,7 @@ test('the report disclosure contains the execution process and duration',()=>{
  assert.match(html,/aria-expanded="false" aria-controls="([^"]+-replies)"/);
  assert.match(html,/-replies" class="pilot-report-body" aria-hidden="true" inert=""><div class="pilot-report-items"><div class="pilot-conversation-process">/);
  assert.match(html,/查看执行过程/);
- assert.match(html,/>14 秒</);
+ assert.match(html,/>用时 14 秒</);
  assert.ok(html.indexOf('查看执行过程')<html.indexOf('专员原话'));
  const standalone=renderToStaticMarkup(createElement(PilotConversationProgress,{round:{...completed,members:[completed.members[0]!]},replies:['专员原话'],process}));
  assert.match(standalone,/-replies" class="pilot-report-body">/);

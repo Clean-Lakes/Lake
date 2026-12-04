@@ -56,11 +56,11 @@ test('a conclusion uses one compact footer while streaming and through settlemen
  const settling=renderStatus([streaming],{status:'completed'});
  const finished=renderStatus([progress],{status:'completed'},{...timing,status:'completed',finishedAt:'2026-11-16T03:00:24Z'});
  assert.equal(settling,preview,'a completed view must wait for final timing in the same footer');
- assert.ok(preview.includes('is-preview reply-footer')&&preview.includes('>19 秒</span>'));
- assert.ok(finished.includes('is-finished reply-footer')&&finished.includes('>24 秒</span>'));
+ assert.ok(preview.includes('is-preview reply-footer')&&preview.includes('>用时 19 秒</span>'));
+ assert.ok(finished.includes('is-finished reply-footer')&&finished.includes('>用时 24 秒</span>'));
  for(const html of [preview,finished]){
   assert.doesNotMatch(html,/正在思考|status-text--active|is-revealed/);
-  assert.match(html,/<button[^>]+aria-label="查看执行过程"[^>]*>执行过程/);
+  assert.match(html,/<button[^>]+aria-label="查看执行过程"[^>]*><span class="turn-status-elapsed"/);
   assert.ok(html.includes('aria-expanded="false"')&&html.includes('已保留的执行过程'));
  }
  const afterStream=renderStatus([progress]);
