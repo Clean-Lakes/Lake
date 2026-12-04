@@ -10,7 +10,7 @@ import type {WorkbenchIslandHeaderControls} from './WorkbenchIsland';
 type ConversationHeaderProps = {
   title?: string;
   titleHint?: string;
-  avatar: ReactNode;
+  avatar?: ReactNode;
   identityDetail?: ReactNode;
   projectCrumb?: ReactNode;
   navigation?: ReactNode;

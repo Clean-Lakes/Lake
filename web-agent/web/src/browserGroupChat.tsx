@@ -17,7 +17,6 @@ import {HeaderSweep} from './HeaderSweep';
 import {LakeIslandCompactLive,LakeIslandDrawer} from './LakeIslandDrawer';
 import {SessionStateBadge} from './SessionPresentation';
 import {sessionBadgeState} from './sessionBadgeState';
-import {SuperRoleAvatar} from './SuperRoleAvatar';
 import {WorkbenchIsland} from './WorkbenchIsland';
 import './conversationStyles';
 import './browserGroupChat.css';
@@ -212,13 +211,13 @@ function GuestChat({token,onThreadChange}:{token:string;onThreadChange:()=>void}
     <WorkbenchIsland
       sessionKey={sessionKey} activity={<HeaderSweep active={running}/>} terminal={null} terminalOpen={false} pilotTone={tone}
       conversation={controls=><ConversationHeader sessionId={sessionKey} title={title} tone={tone} controls={controls}
-        avatar={<SuperRoleAvatar pilot size={20} motion={running?'working':'idle'}/>}
+        avatar={null}
         roster={{participants:members,fixedRoster:true}}
         state={{model:null,status,normal:running
           ?<LakeIslandCompactLive active resetKey={sessionKey} label={statusLabel}/>
           :<SessionStateBadge session={snapshot.session} iconOnly/>}}/>}
       expandedPanel={chat?({close})=><LakeIslandDrawer title={title} sessionKey={sessionKey} statusLabel={statusLabel}
-        tone={tone} pilot running={running} participants={members} guest onClose={close}/>:undefined}
+        tone={tone} pilot showIcon={false} running={running} participants={members} guest onClose={close}/>:undefined}
     />
     <main className="workspace has-floating-header">
       <ConversationPane backdrop conversationRef={timeline} onScroll={event=>{

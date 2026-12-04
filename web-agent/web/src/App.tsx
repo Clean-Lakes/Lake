@@ -2171,7 +2171,7 @@ function AppContent() {
       glass={sessionHeader&&!detachedConversation} activity={!detachedConversation&&headerSweep}
       title={superHeaderIdentity&&!selectedSuperPilot?selectedRoleName:headerTitle} titleHint={headerTitle}
       projectCrumb={!sessionHeader&&<><Glyph name="panel" size={17}/><span className="crumb-project">{projectList.find(project=>project.id===(selectedResource?.projectId??selectedSession?.projectId))?.name??"项目"}</span><span className="crumb-slash">/</span></>}
-      avatar={superHeaderIdentity
+      avatar={isChatGroup?null:superHeaderIdentity
         ?<SuperRoleAvatar name={selectedRoleName} roleId={selectedRoleId} pilot={!!selectedSuperPilot} size={20} motion={selectedSuperPilot?lakeIsland.dropletMotion:fallbackAvatarMotion}/>
         :<Glyph name={selectedResource?selectedResource.kind==='ssh'?'server':selectedResource.kind:selectedSession?selectedSession.icon??'chat':'document'} size={15}/>}
       identityDetail={superHeaderIdentity&&!selectedSuperPilot&&<AgentBackendLogo backend={selectedAgentBackend}/>}
@@ -2490,6 +2490,7 @@ function AppContent() {
         tone={pilotTone}
         stage={selectedSuperPilot?lakeIsland.stage:undefined}
         pilot={!!selectedSuperPilot}
+        showIcon={!isChatGroup}
         running={pilotHeaderActivity?.animated??(avatarActivity?.state==='running')}
         waiting={(superHeaderPresentation?.status??selectedSession.status)==='waiting_approval'}
         participants={pilotParticipants??[]}

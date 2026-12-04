@@ -80,6 +80,7 @@ export type LakeIslandDrawerProps = {
   tone?: string;
   stage?: LakeIslandStage;
   pilot?: boolean;
+  showIcon?: boolean;
   running?: boolean;
   waiting?: boolean;
   participants: readonly PilotParticipant[];
@@ -122,6 +123,7 @@ export function LakeIslandDrawer({
   tone = 'neutral',
   stage,
   pilot = false,
+  showIcon = true,
   running = false,
   waiting = false,
   participants,
@@ -190,9 +192,9 @@ export function LakeIslandDrawer({
   return <section className="lake-island-drawer" data-tone={tone} data-lake-island-stage={stage && stage !== 'idle' ? stage : undefined} aria-label={`${title} 实时协同`}>
     <header className="lake-island-drawer-head">
       <div className="lake-island-drawer-identity">
-        <span className="lake-island-drawer-icon" aria-hidden="true">
+        {showIcon && <span className="lake-island-drawer-icon" aria-hidden="true">
           <SuperRoleAvatar name={title} pilot={pilot} size={20} motion={headerAvatarMotion}/>
-        </span>
+        </span>}
         <div className="lake-island-drawer-titles">
           <strong>{headline}</strong>
           <small>{subtitle}</small>

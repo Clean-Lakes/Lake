@@ -280,7 +280,20 @@ test('LakeIslandDrawer and PilotActiveSpecialists reflect intake, handoff, stand
   }));
   assert.match(summaryDrawer, /data-lake-island-stage="summarizing"/);
   assert.match(summaryDrawer, /Lake 正在汇总 1 份专员报告/);
+  assert.match(summaryDrawer, /class="lake-island-drawer-icon"/);
   assert.match(summaryDrawer, /data-role="coordinator"[^>]*data-motion="working"/);
+
+  const groupIdleDrawer = renderToStaticMarkup(createElement(LakeIslandDrawer, {
+    title: '服务器运维群',
+    projectName: 'Zmy项目组',
+    statusLabel: '待命',
+    pilot: true,
+    showIcon: false,
+    participants: workingParticipants,
+    onClose() {},
+  }));
+  assert.doesNotMatch(groupIdleDrawer, /class="lake-island-drawer-icon"/);
+  assert.doesNotMatch(groupIdleDrawer, /data-role="coordinator"/);
 
   const intakeStrip = renderToStaticMarkup(createElement(PilotActiveSpecialists, {
     participants: standbyRoster,
