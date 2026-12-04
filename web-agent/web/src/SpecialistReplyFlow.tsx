@@ -14,8 +14,8 @@ import {progressGlyph} from './activity';
 import {specialistElapsed} from './replyDurationState';
 
 /** The report header and live step share a disclosure while the body stays mounted. */
-export function SpecialistReplyFlow({binding,author,report,progress,step,activity,nativeCalls,settling,waiting,waitingInBody,hasOperations,showLegacyRecords,live,onInspect,renderHeader,children}:{
- binding:string;author:SpecialistReplyAuthor;report?:Message;progress?:SpecialistSteps;step?:SpecialistStep;
+export function SpecialistReplyFlow({binding,author,report,progress,step,animateStep,activity,nativeCalls,settling,waiting,waitingInBody,hasOperations,showLegacyRecords,live,onInspect,renderHeader,children}:{
+ binding:string;author:SpecialistReplyAuthor;report?:Message;progress?:SpecialistSteps;step?:SpecialistStep;animateStep:boolean;
  activity:CodexActivityItem[];nativeCalls:AICard[];settling:boolean;waiting?:string;waitingInBody:boolean;
  hasOperations:boolean;showLegacyRecords:boolean;live:boolean;onInspect?:()=>void;renderHeader:(metadata?:ReactNode)=>ReactNode;children:ReactNode;
 }){
@@ -33,6 +33,7 @@ export function SpecialistReplyFlow({binding,author,report,progress,step,activit
   :call&&call.kind!=='text'?codexOperationGlyph(call):native?progressGlyph(native):'lakeWorkflow';
  useLayoutEffect(()=>{if(step)lastStep.current={binding,step,glyph};},[binding,step,glyph]);
  const painted=step??previous?.step;
+ const moving=!!step&&animateStep;
  const target=projectId&&author.roleId&&author.taskId?{projectId,roleId:author.roleId,taskId:author.taskId,sessionId:author.sessionId}:undefined;
  const duration=specialistElapsed(report?.author?.durationMs);
  const reportAction=!!(target||progress?.steps.length||activity.some(item=>item.kind!=='text'));
@@ -49,8 +50,8 @@ export function SpecialistReplyFlow({binding,author,report,progress,step,activit
     {painted&&<button type="button" className="specialist-live-step" aria-expanded={open} aria-controls={id}
      data-specialist-process={author.taskId} data-specialist-session={author.sessionId} onClick={toggle}>
      <span key={painted.id} className="specialist-live-step-caption">
-      <CodexOperationIcon glyph={step?glyph:previous?.glyph??'lakeWorkflow'} active={!!step}/>
-      <span aria-live="polite"><StatusText active={!!step} text={/^正在/.test(painted.title)?painted.title:`正在${painted.title}`}/></span>
+      <CodexOperationIcon glyph={step?glyph:previous?.glyph??'lakeWorkflow'} active={moving}/>
+      <span aria-live="polite"><StatusText active={moving} text={/^正在/.test(painted.title)?painted.title:`正在${painted.title}`}/></span>
      </span>
      <Glyph name="next" size={12} className="turn-duration-chevron"/>
     </button>}

@@ -294,6 +294,31 @@ test('Pilot shows timing beside execution history and leaves a plain acknowledgm
  assert.ok(ended.indexOf('专员正文')<ended.indexOf('查看执行过程'));
 });
 
+test('a stopped Lake reply keeps the elapsed time and outcome together in its own heading',()=>{
+ const stop={...timing,finishedAt:'2026-10-12T03:00:07Z',status:'cancelled' as const};
+ const snapshot={session:{id:'s',projectId:'p',workspaceRole:'group'},
+  messages:[{id:'u',sessionId:'s',role:'user',text:'再试试',createdAt:start},
+   {id:'report',sessionId:'s',role:'assistant',text:'已停止这次工作。',createdAt:'2026-10-12T03:00:08Z',
+    author:{kind:'specialist',name:'检查专员',taskId:'task',roleId:'role',workerId:'worker',sessionId:'worker-session'}}],
+  resources:[],actions:[],replyTimings:[stop],ai:{session:'s',rootTurnId:'root',sourceMessageIds:['u'],status:'cancelled',
+   cardsOffset:0,cards:[{id:'route',type:'operation',title:'route_work',status:'completed',at:start,content:'已收到派单回执'}]}} as SessionSnapshot;
+ const render=()=>renderToStaticMarkup(createElement(AITranscript,{snapshot,assistantIdentity:{name:'Lake',pilot:true}}));
+ const assertHeading=(html:string)=>{
+  assert.match(html,/<strong>Lake<\/strong><div class="reply-duration [^"]+" data-inline="true"[^>]*><button [^>]*aria-expanded="false"[^>]*><span[^>]*>用时 7 秒<\/span>.*<\/button><span>已停止<\/span><\/div><\/div>/);
+  assert.equal((html.match(/用时 7 秒/g)??[]).length,1);
+  assert.doesNotMatch(html,/<div class="reply-execution"><div class="reply-duration/);
+ };
+ const unbound=render();
+ assertHeading(unbound);
+ assert.ok(unbound.indexOf('用时 7 秒')<unbound.indexOf('检查专员'));
+
+ snapshot.messages[1]!.replyToMessageId='u';
+ snapshot.ai!.cards.push({id:'reply',type:'message',status:'cancelled',at:'2026-10-12T03:00:04Z',content:'收到的 Lake 正文。'});
+ const withReply=render();
+ assertHeading(withReply);
+ assert.ok(withReply.indexOf('用时 7 秒')<withReply.indexOf('收到的 Lake 正文。'));
+});
+
 test('the elapsed and decision status owns one fixed slot after prose throughout the turn',t=>{
  t.mock.method(Date,'now',()=>Date.parse(start)+19000);
  for(const status of ['running','waiting_approval','completed','failed','cancelled'] as const){

@@ -2,6 +2,7 @@ import {createContext,useId,useState,type ReactNode} from 'react';
 import {InlineExecutionRecords} from './InlineExecutionRecords';
 import {ReplyDuration,type ReplyDurationProps} from './ReplyDuration';
 import {ReplyFooter,ReplyProcessContext} from './ReplyFooter';
+import {ReplyIdentity} from './ReplyIdentity';
 import {replyElapsed} from './replyDurationState';
 import {turnStatus} from './turnStatus';
 import {quietCoordination} from './coordinationActivity';
@@ -30,10 +31,11 @@ export function TurnExecutionDetails({details,processNotices,onInspect,presentin
  const liveNotice=livePilot?undefined:processNotices?.map(notice=>notice.label).join(' · ')??timing.detailNotice;
  const settledStatus=state==='回复结束'?undefined:state;
  const foldFailure=!!disclosure&&settledStatus==='未完成';
- const combinedReportId=!live?footerReportId:undefined;
+ const combinedReportId=!live&&!replyHeaderId?footerReportId:undefined;
  const footerStatus=foldFailure?undefined:settledStatus;
+ const showPilotOutcome=!live&&!replyHeaderId&&!collaboration&&!!timing.assistantIdentity?.pilot&&!!footerStatus;
  const footerDuration=preview&&timing.timing?replyElapsed(timing.timing,replyClock.at):duration;
- const displayedDuration=disclosure||replyHeaderId||!timing.assistantIdentity?.pilot?footerDuration:undefined;
+ const displayedDuration=disclosure||replyHeaderId||showPilotOutcome||!timing.assistantIdentity?.pilot?footerDuration:undefined;
  const displayedStatus=preview?liveNotice:footerStatus;
  const settledFooter=!combinedReportId&&(disclosure||displayedDuration||displayedStatus)?{
   preview,status:displayedStatus,duration:displayedDuration,action:disclosure&&{
@@ -48,9 +50,9 @@ export function TurnExecutionDetails({details,processNotices,onInspect,presentin
  const header=showProcess&&(!live||preview)&&replyHeaderId&&settledFooter
   ?{id:replyHeaderId,footer:settledFooter,records:executionRecords}:undefined;
  const summary=live&&!preview?<ReplyDuration {...timing} latestStep={latestStep} detailNotice={liveNotice} disclosure={disclosure}/>
-  :settledFooter&&<ReplyFooter {...settledFooter}/>;
- const standalone=showProcess&&!header&&summary&&<div className="reply-execution">
-  {summary}
+  :settledFooter&&<ReplyFooter {...settledFooter} inline={showPilotOutcome}/>;
+ const standalone=showProcess&&!header&&summary&&<div className={showPilotOutcome?'ai-chat-message ai-role-assistant reply-execution':'reply-execution'}>
+  {showPilotOutcome?<ReplyIdentity identity={timing.assistantIdentity} motion="still" metadata={summary}/>:summary}
   {executionRecords}
  </div>;
  return <RoutingRecoveryContext.Provider value={recoveredRouting}><ReplyProcessContext.Provider value={{

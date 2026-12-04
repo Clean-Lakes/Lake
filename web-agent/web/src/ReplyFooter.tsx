@@ -22,12 +22,11 @@ export function ReplyProcessHeader({id,inline,renderIdentity}:{
 }){
  const {header}=useContext(ReplyProcessContext);
  const process=header?.id===id?header:undefined;
- const status=process?.footer.status;
- const timing=process&&<ReplyFooter {...process.footer} inline={inline} status={inline?undefined:status}/>;
+ const timing=process&&<ReplyFooter {...process.footer} inline={inline}/>;
  return <>
   {renderIdentity(inline?timing:undefined)}
-  {process&&(!inline||status||process.records)&&<div className="reply-execution">
-   {inline?(status&&<ReplyFooter status={status}/>):timing}
+  {process&&(!inline||process.records)&&<div className="reply-execution">
+   {!inline&&timing}
    {process.records}
   </div>}
  </>;

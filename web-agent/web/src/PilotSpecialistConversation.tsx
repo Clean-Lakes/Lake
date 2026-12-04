@@ -203,7 +203,8 @@ export function PilotSpecialistReplyView({
  if(!report&&observedRoot&&row.reportedTurns.includes(observedRoot))return null;
  const hasActivity=transcript.some(item=>item.kind!=='text');
  const proseMotion=working&&visible&&!awaitingReport;
- const statusMotion=proseMotion&&status?.phase!=='settled';
+ const statusActive=working&&!awaitingReport&&status?.phase!=='settled';
+ const statusMotion=statusActive&&visible;
  const updating=row.activity.phase==='updating';
  // A brief workspace gap must not hide a real question or failure. A terminal
  // workspace, however, owns its result handoff over a lagging live snapshot.
@@ -216,7 +217,8 @@ export function PilotSpecialistReplyView({
   :interruptionLabel??waitingLabel??(updating||row.activity.phase==='queued'?row.activity.label:undefined);
  const inlineWait=available&&!report&&!awaitingReport&&!updating?waitingLabel:undefined;
  const planState=!failure&&projected?.card?.type==='plan_reference'?(projected.card.data as {state:'saved'|'writing'|'incomplete'}).state:undefined;
- const activeStep=statusMotion&&!writing&&!inlineWait&&!failure&&!planState&&currentStep?.title.trim()&&currentStep.title!=='内容已隐藏'?currentStep:undefined;
+ const activeStep=statusActive&&!writing&&!inlineWait&&!failure&&!planState&&
+  currentStep?.title.trim()&&currentStep.title!=='内容已隐藏'?currentStep:undefined;
  const openingStageTitle=!report&&!failure&&!text.trim()&&!planState&&(working||hasActivity)
   ?row.worker.task.title.trim():'';
  const nativeCalls=invocation?.view.cards.filter(card=>{
@@ -252,7 +254,7 @@ export function PilotSpecialistReplyView({
   data-worker-id={row.worker.id} data-task-id={row.worker.task.taskId} data-phase={report?'settled':failure?'incomplete':row.activity.phase} data-report-id={report?.id} aria-label={`${row.author.name}的回复`}
   onFocus={entering?()=>setEntering(false):undefined}
   onAnimationEnd={entering?event=>{if(event.target===event.currentTarget&&event.animationName==='reply-arrival')setEntering(false);}:undefined}>
-  <SpecialistReplyFlow binding={binding} author={author} report={report} progress={progress} step={activeStep}
+  <SpecialistReplyFlow binding={binding} author={author} report={report} progress={progress} step={activeStep} animateStep={statusMotion}
    activity={records} nativeCalls={nativeCalls} settling={(conclusion||writing)&&!!text} waiting={inlineWait} waitingInBody={waitingInBody}
    hasOperations={hasOperations} showLegacyRecords={showLegacyRecords}
    live={available&&!report&&!failure} onInspect={onInspectProcess}
