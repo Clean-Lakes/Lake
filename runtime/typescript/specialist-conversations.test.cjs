@@ -41,6 +41,8 @@ async function fixture(t,{count=6,failRole,hold=false,acp=false,acpScenario='con
   }else if(system.includes('summarizing a shared conversation')){
    const data=JSON.parse(input),missing=data.members.filter(member=>member.state!=='replied').map(member=>member.name);
    delta={content:`${data.replied} / ${data.total} 位干员已回应。${missing.length?'未回应：'+missing.join('、')+'。':'全部到齐。'}`};
+  }else if(system.includes("Give the task's outcome")){
+   delta={content:'已汇总本轮样例结果。'};
   }else if(pilotReply)delta=await pilotReply(pilotTurn(request),gate);
   else if(request.messages.some(message=>message.role==='tool'))delta={content:'已召集全部干员，请各自回应。'};
   else{
