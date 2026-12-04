@@ -370,3 +370,53 @@ test('resource correction cannot borrow recovery across roots, users, targets, s
  assert.deepEqual(notices(render([failed,{...success,at:at(4)}],true)),['1 项失败']);
  assert.deepEqual(notices(render([failed,success,{...route('host-failure','failed',3),title:'inspect_host'}])),['1 项派单重试后已恢复 · 1 项失败']);
 });
+
+test('a host-confirmed parked followup folds Lake dispatch prose and keeps only specialist and final summary',()=>{
+ const assignment={workerId:'worker',roleId:'ops',sessionId:'worker-session',supplement:{state:'recorded',consumed:false},dispatch:{state:'recorded',unresolvedOperations:false}};
+ const result={...receipt(),...assignment,id:'receipt',action:'followup',assignments:[assignment],handoff:{recorded:true}};
+ const args={event_id:'event',part_key:'host',action:'followup',task_id:'task',role_id:'ops'};
+ const routing=bound({...route('dispatch','completed',2),content:JSON.stringify(result),data:{source_message_id:'user',arguments:args}});
+ assert.equal(confirmsDispatch(routing,routingCall(routing)!),true);
+
+ for(const invalid of [
+  {...result,handoff:{recorded:false}},
+  {...result,action:'create'},
+  {...result,assignments:[{...assignment,supplement:undefined}]},
+  {...result,assignments:[{...assignment,supplement:{state:'pending'}}]},
+  {...result,assignments:[{...assignment,dispatch:{state:'needs_input',unresolvedOperations:false}}]},
+  {...result,assignments:[{...assignment,dispatch:{state:'limit_reached',unresolvedOperations:false}}]},
+  {...result,assignments:[{...assignment,dispatch:{state:'recorded',unresolvedOperations:true}}]},
+ ]){
+  const altered={...routing,data:{source_message_id:'user',arguments:{...args,action:invalid.action??'followup'}},content:JSON.stringify(invalid)};
+  assert.equal(confirmsDispatch(altered,routingCall(altered)!),false,JSON.stringify(invalid));
+ }
+
+ const failedRetry=bound({...route('retry-failed','failed',1),data:{source_message_id:'user',arguments:args}});
+ const acknowledgement=prose('after',3,'已请运维专员再试一次检查。');
+ const snapshot=handoffSnapshot([failedRetry,routing,acknowledgement]);
+ snapshot.ai={...snapshot.ai!,rootTurnId:'root',sourceMessageIds:['user'],turnStartedAt:at(0),turnFinishedAt:at(4)};
+ snapshot.replyTimings=[{messageId:'user',startedAt:at(0),finishedAt:at(4),status:'completed'}];
+ const forward={id:'forward',sessionId:'pilot',role:'assistant' as const,text:'内部转发',createdAt:at(2),
+  dispatch:{id:'receipt',sourceMessageId:'user',workerId:'worker',sessionId:'worker-session',taskId:'task',roleId:'ops',roleName:'运维专员',instruction:'再试一次检查',action:'followup' as const}};
+ const specialistReply={id:'specialist-reply',sessionId:'pilot',role:'assistant' as const,text:'重新实测完成，SSH 已连通。',createdAt:at(6),replyToMessageId:'user',
+  author:{kind:'specialist' as const,name:'运维专员',workerId:'worker',roleId:'ops',sessionId:'worker-session',taskId:'task'}};
+ snapshot.messages.push(forward,specialistReply);
+
+ const activeMain=mainReply(handoffHTML(snapshot));
+ assert.doesNotMatch(activeMain,/已请运维专员再试一次检查。|<strong>Pilot<\/strong>/);
+ assert.match(activeMain,/<strong>运维专员<\/strong>[\s\S]*重新实测完成，SSH 已连通。/);
+ const fullActive=handoffHTML(snapshot);
+ assert.match(fullActive,/class="turn-execution-details" aria-hidden="true"/);
+ assert.ok(fullActive.includes('已请运维专员再试一次检查。')&&fullActive.includes('data-conversation-entry="dispatch"'));
+
+ const summarized:SessionSnapshot={...snapshot,messages:[...snapshot.messages,
+  {id:'summary',sessionId:'pilot',role:'assistant',text:'总结：本次 SSH 重试已通过。',createdAt:at(8),replyToMessageId:'user',
+   jointReport:{taskId:'task',reportId:'result',kind:'summary'}}]};
+ const doneMain=mainReply(handoffHTML(summarized));
+ assert.doesNotMatch(doneMain,/已请运维专员再试一次检查。/);
+ assert.ok(doneMain.indexOf('重新实测完成，SSH 已连通。')<doneMain.indexOf('总结：本次 SSH 重试已通过。'));
+
+ const missingSupplement={...routing,content:JSON.stringify({...result,assignments:[{...assignment,supplement:undefined}]})};
+ snapshot.ai.cards=[missingSupplement,acknowledgement];
+ assert.match(mainReply(handoffHTML(snapshot)),/<strong>Pilot<\/strong>[\s\S]*已请运维专员再试一次检查。/);
+});

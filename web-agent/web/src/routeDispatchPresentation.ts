@@ -1,8 +1,8 @@
 import type {AICard,Message,SpecialistConversation} from '../../shared/contracts';
 import type {TranscriptEntry} from './timeline';
 
-import {record,routingCall,routeDispatchReceipt} from '../../shared/route-dispatch';
-export {recoveredRouteFailures} from '../../shared/route-dispatch';
+import {record,recoveredRouteFailures,routingCall,routeDispatchReceipt} from '../../shared/route-dispatch';
+export {recoveredRouteFailures};
 
 const normal=new Set(['running','completed','succeeded','success']);
 const settled=new Set(['completed','succeeded','success']);
@@ -67,14 +67,15 @@ export function pilotDelegationPresentation(turn:readonly TranscriptEntry[]){
  const forwards=turn.flatMap(({message})=>message?.dispatch?[message]:[]);
  if(!forwards.length)return {acknowledgements,roots};
  const cards=turn.flatMap(({card})=>card?[card]:[]);
+ const recovered=recoveredRouteFailures(cards);
  for(const root of new Set(cards.map(rootOf))){
   if(!root)continue;
   const invocation=cards.filter(card=>rootOf(card)===root);
   // Stopping after a successful dispatch can also mark private reasoning as cancelled.
-  if(invocation.some(card=>!normal.has(card.status)&&!(card.type==='thinking'&&card.status==='cancelled')||
+  if(invocation.some(card=>!normal.has(card.status)&&!(card.type==='thinking'&&card.status==='cancelled')&&!recovered.has(card.id)||
      !['message','text','thinking'].includes(card.type)&&
-     (card.type!=='operation'||!handoffTools.has(card.title??'')||!settled.has(card.status))))continue;
-  const routes=invocation.filter(card=>card.type==='operation'&&card.title==='route_work');
+     (card.type!=='operation'||!handoffTools.has(card.title??'')||!settled.has(card.status)&&!recovered.has(card.id))))continue;
+  const routes=invocation.filter(card=>card.type==='operation'&&card.title==='route_work'&&!recovered.has(card.id));
   // An unresolved operation can still have a saved routing receipt. Allow it
   // to own a dispatch-only turn without folding any Lake prose on that basis.
   const hasPublicProse=invocation.some(card=>['message','text'].includes(card.type)&&card.content?.trim());
