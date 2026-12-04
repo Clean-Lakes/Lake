@@ -1,0 +1,23 @@
+// The desktop workbench and the invitation page load the same conversation styles.
+import './sreCollaboration.css';
+import './agentQuestion.css';
+import './sessionEntrance.css';
+import './pilotWorkspace.css';
+import './chatGroup.css';
+import './specialistAvatars.css';
+import './pilotIsland.css';
+import './chatAttachments.css';
+import './sessionPresentation.css';
+import './conversationDirectory.css';
+import './styles.css';
+import './conversationBubbles.css';
+import './animalThinkingBubble.css';
+import './messageMentions.css';
+import './floatingHeader.css';
+import './sessionInspector.css';
+import './appSelect.css';
+import './providerIcon.css';
+import './composerModelSelect.css';
+import './composerCompletion.css';
+import './assistantProse.css';
+import './objectReferences.css';

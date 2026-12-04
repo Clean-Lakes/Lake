@@ -10,6 +10,10 @@
   color: var(--user-message-foreground);
 }
 
+.user-message-arrival { animation: user-message-arrival 260ms cubic-bezier(.22,1,.36,1); }
+@keyframes user-message-arrival { from { opacity: 0; transform: translateY(8px); } to { opacity: 1; transform: translateY(0); } }
+@media (prefers-reduced-motion: reduce) { .user-message-arrival { animation: none; } }
+
 /* Assistant replies share a reading column; only human messages use bubbles. */
 .ai-transcript { --reply-avatar-size:24px; --reply-avatar-column:40px; --reply-body-width:720px; }
 .ai-transcript[data-reply-avatar=hidden] { --reply-avatar-column:0px; }

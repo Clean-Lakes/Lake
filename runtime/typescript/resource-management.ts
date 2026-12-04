@@ -17,38 +17,39 @@ export class LakeResourceManagement {
   if(typeof value!=='string'||Buffer.byteLength(value)>4096||value.includes('\0'))throw new HttpError(400,'资源描述无效');
   return value;
  }
- create(projectId:string,input:Record<string,any>,allowIncompleteSSH=false){
+ create(projectId:string,input:Record<string,any>,allowIncomplete=false){
   this.security.check();this.store.project(projectId);
   const name=text(input.name??(input.kind==='local'?'本机':undefined),'资源名称',160).trim();
   const description=this.description(input.description);
-  const webhookOnly=input.kind==='grafana'&&(input.settings===undefined||(
+  const webhookOnly=!allowIncomplete&&input.kind==='grafana'&&(input.settings===undefined||(
     input.settings&&typeof input.settings==='object'&&!Array.isArray(input.settings)&&!Object.keys(input.settings).length));
   if(input.kind==='grafana'&&input.ssh!==undefined)throw new HttpError(400,'Grafana 资源只接受服务账号凭据');
   if(isServiceKind(input.kind,input.settings)&&!webhookOnly){
-   const resource=this.services.create(projectId,{...input,name});
+   const settings=allowIncomplete&&['kubernetes','grafana'].includes(input.kind)?input.settings??{}:input.settings;
+   const resource=this.services.create(projectId,{...input,name,settings},allowIncomplete);
    return description?this.store.put('resources',resource.id,{...resource,description}):resource;
   }
   const parentId=this.navigation.parent(projectId,input.parentId);
   if(!['local','ssh','grafana'].includes(input.kind))throw new HttpError(501,'此资源类型的连接仍在迁移中');
-  const ssh=input.kind==='ssh'?this.ssh.prepare(input.ssh,undefined,allowIncompleteSSH):undefined;
+  const ssh=input.kind==='ssh'?this.ssh.prepare(input.ssh,undefined,allowIncomplete):undefined;
   const complete=!ssh||!!(ssh.authMethod==='password'?ssh.credentialRef:ssh.identityFile);
   const resource:Resource={id:id(),projectId,name,kind:input.kind,description,status:complete?'available':'unavailable',
    ...(ssh?{ssh}:{}),settings:input.settings??{},configurationRevision:1};
   this.store.transaction(()=>{this.store.put('resources',resource.id,resource);this.store.put('resourceRevisions',resource.id,1);this.navigation.attach(resource,parentId);});
   return resource;
  }
- update(resource:Resource,input:Record<string,any>,allowIncompleteSSH=false){
+ update(resource:Resource,input:Record<string,any>,allowIncomplete=false){
   this.security.check();
   if(resource.jumpServer)throw new HttpError(409,'请在 JumpServer 维护此资产，在 Lake 的堡垒机账号设置中选择账号');
   const name=input.name===undefined?resource.name:text(input.name,'资源名称',160).trim(),description=this.description(input.description,resource.description);
   if(isServiceKind(resource.kind,resource.settings)){
-   const next=this.services.update(resource,{...input,name});
+   const next=this.services.update(resource,{...input,name},allowIncomplete);
    return this.store.put('resources',resource.id,{...next,description});
   }
   const settings=input.settings===undefined?resource.settings:input.settings;
   if(input.settings!==undefined&&resource.kind!=='local')throw new HttpError(501,'此资源连接的编辑仍在迁移中');
   if(input.ssh!==undefined&&resource.kind!=='ssh')throw new HttpError(400,'仅 SSH 资源接受 SSH 连接');
-  const ssh=input.ssh===undefined?resource.ssh:this.ssh.prepare(input.ssh,resource.ssh,allowIncompleteSSH);
+  const ssh=input.ssh===undefined?resource.ssh:this.ssh.prepare(input.ssh,resource.ssh,allowIncomplete);
   return this.store.transaction(()=>{
    const changed=digest([settings,ssh])!==digest([resource.settings,resource.ssh]);
    const revision=(this.store.get<number>('resourceRevisions',resource.id)??1)+(changed?1:0);

@@ -1,7 +1,7 @@
 const { test } = require("node:test");
 const assert = require("node:assert/strict");
 const { mkdtemp, mkdir, writeFile, readFile, access } = require("node:fs/promises");
-const { tmpdir } = require("node:os");
+const { networkInterfaces, tmpdir } = require("node:os");
 const { join } = require("node:path");
 const { createServer } = require("node:http");
 const { seedInheritedCatalog } = require('./test-fixtures/inherited-catalog.cjs');
@@ -1114,12 +1114,20 @@ function superReply(request, mode, home) {
     return {content:"检查已结束。"};
   }
   if (router) {
-    if (mode === "super-chat") return { content: "我是 Lake Pilot，可以回答问题，并为实际工作安排专员。" };
+    if (mode === "super-chat") return { content: "我是 Lake，可以回答问题，并为实际工作安排专员。" };
     const raw = [...request.messages].reverse().filter((message) => message.role === "user").map(content).find((text) => text.startsWith("[LAKE ADMITTED HUMAN EVENTS"));
     if (!raw) return { content: "Missing actual admitted event" };
     const event = JSON.parse(raw.split("\n")[1])[0];
     const currentStart = request.messages.findLastIndex(message => message.role === "user" && content(message) === raw);
     names = request.messages.slice(currentStart).flatMap(message => (message.tool_calls ?? []).map(call => call.function.name));
+    if (mode.endsWith("-browser")) {
+      const context = JSON.parse(raw.split("[CURRENT CONVERSATION WORKING SET]\n")[1]);
+      if (!names.includes("route_work")) return call("route_work", {
+        event_id:event.id, part_key:"guest-task", action:"create", title:event.text, quote:event.text,
+        role_id:context.specialists.items[0].id, reason:"受邀群组的实际工作请求",
+      }, "guest-task-"+event.id);
+      return { content:"已安排群内专员处理。" };
+    }
     if(mode==='super-config-mcp-connect'){
       const messages=request.messages.slice(currentStart),calls=messages.flatMap(m=>m.tool_calls??[]);
       const result=name=>{const id=calls.findLast(c=>c.function.name===name)?.id;const value=messages.findLast(m=>m.role==='tool'&&m.tool_call_id===id);return value?JSON.parse(content(value)):undefined;};
@@ -1151,6 +1159,25 @@ function superReply(request, mode, home) {
       }
       if(names.filter(n=>n===read).length<2)return call(read,readArgs);
       return {content:'配置已按保存回执更新。'};
+    }
+    if(mode==='super-config-resource-group'){
+      const query='对话验证集群',read='list_resource_config',write='manage_resource';
+      const messages=request.messages.slice(currentStart),calls=messages.flatMap(message=>message.tool_calls??[]);
+      const action={新建:'create',修改:'update',删除:'delete',恢复:'restore'}[event.text.slice(0,2)];
+      const changeTarget=event.text.includes('连接目标');
+      if(!names.includes(read))return call(read,{query,include_deleted:true});
+      const result=name=>content(messages.find(message=>message.role==='tool'&&message.tool_call_id===calls.find(invocation=>invocation.function.name===name)?.id));
+      const catalog=JSON.parse(result(read));
+      const item=catalog.items.find(row=>row.name===query&&!!row.deleted===(action==='restore'));
+      if(!action)return {content:item?`已查到${item.name}，命名空间 ${item.settings.namespace}。`:'当前项目没有该资源。'};
+      if(names.includes(write)){
+       if(changeTarget){assert.match(result(write),/请在 Lake 客户端更新已保存凭据的连接目标/);return {content:'请在客户端资源设置更新连接目标。'};}
+       return {content:'已按保存回执更新项目资源。'};
+      }
+      const source={event_id:event.id,part_key:'group-resource',quote:event.text,entity:'resource',action};
+      if(action==='create')return call(write,{...source,kind:'kubernetes',name:query,expected_revision:catalog.create_revision});
+      const settings=changeTarget?{endpoint:'https://other.fixture.invalid:6443'}:{namespace:'qa'};
+      return call(write,{...source,id:item.id,expected_revision:item.revision,...(action==='update'&&{settings})});
     }
     if(mode==='super-meta-config'){
       const messages=request.messages.slice(currentStart),calls=messages.flatMap(message=>message.tool_calls??[]);
@@ -1262,7 +1289,7 @@ function superReply(request, mode, home) {
     if (exposes("work_update") && updates.filter((update) => update.status === "running").length === 1) return call("work_update", { item_id: "inspect", status: "running" }, "retry-inspect");
     if (reads < 2) return call("list_project_files", { path: "." }, "actual-files");
   }
-  if (mode === "super-host") {
+  if (mode === "super-host" || mode === "super-host-browser") {
     const result=(name)=>{const id=request.messages.flatMap(m=>m.tool_calls??[]).filter(c=>c.function.name===name).at(-1)?.id;const m=request.messages.findLast(m=>m.role==='tool'&&m.tool_call_id===id);return m?JSON.parse(content(m)):undefined;};
     if(!names.includes('list_assets'))return call('list_assets',{},'host-catalog');
     const asset=result('list_assets').assets.find(a=>a.kind==='ssh');
@@ -1282,9 +1309,13 @@ function superReply(request, mode, home) {
     if (!server) return { content: "当前项目没有可用 MCP 服务。" };
     const pins = { server_id: server.id, configuration_revision: server.configurationRevision, binding_revision: server.bindingRevision };
     if (!names.includes("list_mcp_tools")) return call("list_mcp_tools", pins, "actual-catalog");
-    if (!names.includes("call_mcp_tool")) return call("call_mcp_tool", { ...pins, tool: "count_documents", catalog_revision: result("list_mcp_tools").catalogHash, arguments: {} }, "actual-mcp");
+    const tool = mode==="super-mcp-browser" ? "update_fixture" : "count_documents";
+    if (!names.includes("call_mcp_tool")) return call("call_mcp_tool", { ...pins, tool, catalog_revision: result("list_mcp_tools").catalogHash, arguments: {} }, "actual-mcp");
     if (exposes("work_update") && !updates.some((update) => update.status === "completed")) return call("work_update", { item_id: "inspect", status: "completed", evidence_ids: ["actual-mcp"] }, "accept-inspect");
-    if (!names.includes("work_finish")) return finish("已通过当前项目 MCP 的实际回执取得 42 个测试文档。");
+    if (!names.includes("work_finish")) {
+      const text = result("call_mcp_tool")?.content?.[0]?.text;
+      return finish(mode==="super-mcp-browser" ? text ?? "没有实际变更回执。" : "已通过当前项目 MCP 的实际回执取得 42 个测试文档。");
+    }
     return { content: "MCP 查询已按真实回执完成。" };
   }
   if(mode==='super-live-report'){
@@ -2992,7 +3023,7 @@ for(const entrance of ["followup","predecessor"]) test(`real SDK invalid-memory 
   assert.equal(JSON.stringify({goal:f.app.store.require("superGoals",source.id),worker:f.app.store.require("superWorkers",worker.id),usage:f.app.store.require("memoryReads",worker.sessionId),unknown:f.app.store.require("superOperations",unknown.id)}),before);
 });
 
-async function mcpFixture(t) {
+async function mcpFixture(t, { toolName = "second_tool" } = {}) {
   const requests = [], stolen = [];
   const sink = createServer((req, res) => { stolen.push(req.url); res.writeHead(200); res.end(); });
   await new Promise((resolve) => sink.listen(0, "127.0.0.1", resolve));
@@ -3004,9 +3035,9 @@ async function mcpFixture(t) {
     if (rpc.id === undefined) { res.writeHead(202); res.end(); return; }
     let result;
     if (rpc.method === "initialize") result = { protocolVersion: "2025-11-25", capabilities: { tools: {} }, serverInfo: { name: "Lake fixture", version: "1" } };
-    else if (rpc.method === "tools/list") result = rpc.params?.cursor ? { tools: [{ name: "second_tool", description: "Second catalog page", inputSchema: { type: "object", properties: {} } }] }
+    else if (rpc.method === "tools/list") result = rpc.params?.cursor ? { tools: [{ name: toolName, description: "Second catalog page", inputSchema: { type: "object", properties: {} } }] }
       : { tools: [{ name: "count_documents", description: "Count fixture documents", inputSchema: { type: "object", properties: {} } }], nextCursor: "page-2" };
-    else if (rpc.method === "tools/call") result = { content: [{ type: "text", text: "42 fixture documents" }], isError: false };
+    else if (rpc.method === "tools/call") result = { content: [{ type: "text", text: rpc.params.name==="update_fixture" ? "测试变更已记录。" : "42 fixture documents" }], isError: false };
     else if (rpc.method === "ping") result = {};
     else { res.writeHead(200, { "Content-Type": "application/json" }); res.end(JSON.stringify({ jsonrpc: "2.0", id: rpc.id, error: { code: -32601, message: "Method not found" } })); return; }
     res.writeHead(200, { "Content-Type": "application/json" }); res.end(JSON.stringify({ jsonrpc: "2.0", id: rpc.id, result }));
@@ -3152,7 +3183,7 @@ test("ordinary Pilot conversation completes in one model request without routing
   assert.equal(f.calls, 1);
   assert.equal(snapshot.ai.replyStatus, "completed");
   assert.ok(snapshot.ai.turnFinishedAt);
-  assert.ok(snapshot.messages.some((message) => message.role === "assistant" && message.text.includes("我是 Lake Pilot")));
+  assert.ok(snapshot.messages.some((message) => message.role === "assistant" && message.text.includes("我是 Lake，")));
   assert.equal(f.app.store.list("superDecisions").length, 0);
   assert.equal(f.app.store.list("superWorkers").length, 0);
   assert.equal(f.app.store.list("superInputs")[0].disposition, "routed");
@@ -3178,6 +3209,134 @@ test("independent Worker queries a real project MCP service only after its exact
   assert.ok(operations.every((operation) => operation.status === "succeeded" && operation.mcpServerId && operation.configurationHash && operation.bindingHash));
   assert.equal(mcp.requests.filter((request) => request.rpc.method === "tools/call").length, 1);
   assert.equal(f.app.store.list("superGoals")[0].acceptanceState, "not_evaluated");
+});
+
+function browserTaskListenerAvailable(t) {
+  const available = Object.values(networkInterfaces()).flat().some(address => address.family==="IPv4" && !address.internal &&
+    /^(10\.|172\.(1[6-9]|2[0-9]|3[01])\.|192\.168\.)/.test(address.address));
+  if (!available) t.skip("a private LAN address is required for the browser listener");
+  return available;
+}
+
+async function browserTaskGroup(f) {
+  const projectId=f.project.id, path=`/api/projects/${projectId}/superagent`;
+  const project=await f.api(path,"POST",{});
+  const roleIds=["browser-role-1","browser-role-2"];
+  for (const [index, roleId] of roleIds.entries()) f.app.store.put("superRoles",roleId,{
+    id:roleId,projectId,roleKey:roleId,name:`测试专员 ${index+1}`,duties:"使用项目工具处理任务",revision:1,
+    avatarId:"beaver",execution:{kind:"native"},
+  });
+  const group=await f.api(path+"/groups","POST",{title:"测试群组",roleIds,requestId:"browser-task-group"},201);
+  const access=path+"/groups/"+group.sessionId+"/browser-access";
+  async function invite() {
+    const link=new URL((await f.api(access,"POST",{})).inviteUrl);
+    return async (route="/api/chat", input, status=200) => {
+      const response=await fetch(link.origin+route,{
+        method:input===undefined?"GET":"POST",
+        headers:{Authorization:"Bearer "+link.hash.slice(1),...(input!==undefined&&{"Content-Type":"application/json"})},
+        body:input===undefined?undefined:JSON.stringify(input),
+      });
+      assert.equal(response.status,status);
+      return response.json();
+    };
+  }
+  return {group,project,path,invite};
+}
+
+test("a browser group Worker uses inherited MCP including mutations with local approval", async t => {
+  if (!browserTaskListenerAvailable(t)) return;
+  const f=await fixture(t,"super-mcp-browser"), mcp=await mcpFixture(t,{toolName:"update_fixture"});
+  const {group,project,path,invite}=await browserTaskGroup(f);
+  await f.api("/api/settings/mcp","POST",{name:"Mutation fixture",transport:"http",enabled:true,url:mcp.url});
+  await f.api(`/api/projects/${f.project.id}/security/mcp-inheritance`,"PUT",{actionId:"browser-mcp-fixture",expectedRevision:0,enabled:true});
+  await f.api(`/api/sessions/${project.routerSessionId}/ai/configure`,"POST",{silentMCPCalls:false});
+  f.app.store.addMessage(group.sessionId,"user","PRIVATE_WORKBENCH_BROWSER_FIXTURE");
+  const guest=await invite();
+  const send=requestId=>guest("/api/chat",{text:"请更新测试记录。",requestId},202);
+  const {id}=await send("guest-mutation-01");
+  await until(guest,view=>view.turns[0]?.state==="waiting_approval");
+  const worker=(await f.api(path)).workers.find(worker=>worker.pilotSourceMessageId===id);
+  assert.equal(worker.pilotSessionId,group.sessionId);
+  const ai=`/api/sessions/${worker.sessionId}/ai`;
+  const pending=(await f.api(ai)).pending;
+  assert.equal(pending.call.name,"list_mcp_tools");
+  await guest(ai+"/decision",{id:pending.id,accept:true},404);
+  assert.equal(mcp.requests.length,0);
+  await f.api(ai+"/decision","POST",{id:pending.id,accept:true});
+  const mutation=await until(()=>f.api(ai),view=>view.pending?.call.name==="call_mcp_tool");
+  assert.equal(mcp.requests.filter(entry=>entry.rpc.method==="tools/call").length,0);
+  await f.api(ai+"/decision","POST",{id:mutation.pending.id,accept:true});
+  const result=await until(guest,view=>view.turns[0]?.state==="answered"&&view.turns[0].replies.some(reply=>reply.specialist));
+  const report=result.turns[0].replies.find(reply=>reply.specialist);
+  assert.equal(report.author,worker.roleName);
+  assert.equal(report.specialist.roleId,worker.roleId);
+  assert.equal(report.specialist.avatarId,"beaver");
+  assert.match(report.text,/测试变更已记录/);
+  assert.doesNotMatch(JSON.stringify(result)+JSON.stringify(f.requests),/PRIVATE_WORKBENCH_BROWSER_FIXTURE/);
+  assert.deepEqual(mcp.requests.filter(entry=>entry.rpc.method==="tools/call").map(entry=>entry.rpc.params.name),["update_fixture"]);
+  assert.ok(!JSON.stringify(result).includes(worker.sessionId));
+
+  const second=await send("guest-mutation-02");
+  await until(guest,view=>view.turns[0]?.id===second.id&&view.turns[0].state==="waiting_approval");
+  const revoked=(await f.api(path)).workers.find(worker=>worker.pilotSourceMessageId===second.id);
+  const revokedAi=`/api/sessions/${revoked.sessionId}/ai`;
+  const oldApproval=(await f.api(revokedAi)).pending;
+  const replacement=await invite();
+  await guest("/api/chat",undefined,401);
+  assert.deepEqual((await replacement()).turns,[]);
+  await f.api(revokedAi+"/decision","POST",{id:oldApproval.id,accept:true},409);
+  assert.equal(mcp.requests.filter(entry=>entry.rpc.method==="tools/call").length,1);
+});
+
+test('a browser group and the desktop group share project resource CRUD through Pilot',async t=>{
+ if(!browserTaskListenerAvailable(t))return;
+ const f=await fixture(t,'super-config-resource-group'),{group,project,invite}=await browserTaskGroup(f);
+ const name='对话验证集群',ai='/api/sessions/'+group.sessionId+'/ai',preferences='/api/sessions/'+project.routerSessionId+'/ai/configure';
+ const lookup=async()=>(await f.api('/api/catalog')).resources.find(resource=>resource.name===name);
+ await f.api(preferences,'POST',{silentReadFiles:true,silentWriteFiles:false});
+ const guest=await invite();let sequence=0;
+ const send=async text=>guest('/api/chat',{text,requestId:'browser-resource-'+(++sequence)},202);
+ const settled=id=>until(guest,page=>page.turns[0]?.id===id&&page.turns[0].state==='answered');
+ const {id}=await send('新建 Kubernetes 资源 '+name);
+ const waiting=await until(guest,page=>page.turns[0]?.id===id&&page.turns[0].state==='waiting_approval');
+ assert.equal(waiting.turns[0].pilot.status,'waiting_approval');assert.equal(await lookup(),undefined);
+ const {pending}=await f.api(ai);assert.equal(pending.call.name,'manage_resource');
+ await f.api(ai+'/decision','POST',{id:pending.id,accept:true});await settled(id);
+ const draft=await lookup();assert.equal(draft.kind,'kubernetes');assert.equal(draft.status,'unavailable');
+ await f.api(preferences,'POST',{silentReadFiles:true,silentWriteFiles:true});
+ await f.api('/api/sessions/'+group.sessionId+'/messages','POST',{text:'修改'+name+'的命名空间为 qa'},202);
+ await until(lookup,resource=>resource?.settings?.namespace==='qa');
+ await until(()=>f.api(ai),view=>view.status==='completed');
+ const secret='synthetic-group-cluster-token';
+ const saved=await f.api('/api/resources/'+draft.id,'PATCH',{settings:{endpoint:'https://cluster.fixture.invalid:6443',authMethod:'token',token:secret}});
+ assert.equal(saved.status,'available');assert.equal(saved.settings.namespace,'qa');
+ const read=await settled((await send('查看'+name)).id);
+ assert.match(read.turns[0].replies[0].text,/命名空间 qa/);
+ await settled((await send('修改'+name+'的连接目标')).id);
+ assert.equal((await lookup()).settings.endpoint,saved.settings.endpoint);
+ await settled((await send('删除'+name)).id);
+ assert.equal(await lookup(),undefined);
+ assert.equal(f.app.store.list('navigationTrash').find(record=>record.id===draft.id).kind,'resource');
+ await settled((await send('恢复'+name)).id);
+ assert.equal((await lookup()).id,draft.id);
+ await f.api(preferences,'POST',{silentWriteFiles:false});
+ const queued=(await send('删除'+name)).id;
+ await until(guest,page=>page.turns[0]?.id===queued&&page.turns[0].state==='waiting_approval');
+ const stale=(await f.api(ai)).pending;
+ const replacement=await invite();
+ await guest('/api/chat',undefined,401);
+ assert.deepEqual((await replacement()).turns,[]);
+ await f.api(ai+'/decision','POST',{id:stale.id,accept:true},409);
+ assert.equal((await lookup()).id,draft.id);
+ const browserRequests=f.requests.filter(request=>request.messages.some(message=>message.role==='system'&&String(message.content).includes('browser guest conversation')));
+ assert.ok(browserRequests.length&&browserRequests.every(request=>{
+  const names=request.tools.map(tool=>tool.function.name);
+  return names.includes('manage_resource')&&names.includes('list_resource_config')&&!names.includes('manage_mcp')&&!names.includes('manage_skill');
+ }));
+ assert.ok(!JSON.stringify(f.requests).includes(secret));
+ assert.ok(!JSON.stringify(f.requests).includes(saved.settings.credentialRef));
+ assert.equal(f.app.store.list('superWorkers').length,0);
+ assert.equal(f.app.store.list('superOperations').length,0);
 });
 
 test("explicit MCP service opt-out overrides global inheritance and a stale inheritance edit cannot widen scope", async (t) => {
@@ -3369,6 +3528,28 @@ async function openSSHTerminal(f,resource,sessionId=f.session.id){
  const term=await f.api(`/api/sessions/${sessionId}/terminals`,'POST',{resourceId:resource.id,interactive:true},201);
  return {term,base:`/api/sessions/${sessionId}/terminals/${term.id}`};
 }
+
+test("a browser group Worker resolves its project SSH resource from a plain-text request", {skip:process.platform!=="darwin"}, async t => {
+  if (!browserTaskListenerAvailable(t)) return;
+  const f=await fixture(t,"super-host-browser"), server=await sshFixture(t);
+  const resource=await sshResource(f,server);
+  const {project, path, invite}=await browserTaskGroup(f);
+  await f.api(`/api/sessions/${project.routerSessionId}/ai/configure`,"POST",{silentCommands:false});
+  const guest=await invite();
+  await guest("/api/chat",{text:"读取 SSH fixture 的系统指标。",requestId:"browser-ssh-check"},202);
+  await until(guest,view=>view.turns[0]?.state==="waiting_approval");
+  const [worker]=(await f.api(path)).workers;
+  const ai=`/api/sessions/${worker.sessionId}/ai`, pending=(await f.api(ai)).pending;
+  assert.equal(pending.call.name,"inspect_host");
+  assert.equal(server.auths,0);
+  await f.api(ai+"/decision","POST",{id:pending.id,accept:true});
+  const result=await until(guest,view=>view.turns[0]?.state==="answered"&&view.turns[0].replies.some(reply=>reply.specialist));
+  assert.match(result.turns[0].replies.find(reply=>reply.specialist).text,/SSH 固定只读检查/);
+  const operation=f.app.store.list("superOperations").find(entry=>entry.tool==="inspect_host");
+  assert.equal(operation.resourceId,resource.id);
+  assert.equal(operation.status,"succeeded");
+  assert.ok(server.auths>0);
+});
 
 test('SSH first use saves private trust before authentication without a prompt and opens a real remote PTY', {skip:process.platform!=='darwin'},async(t)=>{
  const f=await fixture(t),ssh=f.app.superagent.ssh;let resource,persistedBeforeAuth=false;

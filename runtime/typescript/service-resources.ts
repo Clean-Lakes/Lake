@@ -24,7 +24,7 @@ import { GrafanaClient, redactGrafanaJson } from "./grafana";
 import type { LakeEventReceiver } from "./event-receiver";
 import { grafanaIngressPath } from "./grafana-ingress";
 
-const serviceKinds = [
+export const serviceResourceKinds = [
   "database",
   "redis",
   "apisix",
@@ -55,7 +55,7 @@ const loopbackHost = (host: string) => {
 };
 export function isServiceKind(kind: string, settings?: Settings) {
   return (
-    serviceKinds.includes(kind) &&
+    serviceResourceKinds.includes(kind) &&
     (kind !== "database" || ["mysql", "postgres"].includes(settings?.driver))
   );
 }
@@ -158,7 +158,7 @@ export class LakeServiceResources {
       throw new HttpError(409, "资源凭据不可用，请重新填写");
     }
   }
-  private parse(kind: string, input: Settings, previous?: Settings) {
+  private parse(kind: string, input: Settings, previous?: Settings, allowIncomplete = false) {
     if (
       !input ||
       typeof input !== "object" ||
@@ -177,7 +177,7 @@ export class LakeServiceResources {
             ? ["endpoint"]
             : ["endpoint", "username", "authMethod"];
     if (
-      !serviceKinds.includes(kind) ||
+      !serviceResourceKinds.includes(kind) ||
       Object.keys(input).some(
         (key) =>
           ![
@@ -200,7 +200,8 @@ export class LakeServiceResources {
       typeof input.clearCredential !== "boolean"
     )
       throw new HttpError(400, "清除凭据选项无效");
-    if (kind === "kubernetes") return this.parseKubernetes(input, previous);
+    if (kind === "kubernetes") return this.parseKubernetes(input, previous, allowIncomplete);
+    const draft = allowIncomplete && kind === "grafana" && !previous?.credentialRef && input.token === undefined;
     const value = { ...previous, ...input },
       config: Settings = {};
     if (kind === "database") {
@@ -236,22 +237,24 @@ export class LakeServiceResources {
       }
     } else {
       const endpoint = field(value.endpoint, "端点", 2048);
-      let url: URL;
-      try {
-        url = new URL(endpoint);
-      } catch {
-        throw new HttpError(400, "请填写有效的 HTTP(S) 端点");
+      if (endpoint || !draft) {
+        let url: URL;
+        try {
+          url = new URL(endpoint);
+        } catch {
+          throw new HttpError(400, "请填写有效的 HTTP(S) 端点");
+        }
+        if (
+          !["http:", "https:"].includes(url.protocol) ||
+          !url.hostname ||
+          url.username ||
+          url.password ||
+          /[?#\\\s]/.test(endpoint) ||
+          (url.port && (!Number(url.port) || Number(url.port) > 65535))
+        )
+          throw new HttpError(400, "端点不能包含凭据、查询参数或片段");
+        config.endpoint = url.href.replace(/\/$/, "");
       }
-      if (
-        !["http:", "https:"].includes(url.protocol) ||
-        !url.hostname ||
-        url.username ||
-        url.password ||
-        /[?#\\\s]/.test(endpoint) ||
-        (url.port && (!Number(url.port) || Number(url.port) > 65535))
-      )
-        throw new HttpError(400, "端点不能包含凭据、查询参数或片段");
-      config.endpoint = url.href.replace(/\/$/, "");
       if (kind !== "apisix" && kind !== "grafana") config.username = field(value.username, "用户名");
     }
     let secrets = input.clearCredential
@@ -285,7 +288,7 @@ export class LakeServiceResources {
         throw new HttpError(400, "请填写完整的认证信息");
     }
     if (kind === "grafana") {
-      if (!secrets.token || /\s/.test(secrets.token))
+      if ((!secrets.token && !draft) || (secrets.token && /\s/.test(secrets.token)))
         throw new HttpError(400, "请填写 Grafana 服务账号令牌");
       if (previous?.endpoint && previous.endpoint !== config.endpoint && !input.token)
         throw new HttpError(400, "Grafana 地址已变更，请填写该地址的服务账号令牌");
@@ -310,13 +313,14 @@ export class LakeServiceResources {
     if (secretKeys.some((key) => input[key] && !allowedSecrets.includes(key)))
       throw new HttpError(400, "该资源不支持此凭据类型");
     for (const value of Object.values(secrets)) this.registerSecret(value!);
-    return { config, secrets };
+    return { config, secrets, draft };
   }
-  private parseKubernetes(input: Settings, previous?: Settings) {
-    const value = { ...previous, ...input }, method = value.authMethod ?? "token";
+  private parseKubernetes(input: Settings, previous: Settings | undefined, allowIncomplete: boolean) {
+    const value = { ...previous, ...input };
+    const method = value.authMethod ?? (allowIncomplete && !previous?.credentialRef ? "kubeconfig" : "token");
     if (Object.hasOwn(input, "password") || Object.hasOwn(input, "apiKey"))
       throw new HttpError(400, "Kubernetes 仅接受 Token 或 Kubeconfig 凭据");
-    let secrets: Secrets = input.clearCredential || previous?.authMethod !== method ? {} : this.readSecrets(previous?.credentialRef);
+    let secrets: Secrets = input.clearCredential || (previous?.authMethod ?? "token") !== method ? {} : this.readSecrets(previous?.credentialRef);
     for (const key of ["token", "kubeconfig"] as const) if (input[key] !== undefined) {
       if (typeof input[key] !== "string" || Buffer.byteLength(input[key]) > (key === "kubeconfig" ? kubeconfigLimit : 16384) ||
           (key === "kubeconfig" ? /\0/ : /[\r\n\0]/).test(input[key])) throw new HttpError(400, "Kubernetes 凭据格式无效");
@@ -324,8 +328,9 @@ export class LakeServiceResources {
     }
     const key = method === "kubeconfig" ? "kubeconfig" : "token";
     if (Object.keys(secrets).some(name => name !== key)) throw new HttpError(400, "Kubernetes 认证方式与凭据不一致");
-    const config = normalizeKubernetesSettings(value, secrets, this.registerSecret);
-    return { config, secrets };
+    const draft = allowIncomplete && !previous?.credentialRef && !secrets[key];
+    const config = normalizeKubernetesSettings({ ...value, authMethod: method }, secrets, this.registerSecret, draft);
+    return { config, secrets, draft };
   }
   /** Migration-only adoption of an exact private Dev reference. Never creates
    * a credential, weakens TLS or accepts credentials from an HTTP request. */
@@ -343,8 +348,8 @@ export class LakeServiceResources {
     if (input.credentialRef) { this.readSecrets(input.credentialRef); config.credentialRef = input.credentialRef; }
     return config;
   }
-  prepare(kind: string, input: Settings, previous?: Settings) {
-    const { config, secrets } = this.parse(kind, input, previous);
+  prepare(kind: string, input: Settings, previous?: Settings, allowIncomplete = false) {
+    const { config, secrets, draft } = this.parse(kind, input, previous, allowIncomplete);
     let created: string | undefined;
     if (Object.keys(secrets).length) {
       if (
@@ -372,6 +377,7 @@ export class LakeServiceResources {
     }
     return {
       settings: config,
+      draft,
       rollback: () => {
         if (created) {
           unlinkSync(created);
@@ -401,7 +407,7 @@ export class LakeServiceResources {
       password: secrets.password ?? "",
     };
   }
-  create(projectId: string, input: any) {
+  create(projectId: string, input: any, allowIncomplete = false) {
     this.security.resourceConfiguration(projectId);
     this.store.project(projectId);
     const name = text(input.name, "资源名称", 160).trim();
@@ -426,7 +432,7 @@ export class LakeServiceResources {
         cursor = parent.parentId;
       }
     }
-    const prepared = this.prepare(input.kind, input.settings);
+    const prepared = this.prepare(input.kind, input.settings, undefined, allowIncomplete);
     try {
       return this.store.transaction(() => {
         const resource: Resource = {
@@ -435,7 +441,7 @@ export class LakeServiceResources {
           name,
           kind: input.kind,
           description: "",
-          status: "available",
+          status: prepared.draft ? "unavailable" : "available",
           settings: prepared.settings,
           configurationRevision: 1,
         };
@@ -464,20 +470,23 @@ export class LakeServiceResources {
       throw error;
     }
   }
-  update(resource: Resource, input: any) {
+  update(resource: Resource, input: any, allowIncomplete = false) {
     this.security.resourceConfiguration(resource.projectId, resource.id);
+    const needsSetup = !resource.settings?.credentialRef && (
+      resource.kind === "grafana" || (resource.kind === "kubernetes" && resource.status === "unavailable"));
     const prepared = input.settings
-      ? this.prepare(resource.kind, input.settings, resource.settings)
+      ? this.prepare(resource.kind, input.settings, resource.settings, allowIncomplete && needsSetup)
       : undefined;
     try {
       const result = this.store.transaction(() => {
-        const next = {
+        const next: Resource = {
           ...resource,
           name:
             input.name === undefined
               ? resource.name
               : text(input.name, "资源名称", 160).trim(),
           settings: prepared?.settings ?? resource.settings,
+          status: needsSetup && prepared ? (prepared.draft ? "unavailable" : "available") : resource.status,
         };
         if (!next.name) throw new HttpError(400, "请填写资源名称");
         if (prepared && digest(next.settings) !== digest(resource.settings))

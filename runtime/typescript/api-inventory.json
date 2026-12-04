@@ -85,6 +85,15 @@
       ]
     },
     {
+      "name": "browserGroupAccess",
+      "routes": [
+        {
+          "method": "GET",
+          "path": "`/api/projects/${encodeURIComponent(project)}/superagent/groups/${encodeURIComponent(sessionId)}/browser-access`"
+        }
+      ]
+    },
+    {
       "name": "cancelAntigravityGoogleLogin",
       "routes": [
         {
@@ -180,6 +189,15 @@
         {
           "method": "POST",
           "path": "`/api/sessions/${encodeURIComponent(sessionId)}/operator-effect-review/${encodeURIComponent(operationId)}`"
+        }
+      ]
+    },
+    {
+      "name": "createBrowserGroupInvite",
+      "routes": [
+        {
+          "method": "POST",
+          "path": "`/api/projects/${encodeURIComponent(project)}/superagent/groups/${encodeURIComponent(sessionId)}/browser-access`"
         }
       ]
     },
@@ -900,6 +918,15 @@
         {
           "method": "POST",
           "path": "`/api/resources/${encodeURIComponent(id)}/grafana-token`"
+        }
+      ]
+    },
+    {
+      "name": "revokeBrowserGroupInvite",
+      "routes": [
+        {
+          "method": "DELETE",
+          "path": "`/api/projects/${encodeURIComponent(project)}/superagent/groups/${encodeURIComponent(sessionId)}/browser-access`"
         }
       ]
     },

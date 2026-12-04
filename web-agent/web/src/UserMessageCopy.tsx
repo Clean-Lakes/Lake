@@ -1,5 +1,6 @@
 import {useEffect,useState} from 'react';
 import {Glyph} from './Icons';
+import {copyChatText} from './copyChatText';
 
 export function UserMessageCopy({text}:{text:string}){
  const [state,setState]=useState<'idle'|'copied'|'error'>('idle');
@@ -10,7 +11,7 @@ export function UserMessageCopy({text}:{text:string}){
   return()=>clearTimeout(timer);
  },[state]);
  async function copy(){
-  try{await navigator.clipboard.writeText(text);setState('copied');}
+  try{await copyChatText(text);setState('copied');}
   catch{setState('error');}
  }
  const feedback=state==='copied'?'已复制消息':state==='error'?'复制失败，请选中文字后手动复制。':'';

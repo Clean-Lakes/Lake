@@ -96,9 +96,9 @@ export type ExternalSpecialistNotice = {
   execution?: AgentBackendRef;
   resourceNames?: string[];
 };
-/** An instruction that entered Lake from an external developer agent client. */
+/** A message delivered through a scoped external channel. */
 export type ExternalMessageOrigin = {
-  kind:'mcp';
+  kind:'mcp'|'web';
   connectionId?:string;
   connectionName?:string;
   threadId?:string;
@@ -449,7 +449,7 @@ export type SuperTask = {taskId:string;executionGoalId?:string;collaboration?:Ta
 export type PilotTaskReference = Pick<SuperTask,'taskId'|'title'>;
 export type SuperProject = {projectId:string;routerSessionId:string;version:number};
 export type SuperWorkerActivity = {phase:'queued'|'thinking'|'tool'|'waiting_approval'|'waiting_input'|'waiting_external';label:string;toolName?:string;updatedAt:string;sourceMessageId?:string;sourceSessionId?:string};
-export type SuperWorker = {id:string;createdAt?:string;roleId:string;roleName:string;sessionId:string;task:SuperTask;assignmentState:string;parentWorkerId?:string;sourceExternal?:boolean;sourceSessionId?:string;pilotSessionId?:string;pilotSourceMessageId?:string;activity?:SuperWorkerActivity;pilotReport?:{messageId:string;executionSettled:boolean};execution?:import('./external-agents').AgentExecutionSummary};
+export type SuperWorker = {id:string;createdAt?:string;roleId:string;roleName:string;avatarId?:LakeAvatarName;sessionId:string;task:SuperTask;assignmentState:string;parentWorkerId?:string;sourceExternal?:boolean;sourceSessionId?:string;pilotSessionId?:string;pilotSourceMessageId?:string;activity?:SuperWorkerActivity;pilotReport?:{messageId:string;executionSettled:boolean};execution?:import('./external-agents').AgentExecutionSummary};
 export type SpecialistChannelInfo = {avatarId?:import('./specialist-avatars').LakeAvatarName;execution?:AgentBackendRef;messageRead?:ConversationReadState;id:string;projectId:string;roleId:string;roleName:string;duties?:string;roleRevision?:number;sessionId:string;revision:number;createdAt:string;needsConfirmation?:boolean;running?:boolean;preparing?:boolean;completionCursor?:string;seenCompletionCursor?:string};
 export type SpecialistChannelEntry = {id:string;sourceSessionId:string;taskId?:string;workerId?:string;createdAt:string;message?:Message;card?:AICard;reply?:{turnId:string;state:'working'|'settled'}};
 export type SpecialistChannelPage = {replyPresentation?:'invocation';channel:SpecialistChannelInfo;entries:SpecialistChannelEntry[];nextCursor:string;workers:SuperWorker[];active:SessionSnapshot[];routing:boolean;queued:number};
@@ -477,6 +477,45 @@ export type ChatGroup = {
   updatedAt:string;
   cursor?:number;
   latest?:{text:string;author?:string};
+};
+export type BrowserGroupAccessState = {enabled:boolean;available:boolean;inviteUrl?:string};
+export type BrowserGroupReply = {
+  id?:string;
+  createdAt?:string;
+  author:string;
+  text:string;
+  specialist?:{roleId?:string;avatarId?:LakeAvatarName;agent?:import('./external-agents').StoredExternalAgentId|'native';memberId?:string};
+  conversation?:Omit<NonNullable<Message['conversation']>,'sourceMessageId'>;
+  durationMs?:number;
+  codexActivity?:Message['codexActivity'];
+};
+export type BrowserGroupRound = Pick<SpecialistConversation,'id'|'state'|'createdAt'|'deadlineAt'|'summaryRequested'|'summaryMessageId'> & {
+  members:Pick<SpecialistConversationMember,'id'|'roleId'|'roleName'|'avatarId'|'state'>[];
+};
+export type BrowserGroupProcess = Pick<AIView,'status'|'cards'|'rootTurnId'|'turnStartedAt'|'turnFinishedAt'>;
+export type BrowserGroupWorker = Pick<SuperWorker,'id'|'roleId'|'roleName'|'avatarId'|'assignmentState'|'pilotReport'|'execution'> & {
+  task:Pick<SuperTask,'title'|'state'|'revision'|'deadlineAt'|'updatedAt'>;
+  activity?:Omit<SuperWorkerActivity,'sourceSessionId'|'sourceMessageId'>;
+  process?:BrowserGroupProcess;
+};
+export type BrowserGroupTurn = {
+  id:string;
+  text:string;
+  createdAt:string;
+  state:'pending'|'waiting_approval'|'answered'|'failed';
+  replies:BrowserGroupReply[];
+  timing?:Omit<ReplyTiming,'messageId'>;
+  rounds?:BrowserGroupRound[];
+  pilot?:BrowserGroupProcess;
+  workers?:BrowserGroupWorker[];
+};
+export type BrowserGroupChat = {
+  threadId:string;
+  title:string;
+  members:string[];
+  roster?:Pick<ChatGroupMember,'roleId'|'roleName'|'avatarId'>[];
+  turns:BrowserGroupTurn[];
+  nextCursor?:string;
 };
 export type SpecialistQuestion = {author:SpecialistReplyAuthor;taskTitle:string;request:AIQuestionRequest;pilotSessionId?:string};
 export type GatewayApprovalPolicy = 'always_approve' | 'auto_in_scope';
@@ -546,7 +585,8 @@ export type GatewayInstructionStatus = {
   disposition:'pending'|'routed'|'blocked'|'stopped';
   tasks:GatewayInstructionTask[];
   conversations?:SpecialistConversation[];
-  replies:{text:string;taskId?:string;conversationId?:string;roleName?:string;createdAt:string;from:'specialist'|'pilot'}[];
+  replies:{text:string;taskId?:string;conversationId?:string;roleName?:string;createdAt:string;from:'specialist'|'pilot';
+    specialist?:BrowserGroupReply['specialist'];durationMs?:number;webMessage?:Pick<BrowserGroupReply,'id'|'conversation'>}[];
   error?:string;
 };
 export type SRESnapshot = {featureVersion:number;enabled:boolean;tasks:SRETask[];pilot?:PilotSettings};

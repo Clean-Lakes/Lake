@@ -10,7 +10,7 @@ function PresentationDialog({title,onClose,children,returnFocus}:{title:string;o
  useEffect(()=>{const previous=document.activeElement as HTMLElement|null;dialog.current?.showModal();return()=>{dialog.current?.close();(returnFocus?.current??previous)?.focus();};},[returnFocus]);
  return <dialog ref={dialog} className="presentation-dialog" aria-label={title} onCancel={event=>{event.preventDefault();onClose();}}><div className="presentation-dialog-head"><h2>{title}</h2><button type="button" className="icon-button" aria-label={`关闭${title}`} onClick={onClose}><Glyph name="close"/></button></div>{children}</dialog>;
 }
-export function SessionStateBadge({session,label,idleLabel,activeLabel,status=session.status,iconOnly=false}:{session:WorkSession;label?:string;idleLabel?:string;activeLabel?:string;status?:WorkSession["status"];iconOnly?:boolean}) {
+export function SessionStateBadge({session,label,idleLabel,activeLabel,status=session.status,iconOnly=false}:{session:Pick<WorkSession,'status'>;label?:string;idleLabel?:string;activeLabel?:string;status?:WorkSession["status"];iconOnly?:boolean}) {
  const statuses={idle:"待命",investigating:"调查中",waiting_approval:"待确认",completed:"回复结束",failed:"需要关注"};
  const full=label??statuses[status];
  const badge=sessionBadgeState(status,label);
