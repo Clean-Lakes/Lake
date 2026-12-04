@@ -94,6 +94,11 @@ export function shellDescription(command:unknown):string|undefined {
  if(executes("(?:uname|hostname|lscpu|lsblk|dmidecode|uptime|free|vmstat|df)\\b") || executes("cat\\s+/(?:etc/(?:os-release|redhat-release)|proc/(?:cpuinfo|meminfo))\\b"))labels.push("检查系统与资源");
  if(executes("systemctl\\s+(?:status|show|is-active|list-units|list-unit-files)\\b"))labels.push("检查服务状态");
  if(executes("(?:ps|ss|netstat|pgrep)\\b"))labels.push("检查进程与连接");
+ if(executes("(?:docker|crictl)\\s+(?:ps|inspect|logs|stats)\\b"))labels.push("检查容器状态");
+ if(executes("kubectl\\s+(?:get|describe|logs|top)\\b"))labels.push("检查集群状态");
+ if(executes("journalctl\\b"))labels.push("查看系统日志");
+ if(executes("auditctl\\b"))labels.push("检查审计状态");
+ if(executes("curl\\b"))labels.push("检查接口连通性");
  if(executes("(?:mysql|psql|mongo|mongosh|redis-cli)\\b"))labels.push("执行数据库命令");
  return labels.length ? labels.slice(0,2).join("、")+(labels.length>2 ? "等" : "") : undefined;
 }

@@ -125,8 +125,8 @@ export class SpecialistConversations {
     return title;
   }
   private groupRoleIds(roleIds:unknown):string[] {
-    if(!Array.isArray(roleIds)||roleIds.length<2||roleIds.length>64||new Set(roleIds).size!==roleIds.length||
-      roleIds.some(id=>typeof id!=='string'||!id||id.length>128))throw new HttpError(400,'请选择 2 至 64 位不同的专员');
+    if(!Array.isArray(roleIds)||roleIds.length<1||roleIds.length>64||new Set(roleIds).size!==roleIds.length||
+      roleIds.some(id=>typeof id!=='string'||!id||id.length>128))throw new HttpError(400,'请选择 1 至 64 位不同的专员');
     return roleIds;
   }
   private checkGroupMembers(projectId:string,roleIds:string[]) {

@@ -4954,6 +4954,36 @@ for(const legacy of [false,true])test(`direct ACP Worker ${legacy?'legacy cumula
  assert.equal(page.entries.find(entry=>entry.reply?.state==='settled').message.text,report,'work_finish remains the frozen task report authority');
 });
 
+test('external ACP Worker live tool events update island workerActivity through LakeAgents',{timeout:30000},async t=>{
+ const {f,path,project,channel,body}=await specialistAssignmentFixture(t,{},'super-acp-public-text-finish-gate');
+ await f.enableCodexFixture();
+ await f.api(path+'/external-agents/codex','PUT',{enabled:true,expectedRevision:0});
+ await f.api(path+'/external-agents/codex/probe','POST',{});
+ const receipt=await f.api(`/api/sessions/${channel.sessionId}/messages`,'POST',body,202);
+ const readWorker=async()=>(await f.api(path+'/superagent')).workers.find(item=>item.sessionId===receipt.assignment.sessionId);
+ await until(readWorker,worker=>worker?.task.state==='completed');
+ const run=f.app.store.list('acpRuns')[0],routerCursor=f.app.store.cursor(project.routerSessionId);
+ // Drive an in-flight tool start/finish directly against the live bundled LakeAgents.
+ const liveWorker=f.app.store.require('superWorkers',receipt.assignment.workerId),goal=f.app.store.require('superGoals',liveWorker.taskId);
+ f.app.store.put('superGoals',goal.id,{...goal,status:'running'});
+ const emit=(ev)=>{run.events.push(ev);f.app.agents.externalEvent(liveWorker.sessionId,run,ev);};
+ emit({sequence:901,kind:'tool',callId:'live-host',title:'TodoWrite',status:'running',at:new Date().toISOString(),toolSource:'lake-bridge'});
+ assert.equal((await readWorker()).activity?.label,'正在分析');
+ emit({sequence:902,kind:'tool',callId:'live-inspect',title:'inspect_host',displayKind:'integration',status:'running',at:new Date().toISOString(),toolSource:'lake-bridge'});
+ let current=(await readWorker()).activity;
+ assert.equal(current?.phase,'tool');assert.equal(current?.toolName,'inspect_host');assert.equal(current?.label,'正在读取服务器指标');
+ assert.ok(f.app.store.events(project.routerSessionId,routerCursor).some(ev=>ev.type==='specialist'));
+ emit({sequence:903,kind:'tool_update',callId:'live-inspect',title:'inspect_host',displayKind:'integration',status:'completed',at:new Date().toISOString(),toolSource:'lake-bridge'});
+ emit({sequence:904,kind:'tool',callId:'live-bash',title:'Bash',displayKind:'command',status:'running',at:new Date().toISOString(),toolSource:'lake-bridge'});
+ current=(await readWorker()).activity;
+ assert.equal(current?.phase,'tool');assert.equal(current?.toolName,'Bash');assert.equal(current?.label,'正在执行命令');
+ emit({sequence:905,kind:'tool_update',callId:'live-bash',title:'Bash',displayKind:'command',status:'completed',at:new Date().toISOString(),toolSource:'lake-bridge'});
+ assert.equal((await readWorker()).activity?.label,'正在分析');
+ f.app.store.put('superGoals',goal.id,goal);
+ await writeFile(join(f.home,'release-specialist-finish'),'');
+ await f.app.agents.wait(receipt.assignment.sessionId);
+});
+
 test('Pilot report handoff spans work_finish, Codex settlement and durable chat delivery',{timeout:30000},async t=>{
  const {f,path,project,channel,body}=await specialistAssignmentFixture(t,{},'super-acp-public-text-finish-gate');
  await f.enableCodexFixture();

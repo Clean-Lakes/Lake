@@ -67,6 +67,19 @@ function operationStage(call:Call){
   return (tool&&integrationStages.find(([pattern])=>pattern.test(tool))?.[1])||action.stage;
 }
 
+export function liveStepCallLabel(call:Call):string{
+  const action=actionFor(call);
+  if(call.kind==='command')return shellDescription(call.text)??action.stage;
+  if(action===desktop)return action.stage;
+  if(call.kind==='integration'){
+    const raw=call.text.trim().split(/\r?\n/,1)[0]?.trim()??'';
+    const normalized=raw.startsWith('mcp__lake__')?raw.slice('mcp__lake__'.length):raw;
+    if(normalized&&Object.hasOwn(toolLabels,normalized))return toolLabels[normalized]!;
+    return operationStage(call);
+  }
+  return action.stage;
+}
+
 function OperationIcon({call,active=false}:{call:Call;active?:boolean}){
   return <CodexOperationIcon glyph={codexOperationGlyph(call)} active={active}/>;
 }

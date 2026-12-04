@@ -6,6 +6,7 @@ import {commitSpecialistSteps,recordSpecialistReplyPhase,specialistChecklistResu
 import {currentSpecialistStep,specialistStepsForTurn} from '../../web-agent/shared/specialist-steps';
 import {confirmsDispatch,routingCall} from '../../web-agent/shared/route-dispatch';
 import type {CodexActivityItem} from '../../web-agent/shared/codex-activity';
+import {activityCallStatus} from '../../web-agent/shared/codex-activity';
 import {prepareSessionArchive} from "./session-archive";
 import {finalReportBoundary} from "./final-report";
 import {messageReferences, type MessageInput} from "./message-input";
@@ -87,6 +88,18 @@ function guardedRegistry(transform:(entry:ToolEntry)=>ToolEntry){
     const value=Reflect.get(target,key);return typeof value==='function'?value.bind(target):value;
   }});
 }
+const externalActivityIgnoredTools = new Set(["work_begin", "work_read", "work_update", "work_finish", "work_wait", "ask_user_question", "TodoWrite", "TodoRead", "todo_write", "todo_read"]);
+const externalActivityFallbacks: Record<string, string> = { command: "Bash", read: "Read", edit: "Edit", integration: "call_mcp_tool" };
+function externalToolActivityName(event: Pick<ExternalEvent, "title" | "displayKind">): string | undefined {
+  if (event.displayKind === "task") return undefined;
+  const title = event.title?.trim();
+  if (title) {
+    const normalized = title.startsWith("mcp__lake__") ? title.slice("mcp__lake__".length) : title;
+    if (externalActivityIgnoredTools.has(normalized) || externalActivityIgnoredTools.has(title)) return undefined;
+    if (/^(?:mcp__[a-z0-9_-]+__)?[A-Za-z][A-Za-z0-9_-]*$/.test(title)) return title;
+  }
+  return event.displayKind ? externalActivityFallbacks[event.displayKind] : undefined;
+}
 const childTerminal = new Set(["completed", "failed", "cancelled", "killed", "stopped", "lost"]);
 /** Tool hosting for an external Worker needs no second inference credential. */
 function unavailableNativeModel():Model {
@@ -139,6 +152,16 @@ export class LakeAgents {
   private externalEvent(sessionId:string,run:ExternalRun,event:ExternalEvent){
     const worker=this.store.get<any>('superWorkers',run.workerId);
     if(!worker||worker.generation!==run.generation||worker.taskId!==run.taskId)return;
+    const rootWorker=run.purpose==='worker'&&run.sessionId===sessionId&&!run.childSessionId&&!run.agentRunId;
+    if(rootWorker){
+      if((event.kind==='tool'||event.kind==='tool_update')&&event.callId){
+        const activityId='acp:'+run.id+':'+event.callId;
+        if(activityCallStatus(event.status)==='running'){
+          const toolName=externalToolActivityName(event);
+          if(toolName)this.toolActivity.start(sessionId,activityId,toolName,event.at||now());
+        }else this.toolActivity.finish(sessionId,activityId);
+      }else if(event.kind==='status'&&event.status!=='running')this.toolActivity.clear(sessionId);
+    }
     const view=this.store.view(sessionId);
     const rootTurnId=run.rootTurnId??view.rootTurnId;
     if(event.kind==='steps'){
@@ -210,9 +233,12 @@ export class LakeAgents {
         guard();const run=this.store.require<ExternalRun>('acpRuns',callId.split(':',1)[0]);
         if(run.workerId!==worker.id||run.generation!==worker.generation||run.childSessionId!==child?.sessionId)throw new HttpError(409,'外部工具执行来源不匹配');
         this.externalCalls.set(callId,{externalRunId:run.id,externalSessionId:run.externalSessionId});
+        const activityId='exec:'+callId;
+        const trackActivity=purpose==='worker'&&!child&&!!externalToolActivityName({title:name});
+        if(trackActivity)this.toolActivity.start(sessionId,activityId,name,now());
         try{const result=await caller.getToolExecutor().execute({id:callId,name,input},{signal:AbortSignal.any([controller.signal,context.abortSignal,signal])});
           guard();if(!result.success)throw new HttpError(409,this.redact(result.error?.message??'工具调用未成功'));return result.output;
-        }finally{this.externalCalls.delete(callId);}
+        }finally{this.externalCalls.delete(callId);if(trackActivity)this.toolActivity.finish(sessionId,activityId);}
       },event:(run,event)=>this.externalEvent(sessionId,run,event),
       ...(purpose==='worker'&&!child&&{
         inputConsumed:(inputId:string)=>{

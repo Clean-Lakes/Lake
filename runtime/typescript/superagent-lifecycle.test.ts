@@ -85,6 +85,31 @@ test('worker text and model measurements stay on their stream while structural c
   assert.equal(f.store.events(f.router,before).at(-1)?.type,'specialist');
 });
 
+test('external tool updates with text deltas notify the router and omit checklist bookkeeping from worker activity',async t=>{
+  let current:{toolName:string;startedAt:string}|undefined;
+  const f=await fixture(t);
+  (f.agents as any).isRunning=()=>true;
+  (f.agents as any).currentActivity=()=>current;
+  const {taskId}=await f.start(),worker=f.worker(taskId);
+  const workerActivity=()=>f.host.workspace(f.project.id).workers.find(item=>item.id===worker.id)?.activity;
+  assert.equal(workerActivity()?.label,'正在分析');
+  current={toolName:'TodoWrite',startedAt:'2026-12-04T00:00:01Z'};
+  assert.equal(workerActivity()?.label,'正在分析','checklist bookkeeping does not displace thinking');
+  current={toolName:'inspect_host',startedAt:'2026-12-04T00:00:02Z'};
+  assert.equal(workerActivity()?.phase,'tool');
+  assert.equal(workerActivity()?.toolName,'inspect_host');
+  assert.equal(workerActivity()?.label,'正在读取服务器指标');
+  const before=f.store.cursor(f.router);
+  const event=f.store.event(worker.sessionId,'session',{
+    textUpdate:{target:'card',cardType:'operation',id:'run-1',rootTurnId:'acp_turn_1',content:'...'},
+    externalToolUpdate:{id:'run-1',taskId:worker.taskId,rootTurnId:'acp_turn_1',progress:{total:1,running:1,failed:0}},
+  });
+  f.host.changed(worker.sessionId,event);
+  assert.equal(f.store.events(f.router,before).at(-1)?.type,'specialist');
+  current=undefined;
+  assert.equal(workerActivity()?.label,'正在分析');
+});
+
 test('a successfully routed supplement resumes the exact pending prerequisite without inventing answers',async t=>{
   const f=await fixture(t),initial=await f.start(),worker=f.worker(initial.taskId),generation=worker.generation;
   const ask=f.host.profile(worker.sessionId)!.tools.find(tool=>tool.metadata.name==='ask_user_question')!;

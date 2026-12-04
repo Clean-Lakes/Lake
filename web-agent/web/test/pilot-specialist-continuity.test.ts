@@ -556,3 +556,27 @@ test('current identity metadata updates during a retained slot without preservin
   item.task={...item.task,state};assert.equal(advance(initial,workspace([item]))[0]!.activity.label,label);
  }
 });
+
+test('specialist live step updates its icon and meta across multiple tools without advancing TodoWrite',()=>{
+ const row=advance([],workspace())[0]!,state=snapshot(row),root=state.ai!.rootTurnId!;
+ const taskId=row.worker.task.executionGoalId!,stepId='pin-resource';
+ const data={source:'external_agent',external_agent:'claude-code',external_run_id:'run',taskId,root_turn_id:root};
+ state.ai!.specialistSteps={source:'checklist',taskId,rootTurnId:root,steps:[
+  {id:stepId,title:'确认目标资源的配置',status:'in_progress'},
+  {id:'audit',title:'复核审计日志',status:'pending'},
+ ]};
+ state.ai!.cards=[{id:'run',type:'operation',at,status:'running',data:{...data,codex_activity:[
+  {kind:'integration',id:'1',text:'list_assets',status:'completed',stepId,at},
+  {kind:'command',id:'2',text:'journalctl -p err -n 50',status:'running',stepId,at},
+ ]}}];
+ const running=html(row,state);
+ assert.match(running,/data-glyph="lakeCommandRun" data-active="true"/);
+ assert.match(running,/class="specialist-live-step-meta">正在查看系统日志 · 第 2 项操作</);
+ assert.doesNotMatch(running,/journalctl|list_assets/);
+ state.ai!.cards=[{id:'run',type:'operation',at,status:'running',data:{...data,codex_activity:[
+  {kind:'integration',id:'1',text:'list_assets',status:'completed',stepId,at},
+  {kind:'command',id:'2',text:'journalctl -p err -n 50',status:'completed',stepId,at},
+ ]}}];
+ const settledTool=html(row,state);
+ assert.match(settledTool,/class="specialist-live-step-meta">已执行 2 项操作</);
+});

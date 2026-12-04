@@ -16,9 +16,12 @@
 .specialist-live-step {
  --status-text-base:var(--text-muted);
  --status-text-highlight:color-mix(in srgb,var(--text-muted) 40%,var(--foreground));
- display:flex; align-items:center; gap:6px; min-height:28px; max-width:100%;
+ display:flex; flex-wrap:wrap; align-items:center; gap:4px 6px; min-height:28px; max-width:100%;
  padding:0; border:0; background:transparent; color:var(--text-muted);
  font:var(--font-weight-ui) var(--font-size-reading)/1.55 var(--font-prose); text-align:start; cursor:pointer;
+}
+.specialist-live-step-meta {
+ flex:none; color:var(--text-muted); font-size:var(--font-size-process); white-space:nowrap; opacity:.88;
 }
 @supports ((background-clip:text) or (-webkit-background-clip:text)) {
  @media (prefers-reduced-motion:no-preference) {

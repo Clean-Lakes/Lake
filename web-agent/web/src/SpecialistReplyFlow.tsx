@@ -2,7 +2,7 @@ import {useContext,useId,useLayoutEffect,useRef,useState,type ReactNode} from 'r
 import type {AICard,Message,SpecialistReplyAuthor} from '../../shared/contracts';
 import type {CodexActivityItem} from '../../shared/codex-activity';
 import type {SpecialistStep,SpecialistSteps} from '../../shared/specialist-steps';
-import {CodexOperationIcon,codexOperationGlyph} from './CodexActivity';
+import {CodexOperationIcon,codexOperationGlyph,liveStepCallLabel} from './CodexActivity';
 import {DeferredDisclosure} from './DisclosureSummary';
 import {Glyph,type GlyphName} from './Icons';
 import {InlineExecutionRecords} from './InlineExecutionRecords';
@@ -10,7 +10,7 @@ import {ReplyFooter,PilotCoordinationRecords,ReplyProcessContext} from './ReplyF
 import {ReplyExecutionSource,TaskExecutionRecords} from './TaskExecutionRecords';
 import {SpecialistStepRecords} from './SpecialistStepRecords';
 import {StatusText} from './StatusText';
-import {progressGlyph} from './activity';
+import {progressGlyph,toolDescription} from './activity';
 import {specialistElapsed} from './replyDurationState';
 
 /** The report header and live step share a disclosure while the body stays mounted. */
@@ -26,12 +26,37 @@ export function SpecialistReplyFlow({binding,author,report,progress,step,animate
  const {footer}=useContext(ReplyProcessContext);
  const {projectId}=useContext(ReplyExecutionSource)??{};
  const lastStep=useRef<{binding:string;step:SpecialistStep;glyph:GlyphName}>(undefined);
- const call=step?activity.find(item=>item.kind!=='text'&&item.kind!=='task'&&item.stepId===step.id):undefined;
- const native=step?nativeCalls.find(card=>(card.data as {stepId?:string}|undefined)?.stepId===step.id):undefined;
+ const isOperation=(item:CodexActivityItem):item is Exclude<CodexActivityItem,{kind:'text'}>=>item.kind!=='text'&&item.kind!=='task';
+ const allOps=step?activity.filter(isOperation):[];
+ const stepCalls=step?allOps.filter(item=>item.stepId===step.id):[];
+ const stepNative=step?nativeCalls.filter(card=>(card.data as {stepId?:string}|undefined)?.stepId===step.id):[];
+ const runningCall=stepCalls.filter(item=>item.status==='running').at(-1)
+  ??allOps.filter(item=>item.status==='running').at(-1);
+ const latestCall=runningCall??stepCalls.at(-1)??allOps.at(-1);
+ const runningNative=stepNative.filter(card=>card.status==='running'||card.status==='pending').at(-1)
+  ??(step?nativeCalls.filter(card=>card.status==='running'||card.status==='pending').at(-1):undefined);
+ const latestNative=runningNative??stepNative.at(-1)
+  ??(step?nativeCalls.at(-1):undefined);
  const previous=lastStep.current?.binding===binding?lastStep.current:undefined;
- const glyph=step&&previous?.step.id===step.id&&previous.glyph!=='lakeWorkflow'?previous.glyph
-  :call&&call.kind!=='text'?codexOperationGlyph(call):native?progressGlyph(native):'lakeWorkflow';
+ const glyph=runningCall?codexOperationGlyph(runningCall)
+  :runningNative?progressGlyph(runningNative)
+  :latestCall?codexOperationGlyph(latestCall)
+  :latestNative?progressGlyph(latestNative)
+  :'lakeWorkflow';
  useLayoutEffect(()=>{if(step)lastStep.current={binding,step,glyph};},[binding,step,glyph]);
+ const totalCalls=stepCalls.length+stepNative.length||(runningCall||runningNative?1:0);
+ let liveMeta:string|undefined;
+ if(step){
+  if(runningCall){
+   const action=liveStepCallLabel(runningCall);
+   liveMeta=totalCalls>1?`正在${action} · 第 ${totalCalls} 项操作`:`正在${action}`;
+  }else if(runningNative){
+   const action=toolDescription(runningNative);
+   liveMeta=totalCalls>1?`正在${action} · 第 ${totalCalls} 项操作`:`正在${action}`;
+  }else if(totalCalls>1){
+   liveMeta=`已执行 ${totalCalls} 项操作`;
+  }
+ }
  const painted=step??previous?.step;
  const moving=!!step&&animateStep;
  const target=projectId&&author.roleId&&author.taskId?{projectId,roleId:author.roleId,taskId:author.taskId,sessionId:author.sessionId}:undefined;
@@ -55,6 +80,7 @@ export function SpecialistReplyFlow({binding,author,report,progress,step,animate
       <CodexOperationIcon glyph={step?glyph:previous?.glyph??'lakeWorkflow'} active={moving}/>
       <span aria-live="polite"><StatusText active={moving} text={/^正在/.test(painted.title)?painted.title:`正在${painted.title}`}/></span>
      </span>
+     {liveMeta&&<span className="specialist-live-step-meta">{liveMeta}</span>}
      <Glyph name="next" size={12} className="turn-duration-chevron"/>
     </button>}
    </div>

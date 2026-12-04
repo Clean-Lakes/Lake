@@ -778,7 +778,7 @@ export class LakeSuperagent implements AgentHost {
       label: interaction.kind === "plan" ? "等待确认计划" : "等待补充信息", updatedAt, ...origin };
     if (view.pending) return { phase: "waiting_approval", label: "等待操作确认", updatedAt, ...origin };
     const tool = this.agents.currentActivity(worker.sessionId);
-    if (tool && !["work_begin", "work_read", "work_update", "work_finish", "work_wait", "ask_user_question"].includes(tool.toolName))
+    if (tool && !["work_begin", "work_read", "work_update", "work_finish", "work_wait", "ask_user_question", "TodoWrite", "TodoRead", "todo_write", "todo_read"].includes(tool.toolName))
       return { phase: "tool", label: toolActivityLabel(tool.toolName), toolName: tool.toolName, updatedAt: tool.startedAt, ...origin };
     return { phase: "thinking", label: "正在分析", updatedAt, ...origin };
   }
@@ -2741,7 +2741,7 @@ export class LakeSuperagent implements AgentHost {
         objectSchema({ kind: { type: "string", enum: ["event", "task", "worker", "task_digest"] }, id: str, role_id: str, revision: integer, expected_hash: str, offset: integer, limit: integer }, ["kind", "id"]), (a) => this.readObject(sessionId, a), false, 131072),
     ];
     if(mainLake){
-      const createGroup=this.entry('create_chat_group','Create a persistent fixed-member group in this project from an explicit user request in the main Lake conversation. Pass the requested title and 2 to 64 distinct existing specialist IDs from the current roster or list_specialists. Use a stable part_key for this group and copy event_id and quote from the admitted user input. This creates a chat without sending a message or dispatching work. Confirm only after the saved group is returned.',
+      const createGroup=this.entry('create_chat_group','Create a persistent fixed-member group in this project from an explicit user request in the main Lake conversation. Pass the requested title and 1 to 64 distinct existing specialist IDs from the current roster or list_specialists. Use a stable part_key for this group and copy event_id and quote from the admitted user input. This creates a chat without sending a message or dispatching work. Confirm only after the saved group is returned.',
         objectSchema({event_id:str,part_key:str,quote:str,title:str,role_ids:array(str)},['event_id','part_key','quote','title','role_ids']),
         (a,context)=>{context.abortSignal.throwIfAborted();return this.createGroupFromChat(sessionId,a);},false,65536);
       createGroup.metadata={...createGroup.metadata,readOnly:false,allowedInPlanMode:false,sideEffectScope:'workspace'};
@@ -3264,8 +3264,8 @@ export class LakeSuperagent implements AgentHost {
     }
     this.store.put("views", sessionId, view);
     const project = this.store.require<SuperProject>("superProjects", worker.projectId);
-    // Public text and model measurements belong to the worker's own stream.
-    if(!event?.textUpdate&&!event?.conversationProgress){
+    // Public text and model measurements belong to the worker's own stream, except external tool transitions.
+    if((!event?.textUpdate||event.externalToolUpdate)&&!event?.conversationProgress){
       this.notify(project.routerSessionId,"specialist");
       const groupId=this.groupOfSource(worker.sourceEventId);
       if(groupId&&groupId!==sessionId)this.notify(groupId,'specialist');
