@@ -60,7 +60,7 @@ export function pilotDispatchRows(workspace:SuperWorkspace|null|undefined,sessio
   const reports=workerReportedTurns(worker,sessionId,messages);
   return [{projectId:workspace.project.projectId,routerSessionId:sessionId,worker,activity,sourceMessageId,sourceCreatedAt:user.createdAt,reportedTurns:reports,
    ...(failure&&{continuity:'terminal' as const}),
-   author:{kind:'specialist',name:worker.roleName,roleId:worker.roleId,workerId:worker.id,sessionId:worker.sessionId,taskId:worker.task.taskId,
+   author:{kind:'specialist',name:worker.roleName,roleId:worker.roleId,avatarId:worker.avatarId,workerId:worker.id,sessionId:worker.sessionId,taskId:worker.task.taskId,
     channelSessionId:channel?.sessionId??dispatch?.channelSessionId,execution:worker.execution?.backend}}];
  });
 }

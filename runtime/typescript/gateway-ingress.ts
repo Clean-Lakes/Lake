@@ -15,12 +15,11 @@ export const isPrivateIPv4 = (address: string | undefined): address is string =>
   );
 };
 
-export const isLocalOrPrivateIPv4 = (address: string | undefined): boolean => {
-  if (!address) return false;
-  if (address === "::1") return true;
+export const localOrPrivateIPv4 = (address: string | undefined): string | undefined => {
+  if (!address) return undefined;
+  if (address === "::1") return "127.0.0.1";
   const normalized = address.startsWith("::ffff:") ? address.slice(7) : address;
-  if (!isIPv4(normalized)) return false;
-  return normalized.startsWith("127.") || isPrivateIPv4(normalized);
+  if (isIPv4(normalized) && (normalized.startsWith("127.") || isPrivateIPv4(normalized))) return normalized;
 };
 
 /** Select the best LAN IPv4 interface for external MCP clients on the local network. */
@@ -80,7 +79,7 @@ export class GatewayLanIngress {
 
     for (const port of ports) {
       const server = createServer((request, response) => {
-        if (!isLocalOrPrivateIPv4(request.socket.remoteAddress)) {
+        if (!localOrPrivateIPv4(request.socket.remoteAddress)) {
           response.writeHead(403, { "Content-Type": "application/json; charset=utf-8", "Cache-Control": "no-store" });
           response.end(JSON.stringify({ error: "仅允许内网地址访问 Lake MCP 接入端口" }));
           return;

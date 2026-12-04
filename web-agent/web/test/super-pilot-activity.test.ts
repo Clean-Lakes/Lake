@@ -16,8 +16,12 @@ function worker(phase?:SuperWorkerActivity['phase'],overrides:Partial<SuperWorke
 function workspace(workers:SuperWorker[]):SuperWorkspace {
  return {active:true,project:{projectId:'project',routerSessionId:router.id,version:1},workers};
 }
+function reportPresentation(workspace:SuperWorkspace,presentedReportIds:ReadonlySet<string>) {
+ return {loadedMessageIds:new Set(workspace.workers.flatMap(worker=>worker.pilotReport?[worker.pilotReport.messageId]:[])),presentedReportIds};
+}
 function badge(workspaceValue:SuperWorkspace,presentedReports?:ReadonlySet<string>) {
- return renderToStaticMarkup(createElement(SessionStateBadge,{session:router,...superPilotActivity(workspaceValue,router,true,presentedReports)}));
+ const reports=presentedReports&&reportPresentation(workspaceValue,presentedReports);
+ return renderToStaticMarkup(createElement(SessionStateBadge,{session:router,...superPilotActivity(workspaceValue,router,true,reports)}));
 }
 
 test('Pilot activity displays only the workers from the selected main chat or group',()=>{
@@ -74,8 +78,9 @@ test('a delivered peer stays reported while the same request is active or ends w
  const done=worker(undefined,{activity:undefined,assignmentState:'parked',pilotSourceMessageId:source,
   task:{...task,state:'completed'},pilotReport:{messageId:'delivered',executionSettled:true}});
  const peer=worker('thinking',{id:'peer',roleId:'db',roleName:'数据库专员',pilotSourceMessageId:source});
- const reports=new Set(['delivered']);
- const live=superPilotActivity(workspace([done,peer]),router,true,reports,source)!;
+ const current=workspace([done,peer]);
+ const reports=reportPresentation(current,new Set(['delivered']));
+ const live=superPilotActivity(current,router,true,reports,source)!;
  assert.equal(live.animated,true);
  assert.equal(live.participants.find(person=>person.roleId===done.roleId)?.phase,'reported');
  const failed:SuperWorker={...peer,assignmentState:'parked',activity:undefined,task:{...task,state:'paused'},execution:{
@@ -164,10 +169,27 @@ test('Pilot ends only after each exact specialist report has settled and been pr
  assert.match(badge(delivered,new Set(['report-a','report-b'])),/已结束/);
  const otherTask=workspace([...delivered.workers,worker('waiting_approval',{id:'waiting'})]);
  assert.match(badge(otherTask,new Set()),/data-badge-state="approval"/);
- const offline=superPilotActivity(delivered,router,false,new Set());
+ const reports=reportPresentation(delivered,new Set());
+ const offline=superPilotActivity(delivered,router,false,reports);
  assert.equal(offline?.status,'idle');assert.equal(offline?.phase,'finishing');
  assert.equal(offline?.idleLabel,'重连中');assert.equal(offline?.animated,false);
- assert.equal(superPilotActivity(delivered,{...router,id:'another-pilot'},true,new Set()),null);
+ assert.equal(superPilotActivity(delivered,{...router,id:'another-pilot'},true,reports),null);
+});
+
+test('the island finishes when settled reports are outside the loaded transcript',()=>{
+ const old=worker(undefined,{assignmentState:'parked',pilotSourceMessageId:'older-user-message',
+  task:{...task,state:'completed'},pilotReport:{messageId:'older-report',executionSettled:true}});
+ const latest=worker(undefined,{id:'latest',roleId:'db',pilotSourceMessageId:'latest-user-message',
+  assignmentState:'parked',task:{...task,state:'completed'},pilotReport:{messageId:'latest-report',executionSettled:true}});
+ const reportState={loadedMessageIds:new Set(['latest-report']),presentedReportIds:new Set<string>()};
+ assert.equal(superPilotActivity(workspace([old]),router,true,reportState,'latest-user-message'),null);
+ const finishing=superPilotActivity(workspace([old,latest]),router,true,reportState,'latest-user-message');
+ assert.equal(finishing?.phase,'finishing');
+ assert.deepEqual(finishing?.participants.map(person=>person.roleId),['db']);
+ reportState.presentedReportIds.add('latest-report');
+ assert.equal(superPilotActivity(workspace([old,latest]),router,true,reportState,'latest-user-message'),null);
+ const stillSettling={...old,assignmentState:'active',pilotReport:{messageId:'older-report',executionSettled:false}};
+ assert.equal(superPilotActivity(workspace([stillSettling,latest]),router,true,reportState,'latest-user-message')?.phase,'finishing');
 });
 
 test('multiple workers prefer actual tools to queues, exclude completed workers and leave workspace order intact',()=>{
@@ -190,9 +212,9 @@ test('island includes every live role once, including a report still being prese
  const closing=worker(undefined,{id:'report-worker',roleId:'report-role',roleName:'收尾专员',
   task:{...task,state:'completed'},pilotReport:{messageId:'finished-report',executionSettled:true}});
  const view=workspace([...active,{...active[0]!,id:'second-task'},closing]);
- const pending=superPilotActivity(view,router,true,new Set())!;
+ const pending=superPilotActivity(view,router,true,reportPresentation(view,new Set()))!;
  assert.equal(pending.participants.length,7);
  assert.equal(pending.participants.find(person=>person.key==='role-3')?.moving,false);
  assert.equal(pending.participants.find(person=>person.key==='report-role')?.moving,true);
- assert.equal(superPilotActivity(view,router,true,new Set(['finished-report']))!.participants.length,6);
+ assert.equal(superPilotActivity(view,router,true,reportPresentation(view,new Set(['finished-report'])))!.participants.length,6);
 });

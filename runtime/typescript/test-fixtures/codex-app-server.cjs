@@ -51,6 +51,18 @@ async function handle(message){
      notify('item/agentMessage/delta',{itemId,delta:'先读取项目。'});
      notify('item/agentMessage/delta',{itemId,delta:'继续核对。'});
     }
+    if(mode==='group-browser-progress'){
+     notify('item/agentMessage/delta',{itemId:'guest-progress',delta:'正在核对项目目录。'});
+     await invoke('list_project_files',{path:'.'});
+     const {existsSync}=require('node:fs'),{setTimeout:delay}=require('node:timers/promises');
+     while(!cancelled&&!existsSync(process.env.LAKE_TEST_ACP_RELEASE_FILE))await delay(20);
+     if(!cancelled){
+      const summary='项目目录已核对。\n\n### 核对结果\n\n- 已读取项目文件清单。\n\n### 待确认\n\n- 文件内容待逐项核对。';
+      await invoke('work_finish',{summary,outcome:'completed'});
+      finish(summary);
+     }
+     return;
+    }
     if(mode==='group-partial-continuation'){
      const input=JSON.parse(message.params.input.map(part=>part.text??'').join(''));
      if(input.previousExecution){

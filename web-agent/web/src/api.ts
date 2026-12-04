@@ -10,6 +10,7 @@ import type {
   AIView,
   AIPreset,
   AvailableModels,
+  BrowserGroupAccessState,
   Catalog,
   ChatGroup,
   FirstProjectInput,
@@ -145,6 +146,12 @@ export const api = {
     post<ChatGroup>(`/api/projects/${encodeURIComponent(project)}/superagent/groups`,input),
   updateChatGroup:(project:string,sessionId:string,input:{expectedRevision:number;title?:string;description?:string;roleIds?:string[]})=>
     request<ChatGroup>(`/api/projects/${encodeURIComponent(project)}/superagent/groups/${encodeURIComponent(sessionId)}`,{method:'PATCH',body:JSON.stringify(input)}),
+  browserGroupAccess:(project:string,sessionId:string,signal?:AbortSignal)=>
+    request<BrowserGroupAccessState>(`/api/projects/${encodeURIComponent(project)}/superagent/groups/${encodeURIComponent(sessionId)}/browser-access`,{signal}),
+  createBrowserGroupInvite:(project:string,sessionId:string)=>
+    post<BrowserGroupAccessState>(`/api/projects/${encodeURIComponent(project)}/superagent/groups/${encodeURIComponent(sessionId)}/browser-access`,{}),
+  revokeBrowserGroupInvite:(project:string,sessionId:string)=>
+    request<BrowserGroupAccessState>(`/api/projects/${encodeURIComponent(project)}/superagent/groups/${encodeURIComponent(sessionId)}/browser-access`,{method:'DELETE'}),
   operationReview: (sessionId: string, operationId: string, signal?: AbortSignal) =>
     request<OperationReview>(`/api/sessions/${encodeURIComponent(sessionId)}/operation-reconciliation/${encodeURIComponent(operationId)}`, {signal}),
   confirmOperationReview: (sessionId: string, operationId: string, confirmation: OperationReviewConfirmation) =>

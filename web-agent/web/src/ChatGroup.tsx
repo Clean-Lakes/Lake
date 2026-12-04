@@ -2,6 +2,7 @@ import {useEffect, useId, useRef, useState, type Dispatch, type FormEvent, type 
 import type {ChatGroup, ChatGroupMember, SpecialistChannelInfo, SuperWorkspace, WorkSession} from '../../shared/contracts';
 import {ActivityDots} from './ActivityIndicator';
 import {api, readableError} from './api';
+import {BrowserGroupAccessDialog} from './BrowserGroupAccessDialog';
 import {chatGroupActivity} from './chatGroupActivity';
 import {Glyph} from './Icons';
 import {NavigationMenu} from './NavigationDelete';
@@ -51,6 +52,7 @@ export function ChatGroupNavigation({groups,selectedId,workspace,sessions,activi
   const [creating,setCreating]=useState(false);
   const [menuId,setMenuId]=useState<string|null>(null);
   const [editing,setEditing]=useState<{group:ChatGroup;section:'members'|'details'}|null>(null);
+  const [sharing,setSharing]=useState<ChatGroup|null>(null);
   const createButton=useRef<HTMLButtonElement>(null);
   const menuAnchor=useRef<HTMLButtonElement>(null);
   const lastMenu=useRef<ChatGroup>(undefined);
@@ -58,7 +60,7 @@ export function ChatGroupNavigation({groups,selectedId,workspace,sessions,activi
   const menuGroup=groups.find(group=>group.sessionId===menuId);
   if(menuGroup)lastMenu.current=menuGroup;
   const renderedMenu=menuGroup??lastMenu.current;
-  useEffect(()=>{setCreating(false);setMenuId(null);setEditing(null);lastMenu.current=undefined;},[createGroup?.projectId]);
+  useEffect(()=>{setCreating(false);setMenuId(null);setEditing(null);setSharing(null);lastMenu.current=undefined;},[createGroup?.projectId]);
   useEffect(()=>{if(!canManage)setMenuId(null);},[canManage]);
 
   function showMenu(group:ChatGroup,button:HTMLButtonElement){
@@ -111,9 +113,11 @@ export function ChatGroupNavigation({groups,selectedId,workspace,sessions,activi
       open={canManage&&!!menuGroup} onClose={()=>setMenuId(null)} actions={[
         {label:'成员编辑',icon:'users',run:()=>setEditing({group:renderedMenu,section:'members'})},
         {label:'基础信息',icon:'edit',run:()=>setEditing({group:renderedMenu,section:'details'})},
+        {label:'浏览器访问',icon:'link',run:()=>setSharing(renderedMenu)},
       ]}/>}
     {editing&&createGroup&&onUpdated&&<EditChatGroup {...editing} channels={createGroup.channels} disabled={createGroup.disabled}
       returnFocus={menuAnchor} onUpdated={onUpdated} onClose={()=>setEditing(null)}/>}
+    {sharing&&<BrowserGroupAccessDialog group={sharing} disabled={!canManage} returnFocus={menuAnchor} onClose={()=>setSharing(null)}/>}
     {creating&&createGroup&&<CreateChatGroup projectId={createGroup.projectId} channels={createGroup.channels}
       disabled={createGroup.disabled} returnFocus={createButton} onCreated={createGroup.onCreated}
       onClose={()=>setCreating(false)}/>}

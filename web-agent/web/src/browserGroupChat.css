@@ -1,0 +1,31 @@
+.app-shell.browser-group {
+  position: relative;
+  display: grid;
+  grid-template: minmax(0, 1fr) / minmax(0, 1fr);
+  --workbench-chrome-background: var(--workbench-content-background, var(--surface-subtle));
+  background: var(--workbench-chrome-background);
+}
+
+.browser-group > .workspace.has-floating-header {
+  grid-area: 1 / 1;
+  --session-gutter: clamp(16px, calc(var(--docked-reading-viewport) * .034), 32px);
+}
+
+.browser-group .conversation {
+  overflow-anchor: none;
+  overscroll-behavior: contain;
+}
+
+.browser-group .composer-dock {
+  padding-block-end: max(var(--workbench-bottom-inset), env(safe-area-inset-bottom));
+}
+
+.browser-group .browser-group-feedback {
+  width: var(--session-content-width);
+  margin: 0 0 6px calc(var(--session-content-start) - var(--session-gutter));
+}
+
+.browser-group .browser-group-feedback:not(.form-error) {
+  color: var(--text-secondary);
+  font-size: var(--font-size-ui);
+}
