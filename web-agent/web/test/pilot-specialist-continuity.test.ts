@@ -114,6 +114,29 @@ test('an active specialist has a real opening stage before the first tool even w
   /正在查询过去一小时的服务器指标/,'another task cannot retire this step');
 });
 
+test('the opening title and early public prose do not show a generic execution entry',()=>{
+ const initial=advance([],workspace())[0]!;
+ const row={...initial,activity:{...initial.activity,phase:'tool' as const}};
+ const state=snapshot(row),[publicCard]=state.ai!.cards;
+ const externalCall={id:'run',type:'operation',at,status:'running',data:{
+  source:'external_agent',external_agent:'claude-code',external_run_id:'run',
+  taskId:row.worker.task.executionGoalId,root_turn_id:state.ai!.rootTurnId,
+  external_tool_progress:{total:1,running:1,failed:0},
+  codex_activity:[{kind:'integration',id:'call',text:'inspect_fixture',status:'running',at}],
+ }};
+ const render=()=>renderToStaticMarkup(createElement(ReplyExecutionSource.Provider,{
+  value:{projectId:row.projectId,connected:true},children:createElement(PilotSpecialistReplyView,{row,snapshot:state}),
+ }));
+ state.ai!.cards=[externalCall];
+ const opening=render();
+ assert.match(opening,/<p>读取服务器指标<\/p>/);
+ assert.doesNotMatch(opening,/specialist-waiting-entry|data-specialist-process|执行过程/);
+ state.ai!.cards=[publicCard!];
+ const speaking=render();
+ assert.match(speaking.replace(/<[^>]*>/g,''),/这是真实公开进度/);
+ assert.doesNotMatch(speaking,/specialist-waiting-entry|data-specialist-process|执行过程/);
+});
+
 test('both specialist surfaces keep one animal on the latest Codex prose through a tool call',()=>{
  const row=advance([],workspace())[0]!,state=snapshot(row),turnId=state.ai!.rootTurnId;
  state.ai!.cards.push({id:'run',type:'operation',at,status:'running',data:{
@@ -134,7 +157,7 @@ test('both specialist surfaces keep one animal on the latest Codex prose through
  }
 });
 
-test('an Antigravity turn with only saved tool events exposes its records without inventing a step',()=>{
+test('saved Antigravity tool events appear in the report records without an early disclosure',()=>{
  const row=advance([],workspace())[0]!,state=snapshot(row),turnId=state.ai!.rootTurnId;
  state.ai!.cards=[{id:'run',type:'operation',at,status:'running',data:{
   source:'external_agent',external_agent:'antigravity',external_run_id:'run',taskId:row.worker.task.executionGoalId,root_turn_id:turnId,
@@ -144,8 +167,9 @@ test('an Antigravity turn with only saved tool events exposes its records withou
    {kind:'tool',callId:'two',title:'核对记录',status:'in_progress',at},
   ],
  }}];
- assert.match(html(row,state),/查看服务器专员的执行过程/);
- assert.doesNotMatch(html(row,state),/工具调用 ·|>检查资源<|>已调用 1 个工具<|正在调用 核对记录/);
+ assert.doesNotMatch(html(row,state),/执行过程|工具调用 ·|>检查资源<|>已调用 1 个工具<|正在调用 核对记录/);
+ const final=report(row);
+ assert.match(html({...row,finalReport:{...final,author:{...final.author!,durationMs:3000}}},state),/查看服务器专员的执行过程.*用时 3 秒/s);
  const foreign={...state,ai:{...state.ai!,rootTurnId:'other-root'}};
  assert.doesNotMatch(html(row,foreign),/查看服务器专员的执行过程|正在调用 核对记录/);
 });

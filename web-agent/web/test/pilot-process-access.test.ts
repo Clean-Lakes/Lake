@@ -124,16 +124,19 @@ test('specialist process becomes accessible with real live work and survives the
  live.ai.cards=[{...operation,status:'running',data:{...data,source:'external_agent',external_run_id:operation.id}}];
  assert.doesNotMatch(render(live),/data-specialist-process/,'starting an external invocation creates no operation to expand');
  live.ai.status='waiting_approval';
- assert.match(render(live),/等待确认.*data-specialist-process/s,'a real confirmation is actionable before any record');
+ const waiting=render(live);
+ assert.match(waiting,/data-specialist-process="task"[^>]*aria-label="等待确认"/,'a real confirmation is actionable before any record');
+ assert.equal(waiting.replace(/<[^>]*>/g,'').match(/等待确认/g)?.length,1);
+ assert.doesNotMatch(waiting,/执行过程/);
  live.ai.status='running';live.ai.cards=[operation];
- for(const finalReport of [undefined,report]){
-  const html=render(live,finalReport);
-  assert.equal((html.match(/data-specialist-process="task"/g)??[]).length,1);
-  assert.match(html,/查看检查专员的执行过程/);
-  const process=html.indexOf('class="reply-duration reply-process-text specialist-process-link"');
-  assert.ok(finalReport?process<html.indexOf('唯一最终结论'):html.indexOf('样例检查')<process,'the process entry is separate from the animated body');
-  if(finalReport)assert.equal((html.replace(/<[^>]*>/g,'').match(/唯一最终结论/g)??[]).length,1);
- }
+ assert.doesNotMatch(render(live),/data-specialist-process|执行过程/,'an operation without a public stage adds no generic entry');
+ live.ai.specialistSteps={source:'checklist',taskId:worker.task.taskId,rootTurnId:'sdk-root',
+  steps:[{id:'lookup',title:'核对样例目录',status:'in_progress'}]};
+ assert.match(render(live),/样例检查.*data-specialist-process="task".*正在核对样例目录/s);
+ const delivered=render(live,report);
+ assert.equal((delivered.match(/data-specialist-process="task"/g)??[]).length,1);
+ assert.match(delivered,/查看检查专员的执行过程.*唯一最终结论/s);
+ assert.equal((delivered.replace(/<[^>]*>/g,'').match(/唯一最终结论/g)??[]).length,1);
  const restored=pilot();restored.messages.push({...report,replyToMessageId:user.id});
  const html=renderToStaticMarkup(createElement(AITranscript,{snapshot:restored,pilotWorkspace:{...w,workers:[{...worker,task:{...worker.task,state:'completed'}}]},assistantIdentity:{name:'Pilot',pilot:true}}));
  assert.equal((html.match(/data-specialist-process="task"/g)??[]).length,1,'cold history has no live slot but retains its exact process entry');

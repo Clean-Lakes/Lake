@@ -14,10 +14,10 @@ import {progressGlyph} from './activity';
 import {specialistElapsed} from './replyDurationState';
 
 /** The report header and live step share a disclosure while the body stays mounted. */
-export function SpecialistReplyFlow({binding,author,report,progress,step,animateStep,activity,nativeCalls,waiting,waitingInBody,hasOperations,showLegacyRecords,live,onInspect,renderHeader,children}:{
+export function SpecialistReplyFlow({binding,author,report,progress,step,animateStep,activity,nativeCalls,waiting,hasOperations,live,onInspect,renderHeader,children}:{
  binding:string;author:SpecialistReplyAuthor;report?:Message;progress?:SpecialistSteps;step?:SpecialistStep;animateStep:boolean;
- activity:CodexActivityItem[];nativeCalls:AICard[];waiting?:string;waitingInBody:boolean;
- hasOperations:boolean;showLegacyRecords:boolean;live:boolean;onInspect?:()=>void;renderHeader:(metadata?:ReactNode)=>ReactNode;children:ReactNode;
+ activity:CodexActivityItem[];nativeCalls:AICard[];waiting?:string;
+ hasOperations:boolean;live:boolean;onInspect?:()=>void;renderHeader:(metadata?:ReactNode)=>ReactNode;children:ReactNode;
 }){
  const id=useId();
  const [disclosure,setDisclosure]=useState<{binding:string;reportId?:string;open:boolean}>();
@@ -37,10 +37,10 @@ export function SpecialistReplyFlow({binding,author,report,progress,step,animate
  const target=projectId&&author.roleId&&author.taskId?{projectId,roleId:author.roleId,taskId:author.taskId,sessionId:author.sessionId}:undefined;
  const duration=specialistElapsed(report?.author?.durationMs);
  const reportAction=!!(target||progress?.steps.length||activity.length);
- const legacyAction=showLegacyRecords&&!!(target||activity.length);
  const toggle=()=>{if(!open)onInspect?.();setDisclosure({binding,reportId:report?.id,open:!open});};
  const action={controls:id,expanded:open,sessionId:author.sessionId,taskId:author.taskId,
   label:`查看${author.name}的执行过程`,onClick:toggle};
+ const waitingAction=target&&waiting?{...action,text:waiting,label:waiting}:undefined;
  const metadata=report&&<ReplyFooter inline duration={duration}
   status={footer?.reportId===report.id?footer.status:undefined} action={reportAction?action:undefined}/>;
  const flow=<div className="pilot-specialist-flow" data-settlement={!!report||undefined}>
@@ -57,8 +57,8 @@ export function SpecialistReplyFlow({binding,author,report,progress,step,animate
     </button>}
    </div>
   </div>}
-  {!report&&!step&&(waiting||legacyAction)&&<div className="specialist-waiting-entry">
-   <ReplyFooter liveStatus={waitingInBody?undefined:waiting} action={legacyAction||target&&waiting?action:undefined}/>
+  {!report&&!step&&waiting&&<div className="specialist-waiting-entry" aria-live={waitingAction?'polite':undefined}>
+   <ReplyFooter liveStatus={waitingAction?undefined:waiting} action={waitingAction}/>
   </div>}
   <InlineExecutionRecords id={id} open={open}>
    {visited&&<>

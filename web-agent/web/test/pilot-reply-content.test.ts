@@ -240,7 +240,7 @@ test('a retained slot cannot borrow public prose or waiting state from an unrela
  assert.doesNotMatch(html,/data-live-motion="active"|data-live-glow="active"/);
 });
 
-test('a specialist with visible prose exposes the current human wait beside its process link',()=>{
+test('a specialist uses the current human wait as its own disclosure',()=>{
  const row=replyRow();
  for(const [status,label] of [['waiting_approval','等待确认'],['waiting_input','等待你补充信息']] as const){
   const snapshot=replySnapshot(row);
@@ -248,15 +248,19 @@ test('a specialist with visible prose exposes the current human wait beside its 
   const render=(available=true)=>renderToStaticMarkup(createElement(ReplyExecutionSource.Provider,{value:{projectId:row.projectId,connected:true}},createElement(PilotSpecialistReplyView,{row,snapshot,available})));
   const waiting=render();
   assert.match(waiting,/本次真实公开回复/);
-  assert.match(waiting,new RegExp('data-specialist-process="task"[^]*?</button><span role="status">'+label+'</span>'));
+  const action=new RegExp(`data-specialist-process="task"[^>]*aria-label="${label}"`);
+  assert.match(waiting,action);
+  assert.doesNotMatch(waiting,/执行过程/);
   assert.doesNotMatch(waiting,/data-live-motion="active"/);
   assert.doesNotMatch(render(false),new RegExp(label));
   snapshot.ai!.cards=[];
-  assert.doesNotMatch(render(),/<\/button><span role="status">/,'the status already occupies the body when no prose has arrived');
+  const beforeProse=render();
+  assert.match(beforeProse,action);
+  assert.equal(beforeProse.replace(/<[^>]*>/g,'').match(new RegExp(label,'g'))?.length,1);
  }
 });
 
-test('a count-only Codex update opens execution records without inserting a status line',()=>{
+test('a count-only Codex update leaves the opening title and public prose without a generic entry',()=>{
  const row=replyRow(),execution={
   backend:{kind:'acp',agent:'codex'},source:'specialist_default',assignedAt:at,totalRuns:1,
   runs:[{id:'run',agent:'codex',state:'running',dispatchPhase:'sent',scope:'worker',createdAt:at,updatedAt:at,usage:null}],
@@ -271,15 +275,13 @@ test('a count-only Codex update opens execution records without inserting a stat
  const render=()=>renderToStaticMarkup(createElement(ReplyExecutionSource.Provider,{value:{projectId:row.projectId,connected:true}},createElement(PilotSpecialistReplyView,{row,snapshot})));
  const started=render();
  assert.match(started,/pilot-specialist-opening-stage/);
- assert.match(started,/data-specialist-process="task"/);
- assert.doesNotMatch(started,/reply-process-status|正在执行工具|工具调用|PRIVATE_TOOL_TITLE/);
+ assert.doesNotMatch(started,/data-specialist-process|reply-process-status|正在执行工具|工具调用|PRIVATE_TOOL_TITLE/);
  snapshot.ai!.cards[0]={...run,content:'PRIVATE_AUDIT',data:{...data,external_reply:{id:'public',content:'现在继续检查。'}}};
  const prose=render();
  assert.match(prose.replace(/<[^>]*>/g,''),/现在继续检查/);
- assert.match(prose,/data-specialist-process="task"/);
- assert.doesNotMatch(prose,/工具调用|PRIVATE_TOOL_TITLE|PRIVATE_AUDIT/);
+ assert.doesNotMatch(prose,/data-specialist-process|工具调用|PRIVATE_TOOL_TITLE|PRIVATE_AUDIT/);
  snapshot.ai!.status='waiting_approval';
- assert.match(render(),/<\/button><span role="status">等待确认<\/span>/);
+ assert.match(render(),/data-specialist-process="task"[^>]*aria-label="等待确认"/);
  assert.doesNotMatch(render(),/工具调用/);
  snapshot.ai!.status='running';
  snapshot.ai!.cards[0]={...run,data:{...data,root_turn_id:'previous-root'}};

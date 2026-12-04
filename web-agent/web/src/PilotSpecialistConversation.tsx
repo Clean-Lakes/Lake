@@ -232,16 +232,14 @@ export function PilotSpecialistReplyView({
    executionCard(card)&&!nativeControlCard(card)&&!quietCoordination(card)&&!['TodoWrite','todo_write','TodoRead'].includes(card.title??'');
  })??[];
  const hasOperations=!!failure||hasActivity||pilotSpecialistHasOperations(row,statusSnapshot);
- const waitingInBody=!!inlineWait&&!text&&!openingStageTitle&&!planState;
+ const bodyStatus=!report&&!awaitingReport&&!inlineWait?label:undefined;
  const stageEnd=latestSegment?transcript.lastIndexOf(latestSegment):-1;
  const showTimeline=!report&&!failure&&!planState&&stageEnd>=0;
- const inlineTools=showTimeline&&transcript.some(item=>item.kind!=='text'&&item.kind!=='task');
- const showLegacyRecords=!inlineTools&&!progress&&(hasOperations||!!text||!!planState);
  const previouslyPublished=!!previousProse||!!previous.current?.prose&&previous.current.binding===binding;
  const contentState:PilotReplyContentState={
   binding,
   kind:planState?'plan':text||report||showTimeline?'prose':'status',id:report?.id??(showTimeline?root:prose?.id)??'',
-  text:planState??(report?text:text||openingStageTitle||label||''),
+  text:planState??(text||openingStageTitle||bodyStatus||''),
   live:working&&visible&&!awaitingReport,
   settled:!!report,
   arrive:!showTimeline&&!!text&&(report?arriveReport&&!previouslyPublished:working&&(!!livePacket||observed)),
@@ -258,7 +256,7 @@ export function PilotSpecialistReplyView({
  else if(text)body=<PilotReplyProse text={text} active={proseMotion} animateInitial={livePacket||!!latestSegment&&observed}
   paceBursts={!!latestSegment||!!report} cursorAvatar={proseMotion?appearance.icon:undefined}/>;
  else if(openingStageTitle)body=<div className="ai-markdown assistant-prose pilot-specialist-opening-stage"><p>{openingStageTitle}</p></div>;
- else if(!report&&!awaitingReport&&label&&(!inlineWait||waitingInBody))body=<ReplyProcessStatus>{label}</ReplyProcessStatus>;
+ else if(bodyStatus)body=<ReplyProcessStatus>{bodyStatus}</ReplyProcessStatus>;
  const reply=<PilotReplyContent state={contentState} onPresented={report?reportPresented:undefined} active={(moving||!!report&&!['failed','cancelled'].includes(row.worker.task.state))&&available&&visible}>
    {body}
    {report&&<MessageAttachments message={report} sessionId={report.sessionId}/>}
@@ -271,8 +269,7 @@ export function PilotSpecialistReplyView({
   onFocus={entering?()=>setEntering(false):undefined}
   onAnimationEnd={entering?event=>{if(event.target===event.currentTarget&&event.animationName==='reply-arrival')setEntering(false);}:undefined}>
   <SpecialistReplyFlow binding={binding} author={author} report={report} progress={progress} step={activeStep} animateStep={statusMotion}
-   activity={records} nativeCalls={nativeCalls} waiting={inlineWait} waitingInBody={waitingInBody}
-   hasOperations={hasOperations} showLegacyRecords={showLegacyRecords}
+   activity={records} nativeCalls={nativeCalls} waiting={inlineWait} hasOperations={hasOperations}
    live={available&&!report&&!failure} onInspect={onInspectProcess}
    renderHeader={metadata=><>
     <ReplyIdentity identity={pilotIdentity} author={author} showBackendName={hasActivity||!!progress?.steps.length} authorMotion={moving?'working':'still'}

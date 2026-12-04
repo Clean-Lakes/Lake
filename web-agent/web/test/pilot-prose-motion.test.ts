@@ -33,19 +33,19 @@ function progress(phase:'thinking'|'tool'='thinking'){
 const render=(props:ComponentProps<typeof PilotSpecialistReplyView>)=>renderToStaticMarkup(createElement(ReplyExecutionSource.Provider,{value:{projectId:props.row.projectId,connected:true}},createElement(PilotSpecialistReplyView,props)));
 const renderProcess=(props:ComponentProps<typeof SpecialistProcessLink>)=>renderToStaticMarkup(createElement(ReplyExecutionSource.Provider,{value:{projectId:'project',connected:true}},createElement(SpecialistProcessLink,props)));
 
-test('public prose keeps its author motion and a quiet link for legacy records',()=>{
+test('public prose keeps its author motion while waiting for a named stage',()=>{
  for(const phase of ['thinking','tool'] as const){
   const props=progress(phase),html=render(props);
   assertQuietProse(html);
   assert.match(html,/reply-author-name-motion" data-live-motion="active" data-live-glow="active"/,phase);
-  assert.match(processLink(html),/data-live-motion="still" data-live-glow="still"/,phase);
+  assert.equal(processLink(html),'',phase);
   assert.doesNotMatch(html,/PRIVATE_TOOL_DETAIL/,'only the public progress text is exposed');
-  assert.equal(render({...props,snapshot:{...props.snapshot,cursor:2}}),html,'unchanged snapshots retain the same body and process entry');
+  assert.equal(render({...props,snapshot:{...props.snapshot,cursor:2}}),html,'unchanged snapshots retain the same body');
   props.snapshot.ai!.cards[0]!.status='running';
   const streaming=render(props);
   assertQuietProse(streaming);
   assert.match(streaming,/reply-author-name-motion" data-live-motion="active" data-live-glow="active"/);
-  assert.match(processLink(streaming),/data-live-motion="still" data-live-glow="still"/);
+  assert.equal(processLink(streaming),'');
  }
 });
 
@@ -59,12 +59,13 @@ test('a worker completion snapshot arriving before the workspace keeps its ident
  assertQuietProse(html);
  assert.match(html,/<span class="response-avatar"[^>]*>[\s\S]*?data-motion="working"/);
  assert.match(html,/reply-author-name-motion" data-live-motion="still" data-live-glow="still"/);
- assert.match(processLink(html),/data-live-motion="still" data-live-glow="still"/);
+ assert.equal(processLink(html),'');
  assert.doesNotMatch(html,/class="specialist-reply-cursor"/);
 });
 
-test('the process entry stops for a real wait, terminal state, disconnection, or hidden surface without removing prose',()=>{
- for(const status of ['waiting_approval','waiting_input','waiting_external','queued','completed','failed','cancelled','interrupted','paused'] as const){
+test('real waits keep a static disclosure and interrupted states preserve public prose',()=>{
+ for(const [status,wait] of [['waiting_approval','等待确认'],['waiting_input','等待你补充信息'],['waiting_external','等待外部结果'],
+  ['queued',''],['completed',''],['failed',''],['cancelled',''],['interrupted',''],['paused','']] as const){
   const props=progress('tool');props.snapshot.ai!.status=status;
   // A stale running reply projection must not override the authoritative wait.
   if(status==='completed'){
@@ -77,13 +78,17 @@ test('the process entry stops for a real wait, terminal state, disconnection, or
   }
   const html=render(props);
   assertQuietProse(html);
-  assert.match(processLink(html),/data-live-motion="still" data-live-glow="still"/,status);
+  const button=processLink(html);
+  if(wait){
+   assert.match(button,new RegExp(`aria-label="${wait}"`),status);
+   assert.match(button,/data-live-motion="still" data-live-glow="still"/,status);
+  }else assert.equal(button,'',status);
   assert.doesNotMatch(html,/data-live-(?:motion|glow)="active"/,status);
  }
  for(const override of [{available:false},{visible:false}]){
   const html=render({...progress('tool'),...override});
   assertQuietProse(html);
-  assert.match(processLink(html),/data-live-motion="still" data-live-glow="still"/);
+  assert.equal(processLink(html),'');
   assert.doesNotMatch(html,/data-live-(?:motion|glow)="active"/);
  }
 });
