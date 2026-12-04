@@ -1,14 +1,13 @@
 import {useEffect,useLayoutEffect,useMemo,useRef,useState,type ReactNode} from 'react';
 import {animateReplyEntrance} from './replyEntrance';
 
-export type PilotReplyContentState={binding:string;kind:'prose'|'plan'|'status';id:string;text:string;live?:boolean;liveToolProgress?:boolean;arrive?:boolean};
+export type PilotReplyContentState={binding:string;kind:'prose'|'plan'|'status';id:string;text:string;live?:boolean;arrive?:boolean};
 export const PILOT_REPLY_TRANSITION_MS=160;
 export const PILOT_REPLY_EXIT_MS=80;
 const visibleClip='inset(0% 0% 0% 0%)',hiddenClip='inset(0% 100% 0% 0%)';
 
 function presentsImmediately(previous:PilotReplyContentState|undefined,next:PilotReplyContentState){
- return previous?.kind==='status'&&next.kind==='prose'&&(next.live||next.arrive)||
-  next.kind==='status'&&next.live&&next.liveToolProgress;
+ return previous?.kind==='status'&&next.kind==='prose'&&(next.live||next.arrive);
 }
 
 /** Only a replacement needs a transition; received prefixes already stream smoothly. */

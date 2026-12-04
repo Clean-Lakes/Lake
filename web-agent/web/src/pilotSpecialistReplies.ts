@@ -172,18 +172,6 @@ export function pilotSpecialistHasOperations(row:PilotSpecialistRow,snapshot?:Se
  })||!!view.agentRuns?.some(run=>run.sessionId===row.worker.sessionId&&run.taskId===taskId&&run.rootTurnId===rootTurnId);
 }
 
-export function pilotSpecialistToolLabel(row:PilotSpecialistRow,snapshot?:SessionSnapshot){
- if(!snapshot)return undefined;
- const invocation=pilotWorkerInvocation(row,snapshot);
- if(!invocation||invocation.view.status!=='running')return undefined;
- const operation=pilotExternalOperation(row,snapshot,invocation.rootTurnId);
- const card=invocation.view.cards.filter(card=>card.status==='running'&&operation(card)).at(-1);
- const progress=card&&operation(card)?.external_tool_progress;
- if(!isExternalToolProgress(progress))return undefined;
- const {total,running,failed}=progress,ended=total-running;
- return ['工具调用',running>0&&`${running} 项执行中`,ended>0&&`${ended} 项已结束`,failed>0&&`${failed} 项失败`].filter(Boolean).join(' · ');
-}
-
 /** Public current-invocation prose only; thinking, tools and old replies stay private. */
 export function pilotSpecialistReply(row:PilotSpecialistRow,snapshot?:SessionSnapshot){
  if(!snapshot)return undefined;

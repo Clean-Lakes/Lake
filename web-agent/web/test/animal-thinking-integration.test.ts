@@ -125,10 +125,12 @@ test('Pilot begins with the specialist task title and displays public prose in t
  const first=renderToStaticMarkup(createElement(PilotSpecialistReplyView,{row}));
  assert.match(first,/pilot-specialist-opening-stage"><p>核对当前状态<\/p>/,'the dispatched task is visible before the first model packet');
  assert.doesNotMatch(first,/reply-process-status|正在分析/);
- for(const phase of ['queued','tool','waiting_approval','waiting_input','waiting_external'] as const){row.activity.phase=phase;assert.match(html(),/reply-process-status/,phase);assert.doesNotMatch(html(),/animal-thinking-bubble|pilot-specialist-thinking-label/,phase);}
+ row.activity.phase='tool';
+ assert.doesNotMatch(html(),/reply-process-status|正在分析/);
+ for(const phase of ['queued','waiting_approval','waiting_input','waiting_external'] as const){row.activity.phase=phase;assert.match(html(),/reply-process-status/,phase);assert.doesNotMatch(html(),/animal-thinking-bubble|pilot-specialist-thinking-label/,phase);}
  row.activity.phase='thinking';assert.doesNotMatch(html(false),/animal-thinking-bubble|pilot-specialist-thinking-label|data-live-glow="active"/);assert.match(html(false),/正在重连/);
  snapshot.ai!.cards=[{id:'compact',type:'compaction',status:'running',at}];
- assert.doesNotMatch(html(),/animal-thinking-bubble|pilot-specialist-thinking-label/);assert.match(html(),/正在压缩上下文/);
+ assert.doesNotMatch(html(),/animal-thinking-bubble|pilot-specialist-thinking-label|reply-process-status|正在压缩上下文/);
  snapshot.ai!.cards=[{id:'reply',type:'message',status:'running',content:'这是本次检查结果。',at,data:{root_turn_id:'root'}}];
  assert.match(html().replace(/<[^>]*>/g,''),/这是本次检查结果(?!。)/);assert.doesNotMatch(html(),/animal-thinking-bubble|pilot-specialist-thinking-label|turn-activity-mark|正在生成回复/);
  assert.match(html(),/class="specialist-reply-cursor"/);

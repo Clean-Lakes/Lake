@@ -43,11 +43,22 @@ test('an active specialist has a real opening stage before the first tool even w
  assert.ok(html(row).includes(`<p>${title}</p>`),'the title is present before the first tool packet');
  const calls=[{kind:'integration',id:'discovery',text:'list_mcp_tools',status:'completed',at}];
  const data={source:'external_agent',external_agent:'claude-code',external_run_id:'run',
-  taskId:row.worker.task.executionGoalId,root_turn_id:root,codex_activity:calls};
- state.ai!.cards=[{id:'run',type:'operation',at,status:'running',data}];
+  taskId:row.worker.task.executionGoalId,root_turn_id:root};
+ const run={id:'run',type:'operation',at,status:'running',data};
+ state.ai!.cards=[run];
+ for(const phase of ['thinking','tool'] as const){
+  const active={...row,activity:{...row.activity,phase,label:'正在执行工具…'}};
+  for(const snapshot of [undefined,state]){
+   const started=html(active,snapshot);
+   assert.ok(started.includes(`<p>${title}</p>`));
+   assert.doesNotMatch(started,/reply-process-status|正在执行工具|codex-group-label/);
+  }
+ }
+ state.ai!.cards=[{...run,data:{...data,codex_activity:calls}}];
  const process=html(row,state);
  assert.match(process,/pilot-specialist-opening-stage"><p>读取服务器指标<\/p>.*codex-group-label">查询信息/s);
  assert.match(process,/data-glyph="lakeServiceCall" data-active="true"/);
+ assert.doesNotMatch(process,/reply-process-status|正在执行工具/);
  assert.doesNotMatch(html(row,{...state,ai:{...state.ai!,status:'waiting_input'}}),/data-active="true"|data-stage-transition="true"/);
  state.ai!.cards[0]={...state.ai!.cards[0]!,data:{...data,codex_activity:[...calls,{kind:'text',id:'stage-text',text:'主机已找到，接下来核对指标。'}]}};
  const spoken=html(row,state);

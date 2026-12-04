@@ -81,17 +81,6 @@ test('the first live prose replaces a retiring status immediately',()=>{
  assert.equal(h.clips()[0]!.animation.cancelled,1);
 });
 
-test('live tool counts paint immediately throughout a burst',()=>{
- const h=transitionHarness();
- h.transition.update(thinking,true);
- for(let ended=0;ended<10;ended++){
-  const status=content(`工具调用 · ${ended} 项已结束`,{kind:'status',id:'',live:true,liveToolProgress:true});
-  h.transition.update(status,true);
-  assert.equal(h.committed.at(-1),status);
- }
- assert.equal(h.clips().length,0);
-});
-
 test('new live prose opens vertically without delaying the first commit or restarting on a prefix',()=>{
  const h=transitionHarness(),first=content('首段公开回复',{live:true,arrive:true});
  h.transition.update(thinking,true,22);
@@ -268,7 +257,7 @@ test('a specialist with visible prose exposes the current human wait beside its 
  }
 });
 
-test('the current Codex tool counts belong in the reply body until public prose arrives',()=>{
+test('a count-only Codex update opens execution records without inserting a status line',()=>{
  const row=replyRow(),execution={
   backend:{kind:'acp',agent:'codex'},source:'specialist_default',assignedAt:at,totalRuns:1,
   runs:[{id:'run',agent:'codex',state:'running',dispatchPhase:'sent',scope:'worker',createdAt:at,updatedAt:at,usage:null}],
@@ -281,8 +270,10 @@ test('the current Codex tool counts belong in the reply body until public prose 
  const run={id:'run',type:'operation',status:'running',at,content:'',data};
  snapshot.ai!.cards.push(run);
  const render=()=>renderToStaticMarkup(createElement(ReplyExecutionSource.Provider,{value:{projectId:row.projectId,connected:true}},createElement(PilotSpecialistReplyView,{row,snapshot})));
- const progress='工具调用 · 2 项执行中 · 2 项已结束 · 1 项失败';
- assert.ok(render().includes(progress));
+ const started=render();
+ assert.match(started,/pilot-specialist-opening-stage/);
+ assert.match(started,/data-specialist-process="task"/);
+ assert.doesNotMatch(started,/reply-process-status|正在执行工具|工具调用|PRIVATE_TOOL_TITLE/);
  snapshot.ai!.cards[0]={...run,content:'PRIVATE_AUDIT',data:{...data,external_reply:{id:'public',content:'现在继续检查。'}}};
  const prose=render();
  assert.match(prose.replace(/<[^>]*>/g,''),/现在继续检查/);
@@ -290,10 +281,10 @@ test('the current Codex tool counts belong in the reply body until public prose 
  assert.doesNotMatch(prose,/工具调用|PRIVATE_TOOL_TITLE|PRIVATE_AUDIT/);
  snapshot.ai!.status='waiting_approval';
  assert.match(render(),/<\/button><span role="status">等待确认<\/span>/);
- assert.ok(!render().includes(progress));
+ assert.doesNotMatch(render(),/工具调用/);
  snapshot.ai!.status='running';
  snapshot.ai!.cards[0]={...run,data:{...data,root_turn_id:'previous-root'}};
- assert.ok(!render().includes(progress));
+ assert.doesNotMatch(render(),/data-specialist-process|reply-process-status|工具调用/);
 });
 
 
