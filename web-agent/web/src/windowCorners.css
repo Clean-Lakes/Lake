@@ -53,7 +53,8 @@
 }
 :root .composer-reference-token { --window-corner-radius:var(--radius-composer-reference); }
 :root .message-reference-token { --window-corner-radius:var(--radius-message-reference); }
-:root .composer-input :is(.composer-attach-button,.send-button:where(.stop-button),.composer-permission-button:where(:not(.sre-mode-toggle))) { --window-corner-radius:var(--radius-composer-action); }
+:root .composer-input :is(.composer-attach-button,.composer-permission-button:where(:not(.sre-mode-toggle))) { --window-corner-radius:var(--radius-composer-action); }
+:root .composer-input .send-button.stop-button { --window-corner-radius:var(--radius-composer-stop); }
 
 /* WKWebView versions without corner-shape use the same contour as local nine-slice
    masks. Background and border remain inherited so hover, focus and theme updates
@@ -109,7 +110,7 @@
   background:inherit;
   -webkit-background-clip:border-box;
   background-clip:border-box;
-  -webkit-mask-box-image:url('/window-corner-fill.svg') 22 fill / var(--window-corner-fill-width,var(--window-corner-radius,var(--radius-window))) / 0 stretch;
+  -webkit-mask-box-image:url('/window-corner-fill.svg') 22 fill / var(--window-corner-radius,var(--radius-window)) / 0 stretch;
  }
  &::after {
   border-color:inherit;
