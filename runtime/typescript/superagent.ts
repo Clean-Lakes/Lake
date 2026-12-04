@@ -1234,7 +1234,7 @@ export class LakeSuperagent implements AgentHost {
     }
     return instructions;
   }
-  private newAssignment(event: InputEvent, routerSessionId: string, suffix: string, role: Role, title: string,
+  private newAssignment(event: InputEvent, routerSessionId: string, suffix: string, role: Role, title: string, quote: string,
     refs: string[], predecessor?: TaskPredecessor, original?: Goal, targetResourceIds?: string[]): Worker {
     role=this.freezeRoleExecution(role);
     const origin = original ? this.store.require<InputEvent>("superInputs", original.sourceEventId) : event;
@@ -1265,7 +1265,7 @@ export class LakeSuperagent implements AgentHost {
       this.store.put("superReferences", digest([taskId, sourceTaskId]), reference);
     }
     this.ledger.create({ id: taskId, sessionId: workerSession, projectId: event.projectId, workerId, roleId: role.id, sourceEventId: origin.id,
-      originRootTurnId: "super_" + suffix, userText: origin.payload, title, status: "running",
+      originRootTurnId: "super_" + suffix, userText: original?.userText ?? quote, title, status: "running",
       deadlineAt: original?.deadlineAt ?? new Date(Date.parse(event.receivedAt) + 86400000).toISOString(), mode: session.options.conversationMode === "plan" ? "plan" : "default",
       executionMode: session.options.conversationMode === "plan" ? "explicit_plan" : "host_managed" });
     if (predecessor) this.store.put("superTaskPredecessors", taskId, predecessor);
@@ -1316,7 +1316,7 @@ export class LakeSuperagent implements AgentHost {
         existing.sourceEventId !== event.id || Date.parse(fresh.deadlineAt) > Date.parse(goal.deadlineAt)) throw new HttpError(409,"原只读复查绑定已变化");
       return existing;
     }
-    const freshWorker = this.newAssignment(event, routerSessionId, suffix, this.role(event.projectId,worker.roleId), "只读复查：" + goal.title, [], undefined, undefined, targets);
+    const freshWorker = this.newAssignment(event, routerSessionId, suffix, this.role(event.projectId,worker.roleId), "只读复查：" + goal.title, event.payload, [], undefined, undefined, targets);
     const fresh = this.ledger.get(freshWorker.taskId);
     if (!this.ledger.isHostManaged(fresh)) throw new HttpError(409, "当前输入处于显式计划模式，不能自动建立普通只读复查");
     fresh.deadlineAt = goal.deadlineAt; fresh.readOnlyRecoveryOf = goal.id; this.ledger.save(fresh);
@@ -1399,6 +1399,11 @@ export class LakeSuperagent implements AgentHost {
         old.hash === digest({ ...input, part_key: old.partKey, reason: old.reason ?? reason }));
       if (alias) return this.replayDecision(event.projectId, input, alias);
       if (parts.length >= 16) throw new HttpError(400, "Event decision limit exceeded");
+      const start = event.payload.indexOf(quote);
+      const overlaps = (old: Decision) => {
+        const oldStart = event.payload.indexOf(old.quote);
+        return start >= 0 && oldStart >= 0 && start < oldStart + old.quote.length && oldStart < start + quote.length;
+      };
       if (assigning) {
         const roles = this.assignmentRoles(event.projectId, input,available,group?.roleIds);
         if (event.preferredRoleId && (roles.length !== 1 || event.preferredRoleId !== roles[0]!.id || action === "assign"))
@@ -1430,8 +1435,7 @@ export class LakeSuperagent implements AgentHost {
           for (const old of parts.filter(p => p.action === "create")) {
             if (input.predecessor_task_id && old.recoveryOfTaskId === input.predecessor_task_id && roles.length === 1 &&
               this.decisionAssignments(old).length === 1 && this.decisionAssignments(old)[0]!.roleId === roles[0]!.id) continue;
-            const start = event.payload.indexOf(quote), oldStart = event.payload.indexOf(old.quote);
-            if (start < oldStart + old.quote.length && oldStart < start + quote.length) {
+            if (overlaps(old)) {
               const earlier = this.decisionAssignments(old);
               if (targetResourceIds && earlier.length && earlier.every(a=>a.resourceIds?.length && a.resourceIds.every(id=>!targetResourceIds!.includes(id)))) continue;
               throw new HttpError(409, "Overlapping deliverables: use disjoint selected resource_ids for independent assignments or add specialists to the existing task");
@@ -1463,7 +1467,7 @@ export class LakeSuperagent implements AgentHost {
             return this.assignment(worker);
           }
           const predecessor = linked ? this.predecessor(event, role, linked.id) : undefined;
-          const worker = this.newAssignment(event, sessionId, suffix, role, title, refs, predecessor, root, targetResourceIds);
+          const worker = this.newAssignment(event, sessionId, suffix, role, title, quote, refs, predecessor, root, targetResourceIds);
           return this.assignment(worker, instructions.get(role.id) ?? (targetResourceIds ? title : undefined));
         });
         decision.taskId = root?.id ?? assignments[0]!.executionId;
@@ -1499,6 +1503,10 @@ export class LakeSuperagent implements AgentHost {
           }
         }
         Object.assign(decision, { taskId: decision.recoveryOfTaskId ? worker.taskId : taskId, workerId: worker.id, sessionId: worker.sessionId, roleId: worker.roleId, assignments: [this.assignment(worker)] });
+      }
+      if (decision.action === "create" && parts.some(old => old.action === "followup" && overlaps(old)) ||
+          decision.action === "followup" && parts.some(old => old.action === "create" && overlaps(old))) {
+        throw new HttpError(409, "Use separate exact quotes for the new deliverable and the supplement to the existing task");
       }
       if (["create", "assign", "followup"].includes(action) && event.sessionId === sessionId) {
         for (const assignment of this.decisionAssignments(decision)) {
@@ -1616,7 +1624,7 @@ export class LakeSuperagent implements AgentHost {
         ...(files&&{attachmentMetadata:attachmentMetadata(files,name=>this.agents.redact(name))})};
       this.store.put('superInputs',event.id,event);
       const project=this.store.require<SuperProject>('superProjects',channel.projectId),suffix=key.slice(0,32);
-      const worker=this.newAssignment(event,project.routerSessionId,suffix,{...role,execution},clip(value.replace(/\s+/g,' '),100),[],undefined,undefined,
+      const worker=this.newAssignment(event,project.routerSessionId,suffix,{...role,execution},clip(value.replace(/\s+/g,' '),100),event.payload,[],undefined,undefined,
         selectedReferences?.resourceIds.length?[...selectedReferences.resourceIds]:undefined);
       worker.explicitAgentAssignment=input.requestId;
       const preferred=this.roleExecution(role);
@@ -1958,6 +1966,7 @@ export class LakeSuperagent implements AgentHost {
       const origin = this.store.require<InputEvent>("superInputs", goal.sourceEventId);
       const decision = this.sourceDecision(worker)!;
       const instruction = this.decisionAssignments(decision).find(member => member.workerId === worker.id)?.instruction;
+      const originalRequirement = (origin.id === decision.eventId ? decision.quote : goal.userText) || origin.payload;
       const publicTaskId = goal.sharedTaskId ?? goal.id;
       const followups = worker.invocationInputIds.filter((eventId) => eventId !== origin.id).map((eventId) => this.store.require<InputEvent>("superInputs", eventId));
       const targets = worker.targetResourceIds;
@@ -1966,16 +1975,17 @@ export class LakeSuperagent implements AgentHost {
       const input = canonical({ assignment: { projectId: worker.projectId, roleId: worker.roleId, roleRevision: worker.roleSnapshot.revision,
         taskId: publicTaskId, executionId: goal.id, workerId: worker.id, sessionId: worker.sessionId,
         joint: !!goal.sharedTaskId, ...(targets && {targetResourceIds:targets}) }, roleSnapshot: {...worker.roleSnapshot,execution:backend},
-        originalRequirement: origin.payload, selectedReferences, attachmentMetadata: origin.attachmentMetadata,
+        originalRequirement, selectedReferences, attachmentMetadata: origin.attachmentMetadata,
         readOnlyRecheck: goal.readOnlyRecoveryOf ? {sourceTaskId:goal.readOnlyRecoveryOf,
           originalHumanRequirement:this.store.require<InputEvent>("superInputs",this.ledger.get(goal.readOnlyRecoveryOf).sourceEventId).payload,
           instruction:"Use this fresh context for independent read-only observations only. Do not replay old operations. The source task and its operation records remain unchanged; completing this recheck does not complete the source task."} : undefined,
-        assignedDeliverable: instruction ?? (targets || decision.action === "assign" ? goal.title : decision.quote), goal: this.publicGoal(goal),
+        assignedDeliverable: instruction ?? (targets || decision.action === "assign" ? goal.title : decision.quote),
+        goal: {...this.publicGoal(goal), userText: originalRequirement},
         predecessor: this.store.get<TaskPredecessor>("superTaskPredecessors", worker.taskId),
         taskContext:this.recallContext(worker),
         previousExecution,
         humanControl: resume ? { command: resume.command, at: resume.at } : undefined,
-        followups: followups.map((event) => ({ id: event.id, text: event.payload, attachmentMetadata: event.attachmentMetadata })) });
+        followups: followups.map(event => ({id:event.id,text:this.followupContext(worker,event).text,attachmentMetadata:event.attachmentMetadata})) });
       try { await this.agents.send(worker.sessionId, "[Task assignment] " + goal.title, { input, recordUser: false, recordAssistant: false,
         ignoreMemory: !!goal.readOnlyRecoveryOf || worker.invocationInputIds.some(eventId => this.store.get<InputEvent>("superInputs", eventId)?.ignoreMemory === true) }); }
       catch (error) { this.workerFinished(worker.sessionId, {error:String(error)}); }
@@ -3339,9 +3349,14 @@ export class LakeSuperagent implements AgentHost {
   private pendingFollowups(worker:Worker){
     return this.routedInputs(worker).filter(eventId=>!worker.invocationInputIds?.includes(eventId));
   }
-  private followupContext(eventId:string){
-    const event=this.store.require<InputEvent>('superInputs',eventId);
-    return {id:event.id,text:event.payload,...(event.selectedReferences&&{selectedReferences:event.selectedReferences})};
+  private followupContext(worker:Worker,event:InputEvent){
+    const quotes = this.store.list<Decision>("superDecisions").filter(decision =>
+      decision.eventId === event.id && decision.projectId === worker.projectId && ["followup", "assign"].includes(decision.action) &&
+      decision.quote && event.payload.includes(decision.quote) && this.decisionAssignments(decision).some(assignment =>
+        assignment.workerId === worker.id && assignment.executionId === worker.taskId &&
+        assignment.sessionId === worker.sessionId && assignment.roleId === worker.roleId)).map(decision => decision.quote);
+    const text = [...new Set(quotes)].sort((a,b)=>event.payload.indexOf(a)-event.payload.indexOf(b)).join("\n") || event.payload;
+    return {id:event.id,text,...(event.selectedReferences&&{selectedReferences:event.selectedReferences})};
   }
   private prepareFollowup(worker:Worker,eventId:string,via:InputDelivery['via']){
     const delivery:InputDelivery={id:this.followupId(worker,eventId),workerId:worker.id,taskId:worker.taskId,
@@ -3388,7 +3403,7 @@ export class LakeSuperagent implements AgentHost {
     // Consumption must never outrun the actual tool-result budget. Include a
     // complete ordered prefix; the rest keeps its guide/next-invocation path.
     for(const eventId of direct){
-      result.followups.push(this.followupContext(eventId));
+      result.followups.push(this.followupContext(worker,this.store.require<InputEvent>("superInputs",eventId)));
       if(Buffer.byteLength(canonical(result))>questionResultBytes){result.followups.pop();break;}
     }
     if(result.followups.length===direct.length)result.instruction=instruction;
@@ -3411,7 +3426,7 @@ export class LakeSuperagent implements AgentHost {
     for(const eventId of this.pendingFollowups(worker)){
       if(this.followupDelivery(worker,eventId))continue;
       const delivery=this.prepareFollowup(worker,eventId,'guide');
-      const input=canonical({taskId:goal.sharedTaskId??goal.id,followups:[this.followupContext(eventId)],
+      const input=canonical({taskId:goal.sharedTaskId??goal.id,followups:[this.followupContext(worker,this.store.require<InputEvent>("superInputs",eventId))],
         instruction:'New human context for this same task. Combine it with the original requirement, update your approach, and ask only for remaining missing information. It does not resolve operation or plan approvals.'});
       void this.agents.steer(worker.sessionId,input,delivery.id,{taskInput:true}).then(accepted=>{
         if(accepted)return;
