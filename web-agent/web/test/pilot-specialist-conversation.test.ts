@@ -16,7 +16,7 @@ const workspace=(workers=[worker()]):SuperWorkspace=>({active:true,project:{proj
  channels:workers.map(item=>({id:`channel-${item.id}`,roleId:item.roleId,roleName:item.roleName,sessionId:`channel-session-${item.id}`,projectId:'project',revision:1,createdAt:at}))});
 const render=(value:SuperWorkspace,connected=true)=>renderToStaticMarkup(createElement(PilotSpecialistConversation,{rows:pilotDispatchRows(value,'pilot',[user]),onSpecialist(){},connected}));
 
-test('Pilot shows each exact dispatched worker and its thinking text below the source reply',()=>{
+test('Pilot shows each exact dispatched worker and task title below the source reply',()=>{
  const a=worker(),b={...worker('database'),roleName:'数据库专员'},state=workspace([a,b]);
  const rows=pilotDispatchRows(state,'pilot',[user]);
  assert.equal(rows.length,2);assert.deepEqual(rows.map(row=>row.author.channelSessionId),['channel-session-host','channel-session-database']);
@@ -27,9 +27,10 @@ test('Pilot shows each exact dispatched worker and its thinking text below the s
  assert.ok(html.indexOf('我会检查这两项。')<html.indexOf('pilot-specialist-reply'));
  assert.doesNotMatch(html,/pilot-specialist-reply reply-arrival/,'already visible on restore');
  assert.equal((html.match(/data-worker-id=/g)??[]).length,2);
- assert.equal((html.match(/data-live-motion="active"/g)??[]).length,4);
- assert.equal((html.match(/data-live-glow="active"/g)??[]).length,4);
- assert.doesNotMatch(html,/animal-thinking-bubble|animal-thinking-character|turn-activity-mark|status-text--active/);
+ assert.equal((html.match(/data-live-motion="active"/g)??[]).length,2);
+ assert.equal((html.match(/data-live-glow="active"/g)??[]).length,2);
+ assert.equal((html.match(/pilot-specialist-opening-stage/g)??[]).length,2);
+ assert.doesNotMatch(html,/animal-thinking-bubble|animal-thinking-character|pilot-specialist-thinking-label|turn-activity-mark|status-text--active/);
  const names=[...html.matchAll(/<strong>([\s\S]*?)<\/strong>/g)].map(match=>match[1].replace(/<[^>]*>/g,''));
  assert.ok(names.includes('服务器专员')&&names.includes('数据库专员'));
  assert.doesNotMatch(html,/pilot-dispatch-progress|专员工作进展/);
@@ -42,7 +43,8 @@ test('queued, human confirmation, questions and external waits stay static; only
   const html=render(workspace([item]));
   assert.doesNotMatch(html,/animal-thinking-bubble|data-motion="thinking"/,phase);
   assert.ok(html.includes('pilot-specialist-reply'),phase);
-  assert.equal(html.includes('pilot-specialist-thinking-label'),phase==='thinking',phase);
+  assert.doesNotMatch(html,/pilot-specialist-thinking-label/,phase);
+  if(phase==='thinking')assert.doesNotMatch(html,/reply-process-status|正在分析/);
   assert.equal(html.includes('data-live-glow="active"'),phase==='thinking'||phase==='tool',phase);
   assert.doesNotMatch(html,/turn-activity-mark/,phase);assert.equal(html.includes('data-motion="working"'),phase==='tool'||phase==='thinking',phase);
  }

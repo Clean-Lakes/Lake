@@ -215,7 +215,7 @@ test('a previously delivered exact root does not flash a thinking row before its
  assert.match(html.replace(/<[^>]*>/g,''),/本次真实公开回复/,'the verified current SDK root takes precedence over the cached delivered root');
  assert.equal((html.match(/pilot-specialist-reply-content/g)??[]).length,1);
  assert.equal(renderReply({...row,reportedTurns:[...row.reportedTurns,'current-sdk-root']},snapshot),'');
- assert.match(renderReply({...row,observedRootTurnId:undefined}),/pilot-specialist-thinking-label/,'a report from an unobserved root cannot retire a fresh binding');
+ assert.match(renderReply({...row,observedRootTurnId:undefined}),/pilot-specialist-opening-stage/,'a report from an unobserved root cannot retire a fresh binding');
 });
 
 test('only a terminal slot with an observed and delivered exact root stops its live subscription',()=>{

@@ -70,12 +70,12 @@ test('conversation summaries show the work stage and group issues without exposi
  const receipt={id:'receipt',kind:'integration',text:'mcp__lake__read_tool_output',status:'running',at,output:'recorded output'} as const;
  const render=(calls:CodexActivityItem[],live=true)=>renderToStaticMarkup(createElement(CodexActivity,{items:calls,stageSummary:true,live}));
  const running=render([discovery,receipt]);
- assert.match(running,/data-summary="stage".*codex-group-label">正在核对结果</s);
+ assert.match(running,/data-summary="stage" data-stage-transition="true".*codex-group-label">正在查询信息</s);
  assert.match(running,/data-glyph="lakeServiceCall" data-active="true"/);
  const failure={...receipt,status:'failed'} as const;
  for(const live of [true,false]){
   const failed=render([discovery,failure],live);
-  assert.match(failed,/codex-group-label">核对结果 · 1 项操作失败</);
+  assert.match(failed,/codex-group-label">查询信息 · 1 项操作失败</);
   assert.doesNotMatch(failed,/list_mcp_tools|read_tool_output|recorded output|data-active="true"/);
  }
  const edit={id:'edit',kind:'edit',text:'/tmp/private-note.txt',status:'running',at} as const;
@@ -84,12 +84,14 @@ test('conversation summaries show the work stage and group issues without exposi
  assert.match(next,/data-glyph="lakeDocumentEdit" data-active="true"/);
  assert.doesNotMatch(next,/private-note\.txt|read_tool_output/);
 });
-test('release activity follows the recorded stage without leaking tool identifiers',()=>{
+test('stage categories apply across integrations without tool-specific captions',()=>{
  for(const [tool,stage] of [
-  ['list_release_orders','查阅发布单'],
-  ['gos / get_release_status','核对发布状态'],
-  ['mcp__gos__list_release_environments','核对发布环境'],
+  ['list_release_orders','查询信息'],
+  ['mcp__any-provider__list_invoices','查询信息'],
+  ['storage / verify_backup','核对结果'],
+  ['mcp__other_provider__update_invoices','变更内容'],
   ['unrecognized_service_tool','处理服务请求'],
+  ['read result with arguments','处理服务请求'],
  ]){
   const running:CodexActivityItem={id:'release',kind:'integration',text:tool!,status:'running',at};
   const markup=renderToStaticMarkup(createElement(CodexActivity,{items:[running],live:true,stageSummary:true}));
@@ -128,11 +130,12 @@ test('only the latest successful specialist summary keeps moving as work continu
  const render=(props:Partial<Parameters<typeof CodexActivity>[0]>={})=>renderToStaticMarkup(createElement(CodexActivity,{items,live:true,stageSummary:true,...props}));
  assert.match(render(),/data-glyph="lakeServiceCall" data-active="true"/);
  assert.doesNotMatch(render(),/data-glyph="lakeDocumentRead" data-active="true"/);
+ assert.equal((render().match(/data-stage-transition="true"/g)??[]).length,1);
  for(const status of ['failed','stopped','unknown'] as const){
   assert.doesNotMatch(render({items:[earlier,{...latest,status}]}),/data-active="true"/);
  }
  for(const props of [{live:false},{animateOperations:false},{stageSummary:false}]){
-  assert.doesNotMatch(render(props),/data-active="true"/);
+  assert.doesNotMatch(render(props),/data-active="true"|data-stage-transition="true"/);
  }
 });
 test('the active cursor stays on the latest paragraph when tool motion is paused',()=>{

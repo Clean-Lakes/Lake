@@ -46,13 +46,13 @@ test('an active specialist has a real opening stage before the first tool even w
   taskId:row.worker.task.executionGoalId,root_turn_id:root,codex_activity:calls};
  state.ai!.cards=[{id:'run',type:'operation',at,status:'running',data}];
  const process=html(row,state);
- assert.match(process,/pilot-specialist-opening-stage"><p>读取服务器指标<\/p>.*codex-group-label">查找所需资源/s);
+ assert.match(process,/pilot-specialist-opening-stage"><p>读取服务器指标<\/p>.*codex-group-label">查询信息/s);
  assert.match(process,/data-glyph="lakeServiceCall" data-active="true"/);
- assert.doesNotMatch(html(row,{...state,ai:{...state.ai!,status:'waiting_input'}}),/data-active="true"/);
+ assert.doesNotMatch(html(row,{...state,ai:{...state.ai!,status:'waiting_input'}}),/data-active="true"|data-stage-transition="true"/);
  state.ai!.cards[0]={...state.ai!.cards[0]!,data:{...data,codex_activity:[...calls,{kind:'text',id:'stage-text',text:'主机已找到，接下来核对指标。'}]}};
  const spoken=html(row,state);
  assert.doesNotMatch(spoken,/pilot-specialist-opening-stage/);
- assert.match(spoken,/主机已找到.*codex-group-label">查找所需资源/s);
+ assert.match(spoken,/主机已找到.*codex-group-label">查询信息/s);
 });
 
 test('both specialist surfaces keep one animal on the latest Codex prose through a tool call',()=>{

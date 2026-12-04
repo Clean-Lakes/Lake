@@ -29,6 +29,9 @@
 @media (prefers-reduced-motion:no-preference) {
  .codex-group-toggle { transition:color 140ms ease-out; }
  .codex-group-chevron { transition:opacity 140ms ease-out,transform 160ms cubic-bezier(.22,.72,.28,1); }
+ .codex-group-toggle[data-stage-transition] > :is(.codex-operation-icon,.codex-group-label) {
+  animation:codex-stage-enter 190ms cubic-bezier(.22,.72,.28,1);
+ }
  .codex-operation-icon[data-active] [data-icon-part="cursor"] {
   stroke:var(--codex-operation-accent); transform-box:fill-box; transform-origin:left center;
   animation:codex-terminal-cursor 1.12s steps(1,end) infinite;
@@ -48,6 +51,10 @@
  .codex-operation-icon[data-active] [data-icon-part="scan-line"] {
   stroke:var(--codex-operation-accent); animation:codex-desktop-scan 1.75s ease-in-out infinite;
  }
+}
+@keyframes codex-stage-enter {
+ from { opacity:.24; transform:translateY(3px); }
+ to { opacity:1; transform:translateY(0); }
 }
 @keyframes codex-terminal-cursor {
  0%,52% { opacity:1; transform:scaleX(1.12); }

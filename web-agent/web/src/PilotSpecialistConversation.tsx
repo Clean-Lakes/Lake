@@ -17,10 +17,8 @@ import {PlanReference,planMarkdown} from './PlanMode';
 import {MessageAttachments} from './MessageAttachments';
 import {SpecialistProcessLink} from './SpecialistProcessLink';
 import {ReplyActions} from './ReplyActions';
-import {allowsAnimalThinking,turnStatus} from './turnStatus';
+import {turnStatus} from './turnStatus';
 import {useSpecialistAppearance} from './SuperRoleAvatar';
-import {lakeAvatarThinking} from './lakeAvatarThinking';
-import {LiveTextMotionLabel} from './liveTextMotion';
 import {PilotReplyContent,type PilotReplyContentState} from './PilotReplyContent';
 import {specialistInterimText} from './SpecialistReplyCursor';
 import {isPreparationLabel,pilotWorkerFailure} from './superPilotActivity';
@@ -202,16 +200,15 @@ export function PilotSpecialistReplyView({
  const activeLabel=updating?(row.continuity==='terminal'?row.activity.label:interruptionLabel??row.activity.label):snapshotLabel??row.activity.label;
  const label=!available?'进度暂未更新，正在重连':preparing?waitingLabel??'':activeLabel;
  const toolLabel=!hasProse&&working&&!awaitingReport&&!waitingLabel?pilotSpecialistToolLabel(row,statusSnapshot):undefined;
- const thinking=!toolLabel&&moving&&row.activity.phase==='thinking'&&allowsAnimalThinking(snapshot?.ai)&&(!status||status.phase==='thinking')&&!hasProse&&projected?.card?.type!=='plan_reference';
  const inlineWait=text&&available&&!report&&!awaitingReport&&!updating?waitingLabel:undefined;
- const bodyStatus=toolLabel??label;
+ const bodyStatus=toolLabel??(available&&row.activity.phase==='thinking'&&!snapshotLabel?'':label);
  const planState=!failure&&projected?.card?.type==='plan_reference'?(projected.card.data as {state:'saved'|'writing'|'incomplete'}).state:undefined;
  const openingStageTitle=!report&&!failure&&!hasProse&&!planState&&(working||hasActivity)
   ?row.worker.task.title.trim():'';
  const contentState:PilotReplyContentState={
   binding,
   kind:planState?'plan':text||report?'prose':'status',id:report?.id??entry?.card?.id??'',
-  text:planState??(report?text:text||(thinking?lakeAvatarThinking[appearance.icon].label:bodyStatus)),
+  text:planState??(report?text:text||bodyStatus),
   live:working&&visible&&!awaitingReport,
   liveToolProgress:!!toolLabel,
   arrive:!!text&&(report?arriveReport:working&&(!!livePacket||observed)),
@@ -223,9 +220,7 @@ export function PilotSpecialistReplyView({
  if(planState)body=<PlanReference state={planState}/>;
  else if(report||!showsTranscript||proseBeforeTools){
   if(text)body=<PilotReplyProse text={text} active={working&&visible&&!awaitingReport} animateInitial={livePacket} cursorAvatar={working&&!awaitingReport?appearance.icon:undefined}/>;
-  else if(!report&&!awaitingReport&&(thinking||bodyStatus))body=thinking
-   ?<ReplyProcessStatus><LiveTextMotionLabel active={statusMotion} glow className="pilot-specialist-thinking-label">{lakeAvatarThinking[appearance.icon].label}</LiveTextMotionLabel></ReplyProcessStatus>
-   :<ReplyProcessStatus active={statusMotion}>{bodyStatus}</ReplyProcessStatus>;
+  else if(!report&&!awaitingReport&&bodyStatus)body=<ReplyProcessStatus active={statusMotion}>{bodyStatus}</ReplyProcessStatus>;
  }
  const reply=<PilotReplyContent key="reply" state={contentState} onPresented={report?reportPresented:undefined} active={(moving||!!report&&!['failed','cancelled'].includes(row.worker.task.state))&&available&&visible}>
    {body}
