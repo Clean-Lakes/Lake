@@ -30,7 +30,7 @@ import {workerTranscriptCards,workerConversationTurns,isDeliveredWorkerInterim} 
 import {completedTurnInterimIds,isAssistantProse,trailingTurnReplyId} from './completedTurnProse';
 import {SettledReply} from './SettledReply';
 import {pilotReplyContinuations,replyRoleBreaks} from './replyGrouping';
-import {isTaskConclusion,pilotDelegationAcknowledgements,pilotHandoffInterimIds,pilotSummarySlots,recoveredRouteFailures,type PilotSummarySlot} from './routeDispatchPresentation';
+import {isTaskConclusion,pilotDelegationPresentation,pilotHandoffInterimIds,pilotSummarySlots,recoveredRouteFailures,type PilotSummarySlot} from './routeDispatchPresentation';
 import {OperationOutcomes} from './OperationOutcomes';
 import {MessageText} from './MessageText';
 import {specialistReportMarkdown} from './assistantProse';
@@ -328,7 +328,7 @@ function AITranscriptContent({ history,proseInChannel=false,pilotWorkspace,pilot
     {turns.map((turn, index) => {
       const canFoldPilotProcess=mode==='conversation'&&assistantIdentity?.pilot&&!(index===0&&before>0)&&!(turn===currentTurn&&(snapshot.ai?.pending||snapshot.ai?.question));
       const handoffInterim=canFoldPilotProcess?pilotHandoffInterimIds(turn):new Set<string>();
-      const delegation=canFoldPilotProcess?pilotDelegationAcknowledgements(turn):new Set<string>();
+      const delegation=canFoldPilotProcess?pilotDelegationPresentation(turn):undefined;
       const groups=mode==='conversation'?conversationDisplayGroups(sreConversationRoles(conversationTurnEntries(turn)),turn===currentTurn&&liveConversation,snapshot.resources):transcriptGroups(turn.filter(entry=>!isFileChangeCard(entry.card)&&activityEntry(entry))).map(entries=>({progress:false,entries}));
       const processGroups=mode==='conversation'?groups.filter(group=>group.progress):[];
       const activeReply=turn===currentTurn&&(!currentTiming||currentTiming.status==='running')?turn.filter(isAssistantProse).at(-1)?.id:undefined;
@@ -350,7 +350,7 @@ function AITranscriptContent({ history,proseInChannel=false,pilotWorkspace,pilot
       const interimProse=mode==='conversation'&&!(index===0&&before>0)&&!(turn===currentTurn&&(snapshot.ai?.pending||snapshot.ai?.question))
         ?completedTurnInterimIds(turn,completed==='completed',presentedReply,executionEnded):new Set<string>();
       for(const id of handoffInterim)interimProse.add(id);
-      for(const id of delegation)interimProse.add(id);
+      for(const id of delegation?.acknowledgements??[])interimProse.add(id);
       for(const slot of taskSummaries)if(slot.acknowledgement)interimProse.add(slot.acknowledgement.id);
       for(const slot of summarySlots)for(const card of slot.acknowledgements?.slice(0,-1)??[])interimProse.add(card.id);
       for(const entry of turn)if(isDeliveredWorkerInterim(entry,projected.reported))interimProse.add(entry.id);
@@ -372,7 +372,8 @@ function AITranscriptContent({ history,proseInChannel=false,pilotWorkspace,pilot
         (turnDispatchRows.length > 0 || turn.some(({message}) => hasTaskProcess(message?.author)));
       const timingProps={connected,current:turn===currentTurn,timing,view:turn===currentTurn?snapshot.ai:undefined,cards:turn.flatMap(entry=>entry.card?[entry.card]:[]),latestUserAt:turn.find(entry=>entry.message?.role==='user')?.at??'',
         processLabel:hasSpecialistProcess ? 'Pilot 执行过程' : undefined};
-      const pilotTurnLive=turn===currentTurn&&turnStatus(timingProps.timing,timingProps.view,timingProps.cards,timingProps.latestUserAt,Date.now()).live;
+      const pilotTurnStatus=turn===currentTurn?turnStatus(timingProps.timing,timingProps.view,timingProps.cards,timingProps.latestUserAt,Date.now()):undefined;
+      const pilotTurnLive=!!pilotTurnStatus?.live;
       const collaborationLive=turnConversations.some(round=>['queued','running','summarizing'].includes(round.state));
       const specialistRowsSettled=turnDispatchRows.every(row=>row.finalReport&&(['completed','failed','cancelled'].includes(row.worker.task.state)||pilotWorkerFailure(row.worker))&&
         row.worker.pilotReport?.executionSettled!==false);
@@ -511,7 +512,12 @@ function AITranscriptContent({ history,proseInChannel=false,pilotWorkspace,pilot
       const finalEntry=replyGroups.flatMap(group=>group.entries).filter(isAssistantProse).at(-1);
       const headerSlot=finalEntry?(summaryByAnchor.get(finalEntry.id)??summaryById.get(finalEntry.id)):dialogueSummaries.at(-1);
       const replyHeaderId=headerSlot?.acknowledgement?.id??headerSlot?.id??finalEntry?.id;
-      const hideDelegationStatus=delegation.size>0&&!replyHeaderId&&(turnDispatchRows.length>0||!!footerReport);
+      const pilotRoot=timingProps.view?.rootTurnId;
+      const delegated=pilotRoot?delegation?.roots.has(pilotRoot):!pilotTurnLive&&!!delegation?.roots.size;
+      const pilotNeedsAttention=pilotTurnStatus?.waiting||
+        pilotTurnStatus?.phase==='settled'&&pilotTurnStatus.state&&pilotTurnStatus.state!=='回复结束';
+      const hideDelegationStatus=!!delegated&&!replyHeaderId&&!pilotNeedsAttention&&
+        (pilotTurnLive||turn===currentTurn&&!!snapshot.pilotWorkPending||turnDispatchRows.length>0||!!footerReport);
       const hasPilotReplyAvatar=assistantIdentity?.pilot&&!hideReplyIdentity&&(dialogueSummaries.length>0||replyGroups.some(({entries:[entry]})=>
         entry&&isAssistantProse(entry)&&!continuations.has(entry.id)));
       const placedSummaries=new Set<string>();

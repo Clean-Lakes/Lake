@@ -4,6 +4,7 @@ import {captureSpecialistActivity} from './codex-conversation';
 import {externalReplyTextUpdate,externalToolProgressUpdate} from './external-reply-events';
 import {commitSpecialistSteps,recordSpecialistReplyPhase,specialistChecklistResult} from './specialist-steps';
 import {currentSpecialistStep,specialistStepsForTurn} from '../../web-agent/shared/specialist-steps';
+import {confirmsDispatch,routingCall} from '../../web-agent/shared/route-dispatch';
 import type {CodexActivityItem} from '../../web-agent/shared/codex-activity';
 import {prepareSessionArchive} from "./session-archive";
 import {finalReportBoundary} from "./final-report";
@@ -353,6 +354,11 @@ export class LakeAgents {
             : JSON.stringify(payload.result?.content ?? payload.result ?? {});
         this.bindOperationCard(sessionId, card, String(payload.toolCallId));
         const bound=card.data as {root_turn_id?:string;taskId?:string;arguments?:unknown}|undefined;
+        if(card.title==='route_work'&&card.status==='completed'){
+          const role=this.store.session(sessionId).workspaceRole;
+          const call=routingCall(card);
+          if((role==='router'||role==='group')&&call&&confirmsDispatch(card,call))extra.pilotRoutingResult=true;
+        }
         if(card.title==='TodoWrite'&&card.status==='completed'&&bound?.root_turn_id&&bound.taskId&&
           bound.taskId===this.host?.currentTask?.(sessionId)&&this.store.session(sessionId).workspaceRole==='worker'){
           const steps=specialistChecklistResult(card.content??'',bound.arguments,value=>this.redact(value));

@@ -9,6 +9,7 @@ const router = 'demo-session-0', project = 'demo-project';
 const baseFetch = window.fetch.bind(window);
 const dialogue = new URLSearchParams(location.search).has('dialogue');
 const taskSummary = new URLSearchParams(location.search).has('task-summary');
+const dispatchRace = new URLSearchParams(location.search).has('dispatch-race');
 const stepsFlow = new URLSearchParams(location.search).has('steps-flow');
 const replyMotion = stepsFlow || new URLSearchParams(location.search).has('reply-motion');
 const dialogueHandoffMs = 14_010;
@@ -30,6 +31,8 @@ let codexItems:CodexActivityItem[]=[];
 let taskSteps:SpecialistSteps|undefined;
 let replyPhase:SpecialistReplyPhase|undefined;
 let workerSnapshotReads=0,pilotSnapshotReads=0;
+let pilotSnapshotGate:Promise<void>|undefined,releasePilotSnapshot:(()=>void)|undefined;
+let routingResult=false,routingAcknowledgement=false;
 let summaryPreview:{seq:number;text:string}|undefined;
 
 function workers(): SuperWorker[] {
@@ -97,23 +100,26 @@ function snapshot(base: SessionSnapshot, worker?: SuperWorker): SessionSnapshot 
     status:replyRunning?'running':'completed', replyStatus:replyRunning?'running':'completed',
     turnStartedAt:at(10), turnFinishedAt:replyRunning?undefined:at(1000), sourceMessageIds: worker?[]:[source.id],
     pending:undefined, pendingApprovals:[], question:undefined, agentRuns:[], cardsOffset:0,
-    cards:worker?[{id:`stage-${worker.id}`,type:'message',status:worker.task.state==='running'?'running':'completed',at:at(300),content:workerText.get(worker.sessionId)??'先核对版本 1.4。正在查看样例记录。',data:{root_turn_id:root}}]:stage==='started'?[]:[
+    cards:worker?[{id:`stage-${worker.id}`,type:'message',status:worker.task.state==='running'?'running':'completed',at:at(300),content:workerText.get(worker.sessionId)??'先核对版本 1.4。正在查看样例记录。',data:{root_turn_id:root}}]:stage==='started'||dispatchRace&&!routingAcknowledgement?[]:[
       {id:'pilot-opening',type:'message',status:ended?'completed':'running',at:at(100),content:opening,data:{root_turn_id:root,source_message_id:source.id}},
       ...(ended&&!taskSummary?[{id:'pilot-verdict',type:'message' as const,status:'completed',at:at(1100),content:conclusion,data:{root_turn_id:root,source_message_id:source.id}}]:[]),
     ], totalCards:0,
   };
   if(ai&&taskSummary&&!worker&&workers().length){
     const assignments=workers().map(({id,roleId,sessionId})=>({workerId:id,roleId,sessionId,dispatch:{state:'queued'}}));
-    ai.cards.unshift({id:'pilot-joint-route',type:'operation',title:'route_work',status:'completed',at:at(80),
+    const routed=!dispatchRace||routingResult;
+    ai.cards.unshift({id:'pilot-joint-route',type:'operation',title:'route_work',status:routed?'completed':'running',at:at(80),
       data:{root_turn_id:root,source_message_id:source.id,arguments:{event_id:'ops-event',part_key:'check',action:'create',role_ids:assignments.map(item=>item.roleId)}},
-      content:JSON.stringify({id:'ops-receipt',eventId:'ops-event',partKey:'check',action:'create',taskId:'output-task',assignments})});
+      content:routed?JSON.stringify({id:'ops-receipt',eventId:'ops-event',partKey:'check',action:'create',taskId:'output-task',assignments}):''});
     for(const {id,roleId,roleName,sessionId} of workers())messages.push({
       id:`fixture-dispatch-${id}`,sessionId:router,role:'assistant',createdAt:at(85),text:'内部派单记录',
       dispatch:{id:'ops-receipt',sourceMessageId:source.id,workerId:id,roleId,roleName,sessionId,
         taskId:'output-task',instruction:'核对样例记录',action:'create'},
     });
-    ai.status='completed';ai.replyStatus='completed';ai.turnFinishedAt=at(2500);
-    for(const card of ai.cards)if(card.id==='pilot-opening')card.status='completed';
+    if(!dispatchRace||routingAcknowledgement){
+      ai.status='completed';ai.replyStatus='completed';ai.turnFinishedAt=at(2500);
+      for(const card of ai.cards)if(card.id==='pilot-opening')card.status='completed';
+    }
   }
   if(ai&&dialogue){
     ai.status='completed';ai.replyStatus='completed';ai.turnFinishedAt=at(dialogueHandoffMs);
@@ -181,7 +187,10 @@ window.fetch=async(input,init)=>{
   if (path.endsWith('/snapshot')) {
     const id=decodeURIComponent(path.split('/')[3]??'');
     if(id!==router)workerSnapshotReads++;
-    else pilotSnapshotReads++;
+    else {
+      pilotSnapshotReads++;
+      await pilotSnapshotGate;
+    }
     if(id!==router&&network==='worker-outage')return json({error:'模拟专员快照失败'},503);
     const base: SessionSnapshot=await (await baseFetch(`/api/sessions/${router}/snapshot`)).json();
     return json(snapshot(base,workers().find(worker=>worker.sessionId===id)));
@@ -194,6 +203,22 @@ window.fetch=async(input,init)=>{
 Object.assign(window,{pilotOutputQA:{transport(){
   return {workerScopes:[...streams].filter(stream=>stream.workers.size).map(stream=>[...stream.workers]),
     workerSnapshotReads,pilotSnapshotReads,directWorkers:[...streams].filter(stream=>stream.session.startsWith('output-worker-')).length};
+},holdPilotSnapshot(hold:boolean){
+  releasePilotSnapshot?.();
+  releasePilotSnapshot=undefined;
+  pilotSnapshotGate=hold?new Promise<void>(resolve=>{releasePilotSnapshot=resolve}):undefined;
+},completePilotRoute(){
+  routingResult=true;
+  const event:SessionEvent={sessionId:router,seq:++cursor,type:'session',createdAt:at(90),pilotRoutingResult:true};
+  for(const stream of streams)stream.publish(event);
+},pilotRouteText(cardType:'thinking'|'message'){
+  const reasoning=cardType==='thinking';
+  if(!reasoning)routingAcknowledgement=true;
+  const event:SessionEvent={sessionId:router,seq:++cursor,type:'session',createdAt:at(100),textUpdate:{
+    target:'card',cardType,id:reasoning?'pilot-route-thinking':'pilot-opening',rootTurnId:'output-root',at:at(100),
+    content:reasoning?'派单回执后的内部思考':opening,
+  }};
+  for(const stream of streams)stream.publish(event);
 },summaryText(text:string){
   const seq=++cursor;
   summaryPreview={seq,text};
@@ -237,7 +262,7 @@ Object.assign(window,{pilotOutputQA:{transport(){
   stage=next;
   const seq=++cursor;
   for (const stream of streams) {
-    const live=next==='working'&&stream.session===router;
+    const live=next==='working'&&stream.session===router&&!dispatchRace;
     stream.publish({sessionId:stream.session,seq,type:live?'message':'specialist',
       ...(live&&{textUpdate:{target:'card',cardType:'message',id:'pilot-opening',rootTurnId:'output-root',at:at(100),content:opening}})} as SessionEvent);
     if(live)stream.publish({sessionId:router,seq:++cursor,type:'specialist'} as SessionEvent);

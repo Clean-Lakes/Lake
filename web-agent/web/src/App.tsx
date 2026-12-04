@@ -181,6 +181,13 @@ function timelineItems(snapshot: SessionSnapshot): TimelineItem[] {
   ].sort((a, b) => a.at.localeCompare(b.at) || a.id.localeCompare(b.id));
 }
 
+type ConversationSnapshot = SessionSnapshot & {serverSnapshotCursor?: number};
+
+function hydrateConversation(previous: ConversationSnapshot | null, next: SessionSnapshot): ConversationSnapshot {
+  const hydrated: ConversationSnapshot = {...next, serverSnapshotCursor: next.cursor};
+  return acceptSnapshot(previous, hydrated);
+}
+
 function AppContent() {
   const inspector=useSessionInspector()!;
   const wideWorkbench=useWideWorkbench();
@@ -210,7 +217,7 @@ function AppContent() {
   }
   const settingsNavigation=useRef<SettingsNavigationHandle>(null);
   const [workspaceUpdateUnread,setWorkspaceUpdateUnread]=useState(false);
-  const [snapshot, setSnapshot] = useState<SessionSnapshot | null>(null);
+  const [snapshot, setSnapshot] = useState<ConversationSnapshot | null>(null);
   const liveSnapshot=useRef(snapshot);liveSnapshot.current=snapshot;
   const [sessionError, setSessionError] = useState("");
   const [sessionReload, setSessionReload] = useState(0);
@@ -223,7 +230,7 @@ function AppContent() {
   // Child layout effects run before the parent's passive session-ref update.
   // Bind readiness to the rendered route so revisiting a cached channel can reveal.
   const updateRoleContentReady=useCallback((id:string,ready:boolean)=>{if(route.sessionId===id)setRoleContentReady(ready?id:null);},[route.sessionId]);
-  const snapshotCache = useRef(new Map<string, SessionSnapshot>());
+  const snapshotCache = useRef(new Map<string, ConversationSnapshot>());
   const sidebarPilotButton = useRef<HTMLButtonElement|null>(null);
   useLayoutEffect(() => {
     if (!snapshot) return;
@@ -658,6 +665,7 @@ function AppContent() {
     let textFrame:number|null=null;
     let textEvents:SessionEvent[]=[];
     let requestedReplyRoot:string|undefined;
+    let pilotRoutingCursor=0;
     let terminalRefreshTimer: ReturnType<typeof setTimeout> | null = null;
     let pollTimer: ReturnType<typeof setInterval> | null = null;
     const requests = new AbortController();
@@ -681,7 +689,7 @@ function AppContent() {
       try {
         const fresh = await fetchSnapshot();
         if (disposed || activeSession.current !== sessionId) return;
-        setSnapshot(current=>acceptSnapshot(current,fresh));
+        setSnapshot(current=>hydrateConversation(current,fresh));
         streamCursor.current = Math.max(streamCursor.current, fresh.cursor);
         setCatalog(current => current ? {
           ...current,
@@ -714,13 +722,19 @@ function AppContent() {
         streamCursor.current = event.seq;
         // The workspace stream owns the queue/attendance view. Only an actual
         // reply should invalidate the Pilot transcript.
-        const role=liveSnapshot.current?.session.workspaceRole;
-        if (event.type === "specialist" && event.conversationProgress && (role==='router'||role==='group')) return;
+        const current=liveSnapshot.current;
+        const role=current?.session.workspaceRole;
+        if(event.type==='specialist'&&event.conversationProgress&&(role==='router'||role==='group'))return;
+        if(event.pilotRoutingResult)pilotRoutingCursor=event.seq;
         if(event.conversationMode==='plan'||event.conversationMode==='default'){
           setSnapshot(current=>applyConversationMode(current,sessionId,{mode:event.conversationMode!,cursor:event.seq}));
           return;
         }
-        if(event.textUpdate&&applyLiveText(liveSnapshot.current,event)){
+        const text=event.textUpdate;
+        // A routing result can change which prose belongs in the transcript.
+        // Only a full snapshot carries the receipt, even if local deltas advance the cursor.
+        const awaitingRoutingResult=(current?.serverSnapshotCursor??0)<pilotRoutingCursor;
+        if(text&&!awaitingRoutingResult&&applyLiveText(current,event)){
           textEvents.push(event);
           if(textFrame===null)textFrame=requestAnimationFrame(()=>{
             textFrame=null;
@@ -730,7 +744,6 @@ function AppContent() {
           });
           return;
         }
-        const text=event.textUpdate;
         if(text?.target==='card'&&text.cardType==='message'&&text.rootTurnId&&text.rootTurnId!==requestedReplyRoot&&
           text.rootTurnId!==liveSnapshot.current?.ai?.rootTurnId&&typeof text.content==='string'&&text.content.trim()){
           // A fast first packet can arrive before the snapshot for its new root.
@@ -802,7 +815,7 @@ function AppContent() {
       try {
         const first = await fetchSnapshot();
         if (disposed || activeSession.current !== sessionId) return;
-        setSnapshot(current=>acceptSnapshot(current,first));
+        setSnapshot(current=>hydrateConversation(current,first));
         setSessionError("");
         streamCursor.current = first.cursor;
         setCatalog(current => current ? { ...current, sessions: current.sessions.map(session => session.id === first.session.id ? first.session : session) } : current);
@@ -1341,7 +1354,7 @@ function AppContent() {
     if (!activeSession.current) return;
     const fresh = await api.snapshot(activeSession.current);
     if (activeSession.current !== fresh.session.id) return;
-    setSnapshot(current=>acceptSnapshot(current,fresh));
+    setSnapshot(current=>hydrateConversation(current,fresh));
     streamCursor.current = Math.max(streamCursor.current, fresh.cursor);
     setCatalog(current => current ? { ...current, sessions: current.sessions.some(session => session.id === fresh.session.id)
       ? current.sessions.map(session => session.id === fresh.session.id ? fresh.session : session)

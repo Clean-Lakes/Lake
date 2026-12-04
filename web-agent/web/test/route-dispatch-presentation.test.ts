@@ -188,6 +188,25 @@ test('HTTP-inserted dispatch forwarding bridges only its exact successful receip
  }
 });
 
+test('a confirmed dispatch owns the turn before its acknowledgement arrives',()=>{
+ const routing=bound({...route('dispatch','completed',2),content:JSON.stringify({...receipt(),id:'receipt'})});
+ const earlierOperation=bound({id:'old-tool',type:'operation',title:'inspect_host',status:'running',at:at(1)},'earlier-root');
+ const snapshot=handoffSnapshot([earlierOperation,routing],'running');
+ snapshot.ai={...snapshot.ai!,rootTurnId:'root',sourceMessageIds:['user'],turnStartedAt:at(0)};
+ const dispatch={id:'receipt',sourceMessageId:'user',workerId:'worker',sessionId:'worker-session',taskId:'task',roleId:'ops',roleName:'运维专员',instruction:'重新检查运行时长',action:'create'} as const;
+ const forward={id:'forward',sessionId:'pilot',role:'assistant' as const,text:'内部转发',createdAt:at(2),dispatch};
+ snapshot.messages.push(forward);
+ assert.doesNotMatch(mainReply(handoffHTML(snapshot)),/turn-status is-live|正在执行工具/);
+ snapshot.ai.status='completed';snapshot.ai.turnFinishedAt=at(3);snapshot.pilotWorkPending=true;
+ assert.doesNotMatch(mainReply(handoffHTML(snapshot)),/class="reply-execution"/,'waiting for the roster adds no interim duration row');
+
+ snapshot.ai.status='waiting_approval';
+ assert.match(mainReply(handoffHTML(snapshot)),/等待确认/);
+ snapshot.ai.status='running';
+ snapshot.ai.rootTurnId='earlier-root';
+ assert.match(mainReply(handoffHTML(snapshot)),/正在执行工具…/,'another root retains its own live status');
+});
+
 test('joint handoff folds only with all requested members and each exact forwarded session',()=>{
  const cards=handoff(),members=['a','b'].map(roleId=>({roleId,workerId:'w'+roleId,sessionId:'s'+roleId,dispatch:{state:'queued'}}));
  const call={event_id:'event',part_key:'host',action:'assign',task_id:'shared',role_ids:['b','a']};

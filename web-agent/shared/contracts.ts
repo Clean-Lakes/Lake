@@ -330,6 +330,8 @@ export type ExternalToolProgress = {total:number;running:number;failed:number};
 export type SessionEvent = {
 	conversationMode?: ConversationMode;
   conversationProgress?: true;
+  /** The conversation snapshot now contains the confirmed dispatch result. */
+  pilotRoutingResult?: true;
   pilotSummaryText?: {roundId:string;text:string};
   seq: number;
   sessionId: string;

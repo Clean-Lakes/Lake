@@ -58,14 +58,14 @@ function taskAcknowledgements(turn:readonly TranscriptEntry[],taskId:string) {
  return after.filter(card=>['text','message'].includes(card.type)&&card.content?.trim());
 }
 
-/** Hide the routing acknowledgement only when this turn contains the matching
- * host forwarding records and the invocation performed pure delegation. */
-export function pilotDelegationAcknowledgements(turn:readonly TranscriptEntry[]):Set<string> {
- const ids=new Set<string>();
+/** Bind UI handoff to confirmed routing and its exact forwarding records.
+ * The handoff already exists before the coordinator produces any prose. */
+export function pilotDelegationPresentation(turn:readonly TranscriptEntry[]){
+ const acknowledgements=new Set<string>(),roots=new Set<string>();
  const user=turn[0]?.message;
- if(user?.role!=='user'||turn.some(entry=>entry.action||entry.agentRun||entry.sre||entry.card?.type==='error'))return ids;
+ if(user?.role!=='user'||turn.some(entry=>entry.action||entry.agentRun||entry.sre||entry.card?.type==='error'))return {acknowledgements,roots};
  const forwards=turn.flatMap(({message})=>message?.dispatch?[message]:[]);
- if(!forwards.length)return ids;
+ if(!forwards.length)return {acknowledgements,roots};
  const cards=turn.flatMap(({card})=>card?[card]:[]);
  for(const root of new Set(cards.map(rootOf))){
   if(!root)continue;
@@ -80,10 +80,11 @@ export function pilotDelegationAcknowledgements(turn:readonly TranscriptEntry[])
    const recipients=Array.isArray(receipt.assignments)?receipt.assignments.length:1;
    return new Set(matching.map(message=>message.dispatch!.workerId)).size===recipients;
   }))continue;
+  roots.add(root);
   const tail=invocation.slice(invocation.indexOf(routes.at(-1)!)+1).filter(card=>['message','text'].includes(card.type)&&card.content?.trim());
-  if(tail.length===1)ids.add(tail[0]!.id);
+  if(tail.length===1)acknowledgements.add(tail[0]!.id);
  }
- return ids;
+ return {acknowledgements,roots};
 }
 
 export type PilotSummarySlot = {
