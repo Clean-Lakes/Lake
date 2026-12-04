@@ -124,7 +124,7 @@ function TaskEvent({call}:{call:Call}){
   </div>;
 }
 
-export function CodexActivity({items,live=false,animateInitial,reportText,cursorAvatar}:{items:CodexActivityItem[];live?:boolean;animateInitial?:boolean;reportText?:string;cursorAvatar?:LakeAvatarName}){
+export function CodexActivity({items,live=false,animateInitial,reportText,cursorAvatar,stageTextFirst=false}:{items:CodexActivityItem[];live?:boolean;animateInitial?:boolean;reportText?:string;cursorAvatar?:LakeAvatarName;stageTextFirst?:boolean}){
   const groups:(CodexActivityItem|Call[])[]=[];
   let latestProse:CodexActivityItem|undefined;
   let activeId:string|undefined;
@@ -152,7 +152,22 @@ export function CodexActivity({items,live=false,animateInitial,reportText,cursor
   }
   useLayoutEffect(()=>{previousGroups.current=keys;});
   if(!groups.length)return null;
-  return <div className="codex-activity" aria-label="专员执行记录">{groups.map(group=>{
+
+  // Some adapters send a stage's calls before its public text. Put the late
+  // text above that block without changing the call groups or their keys.
+  let rows=groups;
+  const first=groups[0]!;
+  if(stageTextFirst&&latestProse&&(Array.isArray(first)||first.kind!=='text')){
+    rows=[];
+    let start=0;
+    groups.forEach((group,index)=>{
+      if(Array.isArray(group)||group.kind!=='text')return;
+      rows.push(group,...groups.slice(start,index));
+      start=index+1;
+    });
+    rows.push(...groups.slice(start));
+  }
+  return <div className="codex-activity" aria-label="专员执行记录">{rows.map(group=>{
     if(Array.isArray(group)){
       return <ToolGroup key={keys.get(group[0]!.id)} calls={group} live={live} activeId={activeId}/>;
     }

@@ -1,4 +1,4 @@
-import {useCallback,useEffect,useLayoutEffect,useRef,useState} from 'react';
+import {useCallback,useEffect,useLayoutEffect,useRef,useState,type ReactNode} from 'react';
 import type {SessionEvent,SessionSnapshot,SpecialistReplyAuthor} from '../../shared/contracts';
 import {SpecialistExecutionProcess} from './CodexActivity';
 import {specialistActivity} from '../../shared/codex-activity';
@@ -202,7 +202,9 @@ export function PilotSpecialistReplyView({
  const toolLabel=!hasProse&&working&&!awaitingReport&&!waitingLabel?pilotSpecialistToolLabel(row,statusSnapshot):undefined;
  const thinking=!toolLabel&&moving&&row.activity.phase==='thinking'&&allowsAnimalThinking(snapshot?.ai)&&(!status||status.phase==='thinking')&&!hasProse&&projected?.card?.type!=='plan_reference';
  const inlineWait=text&&available&&!report&&!awaitingReport&&!updating?waitingLabel:undefined;
- const bodyStatus=toolLabel??label;
+ const hidePreparation=!report&&!failure&&!hasProse&&!hasActivity&&!waitingLabel&&
+  row.activity.phase==='queued'&&label==='准备处理';
+ const bodyStatus=hidePreparation?'':toolLabel??label;
  const planState=!failure&&projected?.card?.type==='plan_reference'?(projected.card.data as {state:'saved'|'writing'|'incomplete'}).state:undefined;
  const contentState:PilotReplyContentState={
   binding,
@@ -213,13 +215,21 @@ export function PilotSpecialistReplyView({
   arrive:!!text&&(report?arriveReport:working&&(!!livePacket||observed)),
  };
  const process=showsTranscript&&!planState&&<SpecialistExecutionProcess key="process" items={transcript} live={working&&visible}
-  animateInitial={livePacket||observed} report={report} cursorAvatar={working&&!awaitingReport?appearance.icon:undefined}
+  animateInitial={livePacket||observed} report={report} stageTextFirst={!report} cursorAvatar={working&&!awaitingReport?appearance.icon:undefined}
   collapse={collapseProcess} connected={available&&visible} onInspect={onInspectProcess}/>;
+ let body:ReactNode;
+ if(planState)body=<PlanReference state={planState}/>;
+ else if(!hidePreparation&&(report||!showsTranscript||proseBeforeTools)){
+  if(text)body=<PilotReplyProse text={text} active={working&&visible&&!awaitingReport} animateInitial={livePacket} cursorAvatar={working&&!awaitingReport?appearance.icon:undefined}/>;
+  else if(!report&&!awaitingReport)body=thinking
+   ?<ReplyProcessStatus><LiveTextMotionLabel active={statusMotion} glow className="pilot-specialist-thinking-label">{lakeAvatarThinking[appearance.icon].label}</LiveTextMotionLabel></ReplyProcessStatus>
+   :<ReplyProcessStatus active={statusMotion}>{bodyStatus}</ReplyProcessStatus>;
+ }
  const reply=<PilotReplyContent key="reply" state={contentState} onPresented={report?reportPresented:undefined} active={(moving||!!report&&!['failed','cancelled'].includes(row.worker.task.state))&&available&&visible}>
-   {planState?<PlanReference state={planState}/>:showsTranscript&&!report&&!proseBeforeTools?null:text?<PilotReplyProse text={text} active={working&&visible&&!awaitingReport} animateInitial={livePacket} cursorAvatar={working&&!awaitingReport?appearance.icon:undefined}/>:report||awaitingReport?null:thinking?<ReplyProcessStatus><LiveTextMotionLabel active={statusMotion} glow className="pilot-specialist-thinking-label">{lakeAvatarThinking[appearance.icon].label}</LiveTextMotionLabel></ReplyProcessStatus>:<ReplyProcessStatus active={statusMotion}>{bodyStatus}</ReplyProcessStatus>}
+   {body}
    {report&&<MessageAttachments message={report} sessionId={report.sessionId}/>}
  </PilotReplyContent>;
- const processLink=!collapseProcess&&(!showsTranscript||!!waitingLabel)&&<SpecialistProcessLink key="process-link" author={report?.author??row.author} reportId={report?.id} onInspect={onInspectProcess} live={!report&&!failure}
+ const processLink=!hidePreparation&&!collapseProcess&&(!showsTranscript||!!waitingLabel)&&<SpecialistProcessLink key="process-link" author={report?.author??row.author} reportId={report?.id} onInspect={onInspectProcess} live={!report&&!failure}
   active={statusMotion} liveStatus={showsTranscript?waitingLabel:inlineWait}/>;
  return <section className={`ai-chat-message ai-role-assistant pilot-specialist-reply${entering&&canAnimate?' reply-arrival':''}`}
   data-worker-id={row.worker.id} data-task-id={row.worker.task.taskId} data-phase={report?'settled':failure?'incomplete':row.activity.phase} data-report-id={report?.id} aria-label={`${row.author.name}的回复`}

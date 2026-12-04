@@ -5,6 +5,7 @@ import {renderToStaticMarkup} from 'react-dom/server';
 import type {Message,SessionSnapshot,SuperWorker,SuperWorkspace} from '../../shared/contracts';
 import {awaitingPilotReport,continuousPilotDispatchRows,pilotDispatchRows,pilotSpecialistBinding,pilotSpecialistPresentation,pilotSpecialistReply,type PilotSpecialistRow} from '../src/pilotSpecialistReplies';
 import {PilotSpecialistReplyView} from '../src/PilotSpecialistConversation';
+import {ReplyExecutionSource} from '../src/TaskExecutionRecords';
 import {SpecialistLiveReply} from '../src/SpecialistChannel';
 import {redundantJointReports} from '../src/pilotReportGroups';
 
@@ -19,6 +20,17 @@ const report=(row:PilotSpecialistRow,root='sdk-root'):Message=>({id:`report-${ro
 const snapshot=(row:PilotSpecialistRow,root='sdk-root'):SessionSnapshot=>({session:{id:row.worker.sessionId,projectId:row.projectId},superagent:{roleId:row.worker.roleId,task:row.worker.task},cursor:1,
  ai:{session:row.worker.sessionId,status:'running',replyStatus:'running',rootTurnId:root,turnStartedAt:at,cards:[{id:'public',type:'message',status:'running',at,content:'这是真实公开进度。',data:{root_turn_id:root}}],cardsOffset:0,totalCards:1}} as SessionSnapshot);
 const html=(row:PilotSpecialistRow,state?:SessionSnapshot)=>renderToStaticMarkup(createElement(PilotSpecialistReplyView,{row,snapshot:state}));
+
+test('a preparing specialist shows its identity without an empty execution entry',()=>{
+ const current=advance([],workspace())[0]!;
+ const row={...current,activity:{...current.activity,phase:'queued' as const,label:'准备处理'}};
+ const render=(value:PilotSpecialistRow)=>renderToStaticMarkup(createElement(ReplyExecutionSource.Provider,{
+  value:{projectId:row.projectId,connected:true},children:createElement(PilotSpecialistReplyView,{row:value}),
+ }));
+ assert.match(render(row),/服务器专员的回复/);
+ assert.doesNotMatch(render(row),/准备处理|data-specialist-process|reply-process-status/);
+ assert.match(render({...row,activity:{...row.activity,label:'等待开始'}}),/等待开始/);
+});
 
 test('both specialist surfaces keep one animal on the latest Codex prose through a tool call',()=>{
  const row=advance([],workspace())[0]!,state=snapshot(row),turnId=state.ai!.rootTurnId;

@@ -65,6 +65,18 @@ test('the live caption reflects the active call and the saved summary retains al
  assert.match(next,/正在检查服务状态/);
  assert.doesNotMatch(next,/systemctl status example|正在检查主机状态/);
 });
+test('late public stage text appears before its tool block in the conversation',()=>{
+ const items:CodexActivityItem[]=[
+  {id:'first-call',kind:'integration',text:'inspect_host',status:'completed',at},
+  {id:'first-stage',kind:'text',text:'先核对样例记录。'},
+  {id:'second-call',kind:'read',text:'fixture.yml',status:'completed',at},
+  {id:'second-stage',kind:'text',text:'再确认配置内容。'},
+ ];
+ const render=(showStages:boolean,live:boolean)=>renderToStaticMarkup(createElement(CodexActivity,{items,stageTextFirst:showStages,live}));
+ assert.match(render(true,true),/先核对样例记录。.*已检查主机状态.*再确认配置内容。.*已读取 fixture\.yml/s);
+ assert.match(render(true,false),/先核对样例记录。.*已调用 1 个工具.*再确认配置内容。.*已读取 1 个文件/s);
+ assert.match(render(false,false),/已调用 1 个工具.*先核对样例记录。.*已读取 1 个文件.*再确认配置内容。/s);
+});
 test('the latest tool selects the active glyph without animating earlier groups or history',()=>{
  const items:CodexActivityItem[]=[
    {id:'shell',kind:'command',text:'pwd',status:'running',at},
