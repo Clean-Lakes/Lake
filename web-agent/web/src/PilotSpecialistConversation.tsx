@@ -206,6 +206,8 @@ export function PilotSpecialistReplyView({
   row.activity.phase==='queued'&&label==='准备处理';
  const bodyStatus=hidePreparation?'':toolLabel??label;
  const planState=!failure&&projected?.card?.type==='plan_reference'?(projected.card.data as {state:'saved'|'writing'|'incomplete'}).state:undefined;
+ const openingStageTitle=!report&&!failure&&!hasProse&&!planState&&(working||hasActivity)
+  ?row.worker.task.title.trim():'';
  const contentState:PilotReplyContentState={
   binding,
   kind:planState?'plan':text||report?'prose':'status',id:report?.id??entry?.card?.id??'',
@@ -236,7 +238,8 @@ export function PilotSpecialistReplyView({
   onFocus={entering?()=>setEntering(false):undefined}
   onAnimationEnd={entering?event=>{if(event.target===event.currentTarget&&event.animationName==='reply-arrival')setEntering(false);}:undefined}>
   <ReplyIdentity identity={pilotIdentity} author={report?.author??row.author} showBackendName={hasActivity} authorMotion={moving?'working':'still'} nameMotion={statusMotion} onSpecialist={onSpecialist}/>
-  {taskLabel&&<small className="pilot-specialist-task-label">{taskLabel}</small>}
+  {taskLabel&&taskLabel!==openingStageTitle&&<small className="pilot-specialist-task-label">{taskLabel}</small>}
+  {openingStageTitle&&<div className="ai-markdown assistant-prose pilot-specialist-opening-stage"><p>{openingStageTitle}</p></div>}
   {report?[processLink,process,reply]:proseBeforeTools?[reply,process,processLink]:[process,reply,processLink]}
   {report&&!planState&&<ReplyActions sessionId={report.sessionId} id={report.id} text={text} createdAt={report.createdAt}/>}
   {!report&&text&&(!available||updating&&!awaitingReport)&&<small className="pilot-specialist-connection" role="status">{label}</small>}

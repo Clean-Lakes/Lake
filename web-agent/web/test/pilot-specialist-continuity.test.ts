@@ -28,8 +28,24 @@ test('a preparing specialist shows its identity without an empty execution entry
   value:{projectId:row.projectId,connected:true},children:createElement(PilotSpecialistReplyView,{row:value}),
  }));
  assert.match(render(row),/服务器专员的回复/);
- assert.doesNotMatch(render(row),/准备处理|data-specialist-process|reply-process-status/);
+ assert.doesNotMatch(render(row),/准备处理|data-specialist-process|reply-process-status|pilot-specialist-opening-stage/);
  assert.match(render({...row,activity:{...row.activity,label:'等待开始'}}),/等待开始/);
+});
+
+test('an active specialist has a real opening stage before the first tool even without a public text event',()=>{
+ const row=advance([],workspace())[0]!,state=snapshot(row),root=state.ai!.rootTurnId;
+ const title=row.worker.task.title;
+ assert.ok(html(row).includes(`<p>${title}</p>`),'the title is present before the first tool packet');
+ const calls=[{kind:'integration',id:'discovery',text:'list_mcp_tools',status:'completed',at}];
+ const data={source:'external_agent',external_agent:'claude-code',external_run_id:'run',
+  taskId:row.worker.task.executionGoalId,root_turn_id:root,codex_activity:calls};
+ state.ai!.cards=[{id:'run',type:'operation',at,status:'running',data}];
+ const process=html(row,state);
+ assert.match(process,/pilot-specialist-opening-stage"><p>读取服务器指标<\/p>.*codex-group-label">已查看 MCP 工具/s);
+ state.ai!.cards[0]={...state.ai!.cards[0]!,data:{...data,codex_activity:[...calls,{kind:'text',id:'stage-text',text:'主机已找到，接下来核对指标。'}]}};
+ const spoken=html(row,state);
+ assert.doesNotMatch(spoken,/pilot-specialist-opening-stage/);
+ assert.match(spoken,/主机已找到.*codex-group-label">已查看 MCP 工具/s);
 });
 
 test('both specialist surfaces keep one animal on the latest Codex prose through a tool call',()=>{
