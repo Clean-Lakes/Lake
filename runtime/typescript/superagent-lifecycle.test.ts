@@ -351,6 +351,8 @@ test('one message can supplement an active task and create joint new work for th
  const other={...f.role,id:'role-evidence',roleKey:'evidence',name:'资料专员'};f.store.put('superRoles',other.id,other);
  const event=await f.admit('给原检查补充日志；并请项目检查员和资料专员共同整理另一份清单。');
  f.route(event,{part_key:'old-task',action:'followup',task_id:first.taskId,role_id:f.role.id,quote:'给原检查补充日志'});
+ assert.throws(()=>f.route(event,{part_key:'combined',action:'create',title:'独立资料清单',role_id:other.id}),/separate exact quotes/);
+ assert.equal(f.store.list('superWorkers').length,1,'overlap validation rolls back the proposed task');
  const joint=f.route(event,{part_key:'new-task',action:'create',title:'独立资料清单',role_ids:[f.role.id,other.id],quote:'项目检查员和资料专员共同整理另一份清单',
   role_instructions:[{role_id:f.role.id,instruction:'整理项目部分'},{role_id:other.id,instruction:'整理资料部分'}]});
  f.settleRouter();await f.activate();
@@ -361,6 +363,40 @@ test('one message can supplement an active task and create joint new work for th
  assert.equal(f.host.workers(f.project.id).filter(w=>w.roleId===f.role.id).length,2);
  assert.equal(f.store.list<any>('superWorkers').filter(w=>w.state==='active').length,2,'the existing project capacity still applies');
  assert.equal((await f.finish(first.taskId)).completionDeferred,true);assert.deepEqual(f.aborted,[]);
+});
+
+test('one input dispatches independent outcomes to the same specialist with separate worker context',async t=>{
+ const f=await fixture(t);
+ const firstQuote='检查样例目录',secondQuote='整理已核对的文件清单';
+ const event=await f.admit(`${firstQuote}；另外${secondQuote}。`);
+ const first=f.route(event,{part_key:'directory',action:'create',title:firstQuote,quote:firstQuote,role_id:f.role.id});
+ const second=f.route(event,{part_key:'list',action:'create',title:secondQuote,quote:secondQuote,role_id:f.role.id});
+ assert.notEqual(first.taskId,second.taskId);
+ assert.notEqual(first.sessionId,second.sessionId);
+ f.settleRouter();
+ await f.activate();
+ for(const [receipt,quote] of [[first,firstQuote],[second,secondQuote]] as const){
+  const input=f.requests.find(call=>call.sessionId===receipt.sessionId)?.input;
+  assert.equal(input?.assignment.taskId,receipt.taskId);
+  assert.equal(input.originalRequirement,quote);
+  assert.equal(input.goal.userText,quote);
+  assert.equal(input.assignedDeliverable,quote);
+ }
+ const live=new Map<string,string>();
+ Object.assign(f.agents,{isRunning:(sessionId:string)=>[first.sessionId,second.sessionId].includes(sessionId),
+  steer:async(sessionId:string,input:string)=>{live.set(sessionId,JSON.parse(input).followups[0].text);return true;}});
+ const firstSupplement='目录只看今天的变更',secondSupplement='清单按名称排序';
+ const next=await f.admit(`${firstSupplement}；${secondSupplement}。`);
+ f.route(next,{part_key:'directory',action:'followup',task_id:first.taskId,quote:firstSupplement,role_id:f.role.id});
+ f.route(next,{part_key:'list',action:'followup',task_id:second.taskId,quote:secondSupplement,role_id:f.role.id});
+ f.settleRouter();
+ assert.equal(live.get(first.sessionId),firstSupplement);
+ assert.equal(live.get(second.sessionId),secondSupplement);
+ assert.equal((await f.finish(first.taskId)).completionDeferred,true);
+ f.settleWorker(first.taskId);
+ await f.activate();
+ assert.deepEqual(f.requests.filter(call=>call.sessionId===first.sessionId).at(-1)?.input.followups,[{id:next.id,text:firstSupplement}]);
+ assert.equal(f.worker(second.taskId).state,'active');
 });
 
 test('a shared supplement reaches each selected existing task once without creating or stopping work',async t=>{
