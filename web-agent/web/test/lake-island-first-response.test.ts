@@ -419,13 +419,16 @@ test('island and avatar stylesheets omit halo and route-trace clutter and keep s
   assert.match(islandCss, /\[data-island-phase="compact"\]:not\(\[data-island-collapsing="true"\]\)/);
   assert.doesNotMatch(islandCss, /lake-island-route-trace/);
   assert.match(islandCss, /\.lake-island-participant-row\[data-standby="true"\]/);
+  assert.match(islandCss, /\.pilot-active-specialist-avatar\s*\+\s*\.pilot-active-specialist-avatar\s*\{\s*margin-inline-start:\s*2px/);
   assert.match(islandCss, /@media \(prefers-reduced-motion:reduce\)/);
 
   const pilotCss = readFileSync(new URL('../src/pilotIsland.css', import.meta.url), 'utf8');
-  assert.match(pilotCss, /\.pilot-active-specialists-strip\[data-roster-mode="intake"\]/);
+  assert.match(pilotCss, /\.pilot-active-specialists-strip\[data-roster-mode="intake"\]\s+\.pilot-active-specialist-avatar\s*>\s*:first-child/);
   assert.match(pilotCss, /\.pilot-active-specialists-strip\[data-roster-mode="focus"\]/);
   assert.match(pilotCss, /@keyframes lake-island-roster-breath/);
   assert.match(pilotCss, /\.pilot-specialist-presence-dot/);
+  assert.match(pilotCss, /animation:\s*pilot-member-arrival\s+200ms[^;]*backwards/);
+  assert.doesNotMatch(pilotCss, /@keyframes pilot-member-arrival\s*\{[^}]*to\s*\{/);
   assert.doesNotMatch(pilotCss, /data-active="true"\]\s*\{[^}]*scale\(1\.06\)/);
   assert.match(pilotCss, /@media\(prefers-reduced-motion:reduce\)/);
 

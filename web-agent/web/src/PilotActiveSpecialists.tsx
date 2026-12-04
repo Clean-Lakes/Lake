@@ -23,8 +23,8 @@ export function PilotActiveSpecialists({participants, visible = true, fixedRoste
   const remaining = count - preview.length;
   const compactCount = Math.min(2, count);
   const compactRemaining = count - compactCount;
-  const preferredWidth = count ? 10 + preview.length * 18 + (remaining > 0 ? 26 : 0) : 0;
-  const compactWidth = count ? 10 + compactCount * 18 + (compactRemaining > 0 ? 26 : 0) : 0;
+  const preferredWidth = count ? 12 + preview.length * 24 + (remaining > 0 ? 26 : 0) : 0;
+  const compactWidth = count ? 12 + compactCount * 24 + (compactRemaining > 0 ? 26 : 0) : 0;
 
   useLayoutEffect(() => {
     const anchor = trigger.current;

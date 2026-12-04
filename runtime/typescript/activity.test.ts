@@ -22,6 +22,9 @@ test("live execution tracks parallel calls independently and clears at turn boun
 
 test("activity descriptions use safe business labels without repeating arbitrary tool names", () => {
   assert.equal(toolActivityLabel("inspect_host"), "正在读取服务器指标");
+  assert.equal(toolActivityLabel("mcp__lake__inspect_host"), "正在读取服务器指标");
   assert.equal(toolActivityLabel("list_assets"), "正在查找资源");
+  assert.equal(toolActivityLabel("Bash"), "正在执行命令");
+  assert.equal(toolActivityLabel("query_grafana"), "正在查询监控指标");
   assert.equal(toolActivityLabel("unknown-private-credential-path"), "正在处理任务");
 });

@@ -278,7 +278,13 @@ html.lake-windows-chrome .app-shell.has-workbench-island .terminal-session .xter
   box-shadow:0 0 0 1.5px var(--surface), inset 0 0 0 1px color-mix(in srgb,var(--border) 85%,transparent);
 }
 .lake-workbench-island.island-conversation[data-island-interactive="true"] .pilot-active-specialist-avatar + .pilot-active-specialist-avatar {
-  margin-inline-start:-6px;
+  margin-inline-start:2px;
+}
+.lake-workbench-island.island-conversation[data-island-interactive="true"] .pilot-active-specialists-strip[data-roster-mode="focus"] .pilot-active-specialist-avatar[data-active="true"] {
+  box-shadow:0 0 0 1.5px var(--surface), inset 0 0 0 1px color-mix(in srgb,var(--info) 58%,var(--border));
+}
+.lake-workbench-island.island-conversation[data-island-interactive="true"] .pilot-active-specialists-strip[data-roster-mode="focus"] .pilot-active-specialist-avatar[data-active="true"]:is([data-phase="waiting_approval"],[data-phase="waiting_input"]) {
+  box-shadow:0 0 0 1.5px var(--surface), inset 0 0 0 1px color-mix(in srgb,var(--warning) 62%,var(--border));
 }
 .lake-workbench-island.island-conversation[data-island-interactive="true"][data-island-phase="expanded"] {
   z-index:30;
