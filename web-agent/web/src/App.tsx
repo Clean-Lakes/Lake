@@ -596,6 +596,38 @@ function AppContent() {
     window.addEventListener('lake-open-updates',openUpdates);
     return ()=>window.removeEventListener('lake-open-updates',openUpdates);
   },[openWorkbenchPage]);
+  const projectShortcutRef=useRef({
+    disabled:false,
+    overlayOpen:false,
+    open:()=>{},
+    close:()=>{},
+  });
+  projectShortcutRef.current={
+    disabled:authRequired||booting||!catalog||firstRun,
+    overlayOpen:Boolean(memoryProject||bulkConfirmation||navigationDelete||dialog),
+    open:()=>openWorkbenchPage('workspace'),
+    close:closeWorkbenchConsole,
+  };
+  useEffect(()=>{
+    const shortcut=(event:KeyboardEvent)=>{
+      if(event.altKey||event.shiftKey||event.isComposing||event.repeat)return;
+      const command=/Mac/.test(navigator.platform)?event.metaKey&&!event.ctrlKey:event.ctrlKey&&!event.metaKey;
+      if(!command||event.key.toLowerCase()!=='p')return;
+      const current=projectShortcutRef.current;
+      if(current.disabled)return;
+      if(routeRef.current.view==='workspace'){
+        if(current.overlayOpen)return;
+        event.preventDefault();
+        current.close();
+        return;
+      }
+      if(document.querySelector('dialog[open],[role="dialog"]:not(dialog),.modal-scrim'))return;
+      event.preventDefault();
+      current.open();
+    };
+    window.addEventListener('keydown',shortcut);
+    return ()=>window.removeEventListener('keydown',shortcut);
+  },[]);
   const isPlansPage=(route.view==='plans'||route.returnView==='plans')&&!route.resourceId&&!!route.sessionId&&!!catalog?.sessions.some(session=>session.id===route.sessionId&&(isUserWorkspaceSession(session)||session.workspaceRole==='group'));
   const openSessionPlans=useCallback((targetSession:string)=>{
     const box=conversationRef.current;
@@ -2330,7 +2362,6 @@ function AppContent() {
     <aside className={`sidebar workspace-navigation ${mobileMenu ? "sidebar-open" : ""} ${bulkMode && !isWorkspacePage ? "is-bulk-selecting" : ""}`} aria-label="项目导航" inert={compactNavigation && !mobileMenu} aria-hidden={compactNavigation && !mobileMenu}>
       <SidebarWorkspaceNavigation projectId={sidebarProject?.id}
        contentId="lake-project-navigation"
-       projectPicker={sidebarProject ? {projects:projectList,value:sidebarProject.id,onChange:switchProject} : undefined}
        headerActions={<>{navigationSearchTrigger}{closeNavigation}</>}
        header={<>
         {bulkMode && <div className="bulk-navigation-toolbar"><button type="button" onClick={()=>{setBulkMode(false);setBulkSelected([]);}}>完成</button><span>已选 {bulkSelected.length} 项</span><button type="button" disabled={!bulkSelected.length || !!pendingOperation} onClick={() => setBulkSelected([])}>清空</button><button type="button" className="danger-text" disabled={!bulkSelected.length || !!pendingOperation} onClick={() => setBulkConfirmation(orderBulkDeletion(bulkSelected, catalog))}>删除所选</button></div>}

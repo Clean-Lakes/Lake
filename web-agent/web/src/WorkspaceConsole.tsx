@@ -93,7 +93,10 @@ export function WorkspaceConsole({dialogRef, open, page, typescriptBackend, busy
       } else {
         for (const animation of appearance.current) animation.reverse();
       }
-      search.current?.focus({preventScroll:true});
+      const initialFocus = page === 'workspace'
+        ? frame.current?.querySelector<HTMLInputElement>('#workspace-project-search')
+        : null;
+      (initialFocus ?? search.current)?.focus({preventScroll:true});
     } else {
       const animations = appearance.current;
       // Before the first painted entrance frame there is nothing to reverse.
