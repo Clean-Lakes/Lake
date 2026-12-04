@@ -32,7 +32,7 @@ test('both specialist surfaces keep one animal on the latest Codex prose through
   for(const html of [pilot,channel]){
    assert.doesNotMatch(html,/>date<\/code>/);
    assert.match(html,/aria-expanded="false"/);
-   assert.ok(html.includes(connected?'正在运行 1 条命令':'待确认 · 运行 1 条命令'));
+   assert.ok(html.includes(connected?'正在运行命令':'待确认 · 运行 1 条命令'));
    assert.equal((html.match(/class="specialist-reply-cursor"/g)??[]).length,connected?1:0);
    if(connected)assert.match(html,/class="specialist-reply-cursor-tail">录<span/);
   }
@@ -49,10 +49,25 @@ test('an Antigravity turn with only saved tool events renders the process before
    {kind:'tool',callId:'two',title:'核对记录',status:'in_progress',at},
   ],
  }}];
- assert.match(html(row,state),/已调用 1 个工具，正在调用 1 个工具/);
- assert.doesNotMatch(html(row,state),/工具调用 ·|>检查资源<|>核对记录</);
+ assert.match(html(row,state),/正在调用 核对记录/);
+ assert.doesNotMatch(html(row,state),/工具调用 ·|>检查资源<|>已调用 1 个工具</);
  const foreign={...state,ai:{...state.ai!,rootTurnId:'other-root'}};
- assert.doesNotMatch(html(row,foreign),/已调用 1 个工具|正在调用 1 个工具/);
+ assert.doesNotMatch(html(row,foreign),/正在调用 核对记录/);
+});
+
+test('tool-only activity does not replace public prose supplied separately by the same worker turn',()=>{
+ const row=advance([],workspace())[0]!,state=snapshot(row),root=state.ai!.rootTurnId;
+ state.ai!.cards.push({id:'run',type:'operation',at,status:'running',data:{
+  source:'external_agent',external_agent:'claude-code',external_run_id:'run',taskId:row.worker.task.executionGoalId,root_turn_id:root,
+  codex_activity:[{kind:'read',id:'read',text:'fixture.yml',at,status:'running'}],
+ }});
+ const markup=html(row,state);
+ assert.match(markup,/class="ai-markdown assistant-prose"/);
+ const visibleText=markup.replace(/<[^>]*>/g,'');
+ assert.match(visibleText,/这是真实公开进度[^]*正在读取 fixture\.yml/);
+ assert.equal(visibleText.split('这是真实公开进度').length-1,1);
+ state.ai!.cards.shift();
+ assert.doesNotMatch(html(row,state),/class="ai-markdown assistant-prose"/);
 });
 
 test('an observed dispatch survives an activity gap in its original slot without inventing work',()=>{

@@ -27,8 +27,8 @@ test('live and saved transcripts start with collapsed call groups in message ord
    {id:'3',kind:'text',text:'核对日志'},{id:'4',kind:'task',text:'核对巡检日志',status:'completed',at},
    {id:'5',kind:'command',text:'journalctl -u inspector -n 20',status:'running',at,output:'scan started'}];
  const html=renderToStaticMarkup(createElement(CodexActivity,{items,live:true}));
- assert.match(html,/检查服务.*已读取 1 个文件.*核对日志.*核对巡检日志.*正在运行 1 条命令/s);
- assert.doesNotMatch(html,/inspector\.yaml|journalctl|scan started|<li/);
+ assert.match(html,/检查服务.*已读取 inspector\.yaml.*核对日志.*核对巡检日志.*正在运行命令/s);
+ assert.doesNotMatch(html,/journalctl|scan started|<li/);
  assert.equal(html.match(/aria-expanded="false"/g)?.length,2);
  assert.match(html,/<div class="codex-task-event">.*?<span class="codex-task-chip">核对巡检日志<\/span>/);
  assert.equal(html.match(/class="codex-tool-group"/g)?.length,2);
@@ -41,17 +41,29 @@ test('live and saved transcripts start with collapsed call groups in message ord
  assert.match(saved,/已运行 1 条命令/);
  assert.doesNotMatch(saved,/>核对日志<|journalctl|>done</);
 });
-test('the inline summary keeps completed and unresolved calls visible while details are collapsed',()=>{
+test('the live caption reflects the active call and the saved summary retains all call states',()=>{
  const command={id:'one',kind:'command',at,status:'completed',text:'pwd'} as const;
  const labels={running:'正在运行',failed:'失败 · 运行',unknown:'待确认 · 运行',stopped:'已停止 · 运行',completed:'已运行'};
  for(const status of ['running','failed','unknown','stopped','completed'] as const){
   const items=[command,{...command,id:'two',status}];
   const html=renderToStaticMarkup(createElement(CodexActivity,{items,live:true}));
   assert.equal(html.match(/class="codex-tool-group"/g)?.length,1);
-  const label=status==='completed'?'已运行 2 条命令':`已运行 1 条命令，${labels[status]} 1 条命令`;
-  assert.ok(html.includes(`class="codex-group-label">${label}<`));
+  assert.ok(html.includes(`class="codex-group-label">${labels[status]}命令<`));
   assert.doesNotMatch(html,/data-kind="command"/);
+  const saved=renderToStaticMarkup(createElement(CodexActivity,{items}));
+  const summary=status==='completed'?'已运行 2 条命令':`已运行 1 条命令，${status==='running'?'待确认 · 运行':labels[status]} 1 条命令`;
+  assert.ok(saved.includes(`class="codex-group-label">${summary}<`));
  }
+ const steps:CodexActivityItem[]=[
+  {id:'inspect',kind:'integration',text:'inspect_host',status:'running',at},
+  {id:'command',kind:'command',text:'systemctl status example',status:'completed',at},
+ ];
+ assert.match(renderToStaticMarkup(createElement(CodexActivity,{items:steps,live:true})),/正在检查主机状态/);
+ steps[0]={...steps[0]!,kind:'integration',status:'completed',at};
+ steps[1]={...steps[1]!,kind:'command',status:'running',at};
+ const next=renderToStaticMarkup(createElement(CodexActivity,{items:steps,live:true}));
+ assert.match(next,/正在检查服务状态/);
+ assert.doesNotMatch(next,/systemctl status example|正在检查主机状态/);
 });
 test('the latest tool selects the active glyph without animating earlier groups or history',()=>{
  const items:CodexActivityItem[]=[
@@ -62,7 +74,7 @@ test('the latest tool selects the active glyph without animating earlier groups 
  const live=renderToStaticMarkup(createElement(CodexActivity,{items,live:true}));
  assert.equal(live.match(/class="codex-operation-icon"[^>]*data-active="true"/g)?.length,1);
  assert.match(live,/class="codex-operation-icon" data-glyph="local" data-active="true"/);
- assert.match(live,/codex-operation-scan.*正在执行 1 次桌面操作/s);
+ assert.match(live,/codex-operation-scan.*正在执行桌面操作/s);
  assert.doesNotMatch(live,/codex-operation-prompt/);
  assert.doesNotMatch(renderToStaticMarkup(createElement(CodexActivity,{items})),/codex-operation-scan|data-active="true"/);
 });

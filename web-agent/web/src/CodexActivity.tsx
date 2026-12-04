@@ -9,23 +9,39 @@ import {PilotReportFold} from './PilotReportFold';
 import {PilotCoordinationRecords,ReplyFooter,ReplyProcessContext} from './ReplyFooter';
 import {ExecutionDetailsOpen} from './InlineExecutionRecords';
 import {specialistElapsed} from './replyDurationState';
+import {shellDescription,toolLabels} from './activity';
 
 type Call=Exclude<CodexActivityItem,{kind:'text'}>;
-type ActionPresentation={verb:string;unit:string;glyph:GlyphName};
+type ActionPresentation={verb:string;unit:string;glyph:GlyphName;fallback:string};
 const actions:Record<CodexAction,ActionPresentation>={
-  command:{verb:'运行',unit:'条命令',glyph:'lakeTerminal'},
-  read:{verb:'读取',unit:'个文件',glyph:'lakeFile'},
-  edit:{verb:'编辑',unit:'个文件',glyph:'edit'},
-  integration:{verb:'调用',unit:'个工具',glyph:'lakeNetwork'},
-  task:{verb:'更新',unit:'项任务',glyph:'listTasks'},
+  command:{verb:'运行',unit:'条命令',glyph:'lakeTerminal',fallback:'运行命令'},
+  read:{verb:'读取',unit:'个文件',glyph:'lakeFile',fallback:'读取文件'},
+  edit:{verb:'编辑',unit:'个文件',glyph:'edit',fallback:'编辑文件'},
+  integration:{verb:'调用',unit:'个工具',glyph:'lakeNetwork',fallback:'调用工具'},
+  task:{verb:'更新',unit:'项任务',glyph:'listTasks',fallback:'更新任务'},
 };
-const desktop:ActionPresentation={verb:'执行',unit:'次桌面操作',glyph:'local'};
+const desktop:ActionPresentation={verb:'执行',unit:'次桌面操作',glyph:'local',fallback:'执行桌面操作'};
 const actionFor=(call:Call)=>call.kind==='integration'&&call.displayTarget==='desktop'?desktop:actions[call.kind];
 
-function callVerb(call:Call,live:boolean){
-  const prefix=call.status==='running'?(live?'正在':'待确认 · '):call.status==='completed'?'已':
+function callPrefix(call:Call,live:boolean){
+  return call.status==='running'?(live?'正在':'待确认 · '):call.status==='completed'?'已':
     call.status==='failed'?'失败 · ':call.status==='stopped'?'已停止 · ':'待确认 · ';
-  return prefix+actionFor(call).verb;
+}
+
+function callVerb(call:Call,live:boolean){
+  return callPrefix(call,live)+actionFor(call).verb;
+}
+
+function liveCallLabel(call:Call){
+  const action=actionFor(call),prefix=callPrefix(call,true);
+  if(call.kind==='command')return prefix+(shellDescription(call.text)??action.fallback);
+  if(action===desktop)return prefix+action.fallback;
+  const target=call.text.trim().split(/\r?\n/,1)[0]?.trim();
+  if(!target||target==='内容已隐藏'||target===action.fallback)return prefix+action.fallback;
+  const known=call.kind==='integration'&&Object.hasOwn(toolLabels,target)?toolLabels[target]:undefined;
+  if(known)return prefix+known;
+  const name=call.kind==='read'||call.kind==='edit'?target.split(/[/\\]/).filter(Boolean).at(-1)??target:target;
+  return `${prefix}${action.verb} ${name}`;
 }
 
 function groupLabel(calls:Call[],live:boolean){
@@ -64,7 +80,7 @@ function ToolGroup({calls,live,activeId}:{calls:Call[];live:boolean;activeId?:st
     scroll.follower.jump();
     return ()=>{scroll.dispose();body.style.removeProperty('block-size');};
   },[details]);
-  const label=groupLabel(calls,live);
+  const label=live?liveCallLabel(featured):groupLabel(calls,false);
   return <div className="codex-tool-group">
     <button type="button" title={label} aria-expanded={open} aria-controls={bodyId} className="codex-group-toggle" onClick={()=>setDetails(open?'closed':live?'live':'saved')}>
       <OperationIcon call={featured} active={featured.id===activeId}/>

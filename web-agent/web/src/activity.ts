@@ -84,7 +84,7 @@ export function formatElapsed(seconds: number): string {
 }
 
 /** Describe recognizable executed commands, never echo their contents into the summary. */
-function shellDescription(command:unknown):string|undefined {
+export function shellDescription(command:unknown):string|undefined {
  if(typeof command!=="string")return;
  // Only executable positions count: `echo uname` is not a system inspection.
  const prefix="(?:^|[\\n;]|&&|\\|\\|)\\s*(?:sudo\\s+)?";

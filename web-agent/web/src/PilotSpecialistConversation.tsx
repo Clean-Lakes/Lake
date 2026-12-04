@@ -186,6 +186,8 @@ export function PilotSpecialistReplyView({
  const hasActivity=transcript.some(item=>item.kind!=='text');
  const hasTranscriptProse=transcript.some(item=>item.kind==='text'&&!!item.text.trim());
  const showsTranscript=!failure&&(hasActivity||!report&&hasTranscriptProse);
+ // Some saved invocations have a separate public reply beside a tool-only timeline.
+ const proseBeforeTools=!report&&showsTranscript&&!hasTranscriptProse&&!!text.trim();
  const collapseProcess=hasActivity&&!!report&&!!text.trim();
  const hasProse=!!text.trim()||hasTranscriptProse;
  const statusMotion=working&&visible&&!awaitingReport&&status?.phase!=='settled';
@@ -214,7 +216,7 @@ export function PilotSpecialistReplyView({
   animateInitial={livePacket||observed} report={report} cursorAvatar={working&&!awaitingReport?appearance.icon:undefined}
   collapse={collapseProcess} connected={available&&visible} onInspect={onInspectProcess}/>;
  const reply=<PilotReplyContent key="reply" state={contentState} onPresented={report?reportPresented:undefined} active={(moving||!!report&&!['failed','cancelled'].includes(row.worker.task.state))&&available&&visible}>
-   {planState?<PlanReference state={planState}/>:showsTranscript&&!report?null:text?<PilotReplyProse text={text} active={working&&visible&&!awaitingReport} animateInitial={livePacket} cursorAvatar={working&&!awaitingReport?appearance.icon:undefined}/>:report||awaitingReport?null:thinking?<ReplyProcessStatus><LiveTextMotionLabel active={statusMotion} glow className="pilot-specialist-thinking-label">{lakeAvatarThinking[appearance.icon].label}</LiveTextMotionLabel></ReplyProcessStatus>:<ReplyProcessStatus active={statusMotion}>{bodyStatus}</ReplyProcessStatus>}
+   {planState?<PlanReference state={planState}/>:showsTranscript&&!report&&!proseBeforeTools?null:text?<PilotReplyProse text={text} active={working&&visible&&!awaitingReport} animateInitial={livePacket} cursorAvatar={working&&!awaitingReport?appearance.icon:undefined}/>:report||awaitingReport?null:thinking?<ReplyProcessStatus><LiveTextMotionLabel active={statusMotion} glow className="pilot-specialist-thinking-label">{lakeAvatarThinking[appearance.icon].label}</LiveTextMotionLabel></ReplyProcessStatus>:<ReplyProcessStatus active={statusMotion}>{bodyStatus}</ReplyProcessStatus>}
    {report&&<MessageAttachments message={report} sessionId={report.sessionId}/>}
  </PilotReplyContent>;
  const processLink=!collapseProcess&&(!showsTranscript||!!waitingLabel)&&<SpecialistProcessLink key="process-link" author={report?.author??row.author} reportId={report?.id} onInspect={onInspectProcess} live={!report&&!failure}
@@ -225,7 +227,7 @@ export function PilotSpecialistReplyView({
   onAnimationEnd={entering?event=>{if(event.target===event.currentTarget&&event.animationName==='reply-arrival')setEntering(false);}:undefined}>
   <ReplyIdentity identity={pilotIdentity} author={report?.author??row.author} showBackendName={hasActivity} authorMotion={moving?'working':'still'} nameMotion={statusMotion} onSpecialist={onSpecialist}/>
   {taskLabel&&<small className="pilot-specialist-task-label">{taskLabel}</small>}
-  {report?[processLink,process,reply]:[process,reply,processLink]}
+  {report?[processLink,process,reply]:proseBeforeTools?[reply,process,processLink]:[process,reply,processLink]}
   {report&&!planState&&<ReplyActions sessionId={report.sessionId} id={report.id} text={text} createdAt={report.createdAt}/>}
   {!report&&text&&(!available||updating&&!awaitingReport)&&<small className="pilot-specialist-connection" role="status">{label}</small>}
  </section>;
