@@ -1,11 +1,12 @@
 import {useId, useLayoutEffect, useRef, useState, type CSSProperties} from 'react';
 import {createPortal} from 'react-dom';
+import type {LakeIslandRosterMode} from './lakeIslandStage';
 import {SuperRoleAvatar} from './SuperRoleAvatar';
 import {useTerminalPopover} from './useTerminalPopover';
 import type {PilotParticipant} from './superPilotActivity';
 
-export function PilotActiveSpecialists({participants, visible = true, fixedRoster = false, popover}: {
-  participants: readonly PilotParticipant[]; visible?: boolean; fixedRoster?: boolean;
+export function PilotActiveSpecialists({participants, visible = true, fixedRoster = false, rosterMode = 'idle', popover}: {
+  participants: readonly PilotParticipant[]; visible?: boolean; fixedRoster?: boolean; rosterMode?: LakeIslandRosterMode;
   popover?: {open:boolean;onOpenChange:(open:boolean)=>void};
 }) {
   const [localOpen, setLocalOpen] = useState(false);
@@ -62,10 +63,13 @@ export function PilotActiveSpecialists({participants, visible = true, fixedRoste
       {count > 0 && <button ref={trigger} type="button" className="pilot-active-specialists-trigger" title={names} disabled={!expanded}
         aria-label={fixedRoster?`查看群组成员：${names}`:`查看参与协作的 ${count} 位专员：${names}`} aria-haspopup="dialog" aria-expanded={open && expanded}
         aria-controls={open && expanded ? id : undefined} onClick={() => setOpen(!open)}>
-        <span className="pilot-active-specialists-strip" aria-hidden="true">
-          {preview.map(person => <span className="pilot-active-specialist-avatar" key={person.key}>
-            <SuperRoleAvatar roleId={person.roleId} name={person.name} avatarId={person.avatarId} motion={expanded && person.moving ? 'working' : 'still'} size={20}/>
-          </span>)}
+        <span className="pilot-active-specialists-strip" data-roster-mode={rosterMode !== 'idle' ? rosterMode : undefined} aria-hidden="true">
+          {preview.map(person => {
+            const focused = person.moving || person.phase === 'waiting_approval' || person.phase === 'waiting_input';
+            return <span className="pilot-active-specialist-avatar" key={person.key} data-active={focused || undefined}>
+              <SuperRoleAvatar roleId={person.roleId} name={person.name} avatarId={person.avatarId} motion={expanded && person.moving ? 'working' : 'still'} size={20}/>
+            </span>;
+          })}
           {remaining > 0 && <span className="pilot-active-specialists-count">+{remaining}</span>}
           {compactRemaining > 0 && <span className="pilot-active-specialists-count" data-compact>+{compactRemaining}</span>}
         </span>

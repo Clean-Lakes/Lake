@@ -1,0 +1,320 @@
+import assert from 'node:assert/strict';
+import {readFileSync} from 'node:fs';
+import test from 'node:test';
+import {createElement} from 'react';
+import {renderToStaticMarkup} from 'react-dom/server';
+import type {PilotParticipant, SuperPilotActivity} from '../src/superPilotActivity';
+import {deriveLakeIslandPresentation} from '../src/lakeIslandStage';
+import {LakeIslandCompactLive, LakeIslandDrawer} from '../src/LakeIslandDrawer';
+import {PilotActiveSpecialists} from '../src/PilotActiveSpecialists';
+
+const standbyRoster: PilotParticipant[] = [
+  {key: 'release', roleId: 'release', name: '发布专员', detail: '', moving: false},
+  {key: 'ops', roleId: 'ops', name: '运维专员', detail: '', moving: false},
+];
+
+test('deriveLakeIslandPresentation transitions cleanly across idle, intake, working, waiting, summarizing, and non-pilot sessions', () => {
+  const nonPilot = deriveLakeIslandPresentation({
+    selectedSuperPilot: false,
+    pilotHeaderActivity: null,
+    avatarState: 'running',
+    fallbackMotion: 'working',
+    sessionStatus: 'investigating',
+    participants: standbyRoster,
+    hasSpecialists: true,
+  });
+  assert.deepEqual(nonPilot, {
+    stage: 'idle',
+    dropletLeading: false,
+    dropletMotion: 'working',
+    rosterMode: 'idle',
+  });
+
+  const idle = deriveLakeIslandPresentation({
+    selectedSuperPilot: true,
+    pilotHeaderActivity: null,
+    avatarState: 'idle',
+    fallbackMotion: 'idle',
+    sessionStatus: 'completed',
+    participants: standbyRoster,
+    hasSpecialists: true,
+  });
+  assert.deepEqual(idle, {
+    stage: 'idle',
+    dropletLeading: false,
+    dropletMotion: 'idle',
+    rosterMode: 'idle',
+  });
+
+  const intakeWithSpecialists = deriveLakeIslandPresentation({
+    selectedSuperPilot: true,
+    pilotHeaderActivity: null,
+    avatarState: 'running',
+    fallbackMotion: 'working',
+    sessionStatus: 'investigating',
+    participants: standbyRoster,
+    hasSpecialists: true,
+  });
+  assert.deepEqual(intakeWithSpecialists, {
+    stage: 'intake',
+    dropletLeading: true,
+    dropletMotion: 'working',
+    compactSummary: '正在分派…',
+    rosterMode: 'intake',
+  });
+
+  const intakeSolo = deriveLakeIslandPresentation({
+    selectedSuperPilot: true,
+    pilotHeaderActivity: null,
+    avatarState: 'running',
+    fallbackMotion: 'working',
+    sessionStatus: 'investigating',
+    participants: [],
+    hasSpecialists: false,
+  });
+  assert.deepEqual(intakeSolo, {
+    stage: 'intake',
+    dropletLeading: true,
+    dropletMotion: 'working',
+    compactSummary: '正在处理…',
+    rosterMode: 'idle',
+  });
+
+  const activeParticipants: PilotParticipant[] = [
+    {key: 'release', roleId: 'release', name: '发布专员', detail: '正在查询今天的发布单', phase: 'tool', moving: true},
+    {key: 'ops', roleId: 'ops', name: '运维专员', detail: '', moving: false},
+  ];
+  const workingActivity: SuperPilotActivity = {
+    status: 'investigating',
+    label: '发布专员：正在查询今天的发布单',
+    phase: 'tool',
+    animated: true,
+    motion: 'working',
+    workerCount: 1,
+    participants: activeParticipants,
+  };
+  const working = deriveLakeIslandPresentation({
+    selectedSuperPilot: true,
+    pilotHeaderActivity: workingActivity,
+    avatarState: 'running',
+    fallbackMotion: 'working',
+    sessionStatus: 'investigating',
+    participants: activeParticipants,
+    hasSpecialists: true,
+  });
+  assert.deepEqual(working, {
+    stage: 'working',
+    dropletLeading: false,
+    dropletMotion: 'still',
+    compactSummary: '发布专员 · 正在查询今天的发布单',
+    rosterMode: 'focus',
+  });
+
+  const prepParticipants: PilotParticipant[] = [
+    {key: 'release', roleId: 'release', name: '发布专员', detail: '准备处理', phase: 'thinking', moving: true},
+  ];
+  const prepWorking = deriveLakeIslandPresentation({
+    selectedSuperPilot: true,
+    pilotHeaderActivity: {...workingActivity, participants: prepParticipants},
+    avatarState: 'running',
+    fallbackMotion: 'working',
+    sessionStatus: 'investigating',
+    participants: prepParticipants,
+    hasSpecialists: true,
+  });
+  assert.equal(prepWorking.compactSummary, '发布专员 · 处理中');
+
+  const approvalParticipants: PilotParticipant[] = [
+    {key: 'release', roleId: 'release', name: '发布专员', detail: '等待确认发布单', phase: 'waiting_approval', moving: false, approvalWorkerId: 'w1'},
+    {key: 'ops', roleId: 'ops', name: '运维专员', detail: '', moving: false},
+  ];
+  const waitingApproval = deriveLakeIslandPresentation({
+    selectedSuperPilot: true,
+    pilotHeaderActivity: {...workingActivity, status: 'waiting_approval', phase: 'waiting_approval', animated: false, motion: 'still', participants: approvalParticipants},
+    avatarState: 'waiting',
+    fallbackMotion: 'still',
+    sessionStatus: 'waiting_approval',
+    participants: approvalParticipants,
+    hasSpecialists: true,
+  });
+  assert.deepEqual(waitingApproval, {
+    stage: 'waiting',
+    dropletLeading: false,
+    dropletMotion: 'still',
+    compactSummary: '发布专员 · 待确认',
+    rosterMode: 'focus',
+  });
+
+  const inputParticipants: PilotParticipant[] = [
+    {key: 'release', roleId: 'release', name: '发布专员', detail: '等待你补充信息', phase: 'waiting_input', moving: false},
+  ];
+  const waitingInput = deriveLakeIslandPresentation({
+    selectedSuperPilot: true,
+    pilotHeaderActivity: {...workingActivity, status: 'waiting_approval', phase: 'waiting_input', animated: false, motion: 'still', participants: inputParticipants},
+    avatarState: 'waiting',
+    fallbackMotion: 'still',
+    sessionStatus: 'waiting_approval',
+    participants: inputParticipants,
+    hasSpecialists: true,
+  });
+  assert.equal(waitingInput.compactSummary, '发布专员 · 等待补充');
+
+  const summarizing = deriveLakeIslandPresentation({
+    selectedSuperPilot: true,
+    pilotHeaderActivity: {...workingActivity, phase: 'summarizing', label: 'Pilot 正在汇总专员报告'},
+    avatarState: 'running',
+    fallbackMotion: 'working',
+    sessionStatus: 'investigating',
+    participants: standbyRoster,
+    hasSpecialists: true,
+  });
+  assert.deepEqual(summarizing, {
+    stage: 'summarizing',
+    dropletLeading: true,
+    dropletMotion: 'working',
+    compactSummary: '汇总结果…',
+    rosterMode: 'idle',
+  });
+});
+
+test('LakeIslandCompactLive renders stage-aware copy, spinner, shield, and preserves legacy dots markup', () => {
+  const intakeHtml = renderToStaticMarkup(createElement(LakeIslandCompactLive, {
+    active: true,
+    resetKey: 's1',
+    label: '处理中',
+    stage: 'intake',
+    summary: '正在分派…',
+  }));
+  assert.match(intakeHtml, /data-stage="intake"/);
+  assert.match(intakeHtml, /class="lake-island-compact-divider"/);
+  assert.match(intakeHtml, /class="lake-island-compact-text" data-shimmer="true">正在分派…</);
+  assert.match(intakeHtml, /class="lake-island-elapsed">00:00</);
+  assert.match(intakeHtml, /class="lake-island-spinner"/);
+
+  const workingHtml = renderToStaticMarkup(createElement(LakeIslandCompactLive, {
+    active: true,
+    resetKey: 's1',
+    label: '发布专员：正在查询今天的发布单',
+    stage: 'working',
+    summary: '发布专员 · 正在查询今天的发布单',
+  }));
+  assert.match(workingHtml, /data-stage="working"/);
+  assert.match(workingHtml, /data-shimmer="true">发布专员 · 正在查询今天的发布单</);
+  assert.doesNotMatch(workingHtml, /class="lake-island-elapsed"/);
+  assert.match(workingHtml, /class="lake-island-spinner"/);
+
+  const waitingHtml = renderToStaticMarkup(createElement(LakeIslandCompactLive, {
+    active: false,
+    resetKey: 's1',
+    label: '等待确认',
+    stage: 'waiting',
+    summary: '发布专员 · 待确认',
+  }));
+  assert.match(waitingHtml, /data-stage="waiting"/);
+  assert.doesNotMatch(waitingHtml, /data-shimmer="true"/);
+  assert.doesNotMatch(waitingHtml, /lake-island-spinner/);
+  assert.match(waitingHtml, /class="lake-island-compact-mark" data-stage="waiting"/);
+
+  const summaryHtml = renderToStaticMarkup(createElement(LakeIslandCompactLive, {
+    active: true,
+    resetKey: 's1',
+    label: 'Pilot 正在汇总专员报告',
+    stage: 'summarizing',
+    summary: '汇总结果…',
+  }));
+  assert.match(summaryHtml, /data-stage="summarizing"/);
+  assert.match(summaryHtml, />汇总结果…</);
+  assert.match(summaryHtml, /class="lake-island-spinner"/);
+});
+
+test('LakeIslandDrawer and PilotActiveSpecialists reflect intake, handoff, standby, waiting, and summarizing states', () => {
+  const intakeDrawer = renderToStaticMarkup(createElement(LakeIslandDrawer, {
+    title: '发布工作群',
+    statusLabel: '处理中',
+    elapsedLabel: '00:02',
+    stage: 'intake',
+    pilot: true,
+    running: true,
+    stoppable: true,
+    participants: standbyRoster,
+    onStop() {},
+    onClose() {},
+  }));
+  assert.match(intakeDrawer, /data-lake-island-stage="intake"/);
+  assert.match(intakeDrawer, /Lake 正在理解需求并分派/);
+  assert.match(intakeDrawer, /已耗时 00:02/);
+  assert.match(intakeDrawer, /data-role="coordinator"[^>]*data-motion="working"/);
+  assert.match(intakeDrawer, /停止全部任务/);
+
+  const workingParticipants: PilotParticipant[] = [
+    {key: 'release', roleId: 'release', name: '发布专员', detail: '正在查询今天的发布单', phase: 'tool', moving: true},
+    {key: 'ops', roleId: 'ops', name: '运维专员', detail: '', moving: false},
+  ];
+  const workingDrawer = renderToStaticMarkup(createElement(LakeIslandDrawer, {
+    title: '发布工作群',
+    statusLabel: '发布专员：正在查询今天的发布单',
+    elapsedLabel: '00:14',
+    stage: 'working',
+    pilot: true,
+    running: true,
+    participants: workingParticipants,
+    onClose() {},
+  }));
+  assert.match(workingDrawer, /data-lake-island-stage="working"/);
+  assert.match(workingDrawer, /class="lake-island-route-trace"/);
+  assert.match(workingDrawer, /Lake 已分派/);
+  assert.match(workingDrawer, /data-role="coordinator"[^>]*data-motion="still"/);
+  assert.match(workingDrawer, /data-standby="true"/);
+
+  const summaryParticipants: PilotParticipant[] = [
+    {key: 'release', roleId: 'release', name: '发布专员', detail: '报告已送达', phase: 'reported', moving: false},
+  ];
+  const summaryDrawer = renderToStaticMarkup(createElement(LakeIslandDrawer, {
+    title: '发布工作群',
+    statusLabel: 'Pilot 正在汇总专员报告',
+    elapsedLabel: '00:52',
+    stage: 'summarizing',
+    pilot: true,
+    running: true,
+    participants: summaryParticipants,
+    onClose() {},
+  }));
+  assert.match(summaryDrawer, /data-lake-island-stage="summarizing"/);
+  assert.match(summaryDrawer, /Lake 正在汇总 1 份专员报告/);
+  assert.match(summaryDrawer, /data-role="coordinator"[^>]*data-motion="working"/);
+
+  const intakeStrip = renderToStaticMarkup(createElement(PilotActiveSpecialists, {
+    participants: standbyRoster,
+    rosterMode: 'intake',
+    fixedRoster: true,
+  }));
+  assert.match(intakeStrip, /data-roster-mode="intake"/);
+  assert.doesNotMatch(intakeStrip, /data-active="true"/);
+
+  const focusStrip = renderToStaticMarkup(createElement(PilotActiveSpecialists, {
+    participants: workingParticipants,
+    rosterMode: 'focus',
+    fixedRoster: true,
+  }));
+  assert.match(focusStrip, /data-roster-mode="focus"/);
+  assert.match(focusStrip, /data-active="true"/);
+});
+
+test('island and avatar stylesheets include stage halo, shimmer, roster focus, and reduced-motion rules', () => {
+  const islandCss = readFileSync(new URL('../src/workbenchIsland.css', import.meta.url), 'utf8');
+  assert.match(islandCss, /\.lake-island-compact-text\[data-shimmer="true"\]/);
+  assert.match(islandCss, /\.lake-island-route-trace/);
+  assert.match(islandCss, /\.lake-island-participant-row\[data-standby="true"\]/);
+  assert.match(islandCss, /@media \(prefers-reduced-motion:reduce\)/);
+
+  const pilotCss = readFileSync(new URL('../src/pilotIsland.css', import.meta.url), 'utf8');
+  assert.match(pilotCss, /\.pilot-active-specialists-strip\[data-roster-mode="intake"\]/);
+  assert.match(pilotCss, /\.pilot-active-specialists-strip\[data-roster-mode="focus"\]/);
+  assert.match(pilotCss, /@media\(prefers-reduced-motion:reduce\)/);
+
+  const avatarCss = readFileSync(new URL('../src/specialistAvatars.css', import.meta.url), 'utf8');
+  assert.match(avatarCss, /\[data-lake-island-stage="intake"\]/);
+  assert.match(avatarCss, /\[data-lake-island-stage="summarizing"\]/);
+  assert.match(avatarCss, /@keyframes lake-pilot-halo/);
+  assert.match(avatarCss, /@media \(prefers-reduced-motion:reduce\)/);
+});

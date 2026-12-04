@@ -22,6 +22,7 @@ import {useMenuMotion} from './useMenuMotion';
 import {WorkbenchIsland,useWideWorkbench,type WorkbenchIslandHeaderControls} from './WorkbenchIsland';
 import {ConversationComposer,ConversationDock,ConversationHeader,ConversationPane,ConversationSendButton} from './ConversationView';
 import {LakeIslandCompactLive,LakeIslandDrawer} from './LakeIslandDrawer';
+import {deriveLakeIslandPresentation} from './lakeIslandStage';
 import {useInspectorWindow} from './inspectorWindow';
 import {inspectorExitMs,retainConversation,SessionInspectorProvider,useSessionInspector} from './SessionInspectorContext';
 import {SessionInspector} from './SessionInspector';
@@ -2136,12 +2137,25 @@ function AppContent() {
   const detachedConversation=sessionHeader&&!compactNavigation;
   const sharedIsland=detachedConversation&&wideWorkbench;
   const dockedConversation=detachedConversation&&!terminalVisible;
+  const hasProjectSpecialists=!!((selectedChatGroup?.members?.length??0)>0||(pilotWorkspace.workspace?.channels?.length??0)>0);
+  const fallbackAvatarMotion=pilotHeaderActivity?.motion??conversationAvatarMotion(avatarActivity?.state??'idle',activeSnapshot?.superagent?.task?.state??selectedSuperWorker?.task.state);
+  const lakeIsland=deriveLakeIslandPresentation({
+    selectedSuperPilot:!!selectedSuperPilot,
+    pilotHeaderActivity,
+    avatarState:avatarActivity?.state,
+    fallbackMotion:fallbackAvatarMotion,
+    sessionStatus:superHeaderPresentation?.status??selectedSession?.status,
+    participants:pilotParticipants??[],
+    hasSpecialists:hasProjectSpecialists,
+  });
+  const activeCompactStage=lakeIsland.stage!=='idle'?lakeIsland.stage:undefined;
   const islandRunning=!!(sessionHeader&&(pilotHeaderActivity?.animated??(avatarActivity?.state==='running')));
   const headerSweep=sessionHeader&&<HeaderSweep key={`sweep-${selectedSession.id}`} active={pilotHeaderActivity?.animated??(avatarActivity?.state==='running')}/>;
+  const lakeIslandStageTone=lakeIsland.stage==='waiting'?'attention':lakeIsland.stage==='idle'?undefined:'active';
   const pilotTone=sessionHeader&&selectedSuperPilot&&!headerPilot&&!headerPilotMode?
-    sessionBadgeState(superHeaderPresentation?.status??selectedSession.status,superHeaderPresentation?.label).tone:undefined;
-  const islandCompactNormal=detachedConversation&&selectedSuperPilot&&islandRunning&&!headerPilot&&!headerPilotMode
-    ?<LakeIslandCompactLive active={islandRunning} resetKey={selectedSession?.id} label={superHeaderPresentation?.label??'处理中'}/>
+    (lakeIslandStageTone??sessionBadgeState(superHeaderPresentation?.status??selectedSession.status,superHeaderPresentation?.label).tone):undefined;
+  const islandCompactNormal=detachedConversation&&selectedSuperPilot&&activeCompactStage&&!headerPilot&&!headerPilotMode
+    ?<LakeIslandCompactLive active={activeCompactStage==='intake'||activeCompactStage==='working'||activeCompactStage==='summarizing'} resetKey={selectedSession?.id} label={superHeaderPresentation?.label??lakeIsland.compactSummary??'处理中'} stage={activeCompactStage} summary={lakeIsland.compactSummary}/>
     :(selectedSession?<SessionStateBadge session={selectedSession} {...superHeaderPresentation} iconOnly={selectedSuperPilot}/>:null);
   const mobileNavigation=<button className="icon-button mobile-only" aria-label="打开项目导航" onClick={()=>setMobileMenu(true)}><Glyph name="menu" size={21}/></button>;
   const workspaceHeading=(controls?:WorkbenchIslandHeaderControls)=>selectedResource?.kind==='grafana'
@@ -2150,17 +2164,17 @@ function AppContent() {
       <button type="button" className="crumb-project grafana-project-crumb" title="返回工作台"
         onClick={()=>navigate({sessionId,resourceId:null})}>{projectList.find(project=>project.id===selectedResource.projectId)?.name??"项目"}</button>
     </div></header>
-    :<ConversationHeader controls={controls} sessionId={sessionId??undefined} tone={pilotTone} navigation={mobileNavigation}
+    :<ConversationHeader controls={controls} sessionId={sessionId??undefined} tone={pilotTone} stage={activeCompactStage} navigation={mobileNavigation}
       glass={sessionHeader&&!detachedConversation} activity={!detachedConversation&&headerSweep}
       title={superHeaderIdentity&&!selectedSuperPilot?selectedRoleName:headerTitle} titleHint={headerTitle}
       projectCrumb={!sessionHeader&&<><Glyph name="panel" size={17}/><span className="crumb-project">{projectList.find(project=>project.id===(selectedResource?.projectId??selectedSession?.projectId))?.name??"项目"}</span><span className="crumb-slash">/</span></>}
       avatar={superHeaderIdentity
-        ?<SuperRoleAvatar name={selectedRoleName} roleId={selectedRoleId} pilot={!!selectedSuperPilot} size={20} motion={pilotHeaderActivity?.motion??conversationAvatarMotion(avatarActivity?.state??'idle',activeSnapshot?.superagent?.task?.state??selectedSuperWorker?.task.state)}/>
+        ?<SuperRoleAvatar name={selectedRoleName} roleId={selectedRoleId} pilot={!!selectedSuperPilot} size={20} motion={selectedSuperPilot?lakeIsland.dropletMotion:fallbackAvatarMotion}/>
         :<Glyph name={selectedResource?selectedResource.kind==='ssh'?'server':selectedResource.kind:selectedSession?selectedSession.icon??'chat':'document'} size={15}/>}
       identityDetail={superHeaderIdentity&&!selectedSuperPilot&&<AgentBackendLogo backend={selectedAgentBackend}/>}
-      roster={pilotParticipants?{participants:pilotParticipants,visible:showPilotParticipants,fixedRoster:isChatGroup}:undefined}
+      roster={pilotParticipants?{participants:pilotParticipants,visible:showPilotParticipants,fixedRoster:isChatGroup,rosterMode:lakeIsland.rosterMode}:undefined}
       state={sessionHeader?{model:headerPilot,mode:headerPilotMode,status:headerPilot?.status==='paused'?'idle':currentSessionStatus,normal:islandCompactNormal,
-        details:!(detachedConversation&&selectedSuperPilot&&islandRunning)?{available:!!inspectorAvailable,open:inspectorOpen,toggle:()=>inspectorOpen?inspector.close():reopenInspector()}:undefined,
+        details:!(detachedConversation&&selectedSuperPilot&&(islandRunning||!!activeCompactStage))?{available:!!inspectorAvailable,open:inspectorOpen,toggle:()=>inspectorOpen?inspector.close():reopenInspector()}:undefined,
         inlineExecution:conversationMode==='conversation',
         onInspect:targetId=>{
           if(!activeSnapshot||!headerPilot)return;
@@ -2471,6 +2485,7 @@ function AppContent() {
         projectName={projectList.find(project=>project.id===selectedSession.projectId)?.name}
         statusLabel={superHeaderPresentation?.label??sessionLabels[selectedSession.status]}
         tone={pilotTone}
+        stage={selectedSuperPilot?lakeIsland.stage:undefined}
         pilot={!!selectedSuperPilot}
         running={pilotHeaderActivity?.animated??(avatarActivity?.state==='running')}
         waiting={(superHeaderPresentation?.status??selectedSession.status)==='waiting_approval'}

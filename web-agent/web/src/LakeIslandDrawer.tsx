@@ -1,6 +1,8 @@
 import {useEffect, useState} from 'react';
 import type {SpecialistChannelInfo} from '../../shared/contracts';
 import type {ExternalAgentStatus} from '../../shared/external-agents';
+import {Glyph} from './Icons';
+import type {LakeIslandStage} from './lakeIslandStage';
 import {SuperRoleAvatar} from './SuperRoleAvatar';
 import type {PilotParticipant} from './superPilotActivity';
 
@@ -33,12 +35,39 @@ export function useIslandElapsed(active: boolean, resetKey = 'default'): string 
   return formatElapsed(elapsedSec);
 }
 
-/** Compact pill status widget showing bouncing three-dot bubble and ticking elapsed time. */
-export function LakeIslandCompactLive({active, resetKey, label}: {active: boolean; resetKey?: string; label: string}) {
-  const elapsed = useIslandElapsed(active, resetKey);
-  return <span className="lake-island-compact-live">
-    <span className="lake-island-dots" role="img" aria-label={label}><i/><i/><i/></span>
-    <span className="lake-island-elapsed">{elapsed}</span>
+/** Compact pill status widget showing either stage-aware lifecycle copy or legacy dots + elapsed time. */
+export function LakeIslandCompactLive({
+  active,
+  resetKey,
+  label,
+  stage,
+  summary,
+}: {
+  active: boolean;
+  resetKey?: string;
+  label: string;
+  stage?: Exclude<LakeIslandStage, 'idle'>;
+  summary?: string;
+}) {
+  const elapsed = useIslandElapsed(active && stage !== 'waiting', resetKey);
+  if (!stage) {
+    return <span className="lake-island-compact-live">
+      <span className="lake-island-dots" role="img" aria-label={label}><i/><i/><i/></span>
+      <span className="lake-island-elapsed">{elapsed}</span>
+    </span>;
+  }
+  return <span className="lake-island-compact-live" data-stage={stage} title={label}>
+    <span className="lake-island-compact-divider" aria-hidden="true"/>
+    <span className="lake-island-compact-text" data-shimmer={stage !== 'waiting' || undefined}>{summary || label}</span>
+    {stage === 'intake' && <span className="lake-island-elapsed">{elapsed}</span>}
+    <span className="lake-island-compact-mark" data-stage={stage} role="img" aria-label={label}>
+      {stage === 'waiting'
+        ? <Glyph name="shieldOutline" size={14}/>
+        : <svg className="lake-island-spinner" width={15} height={15} viewBox="0 0 16 16" fill="none" aria-hidden="true">
+          <circle cx="8" cy="8" r="6" stroke="currentColor" strokeOpacity="0.22" strokeWidth="1.8"/>
+          <path d="M8 2a6 6 0 0 1 6 6" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round"/>
+        </svg>}
+    </span>
   </span>;
 }
 
@@ -49,6 +78,7 @@ export type LakeIslandDrawerProps = {
   statusLabel: string;
   elapsedLabel?: string;
   tone?: string;
+  stage?: LakeIslandStage;
   pilot?: boolean;
   running?: boolean;
   waiting?: boolean;
@@ -90,6 +120,7 @@ export function LakeIslandDrawer({
   statusLabel,
   elapsedLabel,
   tone = 'neutral',
+  stage,
   pilot = false,
   running = false,
   waiting = false,
@@ -122,31 +153,45 @@ export function LakeIslandDrawer({
   const needsSetup = !running && !waiting && !checkingExecutors && executors.find(({status}) => status?.assignmentReady !== true);
   const readinessLabel = checkingExecutors ? '检测中' : !agentStatuses ? '待确认' : `${readyCount}/${channels.length} 就绪`;
   const movingCount = participants.filter(person => person.moving).length;
+  const reportedCount = participants.filter(person => person.phase === 'reported').length;
   const incomplete = !running && !waiting && participants.some(person => person.phase === 'incomplete');
-  const headline = running && participants.length > 0 && !guest
-    ? `${title} · ${movingCount || participants.length} 位专员协作中`
-    : waiting
-      ? `${title} · ${statusLabel || '等待确认'}`
-      : incomplete ? `${title} · 有专员未完成`
-      : projectName && projectName !== title
-        ? `${title} · ${projectName}`
-        : title;
-  const subtitle = guest ? statusLabel : running
-    ? (displayElapsed ? `本次排查已持续 ${displayElapsed}` : statusLabel || '正在协作处理')
-    : waiting
-      ? participants.some(person => person.phase === 'waiting_input') && !participants.some(person => person.phase === 'waiting_approval')
-        ? '等待你补充信息' : '等待你的操作授权'
-      : incomplete || channels.length === 0 ? statusLabel
-        : checkingExecutors ? '正在读取专员执行器状态'
-          : !agentStatuses ? '暂时无法确认专员连接'
-            : allReady ? '所有专员已就绪，随时可发起协作'
-              : readyCount ? `${channels.length-readyCount} 位专员的执行器需要检查` : '专员执行器尚未就绪';
+  const headline = stage === 'intake' && !guest
+    ? (participants.length === 0 && channels.length === 0 ? 'Lake 正在思考并处理' : 'Lake 正在理解需求并分派')
+    : stage === 'summarizing' && !guest
+      ? (reportedCount > 0 ? `Lake 正在汇总 ${reportedCount} 份专员报告` : 'Lake 正在汇总结果')
+      : running && participants.length > 0 && !guest
+        ? `${title} · ${movingCount || participants.length} 位专员协作中`
+        : waiting
+          ? `${title} · ${statusLabel || '等待确认'}`
+          : incomplete ? `${title} · 有专员未完成`
+          : projectName && projectName !== title
+            ? `${title} · ${projectName}`
+            : title;
+  const subtitle = guest ? statusLabel : stage === 'intake'
+    ? (displayElapsed ? `已耗时 ${displayElapsed}` : statusLabel || '正在分析需求并匹配专员')
+    : stage === 'summarizing'
+      ? (displayElapsed ? `已耗时 ${displayElapsed}` : statusLabel || '正在整理最终回复')
+      : running
+        ? (displayElapsed ? `本次排查已持续 ${displayElapsed}` : statusLabel || '正在协作处理')
+        : waiting
+          ? participants.some(person => person.phase === 'waiting_input') && !participants.some(person => person.phase === 'waiting_approval')
+            ? '等待你补充信息' : '等待你的操作授权'
+          : incomplete || channels.length === 0 ? statusLabel
+            : checkingExecutors ? '正在读取专员执行器状态'
+              : !agentStatuses ? '暂时无法确认专员连接'
+                : allReady ? '所有专员已就绪，随时可发起协作'
+                  : readyCount ? `${channels.length-readyCount} 位专员的执行器需要检查` : '专员执行器尚未就绪';
+  const headerAvatarMotion = stage === 'intake' || stage === 'summarizing'
+    ? 'working'
+    : stage === 'working' || stage === 'waiting'
+      ? 'still'
+      : running ? 'working' : 'still';
 
-  return <section className="lake-island-drawer" data-tone={tone} aria-label={`${title} 实时协同`}>
+  return <section className="lake-island-drawer" data-tone={tone} data-lake-island-stage={stage && stage !== 'idle' ? stage : undefined} aria-label={`${title} 实时协同`}>
     <header className="lake-island-drawer-head">
       <div className="lake-island-drawer-identity">
         <span className="lake-island-drawer-icon" aria-hidden="true">
-          <SuperRoleAvatar name={title} pilot={pilot} size={20} motion={running ? 'working' : 'still'}/>
+          <SuperRoleAvatar name={title} pilot={pilot} size={20} motion={headerAvatarMotion}/>
         </span>
         <div className="lake-island-drawer-titles">
           <strong>{headline}</strong>
@@ -158,6 +203,11 @@ export function LakeIslandDrawer({
         : <span className="lake-island-idle-pill"><span className="lake-island-idle-dot" data-ready={allReady || undefined} aria-hidden="true"/>{channels.length ? readinessLabel : statusLabel}</span>}
     </header>
 
+    {stage === 'working' && participants.length > 0 && <div className="lake-island-route-trace">
+      <SuperRoleAvatar pilot size={14} motion="still"/>
+      <span>Lake 已分派</span>
+    </div>}
+
     {participants.length > 0 ? <ul className="lake-island-participants" aria-label="协同专员">
       {participants.map(person => {
         const executor = executors.find(({channel}) => channel.roleId === person.roleId);
@@ -166,12 +216,14 @@ export function LakeIslandDrawer({
             : executor?.status ? '待连接' : checkingExecutors ? '检测中' : '待确认';
         const approval = onOpenApproval && person.approvalWorkerId;
         const description = approval ? `处理 ${person.name} 的工具确认` : person.detail ? `${person.name} · ${person.detail}` : person.name;
+        const standby = (stage === 'working' || !stage) && !person.moving && !person.phase;
         return <li key={person.key}>
         <button
           type="button"
           className="lake-island-participant-row"
           title={description}
           aria-label={approval ? description : undefined}
+          data-standby={standby || undefined}
           disabled={!approval && (!onOpenSpecialist || !person.roleId)}
           onClick={() => {
             if (approval) onOpenApproval?.(approval);

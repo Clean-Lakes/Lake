@@ -1,0 +1,118 @@
+import type {WorkSession} from '../../shared/contracts';
+import type {AvatarMotion, ConversationActivity} from './superAgentPresentation';
+import type {PilotParticipant, SuperPilotActivity} from './superPilotActivity';
+
+export type LakeIslandStage = 'idle' | 'intake' | 'working' | 'waiting' | 'summarizing';
+export type LakeIslandRosterMode = 'idle' | 'intake' | 'focus';
+
+export type LakeIslandPresentation = {
+  stage: LakeIslandStage;
+  dropletLeading: boolean;
+  dropletMotion: AvatarMotion;
+  compactSummary?: string;
+  rosterMode: LakeIslandRosterMode;
+};
+
+function cleanSpecialistDetail(detail?: string): string {
+  const trimmed = detail?.trim() ?? '';
+  if (!trimmed || trimmed === '准备处理') return '';
+  return trimmed;
+}
+
+/** Derives Lake Island's first-response, handoff, confirmation, and summary visual states. */
+export function deriveLakeIslandPresentation({
+  selectedSuperPilot,
+  pilotHeaderActivity,
+  avatarState,
+  fallbackMotion,
+  sessionStatus,
+  participants = [],
+  hasSpecialists = false,
+}: {
+  selectedSuperPilot: boolean;
+  pilotHeaderActivity: SuperPilotActivity | null;
+  avatarState?: ConversationActivity;
+  fallbackMotion: AvatarMotion;
+  sessionStatus?: WorkSession['status'];
+  participants?: readonly PilotParticipant[];
+  hasSpecialists?: boolean;
+}): LakeIslandPresentation {
+  if (!selectedSuperPilot) {
+    return {
+      stage: 'idle',
+      dropletLeading: false,
+      dropletMotion: fallbackMotion,
+      rosterMode: 'idle',
+    };
+  }
+
+  const waiting =
+    sessionStatus === 'waiting_approval' ||
+    pilotHeaderActivity?.status === 'waiting_approval' ||
+    pilotHeaderActivity?.phase === 'waiting_approval' ||
+    pilotHeaderActivity?.phase === 'waiting_input';
+  if (waiting) {
+    const waitingParticipant =
+      participants.find(person => person.phase === 'waiting_approval' || person.phase === 'waiting_input') ??
+      pilotHeaderActivity?.participants.find(person => person.phase === 'waiting_approval' || person.phase === 'waiting_input');
+    const compactSummary = waitingParticipant
+      ? `${waitingParticipant.name} · ${waitingParticipant.phase === 'waiting_input' ? '等待补充' : '待确认'}`
+      : pilotHeaderActivity?.label || '等待确认';
+    return {
+      stage: 'waiting',
+      dropletLeading: false,
+      dropletMotion: 'still',
+      compactSummary,
+      rosterMode: participants.length > 0 ? 'focus' : 'idle',
+    };
+  }
+
+  if (pilotHeaderActivity?.phase === 'summarizing') {
+    return {
+      stage: 'summarizing',
+      dropletLeading: true,
+      dropletMotion: 'working',
+      compactSummary: '汇总结果…',
+      rosterMode: 'idle',
+    };
+  }
+
+  const hasMovingParticipant =
+    participants.some(person => person.moving) ||
+    !!pilotHeaderActivity?.participants.some(person => person.moving);
+
+  if (pilotHeaderActivity && (pilotHeaderActivity.animated || pilotHeaderActivity.status === 'investigating') && hasMovingParticipant) {
+    const lead =
+      participants.find(person => person.moving) ??
+      pilotHeaderActivity.participants.find(person => person.moving) ??
+      pilotHeaderActivity.participants[0];
+    const detail = cleanSpecialistDetail(lead?.detail);
+    const compactSummary = lead
+      ? `${lead.name} · ${detail || '处理中'}`
+      : pilotHeaderActivity.label || '处理中';
+    return {
+      stage: 'working',
+      dropletLeading: false,
+      dropletMotion: 'still',
+      compactSummary,
+      rosterMode: 'focus',
+    };
+  }
+
+  if (avatarState === 'running' || pilotHeaderActivity?.animated) {
+    return {
+      stage: 'intake',
+      dropletLeading: true,
+      dropletMotion: 'working',
+      compactSummary: hasSpecialists ? '正在分派…' : '正在处理…',
+      rosterMode: participants.length > 0 ? 'intake' : 'idle',
+    };
+  }
+
+  return {
+    stage: 'idle',
+    dropletLeading: false,
+    dropletMotion: fallbackMotion,
+    rosterMode: 'idle',
+  };
+}
