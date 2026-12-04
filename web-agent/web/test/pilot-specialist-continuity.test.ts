@@ -23,13 +23,18 @@ const html=(row:PilotSpecialistRow,state?:SessionSnapshot)=>renderToStaticMarkup
 
 test('a preparing specialist shows its identity without an empty execution entry',()=>{
  const current=advance([],workspace())[0]!;
- const row={...current,activity:{...current.activity,phase:'queued' as const,label:'准备处理'}};
- const render=(value:PilotSpecialistRow)=>renderToStaticMarkup(createElement(ReplyExecutionSource.Provider,{
-  value:{projectId:row.projectId,connected:true},children:createElement(PilotSpecialistReplyView,{row:value}),
+ const row={...current,activity:{...current.activity,phase:'queued' as const,label:' 准备处理 '}};
+ const queued=snapshot(row);queued.ai!.status='queued';queued.ai!.cards=[];
+ const render=(value:PilotSpecialistRow,state?:SessionSnapshot)=>renderToStaticMarkup(createElement(ReplyExecutionSource.Provider,{
+  value:{projectId:row.projectId,connected:true},children:createElement(PilotSpecialistReplyView,{row:value,snapshot:state}),
  }));
  assert.match(render(row),/服务器专员的回复/);
  assert.doesNotMatch(render(row),/准备处理|data-specialist-process|reply-process-status|pilot-specialist-opening-stage/);
- assert.match(render({...row,activity:{...row.activity,label:'等待开始'}}),/等待开始/);
+ assert.doesNotMatch(render(row,queued),/准备处理|排队等待|data-specialist-process|reply-process-status/);
+ const actualQueue=render({...row,activity:{...row.activity,label:'等待开始'}});
+ assert.match(actualQueue,/等待开始/);
+ assert.doesNotMatch(actualQueue,/data-specialist-process/);
+ assert.equal(renderToStaticMarkup(createElement(SpecialistLiveReply,{worker:{...row.worker,activity:row.activity}})),'');
 });
 
 test('an active specialist has a real opening stage before the first tool even without a public text event',()=>{

@@ -16,10 +16,11 @@ export function SessionStateBadge({session,label,idleLabel,activeLabel,status=se
  const badge=sessionBadgeState(status,label);
  const standalone=badge.state==='working'||badge.state==='idle'||badge.state==='attention';
  const pilotIcon=badge.state==='approval'?'shieldOutline':badge.state==='attention'?'circleAlert':badge.icon;
+ const caption=badge.state==='idle'?idleLabel??badge.label:badge.state==='working'?activeLabel??badge.label:badge.label;
  return <span className={`session-state-badge state-${status}`} data-badge-state={badge.state} data-tone={badge.tone}
   data-icon-only={iconOnly||undefined} role={iconOnly?'img':undefined} title={full} aria-label={full}>
   {iconOnly?<span className="session-state-icon pilot-status-mark" data-ring={!standalone||undefined} aria-hidden="true"><Glyph name={pilotIcon} size={standalone?16:10}/></span>:
-   <><Glyph name={badge.icon} size={13} className="session-state-icon"/><span className="session-state-label">{badge.state==='idle'&&idleLabel?idleLabel:badge.state==='working'&&activeLabel?activeLabel:badge.label}</span></>}
+   <><Glyph name={badge.icon} size={13} className="session-state-icon"/>{caption&&<span className="session-state-label">{caption}</span>}</>}
  </span>;
 }
 

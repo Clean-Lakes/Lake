@@ -311,14 +311,15 @@ export function PilotWorkspace({workspace,error,selectedId,selectedRoleId,activi
    const running = channel ? channel.running === true : task?.state === 'running';
    const replyActivity=activity&&(activity.sessionId===channel?.sessionId||workers.some(row=>row.sessionId===activity.sessionId))?activity.state:undefined;
    const preparing = channel?.preparing === true;
-   const activityLabel = running ? '执行中' : preparing ? '准备处理' : '';
+   const busy = running || preparing;
+   const activityLabel = running ? '执行中' : undefined;
    const cursor = channel?.completionCursor ?? '';
    const read = channel ? readMarks.get(readKey(channel)) : undefined;
    const unread = channel?.messageRead ? hasUnreadMessages(channel.messageRead) : !!channel && !selected && cursor > (channel.seenCompletionCursor ?? '') &&
     cursor > (read?.requested ?? '') && cursor > (read?.acknowledged ?? '');
-   const showUnread = unread && !activityLabel;
+   const showUnread = unread && !busy;
    const status = [needsConfirmation && '需确认', activityLabel, showUnread && '有新消息未读'].filter(Boolean).join(' · ') ||
-    (task && task.state !== 'running' ? channelTaskPresentation(task).label : task ? '暂无正在执行的任务' : '暂无任务');
+    (preparing ? '' : task && task.state !== 'running' ? channelTaskPresentation(task).label : task ? '暂无正在执行的任务' : '暂无任务');
    const detail=aggregate.detail??(channel?.duties||'持续沟通');
    const detailStatus = detail.endsWith(status) ? undefined : status;
    const label = `${name}${backend?` · Agent 类型：${agentTypeName(backend)}`:''} · ${detail}${detailStatus?` · ${detailStatus}`:''}`;
@@ -330,7 +331,7 @@ export function PilotWorkspace({workspace,error,selectedId,selectedRoleId,activi
     anchor.current=button;
     setMenu(channel);
    };
-   const railActivity = needsConfirmation ? 'waiting' : activityLabel ? 'running' : showUnread ? 'unread' : undefined;
+   const railActivity = needsConfirmation ? 'waiting' : busy ? 'running' : showUnread ? 'unread' : undefined;
    const avatar=<SuperRoleAvatar name={name} roleId={channel?.roleId??worker?.roleId}
      motion={preparing?'working':replyActivity?conversationAvatarMotion(replyActivity,task?.state):superAvatarMotion(running,task?.state)}/>;
    return <button type="button" key={id} className={rail?'sidebar-rail-button sidebar-specialist-button':`nav-row pilot-worker-row${selected ? ' active' : ''}`}
@@ -358,7 +359,7 @@ export function PilotWorkspace({workspace,error,selectedId,selectedRoleId,activi
      }}>
     {avatar}
     {rail?<span className="sidebar-specialist-status" data-activity={railActivity} aria-hidden="true">
-     {needsConfirmation?<span className="sidebar-specialist-attention-dot"/>:activityLabel?<ActivityDots compact className="activity-indicator"/>:showUnread?<span className="pilot-worker-unread"/>:null}
+     {needsConfirmation?<span className="sidebar-specialist-attention-dot"/>:busy?<ActivityDots compact className="activity-indicator"/>:showUnread?<span className="pilot-worker-unread"/>:null}
     </span>:<span className="nav-row-text">
      <span className="pilot-worker-name">
       <strong onPointerEnter={showClippedText}>{name}</strong>
@@ -369,7 +370,7 @@ export function PilotWorkspace({workspace,error,selectedId,selectedRoleId,activi
       <span className="pilot-worker-status">
        {aggregate.runningCount>1&&<span className="pilot-worker-count" aria-label={`${aggregate.runningCount} 项任务执行中`}>{aggregate.runningCount}</span>}
        {needsConfirmation && <span className="pilot-worker-confirmation">需确认</span>}
-       {activityLabel ? <span className="pilot-worker-running" role="img" aria-label={activityLabel}><ActivityDots className="activity-indicator"/></span> : showUnread && <span className="pilot-worker-unread" role="img" aria-label="有新消息未读"/>}
+       {busy ? <span className="pilot-worker-running" role="img" aria-label={activityLabel??'等待开工'}><ActivityDots className="activity-indicator"/></span> : showUnread && <span className="pilot-worker-unread" role="img" aria-label="有新消息未读"/>}
       </span>
      </span>
     </span>}

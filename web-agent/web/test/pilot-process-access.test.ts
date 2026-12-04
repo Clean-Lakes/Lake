@@ -71,17 +71,32 @@ test('the current Pilot turn keeps a compact live status and preserves task-spec
  assert.match(render(),/turn-duration-disclosure/,'a turn linked to a different task retains its own entry');
 });
 
-test('specialist process remains accessible in the live slot, adopted report and restored history',()=>{
+test('specialist process becomes accessible with real live work and survives the report and restored history',()=>{
  const worker={id:'worker',roleId:'role',roleName:'检查专员',sessionId:'source',assignmentState:'active',task:{taskId:'task',sessionId:'source',projectId:'project',title:'样例检查',state:'running' as const,acceptanceState:'not_evaluated' as const,revision:1,originRootTurnId:'task-origin',deadlineAt:at},activity:{phase:'thinking' as const,label:'正在分析',updatedAt:at,sourceSessionId:'pilot',sourceMessageId:user.id}};
  const w={...workspace,workers:[worker],conversations:[]};
  const row=pilotDispatchRows(w,'pilot',[user])[0]!;
  const report:Message={id:'report',sessionId:'pilot',role:'assistant',text:'唯一最终结论',createdAt:at,author:{...row.author,rootTurnId:'sdk-root'}};
+ const render=(snapshot?:SessionSnapshot,finalReport?:Message)=>renderToStaticMarkup(createElement(ReplyExecutionSource.Provider,{value:{projectId:'project',connected:true}},createElement(PilotSpecialistReplyView,{row:{...row,finalReport},snapshot})));
+ const live=pilot('running');
+ live.session={...live.session,id:worker.sessionId};live.superagent={roleId:worker.roleId,task:worker.task};
+ const data={root_turn_id:'sdk-root',taskId:worker.task.taskId};
+ const operation={id:'work',type:'operation' as const,status:'completed',at,data};
+ live.ai={...live.ai!,session:worker.sessionId,rootTurnId:'sdk-root',cards:[]};
+ assert.match(render(live),/<p>样例检查<\/p>/);
+ assert.doesNotMatch(render(live),/data-specialist-process|执行过程/);
+ live.ai.cards=[{...operation,data:{...data,root_turn_id:'previous-root'}}];
+ assert.doesNotMatch(render(live),/data-specialist-process/,'another root cannot fill the entry');
+ live.ai.cards=[{...operation,status:'running',data:{...data,source:'external_agent',external_run_id:operation.id}}];
+ assert.doesNotMatch(render(live),/data-specialist-process/,'starting an external invocation creates no operation to expand');
+ live.ai.status='waiting_approval';
+ assert.match(render(live),/等待确认.*data-specialist-process/s,'a real confirmation is actionable before any record');
+ live.ai.status='running';live.ai.cards=[operation];
  for(const finalReport of [undefined,report]){
-  const html=renderToStaticMarkup(createElement(ReplyExecutionSource.Provider,{value:{projectId:'project',connected:true}},createElement(PilotSpecialistReplyView,{row:{...row,finalReport}})));
+  const html=render(live,finalReport);
   assert.equal((html.match(/data-specialist-process="task"/g)??[]).length,1);
   assert.match(html,/查看检查专员的执行过程/);
   const process=html.indexOf('class="reply-duration reply-process-text specialist-process-link"');
-  assert.ok(finalReport?process<html.indexOf('唯一最终结论'):html.indexOf('正在分析')<process,'the process entry is separate from the animated body');
+  assert.ok(finalReport?process<html.indexOf('唯一最终结论'):html.indexOf('样例检查')<process,'the process entry is separate from the animated body');
   if(finalReport)assert.equal((html.replace(/<[^>]*>/g,'').match(/唯一最终结论/g)??[]).length,1);
  }
  const restored=pilot();restored.messages.push({...report,replyToMessageId:user.id});

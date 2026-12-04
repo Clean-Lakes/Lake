@@ -1,7 +1,10 @@
 import type {AICard,Message,SessionSnapshot,SpecialistChannelEntry,SpecialistReplyAuthor,SuperWorker,SuperWorkspace} from '../../shared/contracts';
 import {directExternalOperationData,isExternalToolProgress} from '../../shared/external-agents';
 import {liveSpecialistReplies} from '../../shared/specialist-replies';
+import {quietCoordination} from './coordinationActivity';
 import {pilotWorkerFailure} from './superPilotActivity';
+import {compareTime} from './timeline';
+import {executionCard,nativeControlCard} from './workerExecutionModel';
 
 type PilotSpecialistActivity=Omit<NonNullable<SuperWorker['activity']>,'phase'>&{phase:NonNullable<SuperWorker['activity']>['phase']|'updating'};
 export type PilotSpecialistRow={projectId:string;routerSessionId?:string;worker:SuperWorker;activity:PilotSpecialistActivity;sourceMessageId:string;sourceCreatedAt:string;author:SpecialistReplyAuthor;reportedTurns:string[];continuity?:'updating'|'terminal';observedRootTurnId?:string;finalReport?:Message};
@@ -151,6 +154,22 @@ function pilotExternalOperation(row:PilotSpecialistRow,snapshot:SessionSnapshot,
   const data=directExternalOperationData(card,rootTurnId);
   return data?.taskId===taskId?data:undefined;
  };
+}
+
+/** A newly opened external invocation is only an envelope until it records work. */
+export function pilotSpecialistHasOperations(row:PilotSpecialistRow,snapshot?:SessionSnapshot){
+ const invocation=snapshot&&pilotWorkerInvocation(row,snapshot);
+ if(!invocation)return false;
+ const {view,rootTurnId,turnStartedAt}=invocation;
+ const taskId=row.worker.task.executionGoalId??row.worker.task.taskId;
+ return view.cards.some(card=>{
+  if(!executionCard(card)||quietCoordination(card)||compareTime(card.at,turnStartedAt)<0)return false;
+  const data=card.data as {source?:string;taskId?:string;root_turn_id?:string;agentRunId?:string;childSessionId?:string;external_tool_progress?:unknown}|undefined;
+  if(data?.taskId&&data.taskId!==taskId||data?.root_turn_id&&data.root_turn_id!==rootTurnId||data?.agentRunId||data?.childSessionId)return false;
+  const exceptional=card.status==='failed'||card.status==='unknown';
+  if(data?.source==='external_agent')return exceptional||isExternalToolProgress(data.external_tool_progress);
+  return exceptional||!nativeControlCard(card);
+ })||!!view.agentRuns?.some(run=>run.sessionId===row.worker.sessionId&&run.taskId===taskId&&run.rootTurnId===rootTurnId);
 }
 
 export function pilotSpecialistToolLabel(row:PilotSpecialistRow,snapshot?:SessionSnapshot){

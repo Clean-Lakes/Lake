@@ -67,10 +67,11 @@ export function chatGroupActivity(
   } else if (state === 'running') {
     const moving = pilot?.participants.filter(participant => participant.moving) ?? [];
     if (moving.length === 1) {
-      detail = `${moving[0].name}：${moving[0].detail}`;
+      const [member] = moving;
+      if (member.detail) detail = `${member.name}：${member.detail}`;
     } else if (moving.length > 1) {
       detail = `${moving.map(participant => participant.name).join('、')} 协作中`;
-    } else {
+    } else if (pilot?.idleLabel !== '') {
       detail = pilot?.label || '正在处理…';
     }
   }

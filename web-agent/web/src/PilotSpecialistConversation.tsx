@@ -5,7 +5,7 @@ import {specialistActivity} from '../../shared/codex-activity';
 import {api} from './api';
 import {applyExternalToolUpdate,applyLiveText} from './liveTextUpdates';
 import {acceptSnapshot} from './snapshotUpdates';
-import {awaitingPilotReport,pilotSpecialistBinding,pilotSpecialistPresentation,pilotSpecialistToolLabel,specialistSnapshotMatches,type PilotReplyPresentation,type PilotSpecialistRow} from './pilotSpecialistReplies';
+import {awaitingPilotReport,pilotSpecialistBinding,pilotSpecialistHasOperations,pilotSpecialistPresentation,pilotSpecialistToolLabel,specialistSnapshotMatches,type PilotReplyPresentation,type PilotSpecialistRow} from './pilotSpecialistReplies';
 import {pilotIdentity} from './superAgentPresentation';
 import {ReplyIdentity} from './ReplyIdentity';
 import {AssistantMarkdown} from './AssistantMarkdown';
@@ -23,7 +23,7 @@ import {lakeAvatarThinking} from './lakeAvatarThinking';
 import {LiveTextMotionLabel} from './liveTextMotion';
 import {PilotReplyContent,type PilotReplyContentState} from './PilotReplyContent';
 import {specialistInterimText} from './SpecialistReplyCursor';
-import {pilotWorkerFailure} from './superPilotActivity';
+import {isPreparationLabel,pilotWorkerFailure} from './superPilotActivity';
 import type {LakeAvatarName} from './lakeAvatarCatalog';
 import type {SubscribePilotWorkerEvents} from './PilotWorkspace';
 
@@ -196,15 +196,15 @@ export function PilotSpecialistReplyView({
  // A brief workspace gap must not hide a real question or failure. A terminal
  // workspace, however, owns its result handoff over a lagging live snapshot.
  const interruptionLabel=status&&(status.phase==='waiting'||status.phase==='settled'&&status.state!=='回复结束')?status.state:undefined;
- const label=available?(updating?(row.continuity==='terminal'?row.activity.label:interruptionLabel??row.activity.label):snapshotLabel??row.activity.label):'进度暂未更新，正在重连';
- const waitingLabel=status?.phase==='waiting'?status.state
-  :['waiting_approval','waiting_input','waiting_external'].includes(row.activity.phase)?row.activity.label:undefined;
+ const preparing=isPreparationLabel(row.activity.label);
+ const waitingLabel=status?.phase==='waiting'&&status.state!=='排队等待'?status.state
+  :!preparing&&['waiting_approval','waiting_input','waiting_external'].includes(row.activity.phase)?row.activity.label:undefined;
+ const activeLabel=updating?(row.continuity==='terminal'?row.activity.label:interruptionLabel??row.activity.label):snapshotLabel??row.activity.label;
+ const label=!available?'进度暂未更新，正在重连':preparing?waitingLabel??'':activeLabel;
  const toolLabel=!hasProse&&working&&!awaitingReport&&!waitingLabel?pilotSpecialistToolLabel(row,statusSnapshot):undefined;
  const thinking=!toolLabel&&moving&&row.activity.phase==='thinking'&&allowsAnimalThinking(snapshot?.ai)&&(!status||status.phase==='thinking')&&!hasProse&&projected?.card?.type!=='plan_reference';
  const inlineWait=text&&available&&!report&&!awaitingReport&&!updating?waitingLabel:undefined;
- const hidePreparation=!report&&!failure&&!hasProse&&!hasActivity&&!waitingLabel&&
-  row.activity.phase==='queued'&&label==='准备处理';
- const bodyStatus=hidePreparation?'':toolLabel??label;
+ const bodyStatus=toolLabel??label;
  const planState=!failure&&projected?.card?.type==='plan_reference'?(projected.card.data as {state:'saved'|'writing'|'incomplete'}).state:undefined;
  const openingStageTitle=!report&&!failure&&!hasProse&&!planState&&(working||hasActivity)
   ?row.worker.task.title.trim():'';
@@ -221,9 +221,9 @@ export function PilotSpecialistReplyView({
   collapse={collapseProcess} connected={available&&visible} onInspect={onInspectProcess}/>;
  let body:ReactNode;
  if(planState)body=<PlanReference state={planState}/>;
- else if(!hidePreparation&&(report||!showsTranscript||proseBeforeTools)){
+ else if(report||!showsTranscript||proseBeforeTools){
   if(text)body=<PilotReplyProse text={text} active={working&&visible&&!awaitingReport} animateInitial={livePacket} cursorAvatar={working&&!awaitingReport?appearance.icon:undefined}/>;
-  else if(!report&&!awaitingReport)body=thinking
+  else if(!report&&!awaitingReport&&(thinking||bodyStatus))body=thinking
    ?<ReplyProcessStatus><LiveTextMotionLabel active={statusMotion} glow className="pilot-specialist-thinking-label">{lakeAvatarThinking[appearance.icon].label}</LiveTextMotionLabel></ReplyProcessStatus>
    :<ReplyProcessStatus active={statusMotion}>{bodyStatus}</ReplyProcessStatus>;
  }
@@ -231,7 +231,9 @@ export function PilotSpecialistReplyView({
    {body}
    {report&&<MessageAttachments message={report} sessionId={report.sessionId}/>}
  </PilotReplyContent>;
- const processLink=!hidePreparation&&!collapseProcess&&(!showsTranscript||!!waitingLabel)&&<SpecialistProcessLink key="process-link" author={report?.author??row.author} reportId={report?.id} onInspect={onInspectProcess} live={!report&&!failure}
+ const processLink=!collapseProcess&&(!showsTranscript||!!waitingLabel)&&
+  (report||failure||waitingLabel||hasProse||planState||toolLabel||pilotSpecialistHasOperations(row,statusSnapshot))&&
+  <SpecialistProcessLink key="process-link" author={report?.author??row.author} reportId={report?.id} onInspect={onInspectProcess} live={!report&&!failure}
   active={statusMotion} liveStatus={showsTranscript?waitingLabel:inlineWait}/>;
  return <section className={`ai-chat-message ai-role-assistant pilot-specialist-reply${entering&&canAnimate?' reply-arrival':''}`}
   data-worker-id={row.worker.id} data-task-id={row.worker.task.taskId} data-phase={report?'settled':failure?'incomplete':row.activity.phase} data-report-id={report?.id} aria-label={`${row.author.name}的回复`}

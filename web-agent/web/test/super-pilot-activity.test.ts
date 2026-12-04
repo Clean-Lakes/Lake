@@ -107,7 +107,7 @@ test('queued and external waits stay visible and still rather than claiming exec
 
 test('the compact badge shows the leading live wait and keeps every specialist in its accessible detail',()=>{
  for(const [phase,label,expected] of [
-  ['queued','准备处理','准备处理'],['queued','等待开始','等待开始'],
+  ['queued','等待开始','等待开始'],
   ['waiting_external','等待外部结果','等待外部结果'],['queued','  ','等待开始'],
  ] as const){
   const first=worker(phase,{activity:{phase,label,updatedAt:'2026-11-05T12:01:00Z'}});
@@ -118,6 +118,12 @@ test('the compact badge shows the leading live wait and keeps every specialist i
   assert.match(html,/data-badge-state="idle" data-tone="neutral"/);
   assert.doesNotMatch(html,/activity-indicator/);
  }
+ const preparing=worker('queued',{activity:{phase:'queued',label:'准备处理',updatedAt:'2026-11-05T12:01:00Z'}});
+ const pending=badge(workspace([preparing]));
+ assert.match(pending,/data-badge-state="idle"[^>]*aria-label="已派发"/);
+ assert.doesNotMatch(pending,/准备处理|session-state-label/);
+ const actualWait=worker('queued',{id:'next',roleName:'文档专员'});
+ assert.match(badge(workspace([preparing,actualWait])),/aria-label="文档专员：等待处理"/);
  const idle=renderToStaticMarkup(createElement(SessionStateBadge,{session:{...router,status:'idle'}}));
  assert.match(idle,/class="session-state-label">待命<\/span>/);
 });
