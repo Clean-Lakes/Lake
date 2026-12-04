@@ -1,11 +1,27 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {applyExternalToolUpdate,applyLiveText} from '../src/liveTextUpdates';
+import {applyExternalToolUpdate,applyLiveText,applySpecialistSteps} from '../src/liveTextUpdates';
 import {acceptSnapshot} from '../src/snapshotUpdates';
 import type {SessionEvent,SessionSnapshot} from '../../shared/contracts';
 const snapshot=()=>({session:{id:'s'},cursor:10,messages:[{id:'history'}],sre:{tasks:[]},resources:[],ai:{status:'running',rootTurnId:'turn',cards:[{id:'history',content:'历史',status:'completed'}],totalCards:1,agentRuns:[{id:'role',status:'running'}]}} as unknown as SessionSnapshot);
 const event=(textUpdate:SessionEvent['textUpdate'],seq=11)=>({sessionId:'s',seq,type:'message',createdAt:'now',textUpdate} as SessionEvent);
 const card=(content:string)=>({target:'card' as const,id:'reply',cardType:'message',content,at:'2026-10-18T10:00:00Z',rootTurnId:'turn'});
+test('live steps update only the active task invocation and preserve the streamed cards',()=>{
+ const before=snapshot();
+ before.superagent={task:{taskId:'shared-task',executionGoalId:'execution'}} as SessionSnapshot['superagent'];
+ const specialistSteps={taskId:'execution',rootTurnId:'turn',source:'checklist' as const,
+  steps:[{id:'lookup',title:'核对今天的样例记录',status:'in_progress' as const}]};
+ const packet={...event(undefined),specialistSteps};
+ const next=applySpecialistSteps(before,packet)!;
+ assert.equal(next.ai!.specialistSteps,specialistSteps);
+ assert.equal(next.ai!.cards,before.ai!.cards);
+ assert.equal(applySpecialistSteps(next,packet),next);
+ for(const wrong of [{...specialistSteps,taskId:'shared-task'},{...specialistSteps,rootTurnId:'other'}])
+  assert.equal(applySpecialistSteps(before,{...packet,specialistSteps:wrong}),null);
+ const hostSteps={...specialistSteps,source:'explicit_plan' as const};
+ const host={...before,ai:{...before.ai!,specialistSteps:hostSteps}};
+ assert.equal(applySpecialistSteps(host,packet)!.ai!.specialistSteps,hostSteps);
+});
 test('ACP public text prefixes update only an existing exact root execution card',()=>{
  const before=snapshot();before.ai!.cards.push({id:'acp',type:'operation',status:'running',at:'now',content:'',data:{source:'external_agent',external_run_id:'acp',root_turn_id:'turn'}});
  const prefix={target:'card' as const,id:'acp',cardType:'operation',content:'公开的 Codex 回复',rootTurnId:'turn'};

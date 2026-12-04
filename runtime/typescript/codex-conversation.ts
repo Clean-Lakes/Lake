@@ -34,7 +34,7 @@ export function specialistClosingMessages(run:ExternalRun){
   return closing;
 }
 
-export function captureSpecialistActivity(run:ExternalRun,event:ExternalEvent,card:AICard):SessionEvent['textUpdate']|undefined {
+export function captureSpecialistActivity(run:ExternalRun,event:ExternalEvent,card:AICard,activeStepId?:string):SessionEvent['textUpdate']|undefined {
   if(!isExternalAgentId(run.agent)||run.purpose!=='worker'||!run.rootTurnId||!run.taskId||run.childSessionId||run.agentRunId)return;
   const data=card.data as Record<string,unknown>;
   const items=(data.codex_activity??[]) as CodexActivityItem[];
@@ -54,8 +54,10 @@ export function captureSpecialistActivity(run:ExternalRun,event:ExternalEvent,ca
     const status=activityCallStatus(event.status);
     if(previous&&previous.status!=='running'&&status==='running')return;
     const displayTarget=event.displayTarget??previous?.displayTarget;
+    const stepId=previous?previous.stepId:event.kind==='tool'&&event.displayKind!=='task'?activeStepId:undefined;
     item={kind:event.displayKind,id,text:event.detail||previous?.text||'调用工具',status,at:previous?.at??event.at,
       ...(event.displayKind==='integration'&&displayTarget&&{displayTarget}),
+      ...(stepId&&{stepId}),
       ...((event.createdTask||event.title==='TaskCreate')&&{createdTask:true}),...(event.taskState&&{taskState:event.taskState}),
       output:event.preview??previous?.output,...(status!=='running'&&{endedAt:previous?.endedAt??event.at})};
   }else return;

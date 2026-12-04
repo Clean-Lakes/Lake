@@ -1,4 +1,4 @@
-import {useContext,useId,useLayoutEffect,useRef,useState,type ComponentProps} from 'react';
+import {useContext,useId,useLayoutEffect,useRef,useState,type ComponentProps,type ReactNode} from 'react';
 import type {CodexActivityItem,CodexAction} from '../../shared/codex-activity';
 import type {Message} from '../../shared/contracts';
 import {AssistantMarkdown} from './AssistantMarkdown';
@@ -22,6 +22,7 @@ const actions:Record<CodexAction,ActionPresentation>={
 };
 const desktop:ActionPresentation={verb:'执行',unit:'次桌面操作',glyph:'lakeDesktopScan',fallback:'执行桌面操作',stage:'处理界面'};
 const actionFor=(call:Call)=>call.kind==='integration'&&call.displayTarget==='desktop'?desktop:actions[call.kind];
+export const codexOperationGlyph=(call:Call)=>actionFor(call).glyph;
 const integrationStages=[
   [/^(get|list|query|search|find|fetch|read|lookup|describe)(?:[_-]|$)/i,'查询信息'],
   [/^(check|inspect|verify|validate|observe|compare)(?:[_-]|$)/i,'核对结果'],
@@ -67,7 +68,10 @@ function operationStage(call:Call){
 }
 
 function OperationIcon({call,active=false}:{call:Call;active?:boolean}){
-  const {glyph}=actionFor(call);
+  return <CodexOperationIcon glyph={codexOperationGlyph(call)} active={active}/>;
+}
+
+export function CodexOperationIcon({glyph,active=false}:{glyph:GlyphName;active?:boolean}){
   return <span className="codex-operation-icon" data-glyph={glyph} data-active={active||undefined} aria-hidden="true">
     <Glyph name={glyph} size={18}/>
   </span>;
@@ -202,11 +206,12 @@ export function CodexActivity({items,live=false,animateInitial,reportText,cursor
 }
 
 /** Keep the same recorded calls as the live process becomes a report. */
-export function SpecialistExecutionProcess({collapse=false,connected=true,onInspect,report,...activity}:Omit<ComponentProps<typeof CodexActivity>,'reportText'|'stageSummary'>&{
+export function SpecialistExecutionProcess({collapse=false,connected=true,onInspect,report,children,...activity}:Omit<ComponentProps<typeof CodexActivity>,'reportText'|'stageSummary'>&{
   collapse?: boolean;
   connected?: boolean;
   onInspect?: ()=>void;
   report?: Pick<Message,'id'|'text'|'author'>;
+  children?:ReactNode;
 }){
   const id=useId(),body=useRef<HTMLDivElement>(null);
   const [expandedReport,setExpandedReport]=useState<string>();
@@ -220,7 +225,7 @@ export function SpecialistExecutionProcess({collapse=false,connected=true,onInsp
       action={{controls:id,expanded:open,label:report?.author?.name?`查看${report.author.name}的执行过程`:undefined,
         onClick:()=>{onInspect?.();setExpandedReport(open?undefined:report?.id);}}}/>}>
     <ExecutionDetailsOpen.Provider value={open}>
-      <CodexActivity {...activity} reportText={report?.text} stageSummary/>
+      {children??<CodexActivity {...activity} reportText={report?.text} stageSummary/>}
       <PilotCoordinationRecords reportId={report?.id}/>
     </ExecutionDetailsOpen.Provider>
   </PilotReportFold>;

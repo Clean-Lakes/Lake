@@ -1,4 +1,5 @@
 import {specialistActivity,type CodexActivityItem} from '../../web-agent/shared/codex-activity';
+import {specialistStepsForTurn,type SpecialistSteps} from '../../web-agent/shared/specialist-steps';
 import {redactModelValue} from "./model-errors";
 import type {PilotConfiguration} from "./pilot-configuration";
 import {pilotConfigurationToolNames} from "./configuration-tool-names";
@@ -95,7 +96,7 @@ type Worker = { inline?:boolean; preTaskModelRounds?:number; id: string; project
   owner?: string; leaseUntil?: number; policyHash: string; createdAt: string; inputEventIds: string[]; deliveredInputIds?: string[]; invocationInputIds?: string[];
   settledInputIds?: string[]; resumeControlId?: string; lastInvocation?: {durationMs:number;rootTurnId?:string} };
 type PendingReport = {taskId:string;revision:number;snapshot:Goal;createdAt:string;rootTurnId?:string;durationMs?:number;
-  inputEventIds?:string[];sourceEventId?:string;presentation?:{body:string;channelBody:string|null}};
+  inputEventIds?:string[];sourceEventId?:string;specialistSteps?:SpecialistSteps;presentation?:{body:string;channelBody:string|null}};
 type ResumeControl = { sessionId: string; goalId: string; command: "resume"; revision: number; at: string;
   consumedAt?: string; generation?: number; revokedAt?: string };
 type TaskPredecessor = { taskRef: { id: string; revision: number; hash: string }; roleId: string; title: string;
@@ -2850,9 +2851,12 @@ export class LakeSuperagent implements AgentHost {
         const goal = this.ledger.isHostManaged(this.ledger.get(worker.taskId))
           ? this.ledger.finishHost(worker.taskId, { summary, outcome: a.outcome }, worker.generation, worker.policyHash)
           : this.ledger.finish(worker.taskId, summary, worker.policyHash, worker.generation, a.outcome ?? "completed");
-        const reportKey=digest([goal.id,goal.revision]),pending=this.store.get<Record<string,unknown>>('superPendingReports',reportKey);
-        if(pending)this.store.put('superPendingReports',reportKey,{...pending,rootTurnId:this.store.view(worker.sessionId).rootTurnId,
-          inputEventIds:[...new Set([...(current.settledInputIds??[]),...(current.invocationInputIds??[])])]});
+        const reportKey=digest([goal.id,goal.revision]),pending=this.store.get<PendingReport>('superPendingReports',reportKey);
+        if(pending){
+          const view=this.store.view(worker.sessionId);
+          this.store.put('superPendingReports',reportKey,{...pending,rootTurnId:view.rootTurnId,specialistSteps:this.publicTaskSteps(goal,view),
+            inputEventIds:[...new Set([...(current.settledInputIds??[]),...(current.invocationInputIds??[])])]});
+        }
         this.changed(worker.sessionId); return this.publicGoal(goal);
       }), true),
       this.entry('recall_task_context','Recall earlier task context for this exact project and specialist. Search query/cursor or read task_id with optional revision/expected_hash. Includes original human clarifications, historical reports and resource clues, never another SDK transcript or execution grants. Use it to resolve known entrances/instances before asking the user to repeat them; verify current resources with business tools.',objectSchema({query:str,task_id:str,revision:integer,expected_hash:str,cursor:str,limit:integer}),run(a=>this.recallContext(worker,a,true))),
@@ -3023,6 +3027,16 @@ export class LakeSuperagent implements AgentHost {
     const owner = this.store.get<Worker>("superWorkers",goal.workerId);
     const items = projectTaskProgress(this.store,goal,owner,commandId => this.execution?.hasLiveCommand(goal.sessionId,goal.id,commandId) === true);
     return {...publicGoal,items,modelRounds:this.ledger.totalModelRounds(goal),...(goal.status==="paused"&&goal.summary==="model_round_limit"&&{summary:"轮次限制已取消，可继续当前任务。"})};
+  }
+  private publicTaskSteps(goal:Goal,view:AIView,rootTurnId=view.rootTurnId):SpecialistSteps|undefined {
+    if(!rootTurnId)return;
+    if(this.ledger.isHostManaged(goal))return specialistStepsForTurn(view.specialistSteps,goal.id,rootTurnId);
+    const items=goal.items;
+    if(!items.length)return;
+    return {taskId:goal.id,rootTurnId,source:'explicit_plan',steps:items.map(item=>({
+      id:item.id,title:this.agents.redact(item.title),
+      status:item.status==='running'?'in_progress':item.status==='completed'?'completed':'pending',
+    }))};
   }
   /** A shared identifier is navigable in every assigned session. An execution
    * identifier never authorizes a different session, even in the same project. */
@@ -3200,6 +3214,8 @@ export class LakeSuperagent implements AgentHost {
           card.data={...data,external_runtime_kind:run.runtimeKind};
         }
         snapshot.ai.workGoals = [snapshot.superagent.goal!];
+        const progress=this.publicTaskSteps(goal,snapshot.ai);
+        snapshot.ai.specialistSteps=progress;
         if(taskId){snapshot.ai.cards=snapshot.ai.cards.filter(card=>(card.data as any)?.taskId===goal.id||(card.data as any)?.root_turn_id===goal.originRootTurnId);snapshot.ai.agentRuns=snapshot.ai.agentRuns?.filter(run=>run.taskId===goal.id);snapshot.ai.cardsOffset=0;snapshot.ai.totalCards=snapshot.ai.cards.length;snapshot.ai.rootTurnId=goal.originRootTurnId;}
       }
     } else {
@@ -3228,7 +3244,9 @@ export class LakeSuperagent implements AgentHost {
     const worker = this.workerFor(sessionId);
     if (!worker) return;
     const goal = this.ledger.get(worker.taskId), view = this.store.view(sessionId);
-    view.workGoals = [this.publicGoal(goal)]; this.store.put("views", sessionId, view);
+    view.workGoals = [this.publicGoal(goal)];
+    if(!worker.inline)view.specialistSteps=this.publicTaskSteps(goal,view);
+    this.store.put("views", sessionId, view);
     const project = this.store.require<SuperProject>("superProjects", worker.projectId);
     // A text delta is already delivered on the subscribed Worker stream. The
     // router transcript changes on a structural event or a delivered report.
@@ -3355,8 +3373,9 @@ export class LakeSuperagent implements AgentHost {
       taskId:goal.id,revision:goal.revision,snapshot:structuredClone(goal),presentation,createdAt:now(),
       inputEventIds:[...new Set([...(worker.settledInputIds??[]),...(worker.invocationInputIds??[])])],
     };
-    this.store.put("superPendingReports",reportKey,{...pending,
-      rootTurnId:timing?.rootTurnId??this.store.view(sessionId).rootTurnId,durationMs:worker.lastInvocation?.durationMs});
+    const view=this.store.view(sessionId),rootTurnId=timing?.rootTurnId??view.rootTurnId;
+    const specialistSteps=rootTurnId&&(specialistStepsForTurn(pending.specialistSteps,goal.id,rootTurnId)??this.publicTaskSteps(goal,view,rootTurnId));
+    this.store.put("superPendingReports",reportKey,{...pending,rootTurnId,specialistSteps,durationMs:worker.lastInvocation?.durationMs});
     this.deliverReports();
     this.recordWorkerOutcome(worker,goal,error,failure);
     this.agents.memory?.captureTask(goal.id);
@@ -3587,8 +3606,11 @@ export class LakeSuperagent implements AgentHost {
       const pilot=this.groupOfSource(worker.sourceEventId)??project.routerSessionId;
       const presentation = pending.presentation ?? { body: goal.summary ?? "这次检查还没完成。", channelBody: goal.summary ?? "这次检查还没完成。" };
       const execution=this.workerBackend(worker);
+      const view=this.store.view(worker.sessionId);
       const activity = execution.kind==='acp'
-        ? specialistActivity(this.store.view(worker.sessionId),goal.id,pending.rootTurnId) : [];
+        ? specialistActivity(view,goal.id,pending.rootTurnId) : [];
+      const steps=specialistStepsForTurn(pending.specialistSteps,goal.id,pending.rootTurnId)??
+        (pending.rootTurnId?this.publicTaskSteps(pending.snapshot,view,pending.rootTurnId):undefined);
       const source = this.reportSourceMessage(worker.projectId, pending.sourceEventId ?? this.reportSourceEventId(worker, pending.inputEventIds));
       this.store.transaction(() => { for (const target of [pilot, channel.sessionId]) {
         const body = target === channel.sessionId ? presentation.channelBody : presentation.body;
@@ -3598,6 +3620,7 @@ export class LakeSuperagent implements AgentHost {
             sessionId: worker.sessionId, taskId: goal.sharedTaskId ?? goal.id, channelSessionId: channel.sessionId,rootTurnId:pending.rootTurnId,
             execution,durationMs:pending.durationMs } };
         if (activity.some(item=>item.kind!=='text')) message.codexActivity=activity;
+        if (steps&&steps.steps.length) message.specialistSteps=steps;
         if (source?.sessionId === target) message.replyToMessageId = source.id;
         if (!this.store.get("messages", message.id)) this.store.put("messages", message.id, message);
       }

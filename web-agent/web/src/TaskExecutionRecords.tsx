@@ -1,5 +1,6 @@
 import {createContext,useCallback,useContext,useEffect,useRef,useState} from 'react';
 import {specialistActivity} from '../../shared/codex-activity';
+import {specialistStepsForTurn,type SpecialistSteps} from '../../shared/specialist-steps';
 import type {SessionSnapshot,SuperWorkspace} from '../../shared/contracts';
 import {api} from './api';
 import {CodexActivity} from './CodexActivity';
@@ -10,6 +11,7 @@ import {SpecialistTaskControls} from './SpecialistTaskControls';
 import {TaskProgress} from './TaskProgress';
 import {matchesSpecialistInspection,watchSpecialistExecution,type SpecialistInspectionTarget} from './specialistInspection';
 import {WorkerExecutionTree} from './WorkerExecutionTree';
+import {SpecialistStepRecords} from './SpecialistStepRecords';
 
 export const ReplyExecutionSource=createContext<{
  projectId:string;
@@ -18,8 +20,8 @@ export const ReplyExecutionSource=createContext<{
  workerSnapshots?:ReadonlyMap<string,SessionSnapshot>;
 } | undefined>(undefined);
 
-export function TaskExecutionRecords({target,workerId,root,live=false}:{
- target:SpecialistInspectionTarget;workerId?:string;root?:string;live?:boolean;
+export function TaskExecutionRecords({target,workerId,root,progress,live=false,hideChecklist=false}:{
+ target:SpecialistInspectionTarget;workerId?:string;root?:string;progress?:SpecialistSteps;live?:boolean;hideChecklist?:boolean;
 }){
  const {projectId,sessionId,taskId,roleId}=target;
  const source=useContext(ReplyExecutionSource);
@@ -66,11 +68,14 @@ export function TaskExecutionRecords({target,workerId,root,live=false}:{
  const worker=source?.workspace?.workers.find(item=>item.id===workerId&&item.sessionId===sessionId&&
   item.roleId===roleId&&item.task.taskId===taskId);
  const canAct=!!worker&&running&&!!source?.connected&&!snapshots;
- const activity=specialistActivity(snapshot.ai,snapshot.superagent?.task.executionGoalId??taskId,root);
+ const executionId=snapshot.superagent?.task.executionGoalId??taskId;
+ const activity=specialistActivity(snapshot.ai,executionId,root);
+ const steps=hideChecklist?undefined:specialistStepsForTurn(progress??snapshot.ai?.specialistSteps,executionId,root);
  const originalRecords=<WorkerExecutionTree snapshot={snapshot} worker={worker} connected={canAct} onUpdated={()=>void reload()} compact/>;
  return <ObjectReferencesProvider resources={snapshot.resources} tasks={snapshot.ai?.agentRuns}>
   {canAct&&<SpecialistTaskControls snapshot={snapshot} connected={canAct} onUpdated={reload}/>}
-  <TaskProgress cards={snapshot.ai?.cards??[]} executionId={snapshot.superagent?.task.executionGoalId??taskId} historical={!running}/>
+  {steps?.steps.length?<SpecialistStepRecords progress={steps} activity={[]}/>
+   :!hideChecklist&&<TaskProgress cards={snapshot.ai?.cards??[]} executionId={executionId} historical={!running}/>}
   {activity.some(item=>item.kind!=='text')
    ? <><CodexActivity items={activity} live={canAct&&snapshot.ai?.status==='running'}/>
     <DeferredDisclosure className="reply-coordination-records" summary="原始执行记录">{originalRecords}</DeferredDisclosure>

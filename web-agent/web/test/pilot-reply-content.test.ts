@@ -27,20 +27,19 @@ function transitionHarness(){
  return {transition,calls,visual,committed,presented,clips,finish};
 }
 
-test('the final report is ready for the island only after its replacement has been revealed',()=>{
- const h=transitionHarness(),progress=content('进度文字'),report=content('正式报告',{id:'report-id'});
- h.transition.update(progress,true);
- h.transition.update(report,true);
- assert.deepEqual(h.presented,[progress]);
- h.finish(); // retiring progress can commit the report but cannot mark it visible yet
- h.transition.update(report,true);
- assert.deepEqual(h.presented,[progress]);
- h.finish();
- assert.deepEqual(h.presented,[progress,report]);
- const reduced=transitionHarness();
- reduced.transition.update(progress,true);
- reduced.transition.update(report,false);
- assert.equal(reduced.presented.at(-1),report);
+test('the formal report adopts the streamed conclusion with no new exit or entry, even with a final correction',()=>{
+ const streamed=content('样例记录已核对。',{live:true,arrive:true});
+ for(const text of [streamed.text,'样例记录已核对，共两份。']){
+  const h=transitionHarness();
+  h.transition.update(streamed,true);
+  h.finish();
+  const animationCount=h.calls.length;
+  const report=content(text,{id:'report-id',settled:true});
+  h.transition.update(report,true);
+  assert.equal(h.committed.at(-1),report);
+  assert.equal(h.presented.at(-1),report);
+  assert.equal(h.calls.length,animationCount);
+ }
 });
 
 test('new reply identities can transition while edits within a paragraph or status stay in place',()=>{

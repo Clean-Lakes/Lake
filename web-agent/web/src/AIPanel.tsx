@@ -1,4 +1,5 @@
 import {SpecialistExecutionProcess} from './CodexActivity';
+import {SpecialistStepRecords} from './SpecialistStepRecords';
 import {isNativeAgentSource} from '../../shared/runtime-compat';
 import {conversationActivity,conversationAvatarMotion,type AvatarMotion} from './superAgentPresentation';
 import {ReplyIdentity,type AssistantIdentity} from './ReplyIdentity';
@@ -188,7 +189,10 @@ export function TranscriptMessage({
  const replyText=message.role==='assistant'&&message.text?planMarkdown(message.text):'';
  const reportText=message.author?.kind==='specialist'&&!message.conversation?specialistReportMarkdown(replyText):replyText;
  const collapseProcess=!!activity&&foldSpecialistProcess&&!!reportText.trim();
- const process=activity&&<SpecialistExecutionProcess key="process" items={activity} report={message} collapse={collapseProcess} onInspect={onInspectProcess}/>;
+ const steps=message.author?.rootTurnId&&message.specialistSteps?.rootTurnId===message.author.rootTurnId?message.specialistSteps:undefined;
+ const process=activity&&<SpecialistExecutionProcess key="process" items={activity} report={message} collapse={collapseProcess} onInspect={onInspectProcess}>
+   {steps?.steps.length?<SpecialistStepRecords progress={steps} activity={activity} reportText={message.text}/>:undefined}
+ </SpecialistExecutionProcess>;
  const reply=<Fragment key="reply">
   {message.text && (message.role === 'assistant' ? <AssistantMarkdown arrive={arrive}>{reportText}</AssistantMarkdown> : <div className={message.role==='user'?'user-message-text':undefined}>{message.role === "system" ? displayAiError(message.text) : <MessageText text={message.text} mentions={message.mentions} resources={resources}/>}</div>)}
   {attachments}
@@ -196,7 +200,7 @@ export function TranscriptMessage({
    return <div className={`ai-chat-message ai-role-${message.role}${roleBreak?' is-role-break':''}${continued?' is-reply-continuation':''}${message.images?.length?" has-message-images":""}${animate?" user-message-arrival":""}`}>
           {message.role === "system" && <small>系统</small>}{message.role === "assistant" && <ReplyIdentity identity={assistantIdentity} author={message.author} showBackendName={message.codexActivity?.some(item=>item.kind!=='text')} onSpecialist={onSpecialist} hidden={hideIdentity} continued={continued} motion={motion} nameMotion={nameMotion}/> }{message.role === "user" && message.external && <ExternalMessageBadge origin={message.external}/>}{taskLabel&&<small className="pilot-specialist-task-label">{taskLabel}</small>}{message.role==='user'&&message.taskReference&&<div className="message-task-context"><PilotTaskReferenceChip task={message.taskReference}/></div>}
           {message.role==='assistant'&&<ReplyProcessHeader id={processHeaderId}/>}
-          {message.role==='assistant'&&!activity&&<SpecialistProcessLink author={message.author} reportId={message.id} onInspect={onInspectProcess}/>}
+          {message.role==='assistant'&&!activity&&<SpecialistProcessLink author={message.author} reportId={message.id} progress={steps} onInspect={onInspectProcess}/>}
           {process}{reply}
           {message.role==='assistant'&&showReplyActions&&<ReplyActions sessionId={sessionId} id={message.id} text={reportText} createdAt={message.createdAt}/>}
           {pendingImages!==undefined&&<small className="supplement-delivery-status" role="status">补充已发送 · 等待接入{pendingImages>0?` · ${pendingImages} 张图片`:''}</small>}

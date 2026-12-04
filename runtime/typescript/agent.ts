@@ -2,6 +2,8 @@ import {pilotConfigurationToolNames} from './configuration-tool-names';
 import {externalExecutionName,isExternalAgentId} from '../../web-agent/shared/external-agents';
 import {captureSpecialistActivity} from './codex-conversation';
 import {externalReplyTextUpdate,externalToolProgressUpdate} from './external-reply-events';
+import {commitSpecialistSteps,specialistChecklistResult} from './specialist-steps';
+import {currentSpecialistStep,specialistStepsForTurn} from '../../web-agent/shared/specialist-steps';
 import {prepareSessionArchive} from "./session-archive";
 import {finalReportBoundary} from "./final-report";
 import {messageReferences, type MessageInput} from "./message-input";
@@ -134,6 +136,13 @@ export class LakeAgents {
     if(!worker||worker.generation!==run.generation||worker.taskId!==run.taskId)return;
     const view=this.store.view(sessionId);
     const rootTurnId=run.rootTurnId??view.rootTurnId;
+    if(event.kind==='steps'){
+      if(run.purpose==='worker'&&run.sessionId===sessionId&&run.rootTurnId&&run.taskId&&!run.childSessionId&&!run.agentRunId&&event.steps&&event.stepSource){
+        const progress=commitSpecialistSteps(view,{taskId:run.taskId,rootTurnId:run.rootTurnId,source:event.stepSource,steps:event.steps});
+        if(progress)this.update(sessionId,view,{specialistSteps:progress});
+      }
+      return;
+    }
     const child=run.agentRunId?view.agentRuns?.find(item=>item.id===run.agentRunId&&item.childSessionId===run.childSessionId):undefined;
     const cards=child?(child.cards??=[]):view.cards;
     let card=cards.find(item=>item.id===run.id);
@@ -149,7 +158,8 @@ export class LakeAgents {
     card.data={...(card.data??{}),external_agent:run.agent,external_runtime_kind:run.runtimeKind,external_state:run.state,external_usage:run.usage,
       external_events:run.events.filter(item=>item.kind==='tool'||item.kind==='tool_update').slice(-16),
       ...(externalToolUpdate&&{external_tool_progress:externalToolUpdate.progress})};
-    const activity=captureSpecialistActivity(run,event,card);
+    const step=currentSpecialistStep(specialistStepsForTurn(view.specialistSteps,run.taskId,run.rootTurnId));
+    const activity=captureSpecialistActivity(run,event,card,step?.id);
     this.update(sessionId,view,activity?{textUpdate:activity,...(externalToolUpdate&&{externalToolUpdate})}:externalToolUpdate?{externalToolUpdate}:
       externalReplyTextUpdate(run,event,{...card,content:this.redact(card.content??'')},rootTurnId));
   }
@@ -233,7 +243,9 @@ export class LakeAgents {
     let card = view.cards.find((card) => card.id === cardId);
     if (!card) {
       card = { id: cardId, type, title, content: "", status: "running", at: now() };
-      card.data={root_turn_id:view.rootTurnId,taskId:this.host?.currentTask?.(view.session),source_message_id:view.sourceMessageIds?.[0]};
+      const taskId=this.host?.currentTask?.(view.session);
+      const step=type==='operation'?currentSpecialistStep(specialistStepsForTurn(view.specialistSteps,taskId,view.rootTurnId)):undefined;
+      card.data={root_turn_id:view.rootTurnId,taskId,source_message_id:view.sourceMessageIds?.[0],...(step&&{stepId:step.id})};
       view.cards.push(card);
     }
     return card;
@@ -318,6 +330,15 @@ export class LakeAgents {
             ? payload.result.content
             : JSON.stringify(payload.result?.content ?? payload.result ?? {});
         this.bindOperationCard(sessionId, card, String(payload.toolCallId));
+        const bound=card.data as {root_turn_id?:string;taskId?:string;arguments?:unknown}|undefined;
+        if(card.title==='TodoWrite'&&card.status==='completed'&&bound?.root_turn_id&&bound.taskId&&
+          bound.taskId===this.host?.currentTask?.(sessionId)&&this.store.session(sessionId).workspaceRole==='worker'){
+          const steps=specialistChecklistResult(card.content??'',bound.arguments,value=>this.redact(value));
+          if(steps){
+            const progress=commitSpecialistSteps(view,{taskId:bound.taskId,rootTurnId:bound.root_turn_id,source:'checklist',steps});
+            if(progress)extra={...extra,specialistSteps:progress};
+          }
+        }
         break;
       }
       case "tool_call_error": {
@@ -392,6 +413,8 @@ export class LakeAgents {
         operation_id: scoped.id, attempt_id: scoped.attemptId, operation_status: scoped.status, completed_at: scoped.completedAt,
         ...(scoped.agentRunId ? { agentRunId: scoped.agentRunId } : {}),
         ...(scoped.childSessionId ? { childSessionId: scoped.childSessionId } : {}) } : {}) };
+    if(scoped&&!(card.data as {stepId?:string}).stepId)
+      card.data={...(card.data as object),stepId:scoped.stepId};
     if (scoped?.status === "unknown") card.status = "unknown";
     else if (scoped && cancelledReadOperation(this.store, scoped)) card.status = "cancelled";
     if (run && scoped?.resourceId && !run.resourceIds.includes(scoped.resourceId)) run.resourceIds.push(scoped.resourceId);

@@ -1,0 +1,74 @@
+import {useContext,useId,useLayoutEffect,useRef,useState,type ReactNode} from 'react';
+import type {AICard,Message,SpecialistReplyAuthor} from '../../shared/contracts';
+import type {CodexActivityItem} from '../../shared/codex-activity';
+import type {SpecialistStep,SpecialistSteps} from '../../shared/specialist-steps';
+import {CodexOperationIcon,codexOperationGlyph} from './CodexActivity';
+import {DeferredDisclosure} from './DisclosureSummary';
+import {Glyph,type GlyphName} from './Icons';
+import {InlineExecutionRecords} from './InlineExecutionRecords';
+import {ReplyFooter,PilotCoordinationRecords,ReplyProcessContext} from './ReplyFooter';
+import {ReplyExecutionSource,TaskExecutionRecords} from './TaskExecutionRecords';
+import {SpecialistStepRecords} from './SpecialistStepRecords';
+import {progressGlyph} from './activity';
+import {specialistElapsed} from './replyDurationState';
+
+/** The report header and live step share a disclosure while the body stays mounted. */
+export function SpecialistReplyFlow({binding,author,report,progress,step,activity,nativeCalls,reserve,waiting,waitingInBody,hasOperations,showLegacyRecords,live,onInspect,children}:{
+ binding:string;author:SpecialistReplyAuthor;report?:Message;progress?:SpecialistSteps;step?:SpecialistStep;
+ activity:CodexActivityItem[];nativeCalls:AICard[];reserve:boolean;waiting?:string;waitingInBody:boolean;
+ hasOperations:boolean;showLegacyRecords:boolean;live:boolean;onInspect?:()=>void;children:ReactNode;
+}){
+ const id=useId();
+ const [disclosure,setDisclosure]=useState<{binding:string;open:boolean}>();
+ const visited=disclosure?.binding===binding;
+ const open=visited&&disclosure.open;
+ const {footer}=useContext(ReplyProcessContext);
+ const {projectId}=useContext(ReplyExecutionSource)??{};
+ const lastStep=useRef<{binding:string;step:SpecialistStep;glyph:GlyphName}>(undefined);
+ const call=step?activity.find(item=>item.kind!=='text'&&item.kind!=='task'&&item.stepId===step.id):undefined;
+ const native=step?nativeCalls.find(card=>(card.data as {stepId?:string}|undefined)?.stepId===step.id):undefined;
+ const previous=lastStep.current?.binding===binding?lastStep.current:undefined;
+ const glyph=step&&previous?.step.id===step.id&&previous.glyph!=='lakeWorkflow'?previous.glyph
+  :call&&call.kind!=='text'?codexOperationGlyph(call):native?progressGlyph(native):'lakeWorkflow';
+ useLayoutEffect(()=>{if(step)lastStep.current={binding,step,glyph};},[binding,step,glyph]);
+ const painted=step??previous?.step;
+ const target=projectId&&author.roleId&&author.taskId?{projectId,roleId:author.roleId,taskId:author.taskId,sessionId:author.sessionId}:undefined;
+ const duration=specialistElapsed(report?.author?.durationMs);
+ const reportAction=!!(target||progress?.steps.length||activity.some(item=>item.kind!=='text'));
+ const legacyAction=showLegacyRecords&&!!(target||activity.length);
+ const toggle=()=>{if(!open)onInspect?.();setDisclosure({binding,open:!open});};
+ const action={controls:id,expanded:open,sessionId:author.sessionId,taskId:author.taskId,
+  label:`查看${author.name}的执行过程`,onClick:toggle};
+ return <div className="pilot-specialist-flow" data-settlement={reserve||!!report||undefined}>
+  <div className="specialist-report-slot" data-reserved={reserve||!!report||undefined}>
+   {report&&<ReplyFooter duration={duration} status={footer?.reportId===report.id?footer.status:undefined} action={reportAction?action:undefined}/>}
+  </div>
+  {children}
+  <div className="specialist-live-step-slot" data-shown={!!step||undefined} aria-hidden={!step} inert={!step}>
+   <div>
+    {painted&&<button type="button" className="specialist-live-step" aria-expanded={open} aria-controls={id}
+     data-specialist-process={author.taskId} data-specialist-session={author.sessionId} onClick={toggle}>
+     <span key={painted.id} className="specialist-live-step-caption">
+      <CodexOperationIcon glyph={step?glyph:previous?.glyph??'lakeWorkflow'} active={!!step}/>
+      <span aria-live="polite">{/^正在/.test(painted.title)?painted.title:`正在${painted.title}`}</span>
+     </span>
+     <Glyph name="next" size={12} className="turn-duration-chevron"/>
+    </button>}
+   </div>
+  </div>
+  {!report&&!step&&(waiting||legacyAction)&&<div className="specialist-waiting-entry">
+   <ReplyFooter liveStatus={waitingInBody?undefined:waiting} action={legacyAction||target&&waiting?action:undefined}/>
+  </div>}
+  <InlineExecutionRecords id={id} open={open}>
+   {visited&&<>
+    <SpecialistStepRecords progress={progress} activeId={step?.id} activity={activity} nativeCalls={nativeCalls} live={live} reportText={report?.text}/>
+    {target&&(waiting
+     ?<TaskExecutionRecords target={target} workerId={author.workerId} root={author.rootTurnId} live={live} hideChecklist/>
+     :(hasOperations||report)&&<DeferredDisclosure className="reply-coordination-records" summary="原始执行记录">
+      <TaskExecutionRecords target={target} workerId={author.workerId} root={author.rootTurnId} live={live} hideChecklist/>
+     </DeferredDisclosure>)}
+    <PilotCoordinationRecords reportId={report?.id}/>
+   </>}
+  </InlineExecutionRecords>
+ </div>;
+}

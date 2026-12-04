@@ -1,5 +1,6 @@
 import {useContext,useId,useState} from 'react';
 import type {SpecialistReplyAuthor} from '../../shared/contracts';
+import type {SpecialistSteps} from '../../shared/specialist-steps';
 import {InlineExecutionRecords} from './InlineExecutionRecords';
 import {PilotCoordinationRecords,ReplyFooter,ReplyProcessContext} from './ReplyFooter';
 import {ReplyExecutionSource,TaskExecutionRecords} from './TaskExecutionRecords';
@@ -10,8 +11,8 @@ export function hasTaskProcess(author?:SpecialistReplyAuthor):author is Speciali
 }
 
 /** Read the task attached to this reply when the reader opens it. */
-export function SpecialistProcessLink({author,reportId,onInspect,active=false,live=false,liveStatus}:{
- author?:SpecialistReplyAuthor;reportId?:string;onInspect?:()=>void;active?:boolean;live?:boolean;liveStatus?:string;
+export function SpecialistProcessLink({author,reportId,progress,onInspect,active=false,live=false,liveStatus}:{
+ author?:SpecialistReplyAuthor;reportId?:string;progress?:SpecialistSteps;onInspect?:()=>void;active?:boolean;live?:boolean;liveStatus?:string;
 }){
  const id=useId(),[expanded,setExpanded]=useState(false);
  const {footer}=useContext(ReplyProcessContext);
@@ -26,7 +27,7 @@ export function SpecialistProcessLink({author,reportId,onInspect,active=false,li
   }}/>
   <InlineExecutionRecords id={id} open={expanded}>
    <TaskExecutionRecords target={{projectId,roleId:author.roleId,sessionId:author.sessionId,taskId:author.taskId}}
-    workerId={author.workerId} root={author.rootTurnId} live={live}/>
+    workerId={author.workerId} root={author.rootTurnId} progress={progress} live={live}/>
    <PilotCoordinationRecords reportId={reportId}/>
   </InlineExecutionRecords>
  </div>;

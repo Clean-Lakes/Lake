@@ -41,7 +41,7 @@ test('an active specialist has a real opening stage before the first tool even w
  const row=advance([],workspace())[0]!,state=snapshot(row),root=state.ai!.rootTurnId;
  const title=row.worker.task.title;
  assert.ok(html(row).includes(`<p>${title}</p>`),'the title is present before the first tool packet');
- const calls=[{kind:'integration',id:'discovery',text:'list_mcp_tools',status:'completed',at}];
+ const calls=[{kind:'integration',id:'sample',text:'get_metrics',status:'completed',stepId:'lookup',at}];
  const data={source:'external_agent',external_agent:'claude-code',external_run_id:'run',
   taskId:row.worker.task.executionGoalId,root_turn_id:root};
  const run={id:'run',type:'operation',at,status:'running',data};
@@ -55,15 +55,19 @@ test('an active specialist has a real opening stage before the first tool even w
   }
  }
  state.ai!.cards=[{...run,data:{...data,codex_activity:calls}}];
+ assert.doesNotMatch(html(row,state),/查询信息|正在处理服务请求|get_metrics/,'a call alone supplies no step title');
+ state.ai!.specialistSteps={source:'checklist',taskId:row.worker.task.executionGoalId!,rootTurnId:root!,
+  steps:[{id:'lookup',title:'查询过去一小时的服务器指标',status:'in_progress'}]};
  const process=html(row,state);
- assert.match(process,/pilot-specialist-opening-stage"><p>读取服务器指标<\/p>.*codex-group-label">查询信息/s);
+ assert.match(process,/pilot-specialist-opening-stage"><p>读取服务器指标<\/p>.*正在查询过去一小时的服务器指标/s);
  assert.match(process,/data-glyph="lakeServiceCall" data-active="true"/);
- assert.doesNotMatch(process,/reply-process-status|正在执行工具/);
- assert.doesNotMatch(html(row,{...state,ai:{...state.ai!,status:'waiting_input'}}),/data-active="true"|data-stage-transition="true"/);
+ assert.doesNotMatch(process,/reply-process-status|正在执行工具|get_metrics/);
+ assert.doesNotMatch(html(row,{...state,ai:{...state.ai!,status:'waiting_input'}}),/正在查询过去一小时的服务器指标/);
+ assert.doesNotMatch(html(row,{...state,ai:{...state.ai!,rootTurnId:'foreign'}}),/正在查询过去一小时的服务器指标/);
  state.ai!.cards[0]={...state.ai!.cards[0]!,data:{...data,codex_activity:[...calls,{kind:'text',id:'stage-text',text:'主机已找到，接下来核对指标。'}]}};
  const spoken=html(row,state);
  assert.doesNotMatch(spoken,/pilot-specialist-opening-stage/);
- assert.match(spoken,/主机已找到.*codex-group-label">查询信息/s);
+ assert.match(spoken,/主机已找到.*正在查询过去一小时的服务器指标/s);
 });
 
 test('both specialist surfaces keep one animal on the latest Codex prose through a tool call',()=>{
@@ -78,14 +82,15 @@ test('both specialist surfaces keep one animal on the latest Codex prose through
   for(const html of [pilot,channel]){
    assert.doesNotMatch(html,/>date<\/code>/);
    assert.match(html,/aria-expanded="false"/);
-   assert.match(html,connected?/codex-group-label">正在运行命令</:/codex-group-label">运行命令</);
    assert.equal((html.match(/class="specialist-reply-cursor"/g)??[]).length,connected?1:0);
    if(connected)assert.match(html,/class="specialist-reply-cursor-tail">录<span/);
   }
+  assert.doesNotMatch(pilot,/正在运行命令|codex-group-label/);
+  assert.match(channel,connected?/codex-group-label">正在运行命令</:/codex-group-label">运行命令</);
  }
 });
 
-test('an Antigravity turn with only saved tool events renders the process before public prose',()=>{
+test('an Antigravity turn with only saved tool events exposes its records without inventing a step',()=>{
  const row=advance([],workspace())[0]!,state=snapshot(row),turnId=state.ai!.rootTurnId;
  state.ai!.cards=[{id:'run',type:'operation',at,status:'running',data:{
   source:'external_agent',external_agent:'antigravity',external_run_id:'run',taskId:row.worker.task.executionGoalId,root_turn_id:turnId,
@@ -95,10 +100,10 @@ test('an Antigravity turn with only saved tool events renders the process before
    {kind:'tool',callId:'two',title:'核对记录',status:'in_progress',at},
   ],
  }}];
- assert.match(html(row,state),/codex-group-label">正在处理服务请求</);
+ assert.match(html(row,state),/查看服务器专员的执行过程/);
  assert.doesNotMatch(html(row,state),/工具调用 ·|>检查资源<|>已调用 1 个工具<|正在调用 核对记录/);
  const foreign={...state,ai:{...state.ai!,rootTurnId:'other-root'}};
- assert.doesNotMatch(html(row,foreign),/正在调用 核对记录/);
+ assert.doesNotMatch(html(row,foreign),/查看服务器专员的执行过程|正在调用 核对记录/);
 });
 
 test('tool-only activity does not replace public prose supplied separately by the same worker turn',()=>{
@@ -110,7 +115,8 @@ test('tool-only activity does not replace public prose supplied separately by th
  const markup=html(row,state);
  assert.match(markup,/class="ai-markdown assistant-prose"/);
  const visibleText=markup.replace(/<[^>]*>/g,'');
- assert.match(visibleText,/这是真实公开进度[^]*正在查阅资料/);
+ assert.match(visibleText,/这是真实公开进度[^]*执行过程/);
+ assert.doesNotMatch(visibleText,/正在查阅资料/);
  assert.doesNotMatch(visibleText,/fixture\.yml/);
  assert.equal(visibleText.split('这是真实公开进度').length-1,1);
  state.ai!.cards.shift();
@@ -304,8 +310,8 @@ test('the live specialist process is hidden as the formal report first arrives',
  }));
  for(const arrives of [true,false]){
   const html=render(arrives);
-  assert.match(html,/aria-label="查看服务器专员的执行过程"[^>]*aria-expanded="false"[\s\S]*用时 2 分钟 15 秒[\s\S]*aria-hidden="true" inert="" hidden=""[\s\S]*正在核对记录。[\s\S]*正式结果[\s\S]*aria-label="回复操作"/);
-  assert.doesNotMatch(html,/data-placement="side"/);
+  assert.match(html,/aria-label="查看服务器专员的执行过程"[^>]*aria-expanded="false"[\s\S]*用时 2 分钟 15 秒[\s\S]*正式结果[\s\S]*aria-hidden="true" inert="" role="region"[\s\S]*aria-label="回复操作"/);
+  assert.doesNotMatch(html,/data-placement="side"|正在核对记录。/);
  }
 });
 

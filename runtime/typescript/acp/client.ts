@@ -9,6 +9,7 @@ export type AgentLaunch = {
 export type AgentActivity =
   | {kind:'input';inputId:string}
   | {kind:'text';text:string;messageId:string;messageText:string}
+  | {kind:'steps';steps:import('../../../web-agent/shared/specialist-steps').SpecialistStep[];source:'plan'|'checklist'}
   | ({kind:'tool'|'tool_update';callId:string;title:string;status:string;transient?:boolean;scopedTool?:boolean;toolSource?:'agent-plan'} & Partial<import('./codex-activity').CodexDetail>)
   | {kind:'usage';usage:{inputTokens:number;outputTokens:number}}
   | {kind:'context';context:ContextMeasurement};

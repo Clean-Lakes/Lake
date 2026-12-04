@@ -6,13 +6,34 @@ import {codexToolDetail,CodexOutputBuffer,publicCommand} from './acp/codex-activ
 import {externalMessageId} from './acp/public-text';
 import {captureSpecialistActivity,specialistClosingMessages,legacyCommandBodies} from './codex-conversation';
 import {specialistActivity} from '../../web-agent/shared/codex-activity';
-import type {AICard} from '../../web-agent/shared/contracts';
+import type {AICard,AIView} from '../../web-agent/shared/contracts';
 import type {ExternalRun,ExternalEvent} from './acp/types';
+import {commitSpecialistSteps,specialistChecklistResult} from './specialist-steps';
 
 const at='2026-11-25T01:00:00Z';
 const run={id:'run',purpose:'worker',agent:'codex',taskId:'task',rootTurnId:'root'} as ExternalRun;
 const operation=():AICard=>({id:'run',type:'operation',at,status:'running',content:'',data:{
  source:'external_agent',external_run_id:'run',external_agent:'codex',root_turn_id:'root',taskId:'task'}});
+test('saved steps are stable through progress updates and receipts stay with the step where they started',()=>{
+ const todo={content:'核对今天的样例记录',status:'in_progress'};
+ const steps=specialistChecklistResult(JSON.stringify({todos:[todo]}),undefined,value=>value)!;
+ const plan={taskId:'task',rootTurnId:'root',source:'checklist' as const,steps};
+ const view={rootTurnId:'root'} as AIView;
+ assert.equal(commitSpecialistSteps(view,{...plan,rootTurnId:'old'}),undefined);
+ assert.equal(commitSpecialistSteps(view,plan),plan);
+ assert.equal(commitSpecialistSteps(view,{...plan,steps:structuredClone(steps)}),undefined);
+ assert.equal(commitSpecialistSteps(view,{...plan,source:'plan',steps:[]}),undefined);
+ const file=operation();
+ const receipt:ExternalEvent={kind:'tool',callId:'first',status:'running',displayKind:'read',detail:'today.json',sequence:1,at};
+ captureSpecialistActivity(run,receipt,file,steps[0]!.id);
+ const complete=specialistChecklistResult(JSON.stringify({todos:[{...todo,status:'completed'}]}),undefined,value=>value)!;
+ assert.equal(complete[0]!.id,steps[0]!.id);
+ assert.equal(complete[0]!.status,'completed');
+ assert.equal(commitSpecialistSteps(view,{...plan,steps:complete})?.steps,complete);
+ const finished=captureSpecialistActivity(run,{...receipt,kind:'tool_update',status:'completed',sequence:2},file,'next-step')?.codexItem;
+ assert.ok(finished&&finished.kind!=='text');
+ assert.equal(finished.stepId,steps[0]!.id);
+});
 test('only messages first spoken after a successful work_finish belong to the report handoff',()=>{
  const text=(publicTextId:string):ExternalEvent=>({kind:'text',publicTextId,sequence:1,at});
  const finish:ExternalEvent={kind:'tool_update',title:'work_finish',status:'completed',sequence:2,at};

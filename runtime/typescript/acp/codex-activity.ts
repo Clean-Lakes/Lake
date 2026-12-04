@@ -1,4 +1,6 @@
 import type {CodexAction,CodexActivityTarget,CodexTaskState} from '../../../web-agent/shared/codex-activity';
+import type {SpecialistStep} from '../../../web-agent/shared/specialist-steps';
+import {createHash} from 'node:crypto';
 
 export type CodexDetail = {displayKind:CodexAction; detail:string; displayTarget?:CodexActivityTarget; preview?:string; suppressOutput?:boolean; taskState?:CodexTaskState; createdTask?:boolean};
 const privateText=/private[ _-]?key|authorization|bearer\s|(?:password|passwd|token|secret|api[_-]?key|access[_-]?key|oauth|cookie|credential|id_rsa|id_ed25519|\.netrc)|(?:sk-|gh[pousr]_)[a-z\d_-]{10,}|:\/\/[^\s/]+:[^\s/]+@|BEGIN [A-Z ]*KEY|\.env\b|\.ssh\b|\.pem\b|\b(?:printenv|env|set -x)\b/i;
@@ -30,6 +32,12 @@ export function readCodexChecklist(value:unknown,field:'step'|'content'):CodexCh
     list.set(JSON.stringify([identity,ordinal]),{text:label(title,'任务'),state});
   }
   return list;
+}
+
+export function publicSpecialistChecklist(list:CodexChecklistSnapshot):SpecialistStep[]{
+  return [...list].map(([key,{text,state}])=>({
+    id:createHash('sha256').update(key).digest('hex'),title:text,status:state,
+  }));
 }
 
 export function codexChecklistChanges(previous:CodexChecklistSnapshot,list:CodexChecklistSnapshot):CodexDetail[]{

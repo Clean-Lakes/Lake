@@ -33,19 +33,19 @@ function progress(phase:'thinking'|'tool'='thinking'){
 const render=(props:ComponentProps<typeof PilotSpecialistReplyView>)=>renderToStaticMarkup(createElement(ReplyExecutionSource.Provider,{value:{projectId:props.row.projectId,connected:true}},createElement(PilotSpecialistReplyView,props)));
 const renderProcess=(props:ComponentProps<typeof SpecialistProcessLink>)=>renderToStaticMarkup(createElement(ReplyExecutionSource.Provider,{value:{projectId:'project',connected:true}},createElement(SpecialistProcessLink,props)));
 
-test('the specialist name and process link stay animated while public prose arrives',()=>{
+test('public prose keeps its author motion and a quiet link for legacy records',()=>{
  for(const phase of ['thinking','tool'] as const){
   const props=progress(phase),html=render(props);
   assertQuietProse(html);
   assert.match(html,/reply-author-name-motion" data-live-motion="active" data-live-glow="active"/,phase);
-  assert.match(processLink(html),/data-live-motion="active" data-live-glow="active"/,phase);
+  assert.match(processLink(html),/data-live-motion="still" data-live-glow="still"/,phase);
   assert.doesNotMatch(html,/PRIVATE_TOOL_DETAIL/,'only the public progress text is exposed');
   assert.equal(render({...props,snapshot:{...props.snapshot,cursor:2}}),html,'unchanged snapshots retain the same body and process entry');
   props.snapshot.ai!.cards[0]!.status='running';
   const streaming=render(props);
   assertQuietProse(streaming);
   assert.match(streaming,/reply-author-name-motion" data-live-motion="active" data-live-glow="active"/);
-  assert.match(processLink(streaming),/data-live-motion="active" data-live-glow="active"/);
+  assert.match(processLink(streaming),/data-live-motion="still" data-live-glow="still"/);
  }
 });
 
@@ -88,15 +88,19 @@ test('the process entry stops for a real wait, terminal state, disconnection, or
  }
 });
 
-test('ACP segmented public prose keeps the animated process entry bound to its task',()=>{
+test('ACP segmented public prose keeps the actual step bound to its task',()=>{
  const props=progress('tool');
  const execution={backend:{kind:'acp' as const,agent:'codex'},source:'task_assignment' as const,assignedAt:at,runs:[{id:'acp-run',agent:'codex',scope:'worker' as const,state:'running' as const,dispatchPhase:'sent' as const,createdAt:at,updatedAt:at,usage:null}],totalRuns:1};
  props.row.worker.execution=execution;props.row.author.execution=execution.backend;props.snapshot.superagent!.execution=execution;
- props.snapshot.ai!.cards=[{id:'acp-run',type:'operation',status:'running',at,content:'PRIVATE_CUMULATIVE_AUDIT',data:{root_turn_id:'current-root',taskId:'task',source:'external_agent',external_run_id:'acp-run',external_reply:{id:'segment',content:prose}}}];
+ props.snapshot.ai!.specialistSteps={taskId:'task',rootTurnId:'current-root',source:'checklist',
+  steps:[{id:'verify',title:'核对今天的样例结果',status:'in_progress'}]};
+ props.snapshot.ai!.cards=[{id:'acp-run',type:'operation',status:'running',at,content:'PRIVATE_CUMULATIVE_AUDIT',data:{root_turn_id:'current-root',taskId:'task',source:'external_agent',external_agent:'codex',external_run_id:'acp-run',external_reply:{id:'segment',content:prose},
+  codex_activity:[{kind:'read',id:'call',text:'fixture.json',status:'running',stepId:'verify',at}]}}];
  const html=render(props);
  assertQuietProse(html);assert.doesNotMatch(html,/PRIVATE_CUMULATIVE_AUDIT/);
  assert.match(processLink(html),/data-specialist-process="task"/);
- assert.match(processLink(html),/data-live-motion="active" data-live-glow="active"/);
+ assert.match(processLink(html),/data-glyph="lakeDocumentRead" data-active="true"[\s\S]*正在核对今天的样例结果/);
+ assert.doesNotMatch(processLink(html),/fixture\.json|运行命令|操作失败/);
 });
 
 test('adopted final reports stop the process light even when a live snapshot arrives late',()=>{

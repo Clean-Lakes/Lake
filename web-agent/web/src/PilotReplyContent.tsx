@@ -1,13 +1,13 @@
 import {useEffect,useLayoutEffect,useMemo,useRef,useState,type ReactNode} from 'react';
 import {animateReplyEntrance} from './replyEntrance';
 
-export type PilotReplyContentState={binding:string;kind:'prose'|'plan'|'status';id:string;text:string;live?:boolean;arrive?:boolean};
+export type PilotReplyContentState={binding:string;kind:'prose'|'plan'|'status';id:string;text:string;live?:boolean;arrive?:boolean;settled?:boolean};
 export const PILOT_REPLY_TRANSITION_MS=160;
 export const PILOT_REPLY_EXIT_MS=80;
 const visibleClip='inset(0% 0% 0% 0%)',hiddenClip='inset(0% 100% 0% 0%)';
 
 function presentsImmediately(previous:PilotReplyContentState|undefined,next:PilotReplyContentState){
- return previous?.kind==='status'&&next.kind==='prose'&&(next.live||next.arrive);
+ return (next.settled&&!previous?.settled)||previous?.kind==='status'&&next.kind==='prose'&&(next.live||next.arrive);
 }
 
 /** Only a replacement needs a transition; received prefixes already stream smoothly. */
@@ -132,7 +132,7 @@ export function PilotReplyContent({state,active,children,onPresented}:{state:Pil
    element.removeEventListener('focusin',stop);observer?.disconnect();
   };
  },[]);
- useLayoutEffect(()=>sync.current(),[active,state.binding,state.kind,state.id,state.text,state.live,shown]);
+ useLayoutEffect(()=>sync.current(),[active,state.binding,state.kind,state.id,state.text,state.live,state.settled,state.arrive,shown]);
  useEffect(()=>{
   if(presented&&presented===state.id&&presented===displayed.state.id)onPresented?.(presented);
  },[presented,state.id,displayed.state.id,onPresented]);

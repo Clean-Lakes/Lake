@@ -3,16 +3,16 @@ import {join} from 'node:path';
 import type {AgentActivity,AgentConnection,AgentLaunch,AgentTurnResult,ObserveAgentModel,ScopedHttpMcp} from './client';
 import {contextMeasurement} from '../context-usage';
 import {antigravityProfileArgs,isCliModelId,isCliReasoningEffort} from './cli-profile';
-import {CodexChecklist,readCodexChecklist} from './codex-activity';
+import {CodexChecklist,publicSpecialistChecklist,readCodexChecklist} from './codex-activity';
 import {JsonRpcProcess} from './process';
 import {privateFile,privatePath} from './private';
 import {digest} from '../tasks';
 import type {CodexModelOption} from './types';
 
 export const antigravityLoginRequired='Google Antigravity 尚未登录，请使用 Google 登录';
-const specialistProgressInstructions=`For work with dependent stages, a wait, or several independently checkable results, create a short checklist once you know the work involved, before starting the substantive checks. Use call_mcp_tool with this input shape, filling in the specific checkpoints in the user's language:
+const specialistProgressInstructions=`Before the first substantive check, save the current task steps in Lake. Use call_mcp_tool with this input shape, naming each action and its target in the user's language:
 {"ServerName":"lake","ToolName":"TodoWrite","Arguments":{"todos":[{"content":"First checkpoint","status":"in_progress","priority":"high"},{"content":"Next checkpoint","status":"pending","priority":"medium"}]}}
-Send the full current list on each material change. Mark a checkpoint completed when its result is actually confirmed. Keep unresolved checks open and explain the blocker. A single simple lookup or short answer needs no checklist.
+Keep each title stable. Send the full list when moving to a different step. A single lookup may have one step. When writing the conclusion, leave unresolved steps pending.
 For substantial work, send a short public assistant message when starting and again when there is a meaningful finding or obstacle. Describe the current check or observed result in the user's language. Continue working after each update. Keep private reasoning separate and avoid narrating every tool call.`;
 
 type SelectConfig={id:string;currentValue:string;options:unknown[]};
@@ -204,6 +204,7 @@ export class Antigravity implements AgentConnection {
     }else if(event?.sessionUpdate==='plan'&&this.mcp){
       const plan=readCodexChecklist(event.entries,'content');
       if(!plan)return;
+      this.publish({kind:'steps',steps:publicSpecialistChecklist(plan),source:'plan'});
       for(const change of turn.plan.update(plan)){
         this.publish({kind:'tool_update',callId:JSON.stringify(['plan',++turn.planSequence]),
           title:'更新计划',status:'completed',toolSource:'agent-plan',...change});

@@ -3,12 +3,14 @@ import './readme-workbench';
 import '../../src/assistantProse.css';
 import type {AIView, Message, SessionEvent, SessionSnapshot, SpecialistConversation, SuperWorker, SuperWorkspace} from '../../../shared/contracts';
 import {updateCodexActivity,type CodexActivityItem} from '../../../shared/codex-activity';
+import type {SpecialistSteps} from '../../../shared/specialist-steps';
 
 const router = 'demo-session-0', project = 'demo-project';
 const baseFetch = window.fetch.bind(window);
 const dialogue = new URLSearchParams(location.search).has('dialogue');
 const taskSummary = new URLSearchParams(location.search).has('task-summary');
-const replyMotion = new URLSearchParams(location.search).has('reply-motion');
+const stepsFlow = new URLSearchParams(location.search).has('steps-flow');
+const replyMotion = stepsFlow || new URLSearchParams(location.search).has('reply-motion');
 const dialogueHandoffMs = 14_010;
 const started = Date.now() - 60_000;
 const at = (offset: number) => new Date(started + offset).toISOString();
@@ -25,6 +27,7 @@ let network: Network = 'connected';
 const streams = new Set<FixtureStream>();
 const workerText=new Map<string,string>();
 let codexItems:CodexActivityItem[]=[];
+let taskSteps:SpecialistSteps|undefined;
 let workerSnapshotReads=0,pilotSnapshotReads=0;
 let summaryPreview:{seq:number;text:string}|undefined;
 
@@ -61,9 +64,12 @@ function dialogueRound():SpecialistConversation {
 function reports(): Message[] {
   return workers().flatMap((worker, index) => {
     if (stage !== 'finished' && stage !== 'reports-delivered' && !((stage==='first-report'||stage==='closing') && index===0)) return [];
-    return [{id:`output-report-${index}`, sessionId:router, role:'assistant', text:`${worker.roleName}核对完成。`,
+    const streamed=codexItems.filter(item=>item.kind==='text').at(-1)?.text;
+    return [{id:`output-report-${index}`, sessionId:router, role:'assistant', text:stepsFlow&&streamed?streamed:`${worker.roleName}核对完成。`,
       createdAt:at(800+index), replyToMessageId:source.id,
-      author:{kind:'specialist', name:worker.roleName, workerId:worker.id, roleId:worker.roleId, sessionId:worker.sessionId, taskId:worker.task.taskId, rootTurnId:`finish-root-${index}`}}];
+      ...(stepsFlow&&{specialistSteps:taskSteps,codexActivity:codexItems}),
+      author:{kind:'specialist', name:worker.roleName, workerId:worker.id, roleId:worker.roleId, sessionId:worker.sessionId, taskId:worker.task.taskId,
+        rootTurnId:stepsFlow?`stage-root-${worker.id}`:`finish-root-${index}`, ...(stepsFlow&&{durationMs:32100})}}];
   });
 }
 
@@ -110,6 +116,7 @@ function snapshot(base: SessionSnapshot, worker?: SuperWorker): SessionSnapshot 
   if(ai&&worker&&replyMotion)ai.cards=[{id:'codex-run',type:'operation',status:'running',at:at(300),data:{
     root_turn_id:root,taskId:worker.id,source:'external_agent',external_agent:'codex',external_run_id:'codex-run',codex_activity:codexItems,
   }}];
+  if(ai&&worker&&stepsFlow)ai.specialistSteps=taskSteps;
   if(ai)ai.totalCards=ai.cards.length;
   return {...base, cursor, messages, ai, superagent:worker?{roleId:worker.roleId, task:worker.task} as SessionSnapshot['superagent']:undefined,
     session:{...base.session,id:worker?.sessionId??router,projectId:project,title:worker?.roleName??'Pilot',workspaceRole:worker?'worker':'router',status:active?'investigating':'completed'},
@@ -187,6 +194,12 @@ Object.assign(window,{pilotOutputQA:{transport(){
   if(!worker)return;
   workerText.set(worker.sessionId,text);
   const event={sessionId:worker.sessionId,seq:++cursor,type:'message',textUpdate:{target:'card',cardType:'message',id:`stage-${worker.id}`,rootTurnId:`stage-root-${worker.id}`,at:at(300),content:text}} as SessionEvent;
+  for(const stream of streams)stream.publish(event);
+},steps(steps:SpecialistSteps['steps']){
+  const worker=workers()[0];
+  if(!stepsFlow||!worker)return;
+  taskSteps={taskId:worker.id,rootTurnId:`stage-root-${worker.id}`,source:'checklist',steps};
+  const event:SessionEvent={sessionId:worker.sessionId,seq:++cursor,type:'specialist',createdAt:at(390),specialistSteps:taskSteps};
   for(const stream of streams)stream.publish(event);
 },codexItem(item:CodexActivityItem){
   const worker=workers()[0];

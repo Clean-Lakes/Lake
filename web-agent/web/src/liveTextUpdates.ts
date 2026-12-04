@@ -1,6 +1,16 @@
 import {updateCodexActivity,type CodexActivityItem} from '../../shared/codex-activity';
 import type {SessionEvent,SessionSnapshot} from '../../shared/contracts';
 import {directExternalOperationData,isExternalAgentId,isExternalToolProgress} from '../../shared/external-agents';
+import {specialistStepsForTurn} from '../../shared/specialist-steps';
+
+export function applySpecialistSteps(previous:SessionSnapshot|null,event:SessionEvent):SessionSnapshot|null {
+ const ai=previous?.ai,task=previous?.superagent?.task;
+ const progress=specialistStepsForTurn(event.specialistSteps,task?.executionGoalId??task?.taskId,ai?.rootTurnId);
+ if(!previous||previous.session.id!==event.sessionId||!ai||!progress)return null;
+ if(event.seq<=previous.cursor)return previous;
+ if(ai.specialistSteps?.source==='explicit_plan')return {...previous,cursor:event.seq};
+ return {...previous,cursor:event.seq,ai:{...ai,specialistSteps:progress}};
+}
 
 // Live events address one item. They carry its received prefix, making replay,
 // dropped packets and Unicode boundaries independent of network chunking.
