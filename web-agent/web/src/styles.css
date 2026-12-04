@@ -432,7 +432,7 @@ a { color: inherit; }
 .composer-input .send-button.stop-button {
   --composer-action-background: var(--surface-hover);
   padding: 0;
-  border-radius: var(--radius-composer-stop);
+  border-radius: 50%;
   color: var(--foreground);
 }
 .composer-input .send-button.stop-button > svg { fill: currentColor; stroke: none; }

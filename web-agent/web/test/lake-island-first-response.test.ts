@@ -330,4 +330,17 @@ test('island and avatar stylesheets omit halo and route-trace clutter and keep s
   const avatarCss = readFileSync(new URL('../src/specialistAvatars.css', import.meta.url), 'utf8');
   assert.doesNotMatch(avatarCss, /lake-pilot-halo/);
   assert.match(avatarCss, /@media \(prefers-reduced-motion:reduce\)/);
+
+  const mainCss = readFileSync(new URL('../src/styles.css', import.meta.url), 'utf8');
+  assert.match(mainCss, /\.composer-input \.send-button\.stop-button\s*\{[^}]*border-radius:\s*50%/);
+
+  const cornersCss = readFileSync(new URL('../src/windowCorners.css', import.meta.url), 'utf8');
+  assert.doesNotMatch(cornersCss, /stop-button/);
+
+  const sweepCss = readFileSync(new URL('../src/floatingHeader.css', import.meta.url), 'utf8');
+  assert.match(sweepCss, /@keyframes workspace-header-sweep\s*\{[\s\S]*?-110%[\s\S]*?opacity:\s*0[\s\S]*?110%[\s\S]*?opacity:\s*0/);
+
+  const sweepTsx = readFileSync(new URL('../src/HeaderSweep.tsx', import.meta.url), 'utf8');
+  assert.match(sweepTsx, /HEADER_SWEEP_ENTER_MS/);
+  assert.match(sweepTsx, /animationPlayState:\s*visible\s*\?\s*'running'\s*:\s*'paused'/);
 });

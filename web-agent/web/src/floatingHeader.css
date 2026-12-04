@@ -144,13 +144,15 @@ html.lake-windows-chrome .workspace.has-floating-header > .workspace-header {
 .header-sweep-light {
   position:absolute;
   inset:0;
-  background:linear-gradient(105deg,transparent 20%,color-mix(in srgb,var(--info) 5%,transparent) 36%,color-mix(in srgb,var(--info) 14%,transparent) 50%,color-mix(in srgb,var(--info) 5%,transparent) 64%,transparent 80%);
-  animation:workspace-header-sweep var(--live-light-period) ease-in-out infinite;
-  will-change:transform;
+  background:linear-gradient(105deg,transparent 12%,color-mix(in srgb,var(--info) 4%,transparent) 32%,color-mix(in srgb,var(--info) 11%,transparent) 50%,color-mix(in srgb,var(--info) 4%,transparent) 68%,transparent 88%);
+  animation:workspace-header-sweep var(--live-light-period) cubic-bezier(.37,0,.63,1) infinite;
+  will-change:transform,opacity;
 }
 @keyframes workspace-header-sweep {
-  from { transform:translate3d(-100%,0,0); }
-  to { transform:translate3d(100%,0,0); }
+  0% { transform:translate3d(-110%,0,0); opacity:0; }
+  14% { opacity:1; }
+  86% { opacity:1; }
+  100% { transform:translate3d(110%,0,0); opacity:0; }
 }
 .workspace.has-floating-header > .workspace-header > :not(.workspace-header-sweep,.workspace-header-glass) { position:relative; z-index:2; }
 :root.lake-corner-fallback :is(.workspace-header-sweep,.workspace-header-glass) {
