@@ -109,7 +109,7 @@
   background:inherit;
   -webkit-background-clip:border-box;
   background-clip:border-box;
-  -webkit-mask-box-image:url('/window-corner-fill.svg') 22 fill / var(--window-corner-radius,var(--radius-window)) / 0 stretch;
+  -webkit-mask-box-image:url('/window-corner-fill.svg') 22 fill / var(--window-corner-fill-width,var(--window-corner-radius,var(--radius-window))) / 0 stretch;
  }
  &::after {
   border-color:inherit;

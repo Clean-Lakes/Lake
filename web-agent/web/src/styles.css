@@ -430,9 +430,13 @@ a { color: inherit; }
 .composer-input .send-button:focus-visible { outline: 2px solid var(--focus-outline); outline-offset: 2px; }
 .composer-input .send-button > .lucide-arrow-up { stroke-width: 2.25; }
 .composer-input .send-button.stop-button {
+  /* Inset the frame's curve by the padding on each axis and the 1px stroke. */
+  --composer-stop-inline-radius: max(var(--radius-control), calc(var(--radius-window) - var(--composer-inline-inset) - 1px));
+  --composer-stop-block-radius: max(var(--radius-control), calc(var(--radius-window) - var(--composer-block-inset) - 1px));
+  --window-corner-fill-width: var(--composer-stop-block-radius) var(--composer-stop-inline-radius);
   --composer-action-background: var(--surface-hover);
   padding: 0;
-  border-radius: var(--radius-composer-action);
+  border-radius: var(--composer-stop-inline-radius) / var(--composer-stop-block-radius);
   color: var(--foreground);
 }
 .composer-input .send-button.stop-button > svg { fill: currentColor; stroke: none; }
