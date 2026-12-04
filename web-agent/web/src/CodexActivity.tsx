@@ -66,17 +66,6 @@ function operationStage(call:Call){
   return (tool&&integrationStages.find(([pattern])=>pattern.test(tool))?.[1])||action.stage;
 }
 
-function stageLabel(calls:Call[],featured:Call,live:boolean){
-  const stage=operationStage(featured);
-  const label=live&&featured.status==='running'?`正在${stage}`:stage;
-  const issues={failed:0,unknown:0,stopped:0};
-  for(const {status} of calls){
-    if(status==='failed'||status==='unknown'||status==='stopped')issues[status]++;
-  }
-  return [label,issues.failed&&`${issues.failed} 项操作失败`,issues.unknown&&`${issues.unknown} 项结果待核实`,
-    issues.stopped&&`${issues.stopped} 项操作已停止`].filter(Boolean).join(' · ');
-}
-
 function OperationIcon({call,active=false}:{call:Call;active?:boolean}){
   const {glyph}=actionFor(call);
   return <span className="codex-operation-icon" data-glyph={glyph} data-active={active||undefined} aria-hidden="true">
@@ -99,7 +88,7 @@ function ToolGroup({calls,live,activeId,motionId,stageSummary,animateStageChange
     scroll.follower.jump();
     return ()=>{scroll.dispose();body.style.removeProperty('block-size');};
   },[details]);
-  const label=stageSummary?stageLabel(calls,featured,live):live?liveCallLabel(featured):groupLabel(calls,false);
+  const label=stageSummary?`${featured.id===activeId?'正在':''}${operationStage(featured)}`:live?liveCallLabel(featured):groupLabel(calls,false);
   return <div className="codex-tool-group">
     <button type="button" title={label} aria-expanded={open} aria-controls={bodyId} className="codex-group-toggle" data-summary={stageSummary?'stage':undefined}
       data-stage-transition={animateStageChange||undefined} onClick={()=>setDetails(open?'closed':live?'live':'saved')}>
@@ -147,19 +136,23 @@ function TaskEvent({call}:{call:Call}){
 export function CodexActivity({items,live=false,animateInitial,reportText,cursorAvatar,stageTextFirst=false,stageSummary=false,animateOperations=true}:{items:CodexActivityItem[];live?:boolean;animateInitial?:boolean;reportText?:string;cursorAvatar?:LakeAvatarName;stageTextFirst?:boolean;stageSummary?:boolean;animateOperations?:boolean}){
   const groups:(CodexActivityItem|Call[])[]=[];
   let latestProse:CodexActivityItem|undefined;
-  let latestCall:Call|undefined;
+  let currentCall:Call|undefined;
+  let lastCallGroup:Call[]|undefined;
   let activeId:string|undefined;
   for(const item of items){
     if(item.kind==='text'){
       if(!item.text.trim()||item.text.trim()===reportText?.trim())continue;
       groups.push(item);
       latestProse=item;
+      // Public prose takes over the live stage. A later call can start it again.
+      if(stageSummary){currentCall=undefined;activeId=undefined;}
     }else if(item.kind==='task')groups.push(item);
     else {
-      latestCall=item;
+      currentCall=item;
       if(live&&item.status==='running')activeId=item.id;
       const last=groups.at(-1);
-      if(Array.isArray(last))last.push(item);else groups.push([item]);
+      if(Array.isArray(last)){last.push(item);lastCallGroup=last;}
+      else{lastCallGroup=[item];groups.push(lastCallGroup);}
     }
   }
   // The bounded transcript can evict the first call of a still-visible group.
@@ -175,10 +168,10 @@ export function CodexActivity({items,live=false,animateInitial,reportText,cursor
   useLayoutEffect(()=>{previousGroups.current=keys;});
   if(!groups.length)return null;
 
-  // Keep the latest successful stage in motion while the specialist continues.
+  // Keep the latest successful stage in motion until public prose resumes.
   // Only an in-flight call is current inside the expanded operation list.
-  const motionId=live&&animateOperations?activeId??(stageSummary&&latestCall?.status==='completed'?latestCall.id:undefined):undefined;
-  const transitionId=stageSummary&&live&&animateOperations?activeId??latestCall?.id:undefined;
+  const motionId=live&&animateOperations?activeId??(stageSummary&&currentCall?.status==='completed'?currentCall.id:undefined):undefined;
+  const transitionStage=stageSummary&&live&&animateOperations;
 
   // Some adapters send a stage's calls before its public text. Put the late
   // text above that block without changing the call groups or their keys.
@@ -197,7 +190,7 @@ export function CodexActivity({items,live=false,animateInitial,reportText,cursor
   return <div className="codex-activity" aria-label="专员执行记录">{rows.map(group=>{
     if(Array.isArray(group)){
       return <ToolGroup key={keys.get(group[0]!.id)} calls={group} live={live} activeId={activeId} motionId={motionId} stageSummary={stageSummary}
-        animateStageChange={group.some(call=>call.id===transitionId)}/>;
+        animateStageChange={transitionStage&&group===lastCallGroup}/>;
     }
     // The caller owns the current cursor. Tool timers can pause separately.
     if(group.kind==='text'){

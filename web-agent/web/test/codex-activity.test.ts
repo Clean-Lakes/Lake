@@ -65,7 +65,7 @@ test('the live caption reflects the active call and the saved summary retains al
  assert.match(next,/正在检查服务状态/);
  assert.doesNotMatch(next,/systemctl status example|正在检查主机状态/);
 });
-test('conversation summaries show the work stage and group issues without exposing individual operations',()=>{
+test('conversation summaries show only the work stage while results stay in the operation details',()=>{
  const discovery={id:'discovery',kind:'integration',text:'list_mcp_tools',status:'completed',at} as const;
  const receipt={id:'receipt',kind:'integration',text:'mcp__lake__read_tool_output',status:'running',at,output:'recorded output'} as const;
  const render=(calls:CodexActivityItem[],live=true)=>renderToStaticMarkup(createElement(CodexActivity,{items:calls,stageSummary:true,live}));
@@ -75,14 +75,14 @@ test('conversation summaries show the work stage and group issues without exposi
  const failure={...receipt,status:'failed'} as const;
  for(const live of [true,false]){
   const failed=render([discovery,failure],live);
-  assert.match(failed,/codex-group-label">查询信息 · 1 项操作失败</);
-  assert.doesNotMatch(failed,/list_mcp_tools|read_tool_output|recorded output|data-active="true"/);
+  assert.match(failed,/codex-group-label">查询信息</);
+  assert.doesNotMatch(failed,/成功|失败|list_mcp_tools|read_tool_output|recorded output|data-active="true"/);
  }
  const edit={id:'edit',kind:'edit',text:'/tmp/private-note.txt',status:'running',at} as const;
- const next=render([discovery,failure,{...receipt,id:'unknown',status:'unknown'},edit]);
- assert.match(next,/codex-group-label">正在调整内容 · 1 项操作失败 · 1 项结果待核实</);
+ const next=render([discovery,failure,{...receipt,id:'unknown',status:'unknown'},{...receipt,id:'stopped',status:'stopped'},edit]);
+ assert.match(next,/codex-group-label">正在调整内容</);
  assert.match(next,/data-glyph="lakeDocumentEdit" data-active="true"/);
- assert.doesNotMatch(next,/private-note\.txt|read_tool_output/);
+ assert.doesNotMatch(next,/成功|失败|待核实|已停止|private-note\.txt|read_tool_output/);
 });
 test('stage categories apply across integrations without tool-specific captions',()=>{
  for(const [tool,stage] of [
@@ -134,6 +134,15 @@ test('only the latest successful specialist summary keeps moving as work continu
  for(const status of ['failed','stopped','unknown'] as const){
   assert.doesNotMatch(render({items:[earlier,{...latest,status}]}),/data-active="true"/);
  }
+ const conclusion={id:'conclusion',kind:'text',text:'样例已经核对完成。'} as const;
+ const reporting=[{...latest,status:'running' as const},conclusion];
+ const streamed=render({items:reporting,stageTextFirst:true,animateInitial:true});
+ assert.match(streamed,/<p>样<\/p>.*data-stage-transition="true".*codex-group-label">查询信息</s);
+ assert.doesNotMatch(streamed,/正在查询信息|data-active="true"/);
+ assert.doesNotMatch(render({items:[latest,conclusion]}),/data-active="true"/);
+ const resumed=render({items:[...reporting,{...earlier,id:'next-call',status:'running'}]});
+ assert.match(resumed,/codex-group-label">查询信息<.*data-glyph="lakeDocumentRead" data-active="true".*codex-group-label">正在查阅资料</s);
+ assert.doesNotMatch(resumed,/正在查询信息/);
  for(const props of [{live:false},{animateOperations:false},{stageSummary:false}]){
   assert.doesNotMatch(render(props),/data-active="true"|data-stage-transition="true"/);
  }

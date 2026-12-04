@@ -29,6 +29,7 @@
 @media (prefers-reduced-motion:no-preference) {
  .codex-group-toggle { transition:color 140ms ease-out; }
  .codex-group-chevron { transition:opacity 140ms ease-out,transform 160ms cubic-bezier(.22,.72,.28,1); }
+ .codex-operation-icon { transition:color 160ms ease-out; }
  .codex-group-toggle[data-stage-transition] > :is(.codex-operation-icon,.codex-group-label) {
   animation:codex-stage-enter 190ms cubic-bezier(.22,.72,.28,1);
  }
