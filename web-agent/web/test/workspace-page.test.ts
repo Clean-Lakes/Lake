@@ -124,15 +124,19 @@ test('each project can open directly and the bulk mode uses checkboxes instead',
  assert.match(html,/class="workspace-project-resource-count">1/);
 });
 
-test('sidebar project trigger opens the workspace console without rendering a collapsed rail dropdown',()=>{
+test('active sidebar omits project trigger and wordmark while empty workspace keeps Lake brand',()=>{
  const sidebar=renderToStaticMarkup(createElement(SidebarWorkspaceNavigation,{
   projectId:project.id, specialists:null, children:null, resourceCount:0, selectionId:project.id, selectedPanel:'specialists',
-  projectTrigger:{name:project.name, open:false, onOpen:noop},
+  headerActions:createElement('span',null,'actions'),
   workspace:{open:false, unreadUpdate:false, onOpen:noop},
  }));
- assert.match(sidebar,/class="sidebar-project-trigger"[^>]*aria-haspopup="dialog"[^>]*aria-expanded="false"[^>]*aria-controls="workspace-console"[^>]*aria-keyshortcuts="Meta\+P Control\+P"/);
- assert.match(sidebar,/class="sidebar-project-trigger-name">测试项目<\/span>/);
- assert.doesNotMatch(sidebar,/role="combobox"|is-icon-only/);
+ assert.match(sidebar,/class="sidebar-brand-row"/);
+ assert.doesNotMatch(sidebar,/sidebar-project-trigger|role="combobox"|is-icon-only|class="brand"/);
+ const emptySidebar=renderToStaticMarkup(createElement(SidebarWorkspaceNavigation,{
+  specialists:null, children:null, resourceCount:0, selectionId:'', selectedPanel:'specialists',
+  workspace:{open:false, unreadUpdate:false, onOpen:noop},
+ }));
+ assert.match(emptySidebar,/class="brand" aria-label="Lake"/);
 });
 
 test('workspace project page renders project search id and monogram tiles',()=>{

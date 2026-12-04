@@ -38,18 +38,7 @@
   font: var(--font-weight-ui) var(--font-size-badge)/16px var(--font-ui);
   letter-spacing: .02em;
 }
-.sidebar.workspace-navigation .sidebar-brand-row:has(:is(.sidebar-project-select,.sidebar-project-trigger)) { padding-inline-start:0; }
-.sidebar-project-trigger {
- display:inline-flex; align-items:center; flex:0 1 auto; min-width:0; max-width:100%;
- height:var(--sidebar-rail-button-size); padding-inline:8px; border:0;
- border-radius:var(--radius-settings-control); corner-shape:var(--corner-window);
- background:transparent; color:var(--text-secondary); font:inherit; font-weight:var(--font-weight-medium); cursor:pointer;
-}
-.sidebar-project-trigger:is(:hover,:focus-visible,[aria-expanded="true"]):not(:disabled) {
- background:var(--surface-hover); color:var(--foreground);
-}
-.sidebar-project-trigger:focus-visible { outline-offset:-2px; }
-.sidebar-project-trigger-name { min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+.sidebar.workspace-navigation .sidebar-brand-row:has(.sidebar-project-select) { padding-inline-start:0; }
 .sidebar .sidebar-project-select { min-width:0; margin:0; }
 .sidebar-brand-row .sidebar-project-select { flex:1 1 auto; }
 .sidebar .sidebar-project-select > .app-select-trigger {

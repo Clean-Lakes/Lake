@@ -10,9 +10,6 @@ type NavigationPanel = 'specialists'|'resources';
 type WorkspaceNavigation = {
  open:boolean;unreadUpdate:boolean;onOpen:()=>void;
 };
-export type WorkspaceProjectTrigger = {
- name:string;open?:boolean;onOpen:()=>void;
-};
 
 function initialPanel(projectId:string|undefined,selected:NavigationPanel):NavigationPanel {
  if(selected==='resources')return 'resources';
@@ -21,11 +18,11 @@ function initialPanel(projectId:string|undefined,selected:NavigationPanel):Navig
 }
 
 /** Both lists stay mounted so switching preserves their scroll and folder state. */
-export function SidebarWorkspaceNavigation({projectId,specialists,specialistRail,children,resourceCount,selectionId,selectedPanel,attention=false,onSelectPanel,workspace,empty,header,headerActions,projectPicker,projectTrigger,contentId}:{
+export function SidebarWorkspaceNavigation({projectId,specialists,specialistRail,children,resourceCount,selectionId,selectedPanel,attention=false,onSelectPanel,workspace,empty,header,headerActions,projectPicker,contentId}:{
  projectId?:string;specialists:ReactNode;children:ReactNode;resourceCount:number;
  specialistRail?:ReactNode;
  selectionId:string;selectedPanel:NavigationPanel;attention?:boolean;onSelectPanel?:(panel:NavigationPanel,select:()=>void)=>void;workspace?:WorkspaceNavigation;empty?:ReactNode;
- header?:ReactNode;headerActions?:ReactNode;projectPicker?:ProjectSwitcherProps;projectTrigger?:WorkspaceProjectTrigger;contentId?:string;
+ header?:ReactNode;headerActions?:ReactNode;projectPicker?:ProjectSwitcherProps;contentId?:string;
 }) {
  const id=useId();
  const {collapsed,expand}=useContext(WorkbenchSidebar);
@@ -54,7 +51,7 @@ export function SidebarWorkspaceNavigation({projectId,specialists,specialistRail
    <button type="button" className="sidebar-rail-button" aria-label="资源" aria-pressed={resourcesOpen}
     aria-controls={`${id}-resources-panel`} title="资源" onClick={()=>selectPanel('resources')}><Glyph name="lakeResources" size={22} filled={resourcesOpen}/></button>
    <TabSelectionIndicator className="sidebar-rail-selection" selection={panel} selector=':scope > .sidebar-rail-button[aria-pressed="true"]'/></>}
-   {collapsed && !projectTrigger && projectPicker && <ProjectSwitcher {...projectPicker} iconOnly/>}
+   {collapsed && projectPicker && <ProjectSwitcher {...projectPicker} iconOnly/>}
    {specialistRail}
    {workspace&&<button type="button" className="sidebar-rail-button workspace-rail-button" aria-label={workspace.unreadUpdate?'控制台，有新版本':'控制台'}
     aria-haspopup="dialog" aria-expanded={workspace.open} aria-controls="workspace-console" title="控制台" onClick={workspace.onOpen}>
@@ -63,17 +60,9 @@ export function SidebarWorkspaceNavigation({projectId,specialists,specialistRail
   </nav>
   <div className="sidebar-navigation-viewport">
    <div id={contentId} className="sidebar-navigation-content" inert={collapsed} aria-hidden={collapsed||undefined}>
-    {(projectTrigger || projectPicker || headerActions) && <div className="sidebar-brand-row">
-     {projectTrigger ? <button type="button" className="sidebar-project-trigger"
-      disabled={collapsed}
-      aria-label={`当前项目：${projectTrigger.name}，打开工作区切换项目`}
-      aria-haspopup="dialog" aria-expanded={Boolean(projectTrigger.open)} aria-controls="workspace-console"
-      aria-keyshortcuts="Meta+P Control+P"
-      title={`切换或管理项目（${/Mac/.test(navigator.platform) ? '⌘P' : 'Ctrl P'}）`}
-      onClick={projectTrigger.onOpen}>
-      <span className="sidebar-project-trigger-name">{projectTrigger.name}</span>
-     </button> : projectPicker ? <ProjectSwitcher {...projectPicker} disabled={collapsed || projectPicker.disabled}/> :
-     <span className="brand" aria-label="Lake"><strong>Lake</strong></span>}
+    {(projectPicker || headerActions || !projectId) && <div className="sidebar-brand-row">
+     {projectPicker ? <ProjectSwitcher {...projectPicker} disabled={collapsed || projectPicker.disabled}/> :
+     !projectId ? <span className="brand" aria-label="Lake"><strong>Lake</strong></span> : null}
      {headerActions && <div className="sidebar-brand-actions">{headerActions}</div>}
     </div>}
     {header}

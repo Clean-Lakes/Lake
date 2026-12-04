@@ -66,18 +66,14 @@
     padding-inline-end:calc(var(--workbench-titlebar-inset) + var(--workbench-navigation-button-size) + var(--workbench-titlebar-gap));
     gap:var(--workbench-titlebar-gap);
   }
-  .app-shell.has-workbench-navigation > .sidebar.workspace-navigation .sidebar-brand-row:has(:is(.sidebar-project-select,.sidebar-project-trigger)) {
+  .app-shell.has-workbench-navigation > .sidebar.workspace-navigation .sidebar-brand-row:has(.sidebar-project-select) {
     padding-inline-start:var(--sidebar-edge-inset);
   }
   :root.lake-native .app-shell.has-workbench-navigation > .sidebar.workspace-navigation .sidebar-brand-row {
     padding-inline-start:max(var(--sidebar-edge-inset),calc(var(--workbench-navigation-start) - var(--sidebar-rail-width)));
   }
-  :root.lake-native .app-shell.has-workbench-navigation > .sidebar.workspace-navigation .sidebar-brand-row:has(:is(.sidebar-project-select,.sidebar-project-trigger)) {
+  :root.lake-native .app-shell.has-workbench-navigation > .sidebar.workspace-navigation .sidebar-brand-row:has(.sidebar-project-select) {
     padding-inline-start:max(6px,calc(var(--workbench-navigation-start) - var(--sidebar-rail-width) - 6px));
-  }
-  .app-shell.has-workbench-navigation > .sidebar.workspace-navigation .sidebar-brand-row .sidebar-project-trigger {
-    height:max(30px,var(--workbench-navigation-button-size));
-    padding-inline:6px;
   }
   .app-shell.has-workbench-navigation > .sidebar.workspace-navigation .sidebar-brand-row .sidebar-project-select > .app-select-trigger {
     height:max(30px,var(--workbench-navigation-button-size));
