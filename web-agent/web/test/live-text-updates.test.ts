@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {applyExternalToolUpdate,applyLiveText,applySpecialistSteps} from '../src/liveTextUpdates';
+import {applyExternalToolUpdate,applyLiveText,applySpecialistSteps,applySpecialistToolUpdate} from '../src/liveTextUpdates';
 import {acceptSnapshot} from '../src/snapshotUpdates';
 import type {SessionEvent,SessionSnapshot} from '../../shared/contracts';
 const snapshot=()=>({session:{id:'s'},cursor:10,messages:[{id:'history'}],sre:{tasks:[]},resources:[],ai:{status:'running',rootTurnId:'turn',cards:[{id:'history',content:'历史',status:'completed'}],totalCards:1,agentRuns:[{id:'role',status:'running'}]}} as unknown as SessionSnapshot);
@@ -54,6 +54,24 @@ test('live card events create once and update only the addressed item without a 
  assert.equal(next.ai!.totalCards,2);assert.equal(next.ai!.cards.at(-1)!.content,'中文👩🏽‍💻 新内容');
  assert.equal(next.ai!.cards[0],before.ai!.cards[0]);assert.equal(next.messages,before.messages);
  assert.equal(next.sre,before.sre);assert.equal(next.resources,before.resources);assert.equal(next.ai!.agentRuns,before.ai!.agentRuns);
+});
+test('a native tool between public stages keeps its position even when it ends before the next frame',()=>{
+ const before=snapshot();
+ before.superagent={task:{taskId:'shared-task',executionGoalId:'execution'}} as SessionSnapshot['superagent'];
+ const first=applyLiveText(before,event(card('第一阶段。')))!;
+ const tool={id:'lookup',title:'list_project_files',status:'running' as const,at:card('').at,taskId:'execution',rootTurnId:'turn'};
+ const start={...event(undefined,12),specialistToolUpdate:tool};
+ const running=applySpecialistToolUpdate(first,start)!;
+ const completed=applySpecialistToolUpdate(running,{...start,seq:13,specialistToolUpdate:{...tool,status:'completed'}})!;
+ const next=applyLiveText(completed,event({...card('第二阶段。'),id:'next'},14))!;
+ assert.deepEqual(next.ai!.cards.map(({id,status})=>[id,status]),[
+  ['history','completed'],['reply','running'],['lookup','completed'],['next','running'],
+ ]);
+ assert.equal(next.ai!.totalCards,4);
+ assert.equal(next.ai!.cards[1],first.ai!.cards[1]);
+ assert.equal(applySpecialistToolUpdate(next,start),next);
+ for(const specialistToolUpdate of [{...tool,taskId:'shared-task'},{...tool,rootTurnId:'earlier'},{...tool,id:'reply'}])
+  assert.equal(applySpecialistToolUpdate(first,{...start,specialistToolUpdate}),null);
 });
 test('SRE text events preserve task, audit and history branches, and support a new response identity',()=>{
  const before=snapshot();

@@ -3,7 +3,7 @@ import type {SessionEvent,SessionSnapshot,SpecialistReplyAuthor} from '../../sha
 import type {CodexActivityItem} from '../../shared/codex-activity';
 import {currentSpecialistStep,specialistReplyPhaseForTurn,specialistStepsForTurn} from '../../shared/specialist-steps';
 import {api} from './api';
-import {applyExternalToolUpdate,applyLiveText,applySpecialistSteps} from './liveTextUpdates';
+import {applyExternalToolUpdate,applyLiveText,applySpecialistSteps,applySpecialistToolUpdate} from './liveTextUpdates';
 import {acceptSnapshot} from './snapshotUpdates';
 import {awaitingPilotReport,continuePilotSpecialistTimeline,pilotSpecialistBinding,pilotSpecialistHasOperations,pilotSpecialistPresentation,pilotSpecialistTimeline,pilotWorkerInvocation,specialistSnapshotMatches,type PilotReplyPresentation,type PilotSpecialistRow} from './pilotSpecialistReplies';
 import {pilotIdentity} from './superAgentPresentation';
@@ -78,7 +78,8 @@ function useSpecialistReply(row:PilotSpecialistRow,connected:boolean,visible:boo
    try{
     if(event.sessionId!==row.worker.sessionId||!Number.isSafeInteger(event.seq)||latest&&event.seq<=latest.cursor)return;
     const next=event.specialistSteps?applySpecialistSteps(latest??null,event)
-     :event.externalToolUpdate?applyExternalToolUpdate(latest??null,event):event.textUpdate?applyLiveText(latest??null,event):null;
+     :event.externalToolUpdate?applyExternalToolUpdate(latest??null,event)
+     :event.specialistToolUpdate?applySpecialistToolUpdate(latest??null,event):event.textUpdate?applyLiveText(latest??null,event):null;
     if(next){
      latest=next;frameHasText||=!!event.textUpdate;
      if(frame===undefined)frame=requestAnimationFrame(()=>{

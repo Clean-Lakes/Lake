@@ -245,7 +245,7 @@ export class LakeAgents {
               : "idle";
     this.store.put("sessions", sessionId, session);
     const phase=view.specialistReplyPhase;
-    this.publishSessionChange(sessionId,phase&&phase.rootTurnId===view.rootTurnId&&(extra.textUpdate||extra.externalToolUpdate||extra.specialistSteps)
+    this.publishSessionChange(sessionId,phase&&phase.rootTurnId===view.rootTurnId&&(extra.textUpdate||extra.externalToolUpdate||extra.specialistToolUpdate||extra.specialistSteps)
       ? {...extra,specialistReplyPhase:phase}:extra);
   }
   private publishSessionChange(sessionId:string,extra:Partial<SessionEvent>={}) {
@@ -269,6 +269,7 @@ export class LakeAgents {
     const view = this.store.view(sessionId);
     const payload = event.payload as Record<string, any>;
     let extra: Partial<SessionEvent> = {};
+    let toolCard:AICard|undefined;
     switch (event.type) {
       case "turn_steer_drained":
         if(Array.isArray(payload.pendingInputIds)){
@@ -329,6 +330,7 @@ export class LakeAgents {
           String(call.name ?? call.toolName ?? "工具"),
         );
         card.data = { ...(card.data&&typeof card.data==='object'?card.data:{}), call_id: callId, arguments: call.input, ...(nativeControlTools.has(String(call.name ?? call.toolName)) ? { source: "native_subagent_control" } : {}) };
+        toolCard=card;
         break;
       }
       case "tool_call_started": {
@@ -342,6 +344,7 @@ export class LakeAgents {
           card.data={...data,toolStarted:true};
         }
         card.status = "running";
+        toolCard=card;
         break;
       }
       case "tool_call_result": {
@@ -367,6 +370,7 @@ export class LakeAgents {
             if(progress)extra={...extra,specialistSteps:progress};
           }
         }
+        toolCard=card;
         break;
       }
       case "tool_call_error": {
@@ -375,6 +379,7 @@ export class LakeAgents {
         card.status = "failed";
         card.content = String(payload.error?.message ?? "工具调用失败");
         this.bindOperationCard(sessionId, card, String(payload.toolCallId));
+        toolCard=card;
         break;
       }
       case "subagent_stopped": {
@@ -397,6 +402,15 @@ export class LakeAgents {
     }
     this.redactView(view);
     if (extra.textUpdate) extra.textUpdate.content = this.redact(extra.textUpdate.content);
+    // Deliver the public operation in the same order as the next prose delta.
+    // Arguments and results are available through the task's audit snapshot.
+    if(toolCard?.title&&!extra.specialistSteps&&!specialistReplyControlTools.has(toolCard.title)&&this.store.session(sessionId).workspaceRole==='worker'){
+      const data=toolCard.data as {taskId?:string;root_turn_id?:string;stepId?:string}|undefined;
+      const {id,at,status}=toolCard;
+      if(data?.taskId&&data.root_turn_id&&data.root_turn_id===view.rootTurnId&&(status==='running'||status==='completed'||status==='failed')){
+        extra.specialistToolUpdate={id,title:this.redact(toolCard.title),at,status,taskId:data.taskId,rootTurnId:data.root_turn_id,stepId:data.stepId};
+      }
+    }
     this.update(sessionId, view, extra);
   }
   /** Rebuild execution-only metadata from the immutable operation records.

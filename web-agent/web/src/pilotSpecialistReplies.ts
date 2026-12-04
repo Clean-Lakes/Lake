@@ -173,13 +173,20 @@ export function pilotSpecialistTimeline(view:AIView|undefined,taskId:string,root
 
 export function continuePilotSpecialistTimeline(previous:CodexActivityItem[]|undefined,next:CodexActivityItem[]) {
  if(!previous?.length)return next;
- const fresh=new Map(next.map(item=>[item.id,item]));
- const retained=previous.map(item=>{
-  const updated=fresh.get(item.id);
-  fresh.delete(item.id);
-  return updated??item;
- });
- return [...retained,...fresh.values()];
+ if(!next.length)return previous;
+ // Recover a missing operation at its recorded position. Retain entries omitted
+ // by a rolling snapshot beside the nearest surviving entries.
+ const present=new Set(next.map(item=>item.id));
+ const preceding=new Map<string,CodexActivityItem[]>();
+ let omitted:CodexActivityItem[]=[];
+ let lastShared:string|undefined;
+ for(const item of previous){
+  if(!present.has(item.id)){omitted.push(item);continue;}
+  if(omitted.length){preceding.set(item.id,omitted);omitted=[];}
+  lastShared=item.id;
+ }
+ if(lastShared===undefined)return [...previous,...next];
+ return next.flatMap(item=>[...(preceding.get(item.id)??[]),item,...(item.id===lastShared?omitted:[])]);
 }
 
 function pilotExternalOperation(row:PilotSpecialistRow,snapshot:SessionSnapshot,rootTurnId:string){

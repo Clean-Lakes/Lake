@@ -1,5 +1,5 @@
 import {updateCodexActivity,type CodexActivityItem} from '../../shared/codex-activity';
-import type {SessionEvent,SessionSnapshot} from '../../shared/contracts';
+import type {AICard,SessionEvent,SessionSnapshot} from '../../shared/contracts';
 import {directExternalOperationData,isExternalAgentId,isExternalToolProgress} from '../../shared/external-agents';
 import {specialistReplyPhaseForTurn,specialistStepsForTurn} from '../../shared/specialist-steps';
 
@@ -16,6 +16,23 @@ export function applySpecialistSteps(previous:SessionSnapshot|null,event:Session
  if(event.seq<=previous.cursor)return previous;
  if(ai.specialistSteps?.source==='explicit_plan')return {...previous,cursor:event.seq};
  return {...previous,cursor:event.seq,ai:{...ai,specialistSteps:progress,...replyPhaseUpdate(previous,event)}};
+}
+
+export function applySpecialistToolUpdate(previous:SessionSnapshot|null,event:SessionEvent):SessionSnapshot|null {
+ const update=event.specialistToolUpdate,ai=previous?.ai,task=previous?.superagent?.task;
+ if(!previous||previous.session.id!==event.sessionId||ai?.status!=='running'||!task||!update?.id||!update.title||!update.at||
+    !update.rootTurnId||update.rootTurnId!==ai.rootTurnId||update.taskId!==(task.executionGoalId??task.taskId)||
+    !['running','completed','failed'].includes(update.status))return null;
+ if(event.seq<=previous.cursor)return previous;
+ const index=ai.cards.findIndex(card=>card.id===update.id),existing=ai.cards[index];
+ const data=existing?.data as {root_turn_id?:string;taskId?:string;source?:string;agentRunId?:string;childSessionId?:string}|undefined;
+ if(existing&&(existing.type!=='operation'||data?.root_turn_id!==update.rootTurnId||data.taskId!==update.taskId||
+    data.source==='external_agent'||data.agentRunId||data.childSessionId))return null;
+ const card:AICard={...existing,id:update.id,type:'operation',title:update.title,at:update.at,status:update.status,
+  data:{source_message_id:ai.sourceMessageIds?.[0],...data,taskId:update.taskId,root_turn_id:update.rootTurnId,stepId:update.stepId}};
+ const cards=ai.cards.slice();
+ if(index<0)cards.push(card);else cards[index]=card;
+ return {...previous,cursor:event.seq,ai:{...ai,cards,totalCards:ai.totalCards+(index<0?1:0),...replyPhaseUpdate(previous,event)}};
 }
 
 // Live events address one item. They carry its received prefix, making replay,

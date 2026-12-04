@@ -3,7 +3,7 @@ import test from 'node:test';
 import {createElement} from 'react';
 import {renderToStaticMarkup} from 'react-dom/server';
 import type {Message,SessionSnapshot,SuperWorker,SuperWorkspace} from '../../shared/contracts';
-import {awaitingPilotReport,continuousPilotDispatchRows,pilotDispatchRows,pilotSpecialistBinding,pilotSpecialistPresentation,pilotSpecialistReply,type PilotSpecialistRow} from '../src/pilotSpecialistReplies';
+import {awaitingPilotReport,continuePilotSpecialistTimeline,continuousPilotDispatchRows,pilotDispatchRows,pilotSpecialistBinding,pilotSpecialistPresentation,pilotSpecialistReply,pilotSpecialistTimeline,type PilotSpecialistRow} from '../src/pilotSpecialistReplies';
 import {PilotSpecialistReplyView} from '../src/PilotSpecialistConversation';
 import {ReplyExecutionSource} from '../src/TaskExecutionRecords';
 import {SpecialistLiveReply} from '../src/SpecialistChannel';
@@ -50,6 +50,11 @@ test('native public stages use real card order and never display earlier invocat
  ];
  assert.match(html(row,state).replace(/<[^>]*>/g,''),/正在核对今日样例.*查阅资料.*今日样例数量已确认/s);
  assert.doesNotMatch(html(row,state),/前一次任务正文/);
+ const timeline=pilotSpecialistTimeline(state.ai,row.worker.task.executionGoalId!,data.root_turn_id);
+ const [first,operation,second]=timeline;
+ const liveWithoutTool=[first!,second!];
+ assert.deepEqual(continuePilotSpecialistTimeline(liveWithoutTool,timeline),timeline,'recovery inserts a missed tool at its recorded position');
+ assert.deepEqual(continuePilotSpecialistTimeline(timeline,[operation!,second!]),timeline,'a rolling snapshot keeps earlier visible stages');
 });
 
 test('a preparing specialist shows its identity without an empty execution entry',()=>{

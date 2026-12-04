@@ -339,6 +339,7 @@ export type SessionEvent = {
   createdAt: string;
   textUpdate?: {target:"card"|"agent";id:string;content:string;cardType?:string;at?:string;rootTurnId?:string;textId?:string;codexItem?:import('./codex-activity').CodexActivityItem;codexTaskId?:string;externalReply?:{id:string;content:string}};
   externalToolUpdate?: {id:string;taskId:string;rootTurnId:string;progress:ExternalToolProgress};
+  specialistToolUpdate?: {id:string;title:string;at:string;status:'running'|'completed'|'failed';taskId:string;rootTurnId:string;stepId?:string};
   specialistSteps?:import('./specialist-steps').SpecialistSteps;
   specialistReplyPhase?:import('./specialist-steps').SpecialistReplyPhase;
 };
