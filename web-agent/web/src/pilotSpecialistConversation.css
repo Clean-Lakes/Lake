@@ -3,7 +3,6 @@
 .pilot-specialist-reply-content { min-width:0; }
 .pilot-specialist-reply-body { display:flow-root; min-width:0; }
 .pilot-specialist-flow { display:flex; flex-direction:column; min-width:0; }
-.pilot-specialist-flow > .specialist-report-slot[data-reserved] { min-block-size:27px; }
 .pilot-specialist-flow > .pilot-specialist-reply-content { order:2; }
 .pilot-specialist-flow > :is(.specialist-live-step-slot,.specialist-waiting-entry) { order:3; }
 .pilot-specialist-flow > .turn-execution-details { order:4; }

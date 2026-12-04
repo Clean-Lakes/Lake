@@ -306,10 +306,12 @@ test('the live specialist process is hidden as the formal report first arrives',
  ]};
  const delivered={...row,finalReport:final};
  const render=(arriveReport:boolean)=>renderToStaticMarkup(createElement(PilotSpecialistReplyView,{
-  row:delivered,arriveReport,
+  row:delivered,arriveReport,onSpecialist(){},
  }));
  for(const arrives of [true,false]){
   const html=render(arrives);
+  const header=html.slice(0,html.indexOf('class="pilot-specialist-flow"'));
+  assert.match(header,/class="response-author"[\s\S]*?<\/button><div[^>]*data-inline="true"[^>]*><button[^>]*aria-label="查看服务器专员的执行过程"/);
   assert.match(html,/aria-label="查看服务器专员的执行过程"[^>]*aria-expanded="false"[\s\S]*用时 2 分钟 15 秒[\s\S]*正式结果[\s\S]*aria-hidden="true" inert="" role="region"[\s\S]*aria-label="回复操作"/);
   assert.doesNotMatch(html,/data-placement="side"|正在核对记录。/);
  }

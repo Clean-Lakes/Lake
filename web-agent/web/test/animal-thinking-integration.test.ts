@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import {createElement} from 'react';
+import {Children,createElement,isValidElement} from 'react';
 import {renderToStaticMarkup} from 'react-dom/server';
 import type {AICard,AIView,ReplyTiming,SessionSnapshot,SpecialistChannelInfo,SuperWorker,SuperWorkspace} from '../../shared/contracts';
 import {ReplyDuration,type ReplyDurationProps} from '../src/ReplyDuration';
@@ -187,7 +187,8 @@ test('Pilot public prose keeps its original specialist entry and execution logo 
 test('the original identity retains its native button and exact specialist navigation target',()=>{
  const row=specialistRow();let selected:typeof row.author|undefined;
  const identity=ReplyIdentity({identity:{name:'Pilot',pilot:true},author:row.author,onSpecialist:author=>{selected=author;}})!;
- const button=identity.props.children;
+ const [button]=Children.toArray(identity.props.children);
+ assert.ok(isValidElement<{type:string;disabled?:boolean;tabIndex?:number;onClick:()=>void}>(button));
  assert.equal(button.type,'button');assert.equal(button.props.type,'button');
  assert.equal(button.props.disabled,undefined);assert.equal(button.props.tabIndex,undefined,'native keyboard activation stays enabled');
  button.props.onClick();

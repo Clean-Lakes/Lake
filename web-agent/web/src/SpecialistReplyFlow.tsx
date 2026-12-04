@@ -13,10 +13,10 @@ import {progressGlyph} from './activity';
 import {specialistElapsed} from './replyDurationState';
 
 /** The report header and live step share a disclosure while the body stays mounted. */
-export function SpecialistReplyFlow({binding,author,report,progress,step,activity,nativeCalls,reserve,waiting,waitingInBody,hasOperations,showLegacyRecords,live,onInspect,children}:{
+export function SpecialistReplyFlow({binding,author,report,progress,step,activity,nativeCalls,settling,waiting,waitingInBody,hasOperations,showLegacyRecords,live,onInspect,renderHeader,children}:{
  binding:string;author:SpecialistReplyAuthor;report?:Message;progress?:SpecialistSteps;step?:SpecialistStep;
- activity:CodexActivityItem[];nativeCalls:AICard[];reserve:boolean;waiting?:string;waitingInBody:boolean;
- hasOperations:boolean;showLegacyRecords:boolean;live:boolean;onInspect?:()=>void;children:ReactNode;
+ activity:CodexActivityItem[];nativeCalls:AICard[];settling:boolean;waiting?:string;waitingInBody:boolean;
+ hasOperations:boolean;showLegacyRecords:boolean;live:boolean;onInspect?:()=>void;renderHeader:(metadata?:ReactNode)=>ReactNode;children:ReactNode;
 }){
  const id=useId();
  const [disclosure,setDisclosure]=useState<{binding:string;open:boolean}>();
@@ -39,10 +39,9 @@ export function SpecialistReplyFlow({binding,author,report,progress,step,activit
  const toggle=()=>{if(!open)onInspect?.();setDisclosure({binding,open:!open});};
  const action={controls:id,expanded:open,sessionId:author.sessionId,taskId:author.taskId,
   label:`查看${author.name}的执行过程`,onClick:toggle};
- return <div className="pilot-specialist-flow" data-settlement={reserve||!!report||undefined}>
-  <div className="specialist-report-slot" data-reserved={reserve||!!report||undefined}>
-   {report&&<ReplyFooter duration={duration} status={footer?.reportId===report.id?footer.status:undefined} action={reportAction?action:undefined}/>}
-  </div>
+ const metadata=report&&<ReplyFooter inline duration={duration}
+  status={footer?.reportId===report.id?footer.status:undefined} action={reportAction?action:undefined}/>;
+ const flow=<div className="pilot-specialist-flow" data-settlement={settling||!!report||undefined}>
   {children}
   <div className="specialist-live-step-slot" data-shown={!!step||undefined} aria-hidden={!step} inert={!step}>
    <div>
@@ -71,4 +70,5 @@ export function SpecialistReplyFlow({binding,author,report,progress,step,activit
    </>}
   </InlineExecutionRecords>
  </div>;
+ return <>{renderHeader(metadata)}{flow}</>;
 }

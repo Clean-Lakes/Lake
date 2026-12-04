@@ -35,6 +35,12 @@
  color:var(--foreground); --status-text-base:var(--foreground);
 }
 .reply-duration:is(.reply-footer,.specialist-process-link) .turn-status-elapsed { white-space:nowrap; }
+.reply-duration.reply-process-text[data-inline] { flex:none; flex-wrap:nowrap; align-items:center; margin:0; white-space:nowrap; }
+.response-identity:has(> .reply-duration[data-inline]) { column-gap:12px; }
+.response-identity:has(> .reply-duration[data-inline]) > :is(strong,.codex-agent-name),
+.response-identity:has(> .reply-duration[data-inline]) > .response-author > .codex-agent-name {
+ min-width:0; overflow:hidden; white-space:nowrap; text-overflow:ellipsis;
+}
 .execution-detail-note { margin:0 0 8px; color:var(--text-muted); font-size:var(--font-size-process); }
 .reply-coordination-records { color:var(--text-muted); font-size:var(--font-size-process); min-width:0; }
 .reply-coordination-records > summary { width:fit-content; min-height:22px; gap:6px; }

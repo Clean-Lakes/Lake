@@ -27,8 +27,8 @@ export function PilotCoordinationRecords({reportId}:{reportId?:string}){
  </details>;
 }
 
-export function ReplyFooter({duration,status,liveStatus,action,preview=false}:{
- duration?:string;status?:string;liveStatus?:string;action?:FooterAction;preview?:boolean;
+export function ReplyFooter({duration,status,liveStatus,action,preview=false,inline=false}:{
+ duration?:string;status?:string;liveStatus?:string;action?:FooterAction;preview?:boolean;inline?:boolean;
 }) {
  const elapsed=duration?.replace(/(\d)(?=小时|分钟|秒)/g,'$1 ');
  const visibleStatus=liveStatus??status;
@@ -36,7 +36,8 @@ export function ReplyFooter({duration,status,liveStatus,action,preview=false}:{
  const specialist=!!action?.taskId;
  const label=action?.text??'执行过程';
  const time=elapsed&&<span className="turn-status-elapsed" title={preview?'截至结论开始输出时的处理用时':'本次执行用时'}>用时 {elapsed}</span>;
- return <div className={specialist?'reply-duration reply-process-text specialist-process-link':`reply-duration reply-process-text turn-status ${preview?'is-preview':'is-finished'} reply-footer`} aria-label={elapsed?'回答耗时':undefined}>
+ return <div className={specialist?'reply-duration reply-process-text specialist-process-link':`reply-duration reply-process-text turn-status ${preview?'is-preview':'is-finished'} reply-footer`}
+  data-inline={inline||undefined} aria-label={elapsed?'回答耗时':undefined}>
   {action?<button type="button" className="turn-duration-disclosure" data-specialist-process={action.taskId} data-specialist-session={action.sessionId}
     aria-label={action.label??`查看${label}`} aria-controls={action.controls} aria-expanded={action.expanded}
     onClick={event=>{event.currentTarget.focus({preventScroll:true});action.onClick();}}>

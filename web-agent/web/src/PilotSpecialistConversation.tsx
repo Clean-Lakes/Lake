@@ -251,12 +251,15 @@ export function PilotSpecialistReplyView({
   data-worker-id={row.worker.id} data-task-id={row.worker.task.taskId} data-phase={report?'settled':failure?'incomplete':row.activity.phase} data-report-id={report?.id} aria-label={`${row.author.name}的回复`}
   onFocus={entering?()=>setEntering(false):undefined}
   onAnimationEnd={entering?event=>{if(event.target===event.currentTarget&&event.animationName==='reply-arrival')setEntering(false);}:undefined}>
-  <ReplyIdentity identity={pilotIdentity} author={author} showBackendName={hasActivity||!!progress?.steps.length} authorMotion={moving?'working':'still'} nameMotion={statusMotion} onSpecialist={onSpecialist}/>
-  {taskLabel&&taskLabel!==openingStageTitle&&<small className="pilot-specialist-task-label">{taskLabel}</small>}
   <SpecialistReplyFlow binding={binding} author={author} report={report} progress={progress} step={activeStep}
-   activity={records} nativeCalls={nativeCalls} reserve={conclusion&&!!text} waiting={inlineWait} waitingInBody={waitingInBody}
+   activity={records} nativeCalls={nativeCalls} settling={conclusion&&!!text} waiting={inlineWait} waitingInBody={waitingInBody}
    hasOperations={hasOperations} showLegacyRecords={showLegacyRecords}
-   live={available&&!report&&!failure} onInspect={onInspectProcess}>{reply}</SpecialistReplyFlow>
+   live={available&&!report&&!failure} onInspect={onInspectProcess}
+   renderHeader={metadata=><>
+    <ReplyIdentity identity={pilotIdentity} author={author} showBackendName={hasActivity||!!progress?.steps.length} authorMotion={moving?'working':'still'}
+     nameMotion={statusMotion} onSpecialist={onSpecialist} metadata={metadata}/>
+    {taskLabel&&taskLabel!==openingStageTitle&&<small className="pilot-specialist-task-label">{taskLabel}</small>}
+   </>}>{reply}</SpecialistReplyFlow>
   {report&&!planState&&<ReplyActions sessionId={report.sessionId} id={report.id} text={text} createdAt={report.createdAt}/>}
   {!report&&text&&(!available||updating&&!awaitingReport)&&<small className="pilot-specialist-connection" role="status">{label}</small>}
  </section>;

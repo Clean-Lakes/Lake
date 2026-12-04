@@ -1,3 +1,4 @@
+import type {ReactNode} from 'react';
 import type {SpecialistReplyAuthor} from '../../shared/contracts';
 import {AgentIcon} from './AgentIcon';
 import {SuperRoleAvatar} from './SuperRoleAvatar';
@@ -10,7 +11,10 @@ import {LiveTextMotionLabel} from './liveTextMotion';
 
 export type AssistantIdentity={name:string;roleId?:string;avatarId?:LakeAvatarName;pilot?:boolean;execution?:AgentBackendRef};
 export function showsReplyAvatar(identity?:AssistantIdentity){return !identity||!!identity.pilot;}
-export function ReplyIdentity({identity,author,onSpecialist,hidden=false,continued=false,motion='idle',authorMotion='idle',nameMotion,showBackendName=false}:{showBackendName?:boolean;identity?:AssistantIdentity;author?:SpecialistReplyAuthor;onSpecialist?:(author:SpecialistReplyAuthor)=>void;hidden?:boolean;continued?:boolean;motion?:AvatarMotion;authorMotion?:AvatarMotion;nameMotion?:boolean}) {
+export function ReplyIdentity({identity,author,onSpecialist,hidden=false,continued=false,motion='idle',authorMotion='idle',nameMotion,showBackendName=false,metadata}:{
+ showBackendName?:boolean;identity?:AssistantIdentity;author?:SpecialistReplyAuthor;onSpecialist?:(author:SpecialistReplyAuthor)=>void;
+ hidden?:boolean;continued?:boolean;motion?:AvatarMotion;authorMotion?:AvatarMotion;nameMotion?:boolean;metadata?:ReactNode;
+}) {
  if(hidden)return null;
  const name=author?.name??identity?.name??'Lake';
  if(continued)return <span className="reply-continued-author">{name}</span>;
@@ -22,5 +26,5 @@ export function ReplyIdentity({identity,author,onSpecialist,hidden=false,continu
  const content=<>{avatar&&<span className="response-avatar" aria-hidden="true">{author||identity?<SuperRoleAvatar name={name} roleId={author?.roleId??identity?.roleId} avatarId={author?author.avatarId:identity?.avatarId} pilot={!author&&identity?.pilot} size={28} motion={author?authorMotion:motion}/>:<AgentIcon role="lake" size={28}/>}</span>}<strong>{displayName}</strong><AgentBackendLogo backend={backend}/>{showBackendName&&backend&&<span className="codex-agent-name">{agentTypeName(backend)}</span>}</>;
  return <div className={`response-identity${avatar?'':' without-avatar'}`}>{author&&onSpecialist
   ?<button type="button" className="response-author" onClick={()=>onSpecialist(author)} title={targetLabel} aria-label={targetLabel}>{content}<Glyph name="next" size={12}/></button>
-  :content}</div>;
+  :content}{metadata}</div>;
 }

@@ -206,11 +206,12 @@ export function CodexActivity({items,live=false,animateInitial,reportText,cursor
 }
 
 /** Keep the same recorded calls as the live process becomes a report. */
-export function SpecialistExecutionProcess({collapse=false,connected=true,onInspect,report,children,...activity}:Omit<ComponentProps<typeof CodexActivity>,'reportText'|'stageSummary'>&{
+export function SpecialistExecutionProcess({collapse=false,connected=true,onInspect,report,renderHeader,children,...activity}:Omit<ComponentProps<typeof CodexActivity>,'reportText'|'stageSummary'>&{
   collapse?: boolean;
   connected?: boolean;
   onInspect?: ()=>void;
   report?: Pick<Message,'id'|'text'|'author'>;
+  renderHeader?:(metadata?:ReactNode)=>ReactNode;
   children?:ReactNode;
 }){
   const id=useId(),body=useRef<HTMLDivElement>(null);
@@ -218,15 +219,18 @@ export function SpecialistExecutionProcess({collapse=false,connected=true,onInsp
   const {footer}=useContext(ReplyProcessContext);
   const open=!collapse||!!report&&expandedReport===report.id;
 
-  return <PilotReportFold id={id} bodyRef={body} open={open} automatic={false}
-    connected={connected} immediate={collapse} stripHidden={!collapse}
-    strip={collapse&&<ReplyFooter duration={specialistElapsed(report?.author?.durationMs)}
-      status={report&&footer?.reportId===report.id?footer.status:undefined}
-      action={{controls:id,expanded:open,label:report?.author?.name?`查看${report.author.name}的执行过程`:undefined,
-        onClick:()=>{onInspect?.();setExpandedReport(open?undefined:report?.id);}}}/>}>
-    <ExecutionDetailsOpen.Provider value={open}>
-      {children??<CodexActivity {...activity} reportText={report?.text} stageSummary/>}
-      <PilotCoordinationRecords reportId={report?.id}/>
-    </ExecutionDetailsOpen.Provider>
-  </PilotReportFold>;
+  const metadata=collapse&&<ReplyFooter inline={!!renderHeader} duration={specialistElapsed(report?.author?.durationMs)}
+    status={report&&footer?.reportId===report.id?footer.status:undefined}
+    action={{controls:id,expanded:open,label:report?.author?.name?`查看${report.author.name}的执行过程`:undefined,
+      onClick:()=>{onInspect?.();setExpandedReport(open?undefined:report?.id);}}}/>;
+  return <>
+    {renderHeader?.(metadata)}
+    <PilotReportFold id={id} bodyRef={body} open={open} automatic={false}
+      connected={connected} immediate={collapse} stripHidden={!!renderHeader||!collapse} strip={renderHeader?null:metadata}>
+      <ExecutionDetailsOpen.Provider value={open}>
+        {children??<CodexActivity {...activity} reportText={report?.text} stageSummary/>}
+        <PilotCoordinationRecords reportId={report?.id}/>
+      </ExecutionDetailsOpen.Provider>
+    </PilotReportFold>
+  </>;
 }

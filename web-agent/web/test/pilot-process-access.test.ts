@@ -107,13 +107,13 @@ test('specialist process becomes accessible with real live work and survives the
  assert.equal((html.replace(/<[^>]*>/g,'').match(/唯一最终结论/g)??[]).length,1);
 });
 
-test('each specialist footer uses its own duration and keeps the exact task target',()=>{
+test('historical specialist headings use their own duration and keep the exact task target',()=>{
  const snapshot=pilot();
  const author={kind:'specialist' as const,name:'检查专员',roleId:'role',workerId:'worker',sessionId:'source',taskId:'task'};
  const first:Message={id:'first',sessionId:'pilot',role:'assistant',text:'第一份报告',author,replyToMessageId:user.id,createdAt:'2026-11-16T00:00:12Z'};
  const last:Message={...first,id:'last',text:'第二份报告',createdAt:'2026-11-16T00:00:28Z',author:{...author,taskId:'task-two',sessionId:'source-two',workerId:'worker-two'}};
  snapshot.messages.push(first,last);
- const render=()=>renderToStaticMarkup(createElement(SessionInspectorProvider,{children:createElement(AITranscript,{snapshot,assistantIdentity:{name:'Pilot',pilot:true}})}));
+ const render=()=>renderToStaticMarkup(createElement(SessionInspectorProvider,{children:createElement(AITranscript,{snapshot,assistantIdentity:{name:'Pilot',pilot:true},onSpecialist(){}})}));
  const noTime=render();
  assert.match(noTime,/查看检查专员的执行过程/);assert.doesNotMatch(noTime,/turn-status-elapsed/);
  snapshot.replyTimings=[{messageId:user.id,startedAt:at,finishedAt:'2026-11-16T00:00:29Z',status:'completed'}];
@@ -122,6 +122,7 @@ test('each specialist footer uses its own duration and keeps the exact task targ
  const html=render();
  assert.equal((html.match(/turn-duration-disclosure/g)??[]).length,2);
  assert.equal((html.match(/turn-status-elapsed/g)??[]).length,2);
+ assert.equal((html.match(/<\/button><div class="reply-duration reply-process-text specialist-process-link" data-inline="true"/g)??[]).length,2);
  const positions=['data-specialist-process="task"','13 秒','第一份报告','data-specialist-process="task-two"','1 分钟 22 秒','第二份报告'].map(text=>html.indexOf(text));
  assert.ok(positions.every((n,i)=>n>=0&&(!i||n>positions[i-1]!)));
  assert.doesNotMatch(html,/29 秒/);
