@@ -14,18 +14,20 @@ import {shellDescription,toolLabels} from './activity';
 type Call=Exclude<CodexActivityItem,{kind:'text'}>;
 type ActionPresentation={verb:string;unit:string;glyph:GlyphName;fallback:string;stage:string};
 const actions:Record<CodexAction,ActionPresentation>={
-  command:{verb:'运行',unit:'条命令',glyph:'lakeTerminal',fallback:'运行命令',stage:'执行任务'},
-  read:{verb:'读取',unit:'个文件',glyph:'lakeFile',fallback:'读取文件',stage:'查阅资料'},
-  edit:{verb:'编辑',unit:'个文件',glyph:'edit',fallback:'编辑文件',stage:'调整内容'},
-  integration:{verb:'调用',unit:'个工具',glyph:'lakeNetwork',fallback:'调用工具',stage:'执行任务'},
+  command:{verb:'运行',unit:'条命令',glyph:'lakeCommandRun',fallback:'运行命令',stage:'运行命令'},
+  read:{verb:'读取',unit:'个文件',glyph:'lakeDocumentRead',fallback:'读取文件',stage:'查阅资料'},
+  edit:{verb:'编辑',unit:'个文件',glyph:'lakeDocumentEdit',fallback:'编辑文件',stage:'调整内容'},
+  integration:{verb:'调用',unit:'个工具',glyph:'lakeServiceCall',fallback:'调用工具',stage:'处理服务请求'},
   task:{verb:'更新',unit:'项任务',glyph:'listTasks',fallback:'更新任务',stage:'更新进度'},
 };
-const desktop:ActionPresentation={verb:'执行',unit:'次桌面操作',glyph:'local',fallback:'执行桌面操作',stage:'处理界面'};
+const desktop:ActionPresentation={verb:'执行',unit:'次桌面操作',glyph:'lakeDesktopScan',fallback:'执行桌面操作',stage:'处理界面'};
 const actionFor=(call:Call)=>call.kind==='integration'&&call.displayTarget==='desktop'?desktop:actions[call.kind];
 const integrationStages:Readonly<Record<string,string>>={
   list_mcp_servers:'查找所需资源',list_mcp_tools:'查找所需资源',list_assets:'查找所需资源',
   inspect_host:'检查运行状态',observe_host:'检查运行状态',
   read_tool_output:'核对结果',read_tool_result:'核对结果',
+  list_release_orders:'查阅发布单',get_release_order:'核对发布单',get_release_status:'核对发布状态',
+  list_release_environments:'核对发布环境',list_release_stages:'核对发布阶段',get_release_log:'查阅发布日志',
 };
 
 function callPrefix(call:Call,live:boolean){
@@ -61,8 +63,10 @@ function groupLabel(calls:Call[],live:boolean){
 /** The conversation describes the work at a stage level, using recorded calls as evidence. */
 function stageLabel(calls:Call[],featured:Call,live:boolean){
   const action=actionFor(featured);
-  const tool=featured.kind==='integration'&&action!==desktop?featured.text.trim().replace(/^(?:mcp__lake__|lake \/ )/,''):'';
-  const stage=Object.hasOwn(integrationStages,tool)?integrationStages[tool]:action.stage;
+  const tool=featured.kind==='integration'&&action!==desktop
+    ?featured.text.trim().replace(/^(?:mcp__(?:lake|gos)__|(?:lake|gos)\s*\/\s*)/i,''):'';
+  const stage=featured.kind==='command'?shellDescription(featured.text)??action.stage
+    :Object.hasOwn(integrationStages,tool)?integrationStages[tool]:action.stage;
   const label=live&&featured.status==='running'?`正在${stage}`:stage;
   const issues={failed:0,unknown:0,stopped:0};
   for(const {status} of calls){
@@ -74,17 +78,12 @@ function stageLabel(calls:Call[],featured:Call,live:boolean){
 
 function OperationIcon({call,active=false}:{call:Call;active?:boolean}){
   const {glyph}=actionFor(call);
-  const size=glyph==='local'?15:glyph==='lakeTerminal'||glyph==='lakeFile'?18:16;
   return <span className="codex-operation-icon" data-glyph={glyph} data-active={active||undefined} aria-hidden="true">
-    <Glyph name={glyph} size={size}/>
-    {active&&(glyph==='local'?<span className="codex-operation-scan"/>:
-      <span className={glyph==='lakeTerminal'?'codex-operation-prompt':'codex-operation-water lake-forward-water'}>
-        <Glyph name={glyph} size={size}/>
-      </span>)}
+    <Glyph name={glyph} size={18}/>
   </span>;
 }
 
-function ToolGroup({calls,live,activeId,stageSummary}:{calls:Call[];live:boolean;activeId?:string;stageSummary:boolean}){
+function ToolGroup({calls,live,activeId,motionId,stageSummary}:{calls:Call[];live:boolean;activeId?:string;motionId?:string;stageSummary:boolean}){
   const featured=calls.find(call=>call.id===activeId)??calls.filter(call=>call.status==='running').at(-1)??calls.at(-1)!;
   const [details,setDetails]=useState<'closed'|'live'|'saved'>('closed');
   const open=details!=='closed';
@@ -102,7 +101,7 @@ function ToolGroup({calls,live,activeId,stageSummary}:{calls:Call[];live:boolean
   const label=stageSummary?stageLabel(calls,featured,live):live?liveCallLabel(featured):groupLabel(calls,false);
   return <div className="codex-tool-group">
     <button type="button" title={label} aria-expanded={open} aria-controls={bodyId} className="codex-group-toggle" data-summary={stageSummary?'stage':undefined} onClick={()=>setDetails(open?'closed':live?'live':'saved')}>
-      <OperationIcon call={featured} active={featured.id===activeId}/>
+      <OperationIcon call={featured} active={featured.id===motionId}/>
       <span className="codex-group-label">{label}</span><Glyph name="chevron" size={13} className="codex-group-chevron"/>
     </button>
     <ul ref={list} id={bodyId} hidden={!open} aria-label="调用明细" tabIndex={details==='live'?0:undefined} className={details==='live'?'codex-live-details':undefined}>{open&&calls.map(call=>{
@@ -111,7 +110,7 @@ function ToolGroup({calls,live,activeId,stageSummary}:{calls:Call[];live:boolean
       const multiline=body.includes('\n');
       const active=call.id===activeId;
       return <li key={call.id} data-kind={call.kind} data-status={call.status} aria-current={active?'step':undefined}>
-        <OperationIcon call={call} active={active}/>
+        <OperationIcon call={call} active={active&&call.id===motionId}/>
         <div className="codex-call-body">
           <span className="codex-call-label" title={multiline?undefined:`${verb} ${body}`}>{verb}{!multiline&&` ${body}`}</span>
           {multiline&&<pre className="codex-call-script" tabIndex={0} aria-label="执行记录正文">{body}</pre>}
@@ -143,9 +142,10 @@ function TaskEvent({call}:{call:Call}){
   </div>;
 }
 
-export function CodexActivity({items,live=false,animateInitial,reportText,cursorAvatar,stageTextFirst=false,stageSummary=false}:{items:CodexActivityItem[];live?:boolean;animateInitial?:boolean;reportText?:string;cursorAvatar?:LakeAvatarName;stageTextFirst?:boolean;stageSummary?:boolean}){
+export function CodexActivity({items,live=false,animateInitial,reportText,cursorAvatar,stageTextFirst=false,stageSummary=false,animateOperations=true}:{items:CodexActivityItem[];live?:boolean;animateInitial?:boolean;reportText?:string;cursorAvatar?:LakeAvatarName;stageTextFirst?:boolean;stageSummary?:boolean;animateOperations?:boolean}){
   const groups:(CodexActivityItem|Call[])[]=[];
   let latestProse:CodexActivityItem|undefined;
+  let latestCall:Call|undefined;
   let activeId:string|undefined;
   for(const item of items){
     if(item.kind==='text'){
@@ -154,6 +154,7 @@ export function CodexActivity({items,live=false,animateInitial,reportText,cursor
       latestProse=item;
     }else if(item.kind==='task')groups.push(item);
     else {
+      latestCall=item;
       if(live&&item.status==='running')activeId=item.id;
       const last=groups.at(-1);
       if(Array.isArray(last))last.push(item);else groups.push([item]);
@@ -172,6 +173,10 @@ export function CodexActivity({items,live=false,animateInitial,reportText,cursor
   useLayoutEffect(()=>{previousGroups.current=keys;});
   if(!groups.length)return null;
 
+  // Keep the latest successful stage in motion while the specialist continues.
+  // Only an in-flight call is current inside the expanded operation list.
+  const motionId=live&&animateOperations?activeId??(stageSummary&&latestCall?.status==='completed'?latestCall.id:undefined):undefined;
+
   // Some adapters send a stage's calls before its public text. Put the late
   // text above that block without changing the call groups or their keys.
   let rows=groups;
@@ -188,7 +193,7 @@ export function CodexActivity({items,live=false,animateInitial,reportText,cursor
   }
   return <div className="codex-activity" aria-label="专员执行记录">{rows.map(group=>{
     if(Array.isArray(group)){
-      return <ToolGroup key={keys.get(group[0]!.id)} calls={group} live={live} activeId={activeId} stageSummary={stageSummary}/>;
+      return <ToolGroup key={keys.get(group[0]!.id)} calls={group} live={live} activeId={activeId} motionId={motionId} stageSummary={stageSummary}/>;
     }
     // The caller owns the current cursor. Tool timers can pause separately.
     if(group.kind==='text'){

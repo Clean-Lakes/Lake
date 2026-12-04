@@ -36,8 +36,8 @@ test('live and saved transcripts start with collapsed call groups in message ord
  assert.equal(finished.length,5);
  const saved=renderToStaticMarkup(createElement(CodexActivity,{items:finished,reportText:'核对日志'}));
  assert.equal(saved.match(/aria-expanded="false"/g)?.length,2);
- assert.match(saved,/data-glyph="lakeFile".*data-glyph="lakeTerminal"/s);
- assert.doesNotMatch(saved,/data-active="true"|codex-operation-prompt/);
+ assert.match(saved,/data-glyph="lakeDocumentRead".*data-glyph="lakeCommandRun"/s);
+ assert.doesNotMatch(saved,/data-active="true"/);
  assert.match(saved,/已运行 1 条命令/);
  assert.doesNotMatch(saved,/>核对日志<|journalctl|>done</);
 });
@@ -71,7 +71,7 @@ test('conversation summaries show the work stage and group issues without exposi
  const render=(calls:CodexActivityItem[],live=true)=>renderToStaticMarkup(createElement(CodexActivity,{items:calls,stageSummary:true,live}));
  const running=render([discovery,receipt]);
  assert.match(running,/data-summary="stage".*codex-group-label">正在核对结果</s);
- assert.match(running,/data-glyph="lakeNetwork" data-active="true"/);
+ assert.match(running,/data-glyph="lakeServiceCall" data-active="true"/);
  const failure={...receipt,status:'failed'} as const;
  for(const live of [true,false]){
   const failed=render([discovery,failure],live);
@@ -81,8 +81,21 @@ test('conversation summaries show the work stage and group issues without exposi
  const edit={id:'edit',kind:'edit',text:'/tmp/private-note.txt',status:'running',at} as const;
  const next=render([discovery,failure,{...receipt,id:'unknown',status:'unknown'},edit]);
  assert.match(next,/codex-group-label">正在调整内容 · 1 项操作失败 · 1 项结果待核实</);
- assert.match(next,/data-glyph="edit" data-active="true"/);
+ assert.match(next,/data-glyph="lakeDocumentEdit" data-active="true"/);
  assert.doesNotMatch(next,/private-note\.txt|read_tool_output/);
+});
+test('release activity follows the recorded stage without leaking tool identifiers',()=>{
+ for(const [tool,stage] of [
+  ['list_release_orders','查阅发布单'],
+  ['gos / get_release_status','核对发布状态'],
+  ['mcp__gos__list_release_environments','核对发布环境'],
+  ['unrecognized_service_tool','处理服务请求'],
+ ]){
+  const running:CodexActivityItem={id:'release',kind:'integration',text:tool!,status:'running',at};
+  const markup=renderToStaticMarkup(createElement(CodexActivity,{items:[running],live:true,stageSummary:true}));
+  assert.ok(markup.includes(`class="codex-group-label">正在${stage}</span>`));
+  assert.ok(!markup.includes(tool!));
+ }
 });
 test('late public stage text appears before its tool block in the conversation',()=>{
  const items:CodexActivityItem[]=[
@@ -104,10 +117,23 @@ test('the latest tool selects the active glyph without animating earlier groups 
  ];
  const live=renderToStaticMarkup(createElement(CodexActivity,{items,live:true}));
  assert.equal(live.match(/class="codex-operation-icon"[^>]*data-active="true"/g)?.length,1);
- assert.match(live,/class="codex-operation-icon" data-glyph="local" data-active="true"/);
- assert.match(live,/codex-operation-scan.*正在执行桌面操作/s);
- assert.doesNotMatch(live,/codex-operation-prompt/);
- assert.doesNotMatch(renderToStaticMarkup(createElement(CodexActivity,{items})),/codex-operation-scan|data-active="true"/);
+ assert.match(live,/class="codex-operation-icon" data-glyph="lakeDesktopScan" data-active="true"/);
+ assert.match(live,/data-icon-part="scan-line".*正在执行桌面操作/s);
+ assert.doesNotMatch(renderToStaticMarkup(createElement(CodexActivity,{items})),/data-active="true"/);
+});
+test('only the latest successful specialist summary keeps moving as work continues between calls',()=>{
+ const earlier={id:'earlier',kind:'read',status:'completed',at,text:'notes.txt'} as const;
+ const latest={id:'latest',kind:'integration',status:'completed',at,text:'get_release_status'} as const;
+ const items:CodexActivityItem[]=[earlier,{id:'public',kind:'text',text:'接下来核对发布状态。'},latest];
+ const render=(props:Partial<Parameters<typeof CodexActivity>[0]>={})=>renderToStaticMarkup(createElement(CodexActivity,{items,live:true,stageSummary:true,...props}));
+ assert.match(render(),/data-glyph="lakeServiceCall" data-active="true"/);
+ assert.doesNotMatch(render(),/data-glyph="lakeDocumentRead" data-active="true"/);
+ for(const status of ['failed','stopped','unknown'] as const){
+  assert.doesNotMatch(render({items:[earlier,{...latest,status}]}),/data-active="true"/);
+ }
+ for(const props of [{live:false},{animateOperations:false},{stageSummary:false}]){
+  assert.doesNotMatch(render(props),/data-active="true"/);
+ }
 });
 test('the active cursor stays on the latest paragraph when tool motion is paused',()=>{
  const items:CodexActivityItem[]=[{id:'opening',kind:'text',text:'先整理材料'},{id:'current',kind:'text',text:'继续核对'},

@@ -17,31 +17,67 @@
 .codex-group-toggle[aria-expanded="true"] .codex-group-chevron { transform:none; }
 .codex-operation-icon {
  position:relative; display:inline-block; flex:none; inline-size:16px; block-size:16px;
+ --codex-operation-accent:var(--info);
  color:color-mix(in srgb,var(--text-muted) 86%,var(--foreground));
 }
-.codex-operation-icon[data-active] { color:color-mix(in srgb,var(--text-muted) 82%,var(--info)); }
+.codex-operation-icon[data-glyph="lakeDocumentRead"] { --codex-operation-accent:var(--resource-database-foreground); }
+.codex-operation-icon[data-glyph="lakeDocumentEdit"] { --codex-operation-accent:var(--tag-orange); }
+.codex-operation-icon[data-glyph="lakeServiceCall"] { --codex-operation-accent:var(--tag-purple); }
+.codex-operation-icon[data-active] { color:color-mix(in srgb,var(--text-muted) 56%,var(--codex-operation-accent)); }
 .codex-operation-icon svg { position:absolute; inset:50% auto auto 50%; transform:translate(-50%,-50%); }
-.codex-operation-prompt,.codex-operation-water { position:absolute; inset:0; color:var(--info); }
-.codex-operation-prompt { clip-path:inset(7.8px 3.4px 6px 8px); }
-.codex-operation-scan {
- position:absolute; inset:4px 3.8px auto; height:1px; opacity:.8; transform:translateY(2px);
- background:linear-gradient(90deg,transparent,var(--info) 34% 66%,transparent);
-}
+.codex-operation-icon [data-icon-part="service-flow"] { opacity:0; }
 @media (prefers-reduced-motion:no-preference) {
  .codex-group-toggle { transition:color 140ms ease-out; }
  .codex-group-chevron { transition:opacity 140ms ease-out,transform 160ms cubic-bezier(.22,.72,.28,1); }
- .codex-operation-prompt { animation:codex-prompt-pulse 1.8s ease-in-out infinite; }
- .codex-operation-scan { animation:codex-window-scan 2.5s ease-in-out infinite; }
- .codex-operation-icon .codex-operation-water { animation-duration:1.9s; }
+ .codex-operation-icon[data-active] [data-icon-part="cursor"] {
+  stroke:var(--codex-operation-accent); transform-box:fill-box; transform-origin:left center;
+  animation:codex-terminal-cursor 1.12s steps(1,end) infinite;
+ }
+ .codex-operation-icon[data-active] [data-icon-part="reading-lines"] > path { animation:codex-reading-line 1.66s linear infinite; }
+ .codex-operation-icon[data-active] [data-icon-part="reading-lines"] > path:nth-child(2) { animation-delay:.30s; }
+ .codex-operation-icon[data-active] [data-icon-part="reading-lines"] > path:nth-child(3) { animation-delay:.60s; }
+ .codex-operation-icon[data-active] [data-icon-part="pen"] { animation:codex-pen-stroke 1.72s ease-in-out infinite; }
+ .codex-operation-icon[data-active] [data-icon-part="ink"] {
+  stroke:var(--codex-operation-accent); stroke-dasharray:1;
+  animation:codex-ink-trail 1.72s linear infinite;
+ }
+ .codex-operation-icon[data-active] [data-icon-part="service-flow"] {
+  stroke:var(--codex-operation-accent); stroke-width:2.6; stroke-dasharray:.29 1;
+  animation:codex-service-flow 1.44s linear infinite;
+ }
+ .codex-operation-icon[data-active] [data-icon-part="scan-line"] {
+  stroke:var(--codex-operation-accent); animation:codex-desktop-scan 1.75s ease-in-out infinite;
+ }
 }
-@keyframes codex-prompt-pulse {
- 0%,16%,92%,100% { opacity:.15; }
- 41%,68% { opacity:1; }
+@keyframes codex-terminal-cursor {
+ 0%,52% { opacity:1; transform:scaleX(1.12); }
+ 53%,100% { opacity:.32; transform:scaleX(.74); }
 }
-@keyframes codex-window-scan {
- 0%,16% { opacity:0; transform:translateY(0); }
- 32%,59% { opacity:.85; }
- 76%,100% { opacity:0; transform:translateY(4px); }
+@keyframes codex-reading-line {
+ 0%,100% { stroke:currentColor; opacity:.6; }
+ 16%,31% { stroke:var(--codex-operation-accent); opacity:1; }
+ 55% { stroke:currentColor; opacity:.6; }
+}
+@keyframes codex-pen-stroke {
+ 0%,100% { transform:translate(0,-.9px); }
+ 25% { transform:translate(-.85px,.35px); }
+ 66%,82% { transform:translate(1.75px,-1.5px); }
+}
+@keyframes codex-ink-trail {
+ 0%,24% { stroke-dashoffset:1; opacity:0; }
+ 32% { opacity:.92; }
+ 66%,81% { stroke-dashoffset:0; opacity:.92; }
+ 100% { stroke-dashoffset:0; opacity:0; }
+}
+@keyframes codex-service-flow {
+ 0% { stroke-dashoffset:.30; opacity:0; }
+ 16%,72% { opacity:1; }
+ 88%,100% { stroke-dashoffset:-1; opacity:0; }
+}
+@keyframes codex-desktop-scan {
+ 0%,13% { transform:translateY(-3px); opacity:.24; }
+ 28%,69% { opacity:1; }
+ 85%,100% { transform:translateY(3.2px); opacity:.24; }
 }
 @media (pointer:coarse) {
  .codex-group-toggle { min-height:44px; }

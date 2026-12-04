@@ -216,7 +216,7 @@ export function PilotSpecialistReplyView({
   liveToolProgress:!!toolLabel,
   arrive:!!text&&(report?arriveReport:working&&(!!livePacket||observed)),
  };
- const process=showsTranscript&&!planState&&<SpecialistExecutionProcess key="process" items={transcript} live={working&&visible}
+ const process=showsTranscript&&!planState&&<SpecialistExecutionProcess key="process" items={transcript} live={working&&visible} animateOperations={statusMotion}
   animateInitial={livePacket||observed} report={report} stageTextFirst={!report} cursorAvatar={working&&!awaitingReport?appearance.icon:undefined}
   collapse={collapseProcess} connected={available&&visible} onInspect={onInspectProcess}/>;
  let body:ReactNode;
