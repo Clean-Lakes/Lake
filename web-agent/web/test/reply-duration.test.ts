@@ -273,14 +273,13 @@ test('a completed timed reply shows elapsed time without a redundant completion 
  assert.ok(failed.includes('未完成')&&!failed.includes('已完成'));
 });
 
-test('side detail entry keeps a horizontal navigation arrow while inline disclosure retains its direction',()=>{
+test('the disclosure points to the inline execution records in either state',()=>{
  for(const open of [false,true]){
-  const html=renderToStaticMarkup(createElement(ReplyDuration,{timing,disclosure:{open,side:true,controls:'session-task-inspector',onToggle:()=>{}}}));
-  assert.ok(html.includes('data-placement="side"')&&html.includes('在右侧查看执行详细过程'));
-  assert.ok(html.includes(`aria-expanded="${open}"`)&&html.includes('aria-controls="session-task-inspector"'));
+  const html=renderToStaticMarkup(createElement(ReplyDuration,{timing,disclosure:{open,controls:'inline-details',onToggle:()=>{}}}));
+  assert.ok(html.includes(`aria-expanded="${open}"`)&&html.includes('aria-controls="inline-details"'));
+  assert.ok(html.includes(open?'收起执行详细过程':'展开执行详细过程'));
+  assert.doesNotMatch(html,/session-task-inspector/);
  }
- const inline=renderToStaticMarkup(createElement(ReplyDuration,{timing,disclosure:{open:true,controls:'inline-details',onToggle:()=>{}}}));
- assert.ok(inline.includes('data-placement="inline"')&&inline.includes('收起执行详细过程'));
 });
 
 test('Pilot shows timing beside execution history and leaves a plain acknowledgment without a footer',()=>{

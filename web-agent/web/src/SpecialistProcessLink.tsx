@@ -1,28 +1,33 @@
-import {useContext} from 'react';
+import {useContext,useId,useState} from 'react';
 import type {SpecialistReplyAuthor} from '../../shared/contracts';
-import {sessionInspectorId,useSessionInspector,type InspectSpecialist} from './SessionInspectorContext';
-import {ReplyFooter,ReplyProcessContext} from './ReplyFooter';
+import {InlineExecutionRecords} from './InlineExecutionRecords';
+import {PilotCoordinationRecords,ReplyFooter,ReplyProcessContext} from './ReplyFooter';
+import {ReplyExecutionSource,TaskExecutionRecords} from './TaskExecutionRecords';
 import {specialistElapsed} from './replyDurationState';
 
-export function hasTaskProcess(author?:SpecialistReplyAuthor):author is SpecialistReplyAuthor & {taskId:string} {
+export function hasTaskProcess(author?:SpecialistReplyAuthor):author is SpecialistReplyAuthor & {taskId:string;roleId:string} {
  return !!(author?.taskId&&author.workerId&&author.roleId&&author.sessionId);
 }
 
-/** Keep the same task button as live prose becomes a settled report. */
-export function SpecialistProcessLink({author,reportId,onInspect,active=false,liveStatus}:{
- author?:SpecialistReplyAuthor;reportId?:string;onInspect?:InspectSpecialist;active?:boolean;liveStatus?:string;
+/** Read the task attached to this reply when the reader opens it. */
+export function SpecialistProcessLink({author,reportId,onInspect,active=false,live=false,liveStatus}:{
+ author?:SpecialistReplyAuthor;reportId?:string;onInspect?:()=>void;active?:boolean;live?:boolean;liveStatus?:string;
 }){
- const {pilot,footer}=useContext(ReplyProcessContext);
- const selection=useSessionInspector()?.selection;
+ const id=useId(),[expanded,setExpanded]=useState(false);
+ const {footer}=useContext(ReplyProcessContext);
+ const {projectId}=useContext(ReplyExecutionSource)??{};
  const duration=specialistElapsed(author?.durationMs);
- if(!onInspect||!hasTaskProcess(author))return <ReplyFooter duration={duration} liveStatus={liveStatus}/>;
+ if(!projectId||!hasTaskProcess(author))return <ReplyFooter duration={duration} liveStatus={liveStatus}/>;
  const status=footer&&footer.reportId===reportId?footer.status:undefined;
- const workerOpen=selection?.sessionId===author.sessionId&&selection.canonicalGoalId===author.taskId;
- const sources=selection?.replySources;
- const expanded=sources?!!pilot&&sources.pilot.turnId===pilot.turnId&&sources.pilot.sessionId===pilot.sessionId&&
-  sources.specialist.taskId===author.taskId&&sources.specialist.sessionId===author.sessionId:workerOpen;
- return <ReplyFooter status={status} liveStatus={liveStatus} duration={duration} action={{
-  label:`查看${author.name}的执行过程`,controls:sessionInspectorId,side:true,
-  taskId:author.taskId,expanded,liveMotion:active,onClick:()=>onInspect(author,pilot),
- }}/>;
+ return <div className="reply-execution">
+  <ReplyFooter status={status} liveStatus={liveStatus} duration={duration} action={{
+   label:`查看${author.name}的执行过程`,controls:id,taskId:author.taskId,sessionId:author.sessionId,expanded,liveMotion:active,
+   onClick:()=>{onInspect?.();setExpanded(value=>!value);},
+  }}/>
+  <InlineExecutionRecords id={id} open={expanded}>
+   <TaskExecutionRecords target={{projectId,roleId:author.roleId,sessionId:author.sessionId,taskId:author.taskId}}
+    workerId={author.workerId} root={author.rootTurnId} live={live}/>
+   <PilotCoordinationRecords reportId={reportId}/>
+  </InlineExecutionRecords>
+ </div>;
 }

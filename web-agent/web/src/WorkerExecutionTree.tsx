@@ -12,7 +12,6 @@ import {MiniBox} from './MiniBox';
 import {isTerminalCommand,type MiniBoxScope} from './miniBoxModel';
 import {executionCard,nativeRunState,needsExecutionAttention,workerBusinessReceipts,workerExecutionModel,type WorkerExecutionNode} from './workerExecutionModel';
 import {workerProcessRecords} from './workerProcessRecords';
-import './workerExecutionTree.css';
 
 const ExecutionMiniContext=createContext<{snapshot:SessionSnapshot;scope:MiniBoxScope;onUpdated?:()=>void}|null>(null);
 
@@ -71,7 +70,7 @@ function ResourceBranch({node,paths}:{node:WorkerExecutionNode;paths:Map<string,
   <div className="worker-execution-children">{node.children.map(child=><ResourceBranch key={child.id} node={child} paths={paths}/>)}{node.runs.map(run=><Child key={run.id} run={run} paths={paths}/>)}<Calls cards={node.cards} paths={paths}/></div>
  </Branch>;
 }
-export function WorkerExecutionTree({snapshot,worker,connected=false,onUpdated}:{snapshot:SessionSnapshot;worker?:SuperWorker;connected?:boolean;onUpdated?:()=>void}){
+export function WorkerExecutionTree({snapshot,worker,connected=false,onUpdated,compact=false}:{snapshot:SessionSnapshot;worker?:SuperWorker;connected?:boolean;onUpdated?:()=>void;compact?:boolean}){
  const task=snapshot.superagent?.task;
  const model=workerExecutionModel(snapshot);
  if(!task)return null;
@@ -85,9 +84,9 @@ export function WorkerExecutionTree({snapshot,worker,connected=false,onUpdated}:
   const data=card.data as {resource_id?:string;taskId?:string}|undefined;return data?.taskId===executionId&&snapshot.resources.some(resource=>resource.id===data.resource_id&&resource.projectId===snapshot.session.projectId&&['local','ssh'].includes(resource.kind))?[data!.resource_id!]:[];
  }));
  const scope:MiniBoxScope={session:snapshot.session.id,taskId:executionId,terminals:snapshot.terminals??[],executions:snapshot.commandExecutions,startedAt:owner?.createdAt??snapshot.ai?.cards[0]?.at??snapshot.session.createdAt,live:['running','waiting_user','waiting_external','queued'].includes(task.state),waiting:snapshot.ai?.status==='waiting_approval',connected,multiResource:resourceIds.size>1};
- return <ExecutionMiniContext.Provider value={{snapshot,scope,onUpdated}}><section className="worker-execution-tree" aria-label="任务执行过程" data-worker-id={owner?.id}>
-  <header className="worker-execution-root"><Glyph name="lakeWorkflow" size={19}/><strong>{task.collaboration&&owner?owner.roleName:'任务 Worker'}</strong><small>{task.collaboration?'本次执行':'由 Lake 分配'}</small><State status={status}/></header>
-  <AgentExecution execution={snapshot.superagent?.execution??owner?.execution} waiting={snapshot.ai?.status==='waiting_approval'}/>
+ return <ExecutionMiniContext.Provider value={{snapshot,scope,onUpdated}}><section className={`worker-execution-tree${compact?' is-compact':''}`} aria-label="任务执行过程" data-worker-id={owner?.id}>
+  {!compact&&<><header className="worker-execution-root"><Glyph name="lakeWorkflow" size={19}/><strong>{task.collaboration&&owner?owner.roleName:'任务 Worker'}</strong><small>{task.collaboration?'本次执行':'由 Lake 分配'}</small><State status={status}/></header>
+  <AgentExecution execution={snapshot.superagent?.execution??owner?.execution} waiting={snapshot.ai?.status==='waiting_approval'}/></>}
   {processRecords.length>0&&<Branch key={executionId} className="worker-process-records" summary={<><Glyph name="lakeProcess" size={15}/><span className="worker-execution-name">思考与过程记录</span><small>{processRecords.length} 条</small></>}>
    <div className="worker-child-detail"><ReplyReferenceScope cards={snapshot.ai?.cards??[]}>{processRecords.map(card=><section key={card.id} data-process-card={card.id}>
     <p className="worker-child-created"><span>{card.type==='thinking'?'思考记录':'公开回复记录'}</span><time dateTime={card.at}>{time(card.at)}</time></p>
@@ -97,7 +96,7 @@ export function WorkerExecutionTree({snapshot,worker,connected=false,onUpdated}:
   {model.runs.length>0&&<p className="worker-execution-caption">临时子智能体 · {model.runs.length}{active>0&&<span>{active} 个需要跟进</span>}</p>}
   <div className="worker-execution-trunk">
    {model.resources.map(node=><ResourceBranch key={node.id} node={node} paths={model.resourcePaths}/>)}
-   {(model.taskRuns.length>0||model.taskCards.length>0)&&<section className="worker-task-records" aria-label="任务级执行"><h4><Glyph name="lakeProcess" size={15}/>{model.resources.length?'跨资源与任务级过程':'任务执行过程'}</h4>{model.taskRuns.map(run=><Child key={run.id} run={run} paths={model.resourcePaths}/>)}<Calls cards={model.taskCards} paths={model.resourcePaths}/></section>}
+   {(model.taskRuns.length>0||model.taskCards.length>0)&&<section className="worker-task-records" aria-label="任务级执行">{!compact&&<h4><Glyph name="lakeProcess" size={15}/>{model.resources.length?'跨资源与任务级过程':'任务执行过程'}</h4>}{model.taskRuns.map(run=><Child key={run.id} run={run} paths={model.resourcePaths}/>)}<Calls cards={model.taskCards} paths={model.resourcePaths}/></section>}
    {!model.resources.length&&!model.taskRuns.length&&!model.taskCards.length&&<p className="worker-execution-empty">执行工具后，记录会按资源显示在这里。</p>}
   </div>
   {model.runs.length>0&&<footer className="worker-execution-footer"><Glyph name="layers" size={13}/>{unresolved>0?`${unresolved} 个子智能体返回了不确定结果`:active>0?'子智能体执行状态会持续更新。':`${model.runs.length} 个子智能体均已结束`}<span>查看实际执行记录与报告</span></footer>}

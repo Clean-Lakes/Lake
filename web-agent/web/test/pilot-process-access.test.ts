@@ -1,3 +1,4 @@
+import {ReplyExecutionSource} from '../src/TaskExecutionRecords';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {createElement} from 'react';
@@ -57,7 +58,8 @@ test('the current Pilot turn keeps a compact live status and preserves task-spec
   const html=render();
   assert.match(html,/已处理 23秒/);
   assert.ok(html.includes(label!));
-  assert.doesNotMatch(html,/turn-current-step|turn-execution-notice|turn-duration-disclosure/);
+  assert.match(html,/turn-duration-disclosure/);
+  assert.doesNotMatch(html,/turn-current-step|turn-execution-notice|aria-controls="session-task-inspector"/);
  }
  snapshot.ai!.cards=[operation];
  const standalone=markup(snapshot);
@@ -74,9 +76,8 @@ test('specialist process remains accessible in the live slot, adopted report and
  const w={...workspace,workers:[worker],conversations:[]};
  const row=pilotDispatchRows(w,'pilot',[user])[0]!;
  const report:Message={id:'report',sessionId:'pilot',role:'assistant',text:'唯一最终结论',createdAt:at,author:{...row.author,rootTurnId:'sdk-root'}};
- const onInspectSpecialist=()=>{};
  for(const finalReport of [undefined,report]){
-  const html=renderToStaticMarkup(createElement(PilotSpecialistReplyView,{row:{...row,finalReport},onInspectSpecialist}));
+  const html=renderToStaticMarkup(createElement(ReplyExecutionSource.Provider,{value:{projectId:'project',connected:true}},createElement(PilotSpecialistReplyView,{row:{...row,finalReport}})));
   assert.equal((html.match(/data-specialist-process="task"/g)??[]).length,1);
   assert.match(html,/查看检查专员的执行过程/);
   const process=html.indexOf('class="reply-duration reply-process-text specialist-process-link"');
@@ -84,9 +85,9 @@ test('specialist process remains accessible in the live slot, adopted report and
   if(finalReport)assert.equal((html.replace(/<[^>]*>/g,'').match(/唯一最终结论/g)??[]).length,1);
  }
  const restored=pilot();restored.messages.push({...report,replyToMessageId:user.id});
- const html=renderToStaticMarkup(createElement(AITranscript,{snapshot:restored,pilotWorkspace:{...w,workers:[{...worker,task:{...worker.task,state:'completed'}}]},assistantIdentity:{name:'Pilot',pilot:true},onInspectSpecialist}));
+ const html=renderToStaticMarkup(createElement(AITranscript,{snapshot:restored,pilotWorkspace:{...w,workers:[{...worker,task:{...worker.task,state:'completed'}}]},assistantIdentity:{name:'Pilot',pilot:true}}));
  assert.equal((html.match(/data-specialist-process="task"/g)??[]).length,1,'cold history has no live slot but retains its exact process entry');
- assert.match(html,/>Pilot 执行过程</);
+ assert.match(html,/>Pilot 协调记录</);
  assert.doesNotMatch(markup(pilot()),/>Pilot 执行过程</,'a lone Pilot entry keeps its concise label');
  assert.equal((html.replace(/<[^>]*>/g,'').match(/唯一最终结论/g)??[]).length,1);
 });
@@ -97,7 +98,7 @@ test('each specialist footer uses its own duration and keeps the exact task targ
  const first:Message={id:'first',sessionId:'pilot',role:'assistant',text:'第一份报告',author,replyToMessageId:user.id,createdAt:'2026-11-16T00:00:12Z'};
  const last:Message={...first,id:'last',text:'第二份报告',createdAt:'2026-11-16T00:00:28Z',author:{...author,taskId:'task-two',sessionId:'source-two',workerId:'worker-two'}};
  snapshot.messages.push(first,last);
- const render=()=>renderToStaticMarkup(createElement(SessionInspectorProvider,{children:createElement(AITranscript,{snapshot,assistantIdentity:{name:'Pilot',pilot:true},onInspectSpecialist(){}})}));
+ const render=()=>renderToStaticMarkup(createElement(SessionInspectorProvider,{children:createElement(AITranscript,{snapshot,assistantIdentity:{name:'Pilot',pilot:true}})}));
  const noTime=render();
  assert.match(noTime,/查看检查专员的执行过程/);assert.doesNotMatch(noTime,/turn-status-elapsed/);
  snapshot.replyTimings=[{messageId:user.id,startedAt:at,finishedAt:'2026-11-16T00:00:29Z',status:'completed'}];

@@ -1,3 +1,4 @@
+import {ReplyExecutionSource} from '../src/TaskExecutionRecords';
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import {createElement,type ComponentProps} from 'react';
@@ -29,7 +30,8 @@ function progress(phase:'thinking'|'tool'='thinking'){
   ],cardsOffset:0}} as SessionSnapshot;
  return {row,snapshot};
 }
-const render=(props:ComponentProps<typeof PilotSpecialistReplyView>)=>renderToStaticMarkup(createElement(PilotSpecialistReplyView,{onInspectSpecialist(){},...props}));
+const render=(props:ComponentProps<typeof PilotSpecialistReplyView>)=>renderToStaticMarkup(createElement(ReplyExecutionSource.Provider,{value:{projectId:props.row.projectId,connected:true}},createElement(PilotSpecialistReplyView,props)));
+const renderProcess=(props:ComponentProps<typeof SpecialistProcessLink>)=>renderToStaticMarkup(createElement(ReplyExecutionSource.Provider,{value:{projectId:'project',connected:true}},createElement(SpecialistProcessLink,props)));
 
 test('the specialist name and process link stay animated while public prose arrives',()=>{
  for(const phase of ['thinking','tool'] as const){
@@ -106,10 +108,13 @@ test('adopted final reports stop the process light even when a live snapshot arr
  assert.doesNotMatch(html,/data-live-(?:motion|glow)="active"/);
 });
 
-test('the process link preserves native keyboard activation and exact task navigation; cold history defaults to still',()=>{
+test('the process link preserves native keyboard activation and the exact inline task; cold history defaults to still',()=>{
  const {row}=progress();
- const html=renderToStaticMarkup(createElement(SpecialistProcessLink,{author:row.author,onInspect(){}}));
- assert.match(processLink(html),/<button type="button"[^>]*data-specialist-process="task"[^>]*aria-controls="session-task-inspector"/);
+ const html=renderProcess({author:row.author});
+ const button=processLink(html);
+ assert.match(button,/<button type="button"[^>]*data-specialist-process="task"[^>]*data-specialist-session="worker-session"/);
+ const controls=button.match(/aria-controls="([^"]+)"/)?.[1];
+ assert.ok(controls&&html.includes(`id="${controls}" class="turn-execution-details"`));
  assert.doesNotMatch(processLink(html),/tabindex=/i);
  assert.match(processLink(html),/data-live-motion="still" data-live-glow="still"/);
  assert.equal((html.replace(/<[^>]*>/g,'').match(/执行过程/g)??[]).length,1);
@@ -119,11 +124,11 @@ test('the process link preserves native keyboard activation and exact task navig
 test('a settled specialist footer uses its own recorded elapsed time',()=>{
  const {row}=progress();
  const author={...row.author,durationMs:900003};
- const html=renderToStaticMarkup(createElement(SpecialistProcessLink,{author,onInspect(){}}));
+ const html=renderProcess({author});
  assert.match(html,/<button[^>]*><span class="turn-status-elapsed"[^>]*>用时 15 分钟 0 秒<\/span>/);
  assert.match(processLink(html),/data-specialist-process="task"/);
  const channel=renderToStaticMarkup(createElement(SpecialistProcessLink,{author}));
  assert.match(channel,/用时 15\s*分钟 0\s*秒/);
  assert.doesNotMatch(channel,/<button/);
- assert.doesNotMatch(renderToStaticMarkup(createElement(SpecialistProcessLink,{author:row.author,onInspect(){}})),/用时/);
+ assert.doesNotMatch(renderProcess({author:row.author}),/用时/);
 });

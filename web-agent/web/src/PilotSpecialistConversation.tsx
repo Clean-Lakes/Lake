@@ -17,7 +17,6 @@ import {PlanReference,planMarkdown} from './PlanMode';
 import {MessageAttachments} from './MessageAttachments';
 import {SpecialistProcessLink} from './SpecialistProcessLink';
 import {ReplyActions} from './ReplyActions';
-import type {InspectSpecialist} from './SessionInspectorContext';
 import {allowsAnimalThinking,turnStatus} from './turnStatus';
 import {useSpecialistAppearance} from './SuperRoleAvatar';
 import {lakeAvatarThinking} from './lakeAvatarThinking';
@@ -115,7 +114,6 @@ type ReportPresented=(id:string)=>void;
 type SpecialistReplyProps={
  row:PilotSpecialistRow;
  onSpecialist?:(author:SpecialistReplyAuthor)=>void;
- onInspectSpecialist?:InspectSpecialist;
  onInspectProcess?:()=>void;
  onObservedTurn?:ObservedTurn;
  onReportPresented?:ReportPresented;
@@ -138,7 +136,7 @@ function PilotReplyProse({text,active,animateInitial,cursorAvatar}:{text:string;
 
 /** Public reply presentation is separate from the exact-worker live subscription. */
 export function PilotSpecialistReplyView({
- row,snapshot,livePacket,available=true,visible=true,onSpecialist,onInspectSpecialist,onInspectProcess,onObservedTurn,onReportPresented,
+ row,snapshot,livePacket,available=true,visible=true,onSpecialist,onInspectProcess,onObservedTurn,onReportPresented,
  arrive=false,arriveReport,taskLabel,
 }:SpecialistReplyProps&{snapshot?:SessionSnapshot;livePacket?:boolean;available?:boolean;visible?:boolean}){
  const canAnimate=available&&visible;
@@ -219,7 +217,7 @@ export function PilotSpecialistReplyView({
    {planState?<PlanReference state={planState}/>:showsTranscript&&!report?null:text?<PilotReplyProse text={text} active={working&&visible&&!awaitingReport} animateInitial={livePacket} cursorAvatar={working&&!awaitingReport?appearance.icon:undefined}/>:report||awaitingReport?null:thinking?<ReplyProcessStatus><LiveTextMotionLabel active={statusMotion} glow className="pilot-specialist-thinking-label">{lakeAvatarThinking[appearance.icon].label}</LiveTextMotionLabel></ReplyProcessStatus>:<ReplyProcessStatus active={statusMotion}>{bodyStatus}</ReplyProcessStatus>}
    {report&&<MessageAttachments message={report} sessionId={report.sessionId}/>}
  </PilotReplyContent>;
- const processLink=!collapseProcess&&<SpecialistProcessLink key="process-link" author={report?.author??row.author} reportId={report?.id} onInspect={onInspectSpecialist}
+ const processLink=!collapseProcess&&(!showsTranscript||!!waitingLabel)&&<SpecialistProcessLink key="process-link" author={report?.author??row.author} reportId={report?.id} onInspect={onInspectProcess} live={!report&&!failure}
   active={statusMotion} liveStatus={showsTranscript?waitingLabel:inlineWait}/>;
  return <section className={`ai-chat-message ai-role-assistant pilot-specialist-reply${entering&&canAnimate?' reply-arrival':''}`}
   data-worker-id={row.worker.id} data-task-id={row.worker.task.taskId} data-phase={report?'settled':failure?'incomplete':row.activity.phase} data-report-id={report?.id} aria-label={`${row.author.name}的回复`}
@@ -247,7 +245,7 @@ export function PilotSpecialistConversation({
   const replyProps={...props,row,arrive:arriving?.has(row.worker.id),arriveReport:!!row.finalReport&&reportArrives?.(row.finalReport.id),taskLabel:taskLabels?.get(row.worker.id)};
   return workerSnapshots
    ? <PilotSpecialistReplyView key={row.worker.id} {...replyProps} snapshot={workerSnapshots.get(row.worker.sessionId)}
-      visible={visible} available={connected} onSpecialist={props.onSpecialist??props.onInspectSpecialist}/>
+      visible={visible} available={connected} onSpecialist={props.onSpecialist}/>
    : <PilotSpecialistReply key={row.worker.id} {...replyProps} connected={connected} subscribeWorkerEvents={subscribeWorkerEvents}/>;
  })}</div>;
 }

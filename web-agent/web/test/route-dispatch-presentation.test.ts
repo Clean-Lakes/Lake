@@ -1,3 +1,4 @@
+import {visibleConversationMarkup} from './conversationMarkup';
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import {createElement} from 'react';
@@ -100,7 +101,7 @@ function handoffSnapshot(cards:AICard[],status='completed'):SessionSnapshot {
 }
 const interim=(cards:AICard[])=>pilotHandoffInterimIds(orderedTranscript(handoffSnapshot(cards),cards,0));
 function handoffHTML(snapshot:SessionSnapshot,pilot=true){return renderToStaticMarkup(createElement(AITranscript,{snapshot,assistantIdentity:{name:pilot?'Pilot':'普通助手',pilot}}))}
-const mainReply=(html:string)=>html.split(/<div[^>]*class="turn-execution-details/)[0]!;
+const mainReply=visibleConversationMarkup;
 
 test('confirmed pure delegation retires the preamble only after a real reply, retaining its original audit and reply identity',()=>{
  for(const status of ['running','completed']){
@@ -240,7 +241,7 @@ test('a finished Ops handoff archives the pre-check narration through the exact 
  assert.ok(result.indexOf('两个样例均完成核对。')<result.indexOf('另一项检查'));
  const reports=main.match(/class="pilot-report-toggle" aria-expanded="false" aria-controls="([^"]+)"/);
  assert.ok(reports);
- assert.ok(main.includes(`id="${reports[1]}" class="pilot-report-body" aria-hidden="true" inert=""`));
+ assert.ok(result.includes(`id="${reports[1]}" class="pilot-report-body" aria-hidden="true" inert=""`));
  assert.ok(main.indexOf('两个样例均完成核对。')<main.indexOf('2 份专员报告'));
  assert.ok(result.includes(acknowledgement));
 });

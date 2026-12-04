@@ -71,7 +71,8 @@
 .settled-reply.is-reply-continuation:not(.is-archived):not(.is-awaiting-reply) { margin-block-start:calc(8px - var(--turn-entry-gap,12px)); }
 
 /* Activity stays on its own quiet row, aligned with the reading column. */
-.ai-turn > .turn-status {
+.ai-turn > .turn-status,
+.ai-turn > .reply-execution > .turn-status.is-live {
   position:relative;
   min-width:0;
   max-width:calc(var(--reply-body-width,720px) + var(--reply-avatar-column,40px));
@@ -82,7 +83,10 @@
 .reply-duration.is-thinking { position:relative; min-height:32px; padding:0 0 0 var(--reply-avatar-column,40px); border:0; }
 .ai-turn > .turn-status.is-thinking { padding-inline-start:var(--reply-avatar-column,40px); }
 .ai-turn > .turn-status.is-thinking.without-avatar,
+.ai-turn > .reply-execution > .turn-status.is-live.without-avatar,
 .reply-duration.is-thinking.without-avatar { padding-inline-start:0; }
+.ai-turn > .reply-execution > .turn-execution-details { margin-inline-start:var(--reply-avatar-column,40px); }
+.ai-turn > .reply-execution:has(> .reply-footer) > .turn-execution-details { margin-inline-start:0; }
 .turn-thinking-avatar { position:absolute; inset-inline-start:0; top:4px; width:var(--reply-avatar-size,24px); height:var(--reply-avatar-size,24px); }
 .turn-thinking-avatar .response-identity { margin:0; }
 .turn-thinking-avatar .response-identity > strong { display:none; }

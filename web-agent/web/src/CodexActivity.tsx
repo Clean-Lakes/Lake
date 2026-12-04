@@ -6,7 +6,8 @@ import {Glyph,type GlyphName} from './Icons';
 import {bindConversationFollow} from './followScroll';
 import type {LakeAvatarName} from './lakeAvatarCatalog';
 import {PilotReportFold} from './PilotReportFold';
-import {ReplyFooter,ReplyProcessContext} from './ReplyFooter';
+import {PilotCoordinationRecords,ReplyFooter,ReplyProcessContext} from './ReplyFooter';
+import {ExecutionDetailsOpen} from './InlineExecutionRecords';
 import {specialistElapsed} from './replyDurationState';
 
 type Call=Exclude<CodexActivityItem,{kind:'text'}>;
@@ -148,7 +149,7 @@ export function CodexActivity({items,live=false,animateInitial,reportText,cursor
   })}</div>;
 }
 
-/** Keep the same process mounted when it moves below the report. */
+/** Keep the same recorded calls as the live process becomes a report. */
 export function SpecialistExecutionProcess({collapse=false,connected=true,onInspect,report,...activity}:Omit<ComponentProps<typeof CodexActivity>,'reportText'>&{
   collapse?: boolean;
   connected?: boolean;
@@ -166,6 +167,9 @@ export function SpecialistExecutionProcess({collapse=false,connected=true,onInsp
       status={report&&footer?.reportId===report.id?footer.status:undefined}
       action={{controls:id,expanded:open,label:report?.author?.name?`查看${report.author.name}的执行过程`:undefined,
         onClick:()=>{onInspect?.();setExpandedReport(open?undefined:report?.id);}}}/>}>
-    <CodexActivity {...activity} reportText={report?.text}/>
+    <ExecutionDetailsOpen.Provider value={open}>
+      <CodexActivity {...activity} reportText={report?.text}/>
+      <PilotCoordinationRecords reportId={report?.id}/>
+    </ExecutionDetailsOpen.Provider>
   </PilotReportFold>;
 }

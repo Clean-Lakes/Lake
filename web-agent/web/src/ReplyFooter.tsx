@@ -1,22 +1,30 @@
 import {createContext,useContext,type ReactNode} from 'react';
+import {DisclosureSummary} from './DisclosureSummary';
 import {Glyph} from './Icons';
 import {LiveTextMotionLabel} from './liveTextMotion';
-import type {PilotProcessTarget} from './SessionInspectorContext';
 
 type FooterAction={
- text?:string; label?:string; controls:string; expanded?:boolean; side?:boolean; taskId?:string;
+ text?:string; label?:string; controls:string; expanded?:boolean; taskId?:string; sessionId?:string;
  liveMotion?:boolean; onClick:()=>void;
 };
 
 export const ReplyProcessContext=createContext<{
- pilot?:PilotProcessTarget;
- footer?:{reportId:string;status?:string};
+ footer?:{reportId:string;status?:string;records?:ReactNode};
  header?:{id:string;node:ReactNode};
 }>({});
 
 export function ReplyProcessHeader({id}:{id:string}){
  const {header}=useContext(ReplyProcessContext);
  return header?.id===id?header.node:null;
+}
+
+export function PilotCoordinationRecords({reportId}:{reportId?:string}){
+ const {footer}=useContext(ReplyProcessContext);
+ if(!reportId||footer?.reportId!==reportId||!footer.records)return null;
+ return <details className="reply-coordination-records">
+  <DisclosureSummary>Pilot 协调记录</DisclosureSummary>
+  {footer.records}
+ </details>;
 }
 
 export function ReplyFooter({duration,status,liveStatus,action,preview=false}:{
@@ -29,7 +37,7 @@ export function ReplyFooter({duration,status,liveStatus,action,preview=false}:{
  const label=action?.text??'执行过程';
  const time=elapsed&&<span className="turn-status-elapsed" title={preview?'截至结论开始输出时的处理用时':'本次执行用时'}>用时 {elapsed}</span>;
  return <div className={specialist?'reply-duration reply-process-text specialist-process-link':`reply-duration reply-process-text turn-status ${preview?'is-preview':'is-finished'} reply-footer`} aria-label={elapsed?'回答耗时':undefined}>
-  {action?<button type="button" className="turn-duration-disclosure" data-placement={action.side?'side':'inline'} data-specialist-process={action.taskId}
+  {action?<button type="button" className="turn-duration-disclosure" data-specialist-process={action.taskId} data-specialist-session={action.sessionId}
     aria-label={action.label??`查看${label}`} aria-controls={action.controls} aria-expanded={action.expanded}
     onClick={event=>{event.currentTarget.focus({preventScroll:true});action.onClick();}}>
    {time||(specialist?<LiveTextMotionLabel active={!!action.liveMotion} glow>{label}</LiveTextMotionLabel>:label)}

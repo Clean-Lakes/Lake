@@ -1,12 +1,10 @@
-// Real transcript, inspector and native worker tree; all transport data is synthetic.
+// Real transcript, inline records and native worker tree; all transport data is synthetic.
 import {useLayoutEffect,useRef,useState} from 'react';
 import {createRoot} from 'react-dom/client';
 import type {AICard,Message,SessionSnapshot,SpecialistReplyAuthor,SuperWorker,SuperWorkspace,WorkSession} from '../../../shared/contracts';
 import {AITranscript} from '../../src/AIPanel';
-import {ReplyProcessSelect,SessionInspector} from '../../src/SessionInspector';
-import {SessionInspectorProvider,useSessionInspector,type InspectSpecialist} from '../../src/SessionInspectorContext';
+import {SessionInspectorProvider} from '../../src/SessionInspectorContext';
 import {SpecialistAvatarProvider} from '../../src/SuperRoleAvatar';
-import {matchesSpecialistInspection,specialistInspectionWorker,workerInspectionTarget} from '../../src/specialistInspection';
 import {initializeFocusModality} from '../../src/focusModality';
 import '../../src/theme.css';
 import '../../src/styles.css';
@@ -90,16 +88,10 @@ function pilotSnapshot(pilotDone:boolean):SessionSnapshot{
 }
 type Baseline={slot:Element|null;identity:Element|null;body:Element|null;process:Element|null;history:Element|null;pilot:Element|null};
 function Fixture(){
- const inspector=useSessionInspector()!;
  const [current,setCurrent]=useState(stage),[revision,setRevision]=useState(cursor),[restoration,setRestoration]=useState(0),[pilotDone,setPilotDone]=useState(stage==='restored'),[qa,setQA]=useState('尚未捕获基线');
  const box=useRef<HTMLDivElement>(null),baseline=useRef<Baseline|null>(null);
- const snapshot=pilotSnapshot(pilotDone),source=workerSnapshot(),owner=worker();
+ const snapshot=pilotSnapshot(pilotDone),owner=worker();
  const workspace:SuperWorkspace={active:true,project:{projectId,routerSessionId:routerId,version:1},workers:[owner],channels};
- const workerOpen=inspector.selection?.sessionId===sourceId;
- const inspectSpecialist:InspectSpecialist=(reply,pilot)=>{
-  const resolved=specialistInspectionWorker(reply,workspace,projectId),target=resolved&&workerInspectionTarget(resolved,projectId);
-  if(target&&matchesSpecialistInspection(source,target))inspector.open({sessionId:target.sessionId,canonicalGoalId:target.taskId,tab:'execution',replySources:pilot?{pilot,specialist:reply}:undefined});
- };
  const nodes=():Baseline=>{
   const root=box.current!,slot=root.querySelector(`[data-worker-id="${author.workerId}"]`);
   return {slot,identity:slot?.querySelector('.response-identity')??null,body:slot?.querySelector('.pilot-specialist-reply-content')??null,process:root.querySelector('[data-specialist-process]'),history:root.querySelector('a[href="#history"]'),pilot:root.querySelector('[data-conversation-entry="pilot-public"]')};
@@ -110,7 +102,7 @@ function Fixture(){
   const processAnimations=runningAnimations(now.process),prose=now.body?.querySelector('.assistant-prose')??null;
   return {stage,captured:!!before,...Object.fromEntries(Object.entries(now).map(([key,node])=>[`${key}Same`,!!node&&!!before&&node===before[key as keyof Baseline]&&node.isConnected])),
    processEntries:box.current!.querySelectorAll('[data-specialist-process]').length,conclusionCopies:box.current!.textContent?.split(conclusion).length! -1,
-   reportId:now.slot?.getAttribute('data-report-id')??'',inspectorSession:inspector.selection?.sessionId??'',workerRecords:document.querySelectorAll('[data-process-card]').length,
+   reportId:now.slot?.getAttribute('data-report-id')??'',sideInspector:!!document.querySelector('.session-inspector'),workerRecords:document.querySelectorAll('[data-process-card]').length,
    thinkingVisible:[...box.current!.querySelectorAll('[role="status"]')].some(node=>node.textContent?.includes('正在思考')),
    activeAnimations:runningAnimations(now.body).length,proseAnimations:runningAnimations(prose).length,proseCharacters:prose?.querySelectorAll('.live-text-motion-character').length??0,
    processAnimations:processAnimations.length,processMotion:now.process?.querySelector('[data-live-motion]')?.getAttribute('data-live-motion')??'',
@@ -121,7 +113,7 @@ function Fixture(){
  useLayoutEffect(()=>{Object.assign(window,{pilotProcessQA:{capture,measure}});});
  const move=(next:Stage)=>{
   stage=next;cursor++;setCurrent(next);setRevision(cursor);
-  if(next==='restored'){inspector.reset();baseline.current=null;setQA('恢复历史后需重新捕获基线');setRestoration(value=>value+1);}
+  if(next==='restored'){baseline.current=null;setQA('恢复历史后需重新捕获基线');setRestoration(value=>value+1);}
   announce();
  };
  return <main style={{height:'100vh',display:'flex',flexDirection:'column',padding:'16px 20px',gap:12}}>
@@ -135,10 +127,9 @@ function Fixture(){
   <div className="session-layout" style={{flex:1,border:'1px solid var(--border)',borderRadius:'var(--radius-settings-panel)'}}>
    <div className="session-view" style={{display:'flex',flexDirection:'column',flex:1,minWidth:0}}>
     <div ref={box} className="conversation" tabIndex={0} style={{overflow:'auto',padding:'24px 20px',flex:1,overflowAnchor:'none'}}>
-     <SpecialistAvatarProvider channels={channels}><AITranscript key={restoration} snapshot={snapshot} pilotWorkspace={workspace} pilotConnected={stage!=='disconnected'} assistantIdentity={{name:'Pilot',pilot:true}} onInspectSpecialist={inspectSpecialist}/></SpecialistAvatarProvider>
+     <SpecialistAvatarProvider channels={channels}><AITranscript key={restoration} snapshot={snapshot} pilotWorkspace={workspace} pilotConnected={stage!=='disconnected'} assistantIdentity={{name:'Pilot',pilot:true}}/></SpecialistAvatarProvider>
     </div>
    </div>
-   <SessionInspector key={workerOpen?sourceId:routerId} snapshot={workerOpen?source:snapshot} worker={workerOpen?owner:undefined} taskNavigation={<ReplyProcessSelect sessionId={routerId} onSpecialist={inspectSpecialist}/>} connected onUpdated={()=>{cursor++;setRevision(cursor);announce();}}/>
   </div>
  </main>;
 }

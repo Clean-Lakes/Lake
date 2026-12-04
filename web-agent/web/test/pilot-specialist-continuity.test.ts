@@ -238,7 +238,7 @@ test('the live specialist process is hidden as the formal report first arrives',
  ]};
  const delivered={...row,finalReport:final};
  const render=(arriveReport:boolean)=>renderToStaticMarkup(createElement(PilotSpecialistReplyView,{
-  row:delivered,arriveReport,onInspectSpecialist(){},
+  row:delivered,arriveReport,
  }));
  for(const arrives of [true,false]){
   const html=render(arrives);

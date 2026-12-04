@@ -1,3 +1,4 @@
+import {ReplyExecutionSource} from '../src/TaskExecutionRecords';
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import {createElement} from 'react';
@@ -256,7 +257,7 @@ test('a specialist with visible prose exposes the current human wait beside its 
  for(const [status,label] of [['waiting_approval','等待确认'],['waiting_input','等待你补充信息']] as const){
   const snapshot=replySnapshot(row);
   snapshot.ai!.status=status;
-  const render=(available=true)=>renderToStaticMarkup(createElement(PilotSpecialistReplyView,{row,snapshot,available,onInspectSpecialist:()=>{}}));
+  const render=(available=true)=>renderToStaticMarkup(createElement(ReplyExecutionSource.Provider,{value:{projectId:row.projectId,connected:true}},createElement(PilotSpecialistReplyView,{row,snapshot,available})));
   const waiting=render();
   assert.match(waiting,/本次真实公开回复/);
   assert.match(waiting,new RegExp('data-specialist-process="task"[^]*?</button><span role="status">'+label+'</span>'));
@@ -279,7 +280,7 @@ test('the current Codex tool counts belong in the reply body until public prose 
   external_tool_progress:{total:4,running:2,failed:1},external_events:[{title:'PRIVATE_TOOL_TITLE'}]};
  const run={id:'run',type:'operation',status:'running',at,content:'',data};
  snapshot.ai!.cards.push(run);
- const render=()=>renderToStaticMarkup(createElement(PilotSpecialistReplyView,{row,snapshot,onInspectSpecialist:()=>{}}));
+ const render=()=>renderToStaticMarkup(createElement(ReplyExecutionSource.Provider,{value:{projectId:row.projectId,connected:true}},createElement(PilotSpecialistReplyView,{row,snapshot})));
  const progress='工具调用 · 2 项执行中 · 2 项已结束 · 1 项失败';
  assert.ok(render().includes(progress));
  snapshot.ai!.cards[0]={...run,content:'PRIVATE_AUDIT',data:{...data,external_reply:{id:'public',content:'现在继续检查。'}}};

@@ -200,10 +200,10 @@ function renderedReport(messages:Message[],status='completed',pilotWorkspace=wor
  const snapshot={session:{id:'pilot',projectId:'project',workspaceRole:'group'},messages:[user,...messages],
   resources:[],actions:[],ai:{session:'pilot',status,cards:[],cardsOffset:0}} as SessionSnapshot;
  return renderToStaticMarkup(createElement(AITranscript,{
-  snapshot,pilotWorkspace,assistantIdentity:{name:'Lake',pilot:true},onInspectSpecialist(){},
+  snapshot,pilotWorkspace,assistantIdentity:{name:'Lake',pilot:true},
  }));
 }
-const collapsedExecution=/<button[^>]*data-placement="inline"[^>]*aria-label="查看[^"]+的执行过程"[^>]*aria-expanded="false"/;
+const collapsedExecution=/<button[^>]*aria-label="查看[^"]+的执行过程"[^>]*aria-expanded="false"/;
 const hiddenExecution=/class="pilot-report-body" aria-hidden="true" inert="" hidden=""/;
 
 test('a finished single-specialist report has one process header and one reply action row',()=>{

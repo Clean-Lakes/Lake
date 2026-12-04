@@ -1,3 +1,4 @@
+import {visibleConversationMarkup} from './conversationMarkup';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import test from 'node:test';
@@ -254,13 +255,13 @@ test('collapsed process retains commands and alerts without hiding prose or pend
  assert.ok(html.includes('aria-expanded="false"')&&html.includes('执行详细过程'));
  const bodyStart=html.indexOf('class="turn-execution-details"'),replyEnd=html.indexOf('data-conversation-entry="reply"');
  assert.ok(replyEnd<bodyStart,'the final reply remains outside the collapsed execution records');
- const footer=html.slice(replyEnd,bodyStart);
+ const footer=visibleConversationMarkup(html.slice(replyEnd));
  assert.match(footer,/<button[^>]*aria-label="查看执行过程"[^>]*><span class="turn-status-elapsed"[^>]*>用时 9 分钟 54 秒<\/span>/);
  assert.match(footer,/用时 9 分钟 54 秒[\s\S]*最终结果仍然可见[\s\S]*aria-label="复制回复"[\s\S]*aria-label="反馈"[\s\S]*aria-label="朗读回复"[\s\S]*aria-label="更多回复操作"[\s\S]*<time /);
  assert.doesNotMatch(footer,/项失败/);
  assert.match(html.slice(bodyStart),/1 项失败/);
  assert.ok(html.slice(bodyStart).includes('执行失败'),'recorded tool summary remains inside the hidden process body');
- assert.ok(html.slice(replyEnd,bodyStart).includes('最终结果仍然可见'));
+ assert.ok(html.indexOf('最终结果仍然可见')>bodyStart,'the records sit between the controls and the final body');
 });
 
 
