@@ -17,7 +17,7 @@ import {specialistElapsed} from './replyDurationState';
 export function SpecialistReplyFlow({binding,author,report,progress,step,animateStep,activity,nativeCalls,waiting,waitingInBody,hasOperations,showLegacyRecords,live,onInspect,renderHeader,children}:{
  binding:string;author:SpecialistReplyAuthor;report?:Message;progress?:SpecialistSteps;step?:SpecialistStep;animateStep:boolean;
  activity:CodexActivityItem[];nativeCalls:AICard[];waiting?:string;waitingInBody:boolean;
- hasOperations:boolean;showLegacyRecords:boolean;live:boolean;onInspect?:()=>void;renderHeader:()=>ReactNode;children:ReactNode;
+ hasOperations:boolean;showLegacyRecords:boolean;live:boolean;onInspect?:()=>void;renderHeader:(metadata?:ReactNode)=>ReactNode;children:ReactNode;
 }){
  const id=useId();
  const [disclosure,setDisclosure]=useState<{binding:string;reportId?:string;open:boolean}>();
@@ -41,10 +41,9 @@ export function SpecialistReplyFlow({binding,author,report,progress,step,animate
  const toggle=()=>{if(!open)onInspect?.();setDisclosure({binding,reportId:report?.id,open:!open});};
  const action={controls:id,expanded:open,sessionId:author.sessionId,taskId:author.taskId,
   label:`查看${author.name}的执行过程`,onClick:toggle};
- const metadata=report&&<ReplyFooter duration={duration}
+ const metadata=report&&<ReplyFooter inline duration={duration}
   status={footer?.reportId===report.id?footer.status:undefined} action={reportAction?action:undefined}/>;
  const flow=<div className="pilot-specialist-flow" data-settlement={!!report||undefined}>
-  {metadata}
   {children}
   {!report&&<div className="specialist-live-step-slot" data-shown={!!step||undefined} aria-hidden={!step} inert={!step}>
    <div>
@@ -73,5 +72,5 @@ export function SpecialistReplyFlow({binding,author,report,progress,step,animate
    </>}
   </InlineExecutionRecords>
  </div>;
- return <>{renderHeader()}{flow}</>;
+ return <>{renderHeader(metadata)}{flow}</>;
 }

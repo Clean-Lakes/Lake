@@ -37,6 +37,7 @@ test('the running reply appends public stages around real operations and gives t
  const final={...report(row),author:{...row.author,rootTurnId:root,durationMs:23000},codexActivity:activity};
  const finished=html({...row,finalReport:final},state);
  assert.match(finished,/aria-expanded="false".*用时 23 秒.*正式结果/s);
+ assert.match(finished,/class="response-identity[^"]*">(?:(?!<\/div>).)*data-inline="true".*用时 23 秒/s);
  assert.doesNotMatch(finished,/第一阶段|第二阶段|正在运行命令/);
 });
 
@@ -354,7 +355,7 @@ test('the live specialist process is hidden as the formal report first arrives',
   const html=render(arrives);
   const header=html.slice(0,html.indexOf('class="pilot-specialist-flow"'));
   assert.match(header,/class="response-author"/);
-  assert.doesNotMatch(header,/用时|data-inline="true"/);
+  assert.match(header,/data-inline="true".*用时 2 分钟 15 秒/s);
   assert.match(html,/aria-label="查看服务器专员的执行过程"[^>]*aria-expanded="false"[\s\S]*用时 2 分钟 15 秒[\s\S]*正式结果[\s\S]*aria-hidden="true" inert="" role="region"[\s\S]*aria-label="回复操作"/);
   assert.doesNotMatch(html,/data-placement="side"|正在核对记录。/);
  }

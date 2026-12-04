@@ -274,9 +274,9 @@ export function PilotSpecialistReplyView({
    activity={records} nativeCalls={nativeCalls} waiting={inlineWait} waitingInBody={waitingInBody}
    hasOperations={hasOperations} showLegacyRecords={showLegacyRecords}
    live={available&&!report&&!failure} onInspect={onInspectProcess}
-   renderHeader={()=><>
+   renderHeader={metadata=><>
     <ReplyIdentity identity={pilotIdentity} author={author} showBackendName={hasActivity||!!progress?.steps.length} authorMotion={moving?'working':'still'}
-     nameMotion={statusMotion} onSpecialist={onSpecialist}/>
+     nameMotion={statusMotion} onSpecialist={onSpecialist} metadata={metadata}/>
     {taskLabel&&taskLabel!==openingStageTitle&&<small className="pilot-specialist-task-label">{taskLabel}</small>}
    </>}>{reply}</SpecialistReplyFlow>
   {report&&!planState&&<ReplyActions sessionId={report.sessionId} id={report.id} text={text} createdAt={report.createdAt}/>}

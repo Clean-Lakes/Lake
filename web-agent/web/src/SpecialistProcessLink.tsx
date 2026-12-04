@@ -11,15 +11,15 @@ export function hasTaskProcess(author?:SpecialistReplyAuthor):author is Speciali
 }
 
 /** Read the task attached to this reply when the reader opens it. */
-export function SpecialistProcessLink({author,reportId,reportText,progress,onInspect,active=false,live=false,liveStatus,renderHeader,metadataBelowHeader=false}:{
+export function SpecialistProcessLink({author,reportId,reportText,progress,onInspect,active=false,live=false,liveStatus,renderHeader,chronological=false}:{
  author?:SpecialistReplyAuthor;reportId?:string;reportText?:string;progress?:SpecialistSteps;onInspect?:()=>void;active?:boolean;live?:boolean;liveStatus?:string;
- renderHeader?:(metadata?:ReactNode)=>ReactNode;metadataBelowHeader?:boolean;
+ renderHeader?:(metadata?:ReactNode)=>ReactNode;chronological?:boolean;
 }){
  const id=useId(),[expanded,setExpanded]=useState(false);
  const {footer}=useContext(ReplyProcessContext);
  const {projectId}=useContext(ReplyExecutionSource)??{};
  const duration=specialistElapsed(author?.durationMs);
- const inline=!!renderHeader&&!metadataBelowHeader;
+ const inline=!!renderHeader;
  if(!projectId||!hasTaskProcess(author)){
   const metadata=<ReplyFooter inline={inline} duration={duration} liveStatus={liveStatus}/>;
   return <>{renderHeader?.(inline?metadata:undefined)}{!inline&&metadata}</>;
@@ -36,7 +36,7 @@ export function SpecialistProcessLink({author,reportId,reportText,progress,onIns
    <InlineExecutionRecords id={id} open={expanded}>
     <TaskExecutionRecords target={{projectId,roleId:author.roleId,sessionId:author.sessionId,taskId:author.taskId}}
      workerId={author.workerId} root={author.rootTurnId} progress={progress} live={live}
-     chronological={metadataBelowHeader} reportText={reportText}/>
+     chronological={chronological} reportText={reportText}/>
     <PilotCoordinationRecords reportId={reportId}/>
    </InlineExecutionRecords>
   </div>
