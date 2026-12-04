@@ -191,9 +191,9 @@ export function TranscriptMessage({
  const reportText=message.author?.kind==='specialist'&&!message.conversation?specialistReportMarkdown(replyText):replyText;
  const collapseProcess=!!activity&&foldSpecialistProcess&&!!reportText.trim();
  const steps=message.author?.rootTurnId&&message.specialistSteps?.rootTurnId===message.author.rootTurnId?message.specialistSteps:undefined;
- const renderHeader=(metadata?:ReactNode)=>message.role==='assistant'&&<ReplyProcessHeader id={processHeaderId}
+ const renderHeader=(metadata?:ReactNode,mergedBackend=false)=>message.role==='assistant'&&<ReplyProcessHeader id={processHeaderId}
   inline={!message.author&&!hideIdentity&&!continued} renderIdentity={timing=><>
-   <ReplyIdentity identity={assistantIdentity} author={message.author} showBackendName={message.codexActivity?.some(item=>item.kind!=='text')} onSpecialist={onSpecialist}
+   <ReplyIdentity identity={assistantIdentity} author={message.author} showBackendName={!mergedBackend&&message.codexActivity?.some(item=>item.kind!=='text')} hideBackend={mergedBackend} onSpecialist={onSpecialist}
     hidden={hideIdentity} continued={continued} motion={motion} nameMotion={nameMotion} metadata={metadata??timing}/>
    {taskLabel&&<small className="pilot-specialist-task-label">{taskLabel}</small>}
   </>}/>;

@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
+import {readFileSync} from 'node:fs';
 import {createElement} from 'react';
 import {renderToStaticMarkup} from 'react-dom/server';
 import {ReplyIdentity} from '../src/ReplyIdentity';
@@ -84,4 +85,33 @@ test('equal reply text cannot erase a different specialist or turn its report in
  const entries=orderedTranscript(snapshot,[{id:'pilot-copy',type:'text',status:'completed',at,content:'same result'}],0);
  assert.equal(entries.filter(entry=>entry.message?.author).length,2);
  for(const entry of entries.filter(entry=>entry.message?.author))assert.equal(isAssistantProse(entry),false);
+});
+test('specialist reply header merges runtime with duration behind a single chevron while actions hover-reveal cleanly',()=>{
+ const identityHtml=renderToStaticMarkup(createElement(ReplyIdentity,{identity:pilotIdentity,author:{...author('发布专员','release'),execution:{kind:'acp',agent:'claude-code'}},onSpecialist(){}}));
+ assert.match(identityHtml,/<button type="button" class="response-author"/);
+ assert.doesNotMatch(identityHtml,/lucide-chevron-right/,'specialist name link stays clickable without a trailing chevron');
+
+ const at='2026-11-03T00:00:00Z';
+ const specialistAuthor:SpecialistReplyAuthor={kind:'specialist',name:'发布专员',roleId:'role-release',workerId:'worker-release',sessionId:'session-release',taskId:'task-release',durationMs:96000,execution:{kind:'acp',agent:'claude-code'}};
+ const snapshot={
+  session:{id:'pilot',projectId:'project'},
+  messages:[
+   {id:'u1',sessionId:'pilot',role:'user',text:'检查状态',createdAt:at},
+   {id:'r1',sessionId:'pilot',role:'assistant',text:'GOS 状态正常。',createdAt:'2026-11-03T00:01:36Z',replyToMessageId:'u1',author:specialistAuthor},
+  ],
+  actions:[],specialists:[],evidence:[],resources:[],
+ } as unknown as SessionSnapshot;
+ const html=renderToStaticMarkup(createElement(AITranscript,{snapshot,assistantIdentity:pilotIdentity,onSpecialist(){}}));
+ const header=html.match(/<div class="response-identity">[\s\S]*?(?=<div class="reply-execution">|<div class="ai-markdown)/)?.[0]??'';
+ assert.match(header,/<button type="button" class="response-author"/);
+ assert.match(header,/class="reply-footer-backend"[\s\S]*agent-backend-logo[\s\S]*Claude Code[\s\S]*用时 1 分钟 36 秒[\s\S]*turn-duration-chevron/);
+ assert.equal((header.match(/lucide-chevron-right/g)??[]).length,1,'header retains only the merged disclosure chevron');
+ assert.equal((header.match(/agent-backend-logo/g)??[]).length,1,'backend logo is not duplicated');
+ assert.doesNotMatch(header,/class="codex-agent-name"/);
+
+ const actionsCss=readFileSync(new URL('../src/replyActions.css',import.meta.url),'utf8');
+ assert.match(actionsCss,/@media \(hover: hover\) and \(pointer: fine\)/);
+ assert.match(actionsCss,/opacity:0;[\s\S]*pointer-events:none;/);
+ assert.match(actionsCss,/\[data-active="true"\][\s\S]*opacity:1;[\s\S]*pointer-events:auto;/);
+ assert.match(actionsCss,/@media \(prefers-reduced-motion: reduce\)/);
 });

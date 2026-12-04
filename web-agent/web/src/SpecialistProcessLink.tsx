@@ -13,7 +13,7 @@ export function hasTaskProcess(author?:SpecialistReplyAuthor):author is Speciali
 /** Read the task attached to this reply when the reader opens it. */
 export function SpecialistProcessLink({author,reportId,reportText,progress,onInspect,active=false,live=false,liveStatus,renderHeader,chronological=false}:{
  author?:SpecialistReplyAuthor;reportId?:string;reportText?:string;progress?:SpecialistSteps;onInspect?:()=>void;active?:boolean;live?:boolean;liveStatus?:string;
- renderHeader?:(metadata?:ReactNode)=>ReactNode;chronological?:boolean;
+ renderHeader?:(metadata?:ReactNode,mergedBackend?:boolean)=>ReactNode;chronological?:boolean;
 }){
  const id=useId(),[expanded,setExpanded]=useState(false);
  const {footer}=useContext(ReplyProcessContext);
@@ -21,16 +21,17 @@ export function SpecialistProcessLink({author,reportId,reportText,progress,onIns
  const duration=specialistElapsed(author?.durationMs);
  const inline=!!renderHeader;
  if(!projectId||!hasTaskProcess(author)){
-  const metadata=<ReplyFooter inline={inline} duration={duration} liveStatus={liveStatus}/>;
-  return <>{renderHeader?.(inline?metadata:undefined)}{!inline&&metadata}</>;
+  const hasMeta=!!(duration||liveStatus);
+  const metadata=hasMeta?<ReplyFooter inline={inline} duration={duration} liveStatus={liveStatus} backend={inline?author?.execution:undefined}/>:undefined;
+  return <>{renderHeader?.(inline?metadata:undefined,inline&&hasMeta&&!!author?.execution)}{!inline&&metadata}</>;
  }
  const status=footer&&footer.reportId===reportId?footer.status:undefined;
- const metadata=<ReplyFooter inline={inline} status={status} liveStatus={liveStatus} duration={duration} action={{
+ const metadata=<ReplyFooter inline={inline} status={status} liveStatus={liveStatus} duration={duration} backend={inline?author.execution:undefined} action={{
   label:`查看${author.name}的执行过程`,controls:id,taskId:author.taskId,sessionId:author.sessionId,expanded,liveMotion:active,
   onClick:()=>{onInspect?.();setExpanded(value=>!value);},
  }}/>;
  return <>
-  {renderHeader?.(inline?metadata:undefined)}
+  {renderHeader?.(inline?metadata:undefined,inline&&!!author.execution)}
   <div className="reply-execution">
    {!inline&&metadata}
    <InlineExecutionRecords id={id} open={expanded}>

@@ -67,7 +67,7 @@ export function ReplyActions({sessionId,id,text,createdAt}:{sessionId:string;id:
   }catch{setSpeaking(false);setNotice('speech-unavailable');}
  }
  const message=notice==='copied'?'已复制':notice==='copy-failed'?'复制失败':notice==='speech-unavailable'?'没有可用的本地朗读语音':notice==='speech-failed'?'朗读中断':undefined;
- return <div ref={root} className="reply-actions" role="group" aria-label="回复操作">
+ return <div ref={root} className="reply-actions" role="group" aria-label="回复操作" data-active={menu||speaking||notice?'true':undefined}>
   <button type="button" className="reply-action" aria-label="复制回复" title={notice==='copied'?'已复制':'复制回复'} onClick={()=>void copy(plainText())}>
    <Glyph name={notice==='copied'?'check':'copy'} size={14}/>
   </button>

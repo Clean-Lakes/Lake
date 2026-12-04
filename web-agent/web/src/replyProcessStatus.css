@@ -36,7 +36,12 @@
 }
 .reply-duration:is(.reply-footer,.specialist-process-link) .turn-status-elapsed { white-space:nowrap; }
 .reply-duration.reply-process-text[data-inline] { flex:none; flex-wrap:nowrap; align-items:center; margin:0; white-space:nowrap; }
-.response-identity:has(> .reply-duration[data-inline]) { column-gap:12px; }
+.reply-duration.reply-process-text[data-inline] > .turn-duration-disclosure { padding:2px 6px; margin:-2px -6px; border-radius:6px; }
+.reply-duration.reply-process-text[data-inline] > .turn-duration-disclosure:is(:hover,:focus-visible) { background:var(--surface-hover); }
+.reply-footer-backend { display:inline-flex; align-items:center; gap:5px; min-width:0; }
+.reply-footer-backend-name { white-space:nowrap; }
+.reply-footer-sep { opacity:.55; }
+.response-identity:has(> .reply-duration[data-inline]) { column-gap:10px; }
 .response-identity:has(> .reply-duration[data-inline]) > :is(strong,.codex-agent-name),
 .response-identity:has(> .reply-duration[data-inline]) > .response-author > .codex-agent-name {
  min-width:0; overflow:hidden; white-space:nowrap; text-overflow:ellipsis;

@@ -211,7 +211,7 @@ export function SpecialistExecutionProcess({collapse=false,connected=true,onInsp
   connected?: boolean;
   onInspect?: ()=>void;
   report?: Pick<Message,'id'|'text'|'author'>;
-  renderHeader?:(metadata?:ReactNode)=>ReactNode;
+  renderHeader?:(metadata?:ReactNode,mergedBackend?:boolean)=>ReactNode;
   children?:ReactNode;
 }){
   const id=useId(),body=useRef<HTMLDivElement>(null);
@@ -222,11 +222,12 @@ export function SpecialistExecutionProcess({collapse=false,connected=true,onInsp
   const inline=!!renderHeader;
   const metadata=collapse&&<ReplyFooter inline={inline} duration={specialistElapsed(report?.author?.durationMs)}
     status={report&&footer?.reportId===report.id?footer.status:undefined}
+    backend={inline?report?.author?.execution:undefined}
     action={{controls:id,expanded:open,taskId:report?.author?.taskId,sessionId:report?.author?.sessionId,
       label:report?.author?.name?`查看${report.author.name}的执行过程`:undefined,
       onClick:()=>{onInspect?.();setExpandedReport(open?undefined:report?.id);}}}/>;
   return <>
-    {renderHeader?.(metadata)}
+    {renderHeader?.(metadata,collapse&&inline&&!!report?.author?.execution)}
     <PilotReportFold id={id} bodyRef={body} open={open} automatic={false}
       connected={connected} immediate={collapse} stripHidden={!collapse||inline} strip={inline?undefined:metadata}>
       <ExecutionDetailsOpen.Provider value={open}>
