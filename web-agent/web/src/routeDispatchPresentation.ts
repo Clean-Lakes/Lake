@@ -70,7 +70,9 @@ export function pilotDelegationPresentation(turn:readonly TranscriptEntry[]){
  for(const root of new Set(cards.map(rootOf))){
   if(!root)continue;
   const invocation=cards.filter(card=>rootOf(card)===root);
-  if(invocation.some(card=>!normal.has(card.status)||!['message','text','thinking'].includes(card.type)&&
+  // Stopping after a successful dispatch can also mark private reasoning as cancelled.
+  if(invocation.some(card=>!normal.has(card.status)&&!(card.type==='thinking'&&card.status==='cancelled')||
+     !['message','text','thinking'].includes(card.type)&&
      (card.type!=='operation'||!handoffTools.has(card.title??'')||!settled.has(card.status))))continue;
   const routes=invocation.filter(card=>card.type==='operation'&&card.title==='route_work');
   if(!routes.length||!routes.every(card=>{

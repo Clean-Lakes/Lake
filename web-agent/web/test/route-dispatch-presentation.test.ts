@@ -207,6 +207,35 @@ test('a confirmed dispatch owns the turn before its acknowledgement arrives',()=
  assert.match(mainReply(handoffHTML(snapshot)),/正在执行工具…/,'another root retains its own live status');
 });
 
+test('a stopped pure followup shows the specialist first and keeps the dispatch records with the request',()=>{
+ const result={...receipt(),id:'receipt',action:'followup',roleId:'ops',sessionId:'worker-session'};
+ const routing=bound({...route('dispatch','completed',2),content:JSON.stringify(result),
+  data:{source_message_id:'user',arguments:{event_id:'event',part_key:'host',action:'followup',task_id:'task',role_id:'ops'}}});
+ const thinking=bound({id:'thinking',type:'thinking',status:'cancelled',at:at(3),content:'已记录的内部思考'});
+ const snapshot=handoffSnapshot([routing,thinking],'cancelled');
+ snapshot.ai={...snapshot.ai!,rootTurnId:'root',sourceMessageIds:['user'],turnStartedAt:at(0),turnFinishedAt:at(7)};
+ snapshot.replyTimings=[{messageId:'user',startedAt:at(0),finishedAt:at(7),status:'cancelled'}];
+ const dispatch={id:'receipt',sourceMessageId:'user',workerId:'worker',sessionId:'worker-session',taskId:'task',roleId:'ops',roleName:'运维专员',instruction:'重新检查运行时长',action:'followup'} as const;
+ const forward={id:'forward',sessionId:'pilot',role:'assistant' as const,text:'内部转发',createdAt:at(2),dispatch};
+ const report={id:'report',sessionId:'pilot',role:'assistant' as const,text:'已停止这次工作。',createdAt:at(8),
+  author:{kind:'specialist' as const,name:'运维专员',workerId:'worker',roleId:'ops',sessionId:'worker-session',taskId:'task'}};
+ snapshot.messages.push(forward,report);
+
+ for(const reply of [undefined,report,{...report,replyToMessageId:'user'}]){
+  snapshot.messages=[snapshot.messages[0]!,forward,...(reply?[reply]:[])];
+  const html=handoffHTML(snapshot),visible=mainReply(html);
+  assert.doesNotMatch(visible,/<strong>Pilot<\/strong>|用时 7 秒|>已停止<\/span>/);
+  if(reply)assert.match(visible,/<strong>运维专员<\/strong>[\s\S]*已停止这次工作。/);
+  const controls=html.match(/aria-label="查看派单记录"[^>]*aria-controls="([^"]+)"[^>]*aria-expanded="false"/);
+  assert.ok(controls, 'the exact request can open its own routing details');
+  assert.ok(html.includes(`id="${controls[1]}" class="turn-execution-details" aria-hidden="true"`));
+  assert.match(html,/用时 7 秒[\s\S]*data-conversation-entry="dispatch"/);
+ }
+
+ snapshot.messages=[snapshot.messages[0]!,{...forward,dispatch:{...dispatch,id:'different-receipt'}},report];
+ assert.match(mainReply(handoffHTML(snapshot)),/<strong>Pilot<\/strong>[\s\S]*用时 7 秒/);
+});
+
 test('joint handoff folds only with all requested members and each exact forwarded session',()=>{
  const cards=handoff(),members=['a','b'].map(roleId=>({roleId,workerId:'w'+roleId,sessionId:'s'+roleId,dispatch:{state:'queued'}}));
  const call={event_id:'event',part_key:'host',action:'assign',task_id:'shared',role_ids:['b','a']};
