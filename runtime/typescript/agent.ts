@@ -218,7 +218,7 @@ export class LakeAgents {
         inputConsumed:(inputId:string)=>{
           this.live.get(sessionId)?.pendingTaskInputs.delete(inputId);this.host?.inputsConsumed?.(sessionId,[inputId]);
         },
-        contextChanged:()=>this.publishSessionChange(sessionId),
+        contextChanged:()=>this.publishSessionChange(sessionId,{conversationProgress:true}),
       })};
   }
   private externalTool(sessionId:string,profile:HostProfile,runtime:()=>AgentRuntime,available:string[]):ToolEntry{
@@ -287,7 +287,7 @@ export class LakeAgents {
       case "model_complete": {
         if(payload.querySource!=='main_turn'||!event.turnId||String(event.turnId)!==view.rootTurnId)return;
         const context=contextMeasurement('input',payload.usage?.inputTokens,payload.contextWindow,payload.usage?.outputTokens);
-        if(context&&this.host?.contextMeasured?.(sessionId,{...context,measuredAt:now()}))this.publishSessionChange(sessionId);
+        if(context&&this.host?.contextMeasured?.(sessionId,{...context,measuredAt:now()}))this.publishSessionChange(sessionId,{conversationProgress:true});
         return;
       }
       case "model_streaming": {

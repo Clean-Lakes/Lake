@@ -70,15 +70,17 @@ async function fixture(t: { after(fn: () => Promise<void>): void }, clock = Date
     aborted,steering: () => steering };
 }
 
-test('worker text deltas stay on their stream while structural changes still notify the router',async t=>{
+test('worker text and model measurements stay on their stream while structural changes still notify the router',async t=>{
   const f=await fixture(t),{taskId}=await f.start(),worker=f.worker(taskId);
   const before=f.store.cursor(f.router);
   for(const content of ['第一行','第一行已更新','第一行已更新\n第二行']){
     const event=f.store.event(worker.sessionId,'session',{textUpdate:{target:'card',cardType:'message',id:'reply',rootTurnId:'turn',content}});
     f.host.changed(worker.sessionId,event);
   }
+  const measurement=f.store.event(worker.sessionId,'session',{conversationProgress:true});
+  f.host.changed(worker.sessionId,measurement);
   assert.equal(f.store.cursor(f.router),before);
-  assert.equal(f.store.events(worker.sessionId,0).at(-1)?.textUpdate?.content,'第一行已更新\n第二行');
+  assert.equal(f.store.events(worker.sessionId,0).findLast(event=>event.textUpdate)?.textUpdate?.content,'第一行已更新\n第二行');
   f.host.changed(worker.sessionId);
   assert.equal(f.store.events(f.router,before).at(-1)?.type,'specialist');
 });

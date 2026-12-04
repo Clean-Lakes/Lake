@@ -21,6 +21,37 @@ const snapshot=(row:PilotSpecialistRow,root='sdk-root'):SessionSnapshot=>({sessi
  ai:{session:row.worker.sessionId,status:'running',replyStatus:'running',rootTurnId:root,turnStartedAt:at,cards:[{id:'public',type:'message',status:'running',at,content:'这是真实公开进度。',data:{root_turn_id:root}}],cardsOffset:0,totalCards:1}} as SessionSnapshot);
 const html=(row:PilotSpecialistRow,state?:SessionSnapshot)=>renderToStaticMarkup(createElement(PilotSpecialistReplyView,{row,snapshot:state}));
 
+test('the running reply appends public stages around real operations and gives the formal report a single disclosure',()=>{
+ const row=advance([],workspace())[0]!,state=snapshot(row),root=state.ai!.rootTurnId;
+ const activity=[
+  {kind:'text' as const,id:'first',text:'第一阶段已核对样例。'},
+  {kind:'read' as const,id:'read',text:'fixture.yml',status:'completed' as const,at},
+  {kind:'text' as const,id:'next',text:'第二阶段开始比对记录。'},
+  {kind:'command' as const,id:'next-command',text:'示例命令',status:'running' as const,at},
+ ];
+ state.ai!.cards=[{id:'run',type:'operation',at,status:'running',data:{source:'external_agent',external_agent:'claude-code',
+  external_run_id:'run',taskId:row.worker.task.executionGoalId,root_turn_id:root,codex_activity:activity}}];
+ const running=html(row,state);
+ assert.match(running.replace(/<[^>]*>/g,''),/第一阶段已核对样例.*查阅资料.*第二阶段开始比对记录.*正在运行命令/s);
+ assert.doesNotMatch(running,/fixture\.yml|示例命令|项失败|已处理/);
+ const final={...report(row),author:{...row.author,rootTurnId:root,durationMs:23000},codexActivity:activity};
+ const finished=html({...row,finalReport:final},state);
+ assert.match(finished,/aria-expanded="false".*用时 23 秒.*正式结果/s);
+ assert.doesNotMatch(finished,/第一阶段|第二阶段|正在运行命令/);
+});
+
+test('native public stages use real card order and never display earlier invocations',()=>{
+ const row=advance([],workspace())[0]!,state=snapshot(row),data={root_turn_id:state.ai!.rootTurnId};
+ state.ai!.cards=[
+  {id:'old',type:'message',status:'completed',at,content:'前一次任务正文。',data:{root_turn_id:'older'}},
+  {id:'start',type:'message',status:'completed',at,content:'正在核对今日样例。',data},
+  {id:'lookup',type:'operation',title:'list_files',status:'completed',at,data},
+  {id:'next',type:'message',status:'running',at,content:'今日样例数量已确认。',data},
+ ];
+ assert.match(html(row,state).replace(/<[^>]*>/g,''),/正在核对今日样例.*查阅资料.*今日样例数量已确认/s);
+ assert.doesNotMatch(html(row,state),/前一次任务正文/);
+});
+
 test('a preparing specialist shows its identity without an empty execution entry',()=>{
  const current=advance([],workspace())[0]!;
  const row={...current,activity:{...current.activity,phase:'queued' as const,label:' 准备处理 '}};
@@ -92,7 +123,7 @@ test('both specialist surfaces keep one animal on the latest Codex prose through
    assert.equal((html.match(/class="specialist-reply-cursor"/g)??[]).length,connected?1:0);
    if(connected)assert.match(html,/class="specialist-reply-cursor-tail">录<span/);
   }
-  assert.doesNotMatch(pilot,/正在运行命令|codex-group-label/);
+  assert.match(pilot.replace(/<[^>]*>/g,''),connected?/第一阶段.*接着核对记录.*正在运行命令/s:/第一阶段.*接着核对记录.*运行命令/s);
   assert.match(channel,connected?/codex-group-label">正在运行命令</:/codex-group-label">运行命令</);
  }
 });
@@ -122,8 +153,7 @@ test('tool-only activity does not replace public prose supplied separately by th
  const markup=html(row,state);
  assert.match(markup,/class="ai-markdown assistant-prose"/);
  const visibleText=markup.replace(/<[^>]*>/g,'');
- assert.match(visibleText,/这是真实公开进度[^]*执行过程/);
- assert.doesNotMatch(visibleText,/正在查阅资料/);
+ assert.match(visibleText,/这是真实公开进度[^]*正在查阅资料/);
  assert.doesNotMatch(visibleText,/fixture\.yml/);
  assert.equal(visibleText.split('这是真实公开进度').length-1,1);
  state.ai!.cards.shift();
@@ -318,7 +348,8 @@ test('the live specialist process is hidden as the formal report first arrives',
  for(const arrives of [true,false]){
   const html=render(arrives);
   const header=html.slice(0,html.indexOf('class="pilot-specialist-flow"'));
-  assert.match(header,/class="response-author"[\s\S]*?<\/button><div[^>]*data-inline="true"[^>]*><button[^>]*aria-label="查看服务器专员的执行过程"/);
+  assert.match(header,/class="response-author"/);
+  assert.doesNotMatch(header,/用时|data-inline="true"/);
   assert.match(html,/aria-label="查看服务器专员的执行过程"[^>]*aria-expanded="false"[\s\S]*用时 2 分钟 15 秒[\s\S]*正式结果[\s\S]*aria-hidden="true" inert="" role="region"[\s\S]*aria-label="回复操作"/);
   assert.doesNotMatch(html,/data-placement="side"|正在核对记录。/);
  }

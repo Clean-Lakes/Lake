@@ -3253,9 +3253,8 @@ export class LakeSuperagent implements AgentHost {
     }
     this.store.put("views", sessionId, view);
     const project = this.store.require<SuperProject>("superProjects", worker.projectId);
-    // A text delta is already delivered on the subscribed Worker stream. The
-    // router transcript changes on a structural event or a delivered report.
-    if(!event?.textUpdate){
+    // Public text and model measurements belong to the worker's own stream.
+    if(!event?.textUpdate&&!event?.conversationProgress){
       this.notify(project.routerSessionId,"specialist");
       const groupId=this.groupOfSource(worker.sourceEventId);
       if(groupId&&groupId!==sessionId)this.notify(groupId,'specialist');

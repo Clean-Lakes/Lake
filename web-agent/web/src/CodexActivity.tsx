@@ -219,14 +219,14 @@ export function SpecialistExecutionProcess({collapse=false,connected=true,onInsp
   const {footer}=useContext(ReplyProcessContext);
   const open=!collapse||!!report&&expandedReport===report.id;
 
-  const metadata=collapse&&<ReplyFooter inline={!!renderHeader} duration={specialistElapsed(report?.author?.durationMs)}
+  const metadata=collapse&&<ReplyFooter duration={specialistElapsed(report?.author?.durationMs)}
     status={report&&footer?.reportId===report.id?footer.status:undefined}
     action={{controls:id,expanded:open,label:report?.author?.name?`查看${report.author.name}的执行过程`:undefined,
       onClick:()=>{onInspect?.();setExpandedReport(open?undefined:report?.id);}}}/>;
   return <>
-    {renderHeader?.(metadata)}
+    {renderHeader?.()}
     <PilotReportFold id={id} bodyRef={body} open={open} automatic={false}
-      connected={connected} immediate={collapse} stripHidden={!!renderHeader||!collapse} strip={renderHeader?null:metadata}>
+      connected={connected} immediate={collapse} stripHidden={!collapse} strip={metadata}>
       <ExecutionDetailsOpen.Provider value={open}>
         {children??<CodexActivity {...activity} reportText={report?.text} stageSummary/>}
         <PilotCoordinationRecords reportId={report?.id}/>

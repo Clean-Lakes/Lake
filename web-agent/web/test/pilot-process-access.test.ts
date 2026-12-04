@@ -157,7 +157,7 @@ test('historical specialist headings use their own duration and keep the exact t
  const html=render();
  assert.equal((html.match(/turn-duration-disclosure/g)??[]).length,2);
  assert.equal((html.match(/turn-status-elapsed/g)??[]).length,2);
- assert.equal((html.match(/<\/button><div class="reply-duration reply-process-text specialist-process-link" data-inline="true"/g)??[]).length,2);
+ assert.equal((html.match(/<div class="reply-execution"><div class="reply-duration reply-process-text specialist-process-link"/g)??[]).length,2);
  const positions=['data-specialist-process="task"','13 秒','第一份报告','data-specialist-process="task-two"','1 分钟 22 秒','第二份报告'].map(text=>html.indexOf(text));
  assert.ok(positions.every((n,i)=>n>=0&&(!i||n>positions[i-1]!)));
  assert.doesNotMatch(html,/29 秒/);

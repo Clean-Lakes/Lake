@@ -1,10 +1,13 @@
-import type {AICard,Message,SessionSnapshot,SpecialistChannelEntry,SpecialistReplyAuthor,SuperWorker,SuperWorkspace} from '../../shared/contracts';
+import type {AICard,AIView,Message,SessionSnapshot,SpecialistChannelEntry,SpecialistReplyAuthor,SuperWorker,SuperWorkspace} from '../../shared/contracts';
+import {activityCallStatus,specialistActivity,type CodexAction,type CodexActivityItem} from '../../shared/codex-activity';
 import {directExternalOperationData,isExternalToolProgress} from '../../shared/external-agents';
 import {liveSpecialistReplies} from '../../shared/specialist-replies';
 import {quietCoordination} from './coordinationActivity';
 import {pilotWorkerFailure} from './superPilotActivity';
 import {compareTime} from './timeline';
 import {executionCard,nativeControlCard} from './workerExecutionModel';
+import {progressGlyph} from './activity';
+import {isTerminalCommand} from './miniBoxModel';
 
 type PilotSpecialistActivity=Omit<NonNullable<SuperWorker['activity']>,'phase'>&{phase:NonNullable<SuperWorker['activity']>['phase']|'updating'};
 export type PilotSpecialistRow={projectId:string;routerSessionId?:string;worker:SuperWorker;activity:PilotSpecialistActivity;sourceMessageId:string;sourceCreatedAt:string;author:SpecialistReplyAuthor;reportedTurns:string[];continuity?:'updating'|'terminal';observedRootTurnId?:string;finalReport?:Message};
@@ -142,6 +145,41 @@ export function pilotWorkerInvocation(row:PilotSpecialistRow,snapshot:SessionSna
  const started=Date.parse(view.turnStartedAt),source=Date.parse(row.sourceCreatedAt);
  if(!Number.isFinite(started)||!Number.isFinite(source)||started<source)return undefined;
  return {view,rootTurnId:view.rootTurnId,turnStartedAt:view.turnStartedAt};
+}
+
+function nativeActivityKind(card:AICard):CodexAction {
+ if(card.type==='shell'||isTerminalCommand(card))return 'command';
+ if(/^(write|edit|append|delete|multi_edit)(_|$)/i.test(card.title??''))return 'edit';
+ if(['lakeFile','lakeFolder','lakeSearch'].includes(progressGlyph(card)))return 'read';
+ return 'integration';
+}
+
+/** One ordered sequence of public text and actual tools from the current root. */
+export function pilotSpecialistTimeline(view:AIView|undefined,taskId:string,root:string|undefined):CodexActivityItem[] {
+ if(!view||!root)return [];
+ const external=specialistActivity(view,taskId,root);
+ if(external.some(item=>item.kind==='text'))return external;
+ return view.cards.flatMap((card):CodexActivityItem[]=>{
+  const data=card.data as {root_turn_id?:string;taskId?:string;agentRunId?:string;childSessionId?:string;source?:string;stepId?:string}|undefined;
+  if(data?.root_turn_id!==root||data.taskId&&data.taskId!==taskId||data.agentRunId||data.childSessionId)return [];
+  if(card.type==='message'||card.type==='text')return card.content?.trim()?[{kind:'text',id:card.id,text:card.content}]:[];
+  if(data.source==='external_agent')return specialistActivity({cards:[card]},taskId,root);
+  if(external.length||!(card.type==='shell'||card.type==='operation'&&card.title)||quietCoordination(card)||nativeControlCard(card)||
+    ['ask_user_question','TodoWrite','TodoRead','todo_write','todo_read'].includes(card.title??''))return [];
+  const status=['succeeded','success'].includes(card.status)?'completed':activityCallStatus(card.status);
+  return [{kind:nativeActivityKind(card),id:card.id,text:card.title??'调用工具',status,at:card.at,stepId:data.stepId}];
+ });
+}
+
+export function continuePilotSpecialistTimeline(previous:CodexActivityItem[]|undefined,next:CodexActivityItem[]) {
+ if(!previous?.length)return next;
+ const fresh=new Map(next.map(item=>[item.id,item]));
+ const retained=previous.map(item=>{
+  const updated=fresh.get(item.id);
+  fresh.delete(item.id);
+  return updated??item;
+ });
+ return [...retained,...fresh.values()];
 }
 
 function pilotExternalOperation(row:PilotSpecialistRow,snapshot:SessionSnapshot,rootTurnId:string){

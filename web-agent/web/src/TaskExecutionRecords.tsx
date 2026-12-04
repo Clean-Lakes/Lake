@@ -12,6 +12,7 @@ import {TaskProgress} from './TaskProgress';
 import {matchesSpecialistInspection,watchSpecialistExecution,type SpecialistInspectionTarget} from './specialistInspection';
 import {WorkerExecutionTree} from './WorkerExecutionTree';
 import {SpecialistStepRecords} from './SpecialistStepRecords';
+import {pilotSpecialistTimeline} from './pilotSpecialistReplies';
 
 export const ReplyExecutionSource=createContext<{
  projectId:string;
@@ -20,8 +21,9 @@ export const ReplyExecutionSource=createContext<{
  workerSnapshots?:ReadonlyMap<string,SessionSnapshot>;
 } | undefined>(undefined);
 
-export function TaskExecutionRecords({target,workerId,root,progress,live=false,hideChecklist=false}:{
+export function TaskExecutionRecords({target,workerId,root,progress,live=false,hideChecklist=false,chronological=false,reportText}:{
  target:SpecialistInspectionTarget;workerId?:string;root?:string;progress?:SpecialistSteps;live?:boolean;hideChecklist?:boolean;
+ chronological?:boolean;reportText?:string;
 }){
  const {projectId,sessionId,taskId,roleId}=target;
  const source=useContext(ReplyExecutionSource);
@@ -69,15 +71,15 @@ export function TaskExecutionRecords({target,workerId,root,progress,live=false,h
   item.roleId===roleId&&item.task.taskId===taskId);
  const canAct=!!worker&&running&&!!source?.connected&&!snapshots;
  const executionId=snapshot.superagent?.task.executionGoalId??taskId;
- const activity=specialistActivity(snapshot.ai,executionId,root);
+ const activity=chronological?pilotSpecialistTimeline(snapshot.ai,executionId,root):specialistActivity(snapshot.ai,executionId,root);
  const steps=hideChecklist?undefined:specialistStepsForTurn(progress??snapshot.ai?.specialistSteps,executionId,root);
  const originalRecords=<WorkerExecutionTree snapshot={snapshot} worker={worker} connected={canAct} onUpdated={()=>void reload()} compact/>;
  return <ObjectReferencesProvider resources={snapshot.resources} tasks={snapshot.ai?.agentRuns}>
   {canAct&&<SpecialistTaskControls snapshot={snapshot} connected={canAct} onUpdated={reload}/>}
   {steps?.steps.length?<SpecialistStepRecords progress={steps} activity={[]}/>
    :!hideChecklist&&<TaskProgress cards={snapshot.ai?.cards??[]} executionId={executionId} historical={!running}/>}
-  {activity.some(item=>item.kind!=='text')
-   ? <><CodexActivity items={activity} live={canAct&&snapshot.ai?.status==='running'}/>
+  {(chronological?activity.length>0:activity.some(item=>item.kind!=='text'))
+   ? <><CodexActivity items={activity} live={canAct&&snapshot.ai?.status==='running'} reportText={reportText} stageSummary={chronological}/>
     <DeferredDisclosure className="reply-coordination-records" summary="原始执行记录">{originalRecords}</DeferredDisclosure>
    </>
    : originalRecords}

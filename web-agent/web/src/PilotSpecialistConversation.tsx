@@ -1,11 +1,11 @@
 import {useCallback,useEffect,useLayoutEffect,useRef,useState,type ReactNode} from 'react';
 import type {SessionEvent,SessionSnapshot,SpecialistReplyAuthor} from '../../shared/contracts';
-import {specialistActivity} from '../../shared/codex-activity';
+import type {CodexActivityItem} from '../../shared/codex-activity';
 import {currentSpecialistStep,specialistReplyPhaseForTurn,specialistStepsForTurn} from '../../shared/specialist-steps';
 import {api} from './api';
 import {applyExternalToolUpdate,applyLiveText,applySpecialistSteps} from './liveTextUpdates';
 import {acceptSnapshot} from './snapshotUpdates';
-import {awaitingPilotReport,pilotSpecialistBinding,pilotSpecialistHasOperations,pilotSpecialistPresentation,pilotWorkerInvocation,specialistSnapshotMatches,type PilotReplyPresentation,type PilotSpecialistRow} from './pilotSpecialistReplies';
+import {awaitingPilotReport,continuePilotSpecialistTimeline,pilotSpecialistBinding,pilotSpecialistHasOperations,pilotSpecialistPresentation,pilotSpecialistTimeline,pilotWorkerInvocation,specialistSnapshotMatches,type PilotReplyPresentation,type PilotSpecialistRow} from './pilotSpecialistReplies';
 import {pilotIdentity} from './superAgentPresentation';
 import {ReplyIdentity} from './ReplyIdentity';
 import {AssistantMarkdown} from './AssistantMarkdown';
@@ -16,6 +16,7 @@ import {conversationPlanEntry} from './planConversation';
 import {PlanReference,planMarkdown} from './PlanMode';
 import {MessageAttachments} from './MessageAttachments';
 import {SpecialistReplyFlow} from './SpecialistReplyFlow';
+import {CodexActivity} from './CodexActivity';
 import {quietCoordination} from './coordinationActivity';
 import {executionCard,nativeControlCard} from './workerExecutionModel';
 import {ReplyActions} from './ReplyActions';
@@ -88,7 +89,7 @@ function useSpecialistReply(row:PilotSpecialistRow,connected:boolean,visible:boo
       setState(current=>({binding,snapshot,failed:false,livePacket:hasText||
        current?.binding===binding&&current.snapshot?.ai?.rootTurnId===snapshot?.ai?.rootTurnId&&current.livePacket}));
      });
-    }else schedule();
+    }else if(!event.conversationProgress)schedule();
    }catch{schedule();}
   };
   const connection=(open:boolean)=>{streamOpen=open;healthy=open;if(open)void refresh();};
@@ -136,6 +137,7 @@ function PilotReplyProse({text,active,animateInitial,cursorAvatar,paceBursts}:{t
 }
 
 type PublicProse={id:string;text:string;root:string};
+type PublicTimeline={root:string;items:CodexActivityItem[]};
 
 /** Public reply presentation is separate from the exact-worker live subscription. */
 export function PilotSpecialistReplyView({
@@ -154,7 +156,7 @@ export function PilotSpecialistReplyView({
   return ()=>preference.removeEventListener('change',changed);
  },[canAnimate,entering]);
  const appearance=useSpecialistAppearance(row.author);
- const previous=useRef<PilotReplyPresentation&{observed:boolean;prose?:PublicProse}>(undefined),binding=pilotSpecialistBinding(row);
+ const previous=useRef<PilotReplyPresentation&{observed:boolean;prose?:PublicProse;timeline?:PublicTimeline}>(undefined),binding=pilotSpecialistBinding(row);
  const entry=pilotSpecialistPresentation(row,snapshot,previous.current);
  const awaitingReport=awaitingPilotReport(row,snapshot);
  const statusSnapshot=snapshot&&specialistSnapshotMatches(row,snapshot)&&(!row.continuity||!!row.observedRootTurnId&&snapshot.ai?.rootTurnId===row.observedRootTurnId)?snapshot:undefined;
@@ -182,7 +184,9 @@ export function PilotSpecialistReplyView({
  const progress=report
   ?specialistStepsForTurn(report.specialistSteps,executionId,root)??specialistStepsForTurn(statusSnapshot?.ai?.specialistSteps,executionId,root)
   :specialistStepsForTurn(invocation?.view.specialistSteps,executionId,invocation?.rootTurnId);
- const transcript=report?.codexActivity??specialistActivity(statusSnapshot?.ai,executionId,root);
+ const priorTimeline=previous.current?.binding===binding&&previous.current.timeline?.root===root?previous.current.timeline:undefined;
+ const currentTimeline=report?.codexActivity??pilotSpecialistTimeline(statusSnapshot?.ai,executionId,root);
+ const transcript=awaitingReport&&priorTimeline&&!report?priorTimeline.items:continuePilotSpecialistTimeline(priorTimeline?.items,currentTimeline);
  const latestSegment=transcript.filter(item=>item.kind==='text'&&!!item.text.trim()).at(-1);
  const sourceProse=root&&latestSegment?{id:latestSegment.id,text:latestSegment.text,root}
   :root&&entry?.card?.content?.trim()?{id:entry.card.id,text:entry.card.content,root}:undefined;
@@ -190,12 +194,12 @@ export function PilotSpecialistReplyView({
  const prose=awaitingReport?previousProse??sourceProse:sourceProse??(row.continuity||!available?previousProse:undefined);
  const currentStep=currentSpecialistStep(progress);
  const writing=specialistReplyPhaseForTurn(invocation?.view.specialistReplyPhase,executionId,root)==='writing';
- const conclusion=awaitingReport||!!prose&&(!currentStep||!!report);
  const text=failure??(projected?.card?.type==='plan_reference'?'':report?specialistReportMarkdown(planMarkdown(report.text)):
-  prose?(conclusion&&progress?specialistReportMarkdown(prose.text):specialistInterimText(prose.text)):'');
+  prose?specialistInterimText(prose.text):'');
  const observedRoot=entry?.reply?.turnId??(invocation&&(progress||latestSegment)?invocation.rootTurnId:row.observedRootTurnId);
  useLayoutEffect(()=>{
-  previous.current={binding,entry,prose:!report?prose:previousProse,observed:observed||!!statusSnapshot};
+  previous.current={binding,entry,prose:!report?prose:previousProse,observed:observed||!!statusSnapshot,
+   timeline:root&&transcript.length?{root,items:transcript}:undefined};
  });
  useLayoutEffect(()=>{
   if(observedRoot)onObservedTurn?.(row,observedRoot);
@@ -228,18 +232,28 @@ export function PilotSpecialistReplyView({
  })??[];
  const hasOperations=!!failure||hasActivity||pilotSpecialistHasOperations(row,statusSnapshot);
  const waitingInBody=!!inlineWait&&!text&&!openingStageTitle&&!planState;
- const showLegacyRecords=!progress&&(hasOperations||!!text||!!planState);
+ const stageEnd=latestSegment?transcript.lastIndexOf(latestSegment):-1;
+ const showTimeline=!report&&!failure&&!planState&&stageEnd>=0;
+ const inlineTools=showTimeline&&transcript.some(item=>item.kind!=='text'&&item.kind!=='task');
+ const showLegacyRecords=!inlineTools&&!progress&&(hasOperations||!!text||!!planState);
  const previouslyPublished=!!previousProse||!!previous.current?.prose&&previous.current.binding===binding;
  const contentState:PilotReplyContentState={
   binding,
-  kind:planState?'plan':text||report?'prose':'status',id:report?.id??prose?.id??'',
+  kind:planState?'plan':text||report||showTimeline?'prose':'status',id:report?.id??(showTimeline?root:prose?.id)??'',
   text:planState??(report?text:text||openingStageTitle||label||''),
   live:working&&visible&&!awaitingReport,
   settled:!!report,
-  arrive:!!text&&(report?arriveReport&&!previouslyPublished:working&&(!!livePacket||observed)),
+  arrive:!showTimeline&&!!text&&(report?arriveReport&&!previouslyPublished:working&&(!!livePacket||observed)),
  };
  let body:ReactNode;
  if(planState)body=<PlanReference state={planState}/>;
+ else if(showTimeline){
+  const stages=(activeStep?transcript.slice(0,stageEnd+1):transcript).filter(item=>item.kind!=='task')
+   .map(item=>item.kind==='text'?{...item,text:specialistInterimText(item.text)}:item);
+  body=<div className="ai-card ai-message"><CodexActivity items={stages} live={proseMotion}
+   animateInitial={!!livePacket||observed} animateOperations={statusMotion} stageSummary
+   cursorAvatar={proseMotion?appearance.icon:undefined}/></div>;
+ }
  else if(text)body=<PilotReplyProse text={text} active={proseMotion} animateInitial={livePacket||!!latestSegment&&observed}
   paceBursts={!!latestSegment||!!report} cursorAvatar={proseMotion?appearance.icon:undefined}/>;
  else if(openingStageTitle)body=<div className="ai-markdown assistant-prose pilot-specialist-opening-stage"><p>{openingStageTitle}</p></div>;
@@ -249,18 +263,19 @@ export function PilotSpecialistReplyView({
    {report&&<MessageAttachments message={report} sessionId={report.sessionId}/>}
  </PilotReplyContent>;
  const author=report?.author??(root?{...row.author,rootTurnId:root}:row.author);
- const records=report?transcript:transcript.filter(item=>item.id!==prose?.id);
+ const records=report?transcript:transcript.filter(item=>
+  (showTimeline?item.kind!=='text':item.id!==prose?.id)&&!nativeCalls.some(card=>card.id===item.id));
  return <section className={`ai-chat-message ai-role-assistant pilot-specialist-reply${entering&&canAnimate?' reply-arrival':''}`}
   data-worker-id={row.worker.id} data-task-id={row.worker.task.taskId} data-phase={report?'settled':failure?'incomplete':row.activity.phase} data-report-id={report?.id} aria-label={`${row.author.name}的回复`}
   onFocus={entering?()=>setEntering(false):undefined}
   onAnimationEnd={entering?event=>{if(event.target===event.currentTarget&&event.animationName==='reply-arrival')setEntering(false);}:undefined}>
   <SpecialistReplyFlow binding={binding} author={author} report={report} progress={progress} step={activeStep} animateStep={statusMotion}
-   activity={records} nativeCalls={nativeCalls} settling={(conclusion||writing)&&!!text} waiting={inlineWait} waitingInBody={waitingInBody}
+   activity={records} nativeCalls={nativeCalls} waiting={inlineWait} waitingInBody={waitingInBody}
    hasOperations={hasOperations} showLegacyRecords={showLegacyRecords}
    live={available&&!report&&!failure} onInspect={onInspectProcess}
-   renderHeader={metadata=><>
+   renderHeader={()=><>
     <ReplyIdentity identity={pilotIdentity} author={author} showBackendName={hasActivity||!!progress?.steps.length} authorMotion={moving?'working':'still'}
-     nameMotion={statusMotion} onSpecialist={onSpecialist} metadata={metadata}/>
+     nameMotion={statusMotion} onSpecialist={onSpecialist}/>
     {taskLabel&&taskLabel!==openingStageTitle&&<small className="pilot-specialist-task-label">{taskLabel}</small>}
    </>}>{reply}</SpecialistReplyFlow>
   {report&&!planState&&<ReplyActions sessionId={report.sessionId} id={report.id} text={text} createdAt={report.createdAt}/>}

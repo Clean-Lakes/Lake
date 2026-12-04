@@ -306,7 +306,7 @@ test('a stopped Lake reply keeps the elapsed time and outcome together in its ow
  const assertHeading=(html:string)=>{
   assert.match(html,/<strong>Lake<\/strong><div class="reply-duration [^"]+" data-inline="true"[^>]*><button [^>]*aria-expanded="false"[^>]*><span[^>]*>用时 7 秒<\/span>.*<\/button><span>已停止<\/span><\/div><\/div>/);
   assert.equal((html.match(/用时 7 秒/g)??[]).length,1);
-  assert.doesNotMatch(html,/<div class="reply-execution"><div class="reply-duration/);
+  assert.doesNotMatch(html,/<div class="reply-execution"><div class="reply-duration [^"]*reply-footer/);
  };
  const unbound=render();
  assertHeading(unbound);

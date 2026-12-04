@@ -186,7 +186,7 @@ export function TranscriptMessage({
   </div>;
  }
  const activity=message.role==='assistant'&&message.author?.kind==='specialist'&&
-  message.codexActivity?.some(item=>item.kind!=='text')?message.codexActivity:undefined;
+  message.codexActivity?.length?message.codexActivity:undefined;
  const replyText=message.role==='assistant'&&message.text?planMarkdown(message.text):'';
  const reportText=message.author?.kind==='specialist'&&!message.conversation?specialistReportMarkdown(replyText):replyText;
  const collapseProcess=!!activity&&foldSpecialistProcess&&!!reportText.trim();
@@ -199,7 +199,7 @@ export function TranscriptMessage({
   </>}/>;
  const specialistHeader=message.role==='assistant'&&message.author?.kind==='specialist'&&!hideIdentity&&!continued?renderHeader:undefined;
  const process=activity&&<SpecialistExecutionProcess key="process" items={activity} report={message} collapse={collapseProcess} onInspect={onInspectProcess} renderHeader={specialistHeader}>
-   {steps?.steps.length?<SpecialistStepRecords progress={steps} activity={activity} reportText={message.text}/>:undefined}
+   {steps?.steps.length?<SpecialistStepRecords progress={steps} activity={activity} reportText={message.text} chronological={collapseProcess}/>:undefined}
  </SpecialistExecutionProcess>;
  const reply=<Fragment key="reply">
   {message.text && (message.role === 'assistant' ? <AssistantMarkdown arrive={arrive}>{reportText}</AssistantMarkdown> : <div className={message.role==='user'?'user-message-text':undefined}>{message.role === "system" ? displayAiError(message.text) : <MessageText text={message.text} mentions={message.mentions} resources={resources}/>}</div>)}
@@ -210,7 +210,7 @@ export function TranscriptMessage({
           {message.role==='user'&&message.external&&<ExternalMessageBadge origin={message.external}/>}
           {!specialistHeader&&renderHeader()}
           {message.role==='user'&&message.taskReference&&<div className="message-task-context"><PilotTaskReferenceChip task={message.taskReference}/></div>}
-          {message.role==='assistant'&&!activity&&<SpecialistProcessLink author={message.author} reportId={message.id} progress={steps} onInspect={onInspectProcess} renderHeader={specialistHeader}/>}
+          {message.role==='assistant'&&!activity&&<SpecialistProcessLink author={message.author} reportId={message.id} reportText={message.text} progress={steps} onInspect={onInspectProcess} renderHeader={specialistHeader} metadataBelowHeader={foldSpecialistProcess}/>}
           {process}{reply}
           {message.role==='assistant'&&showReplyActions&&<ReplyActions sessionId={sessionId} id={message.id} text={reportText} createdAt={message.createdAt}/>}
           {pendingImages!==undefined&&<small className="supplement-delivery-status" role="status">补充已发送 · 等待接入{pendingImages>0?` · ${pendingImages} 张图片`:''}</small>}
