@@ -125,7 +125,7 @@ import { reusableResourceTerminal, onlineTerminalOptions, panelTerminalSessions,
 import { ResourceTree } from "./ResourceTree";
 import { WorkspaceSearch } from "./WorkspaceSearch";
 import { ResourceTerminalMenu } from "./ResourceTerminalMenu";
-import { defaultWorkspaceSession, initialSidebarProject, initialWorkspaceSelection, isUserWorkspaceSession } from "./sidebarState";
+import { defaultGroupOrWorkspaceSession, defaultWorkspaceSession, initialSidebarProject, initialWorkspaceSelection, isUserWorkspaceSession } from "./sidebarState";
 import {savedWorkspaceProject,saveWorkspaceProject} from './workspaceProjectPreference';
 import {SessionNavigation} from "./SessionNavigation";
 import {sortSessionNavigation} from "./sessionNavigationModel";
@@ -1312,16 +1312,18 @@ function AppContent() {
   const openedPilotProjects=useRef(new Set<string>());
   useEffect(()=>{
     const domain=pilotWorkspace.workspace?.active?pilotWorkspace.workspace.project:null;
+    const firstGroupId=bootstrap?.backendRuntime==='typescript'?pilotWorkspace.workspace?.chatGroups?.[0]?.sessionId:undefined;
     if(isWorkspacePage||!domain||openedPilotProjects.current.has(domain.projectId))return;
     openedPilotProjects.current.add(domain.projectId);
     void refreshCatalog().then(data=>{
       const current=data.sessions.find(session=>session.id===activeSession.current);
-      const continuous=current?.projectId===domain.projectId&&(['router','role','worker','group'].includes(current.workspaceRole??'')||
+      const continuous=current?.projectId===domain.projectId&&(['role','worker','group'].includes(current.workspaceRole??'')||
+        (current.workspaceRole==='router'&&!firstGroupId)||
         current.workspaceRole==='legacy'&&pilotWorkspace.workspace?.workers.some(worker=>worker.sessionId===current.id));
       if(isWorkspacePageView(routeRef.current.view)){openedPilotProjects.current.delete(domain.projectId);return;}
-      if(!routeRef.current.resourceId&&!continuous)navigate({sessionId:domain.routerSessionId,resourceId:null});
+      if(!routeRef.current.resourceId&&!continuous)navigate({sessionId:firstGroupId??domain.routerSessionId,resourceId:null});
     }).catch(handleFailure);
-  },[pilotWorkspace.workspace?.project.routerSessionId,pilotWorkspace.workspace?.active,isWorkspacePage,refreshCatalog,navigate]);
+  },[pilotWorkspace.workspace?.project.routerSessionId,pilotWorkspace.workspace?.active,pilotWorkspace.workspace?.chatGroups?.[0]?.sessionId,bootstrap?.backendRuntime,isWorkspacePage,refreshCatalog,navigate]);
   async function moveSessionNavigation(session:WorkSession,pinned:boolean,beforeId:string|null) {
     if(sessionNavigationSaving.current) throw new Error("正在保存会话顺序，请稍后重试");
     sessionNavigationSaving.current=true;setSessionNavigationBusy(true);
@@ -2249,7 +2251,7 @@ function AppContent() {
       return;
     }
     afterSettings(() => {
-      const sessionId = defaultWorkspaceSession(catalog.sessions, projectId)?.id ?? null;
+      const sessionId = defaultGroupOrWorkspaceSession(catalog.sessions, projectId, groupsEnabled)?.id ?? null;
       setSidebarProjectId(projectId);
       setBulkMode(false);
       setBulkSelected([]);
@@ -2402,20 +2404,21 @@ function AppContent() {
        onSelectPanel={(panel,select)=>afterSettings(()=>{
         select();
         if(panel==='resources'||!route.resourceId)return;
-        commitNavigation({sessionId:sessionId??defaultWorkspaceSession(catalog.sessions,sidebarProject?.id??null)?.id??null,resourceId:null});
+        commitNavigation({sessionId:sessionId??defaultGroupOrWorkspaceSession(catalog.sessions,sidebarProject?.id??null,groupsEnabled)?.id??null,resourceId:null});
        })}
        resourceCount={catalog.resources.filter(resource=>resource.projectId===sidebarProject?.id).length}
        attention={pilotWorkspace.workspace?.channels?.some(channel=>channel.needsConfirmation===true||hasUnreadMessages(channel.messageRead))}
        specialistRail={groupsEnabled&&sidebarProject?<PilotWorkspace key={sidebarProject.id} {...pilotNavigation} presentation="rail"
         createSpecialist={{projectId:sidebarProject.id,onCreated:pilotWorkspace.saveRole}}/>:undefined}
        specialists={<>
-        {sidebarProject&&<PilotWorkspace {...pilotNavigation} presentation={groupsEnabled?'entry':'list'}/>}
+        {sidebarProject&&!groupsEnabled&&<PilotWorkspace {...pilotNavigation} presentation="list"/>}
         {groupsEnabled&&sidebarProject&&<ChatGroupNavigation key={sidebarProject.id} groups={pilotWorkspace.workspace?.chatGroups??[]}
          selectedId={sessionSelected?sessionId:null} workspace={pilotWorkspace.workspace} sessions={catalog.sessions}
          activity={avatarActivity} connected={connected} onOpen={id=>navigate({sessionId:id,resourceId:null})}
          onUpdated={pilotWorkspace.updateGroup}
          createGroup={{projectId:sidebarProject.id,channels:pilotWorkspace.workspace?.channels??[],
           disabled:!connected||!pilotWorkspace.workspace?.active,onCreated:openCreatedChatGroup}}/>}
+        {groupsEnabled&&sidebarProject&&pilotWorkspace.error&&<p className="pilot-workspace-error" role="status">{pilotWorkspace.error}</p>}
         {sidebarProject&&pilotWorkspace.workspace?.active===false&&<div className="nav-heading sidebar-session-heading" hidden={bulkMode}>
           <button type="button" className="nav-section-toggle" aria-label={`${sidebarSessionsExpanded?"折叠":"展开"}${sidebarProject.name}的会话`} aria-expanded={sidebarSessionsExpanded} aria-controls={navigationProjects.length?`project-sessions-${sidebarProject.id}`:undefined} disabled={!navigationProjects.length} onClick={()=>setClosedSessionGroups(items=>sidebarSessionsExpanded?[...items,sidebarProject.id]:items.filter(id=>id!==sidebarProject.id))}><Glyph name="chevron" size={13} className={sidebarSessionsExpanded?"chevron-open":""}/><span>会话</span></button>
           <button type="button" ref={newSessionButton} className="sidebar-new-session" hidden={bulkMode} disabled={!connected||!!pendingOperation} aria-label="新对话" aria-keyshortcuts="Meta+N Control+N" title={`新对话（${/Mac/.test(navigator.platform)?'⌘ N':'Ctrl N'}）`} onClick={()=>{setClosedSessionGroups(items=>items.filter(id=>id!==sidebarProject.id));openSessionDialog(sidebarProject.id);}}><Glyph name="edit" size={14}/></button>

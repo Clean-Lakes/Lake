@@ -3,10 +3,12 @@ import {readFileSync} from 'node:fs';
 import test from 'node:test';
 import {createElement} from 'react';
 import {renderToStaticMarkup} from 'react-dom/server';
+import type {WorkSession} from '../../shared/contracts';
 import type {PilotParticipant, SuperPilotActivity} from '../src/superPilotActivity';
 import {deriveLakeIslandPresentation} from '../src/lakeIslandStage';
 import {LakeIslandCompactLive, LakeIslandDrawer} from '../src/LakeIslandDrawer';
 import {PilotActiveSpecialists} from '../src/PilotActiveSpecialists';
+import {defaultGroupOrWorkspaceSession} from '../src/sidebarState';
 
 const standbyRoster: PilotParticipant[] = [
   {key: 'release', roleId: 'release', name: '发布专员', detail: '', moving: false},
@@ -343,4 +345,31 @@ test('island and avatar stylesheets omit halo and route-trace clutter and keep s
   const sweepTsx = readFileSync(new URL('../src/HeaderSweep.tsx', import.meta.url), 'utf8');
   assert.match(sweepTsx, /HEADER_SWEEP_ENTER_MS/);
   assert.match(sweepTsx, /animationPlayState:\s*visible\s*\?\s*'running'\s*:\s*'paused'/);
+
+  const navCss = readFileSync(new URL('../src/workbenchNavigation.css', import.meta.url), 'utf8');
+  assert.match(navCss, /\.sidebar-navigation-panel\s*>\s*\.chat-group-navigation:first-child\s*\{[\s\S]*?padding-top:\s*var\(--sidebar-rail-top\)/);
+
+  const appTsx = readFileSync(new URL('../src/App.tsx', import.meta.url), 'utf8');
+  assert.doesNotMatch(appTsx, /presentation=\{groupsEnabled\s*\?\s*'entry'\s*:\s*'list'\}/);
+  assert.match(appTsx, /sidebarProject&&!groupsEnabled&&<PilotWorkspace/);
+});
+
+test('defaultGroupOrWorkspaceSession prefers latest group when preferGroup is true and falls back cleanly', () => {
+  const mk = (id: string, workspaceRole: WorkSession['workspaceRole'], updatedAt: string): WorkSession => ({
+    id,
+    projectId: 'p1',
+    title: id,
+    status: 'idle',
+    createdAt: updatedAt,
+    updatedAt,
+    workspaceRole,
+  });
+  const sessions: WorkSession[] = [
+    mk('router-1', 'router', '2026-12-04T12:00:00Z'),
+    mk('group-older', 'group', '2026-12-04T10:00:00Z'),
+    mk('group-latest', 'group', '2026-12-04T11:00:00Z'),
+  ];
+  assert.equal(defaultGroupOrWorkspaceSession(sessions, 'p1', true)?.id, 'group-latest');
+  assert.equal(defaultGroupOrWorkspaceSession(sessions, 'p1', false)?.id, 'router-1');
+  assert.equal(defaultGroupOrWorkspaceSession([sessions[0]], 'p1', true)?.id, 'router-1');
 });
