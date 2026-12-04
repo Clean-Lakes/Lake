@@ -46,11 +46,11 @@ test('an active specialist has a real opening stage before the first tool even w
   taskId:row.worker.task.executionGoalId,root_turn_id:root,codex_activity:calls};
  state.ai!.cards=[{id:'run',type:'operation',at,status:'running',data}];
  const process=html(row,state);
- assert.match(process,/pilot-specialist-opening-stage"><p>读取服务器指标<\/p>.*codex-group-label">已查看 MCP 工具/s);
+ assert.match(process,/pilot-specialist-opening-stage"><p>读取服务器指标<\/p>.*codex-group-label">查找所需资源/s);
  state.ai!.cards[0]={...state.ai!.cards[0]!,data:{...data,codex_activity:[...calls,{kind:'text',id:'stage-text',text:'主机已找到，接下来核对指标。'}]}};
  const spoken=html(row,state);
  assert.doesNotMatch(spoken,/pilot-specialist-opening-stage/);
- assert.match(spoken,/主机已找到.*codex-group-label">已查看 MCP 工具/s);
+ assert.match(spoken,/主机已找到.*codex-group-label">查找所需资源/s);
 });
 
 test('both specialist surfaces keep one animal on the latest Codex prose through a tool call',()=>{
@@ -65,7 +65,7 @@ test('both specialist surfaces keep one animal on the latest Codex prose through
   for(const html of [pilot,channel]){
    assert.doesNotMatch(html,/>date<\/code>/);
    assert.match(html,/aria-expanded="false"/);
-   assert.ok(html.includes(connected?'正在运行命令':'待确认 · 运行 1 条命令'));
+   assert.match(html,connected?/codex-group-label">正在执行任务</:/codex-group-label">执行任务</);
    assert.equal((html.match(/class="specialist-reply-cursor"/g)??[]).length,connected?1:0);
    if(connected)assert.match(html,/class="specialist-reply-cursor-tail">录<span/);
   }
@@ -82,8 +82,8 @@ test('an Antigravity turn with only saved tool events renders the process before
    {kind:'tool',callId:'two',title:'核对记录',status:'in_progress',at},
   ],
  }}];
- assert.match(html(row,state),/正在调用 核对记录/);
- assert.doesNotMatch(html(row,state),/工具调用 ·|>检查资源<|>已调用 1 个工具</);
+ assert.match(html(row,state),/codex-group-label">正在执行任务</);
+ assert.doesNotMatch(html(row,state),/工具调用 ·|>检查资源<|>已调用 1 个工具<|正在调用 核对记录/);
  const foreign={...state,ai:{...state.ai!,rootTurnId:'other-root'}};
  assert.doesNotMatch(html(row,foreign),/正在调用 核对记录/);
 });
@@ -97,7 +97,8 @@ test('tool-only activity does not replace public prose supplied separately by th
  const markup=html(row,state);
  assert.match(markup,/class="ai-markdown assistant-prose"/);
  const visibleText=markup.replace(/<[^>]*>/g,'');
- assert.match(visibleText,/这是真实公开进度[^]*正在读取 fixture\.yml/);
+ assert.match(visibleText,/这是真实公开进度[^]*正在查阅资料/);
+ assert.doesNotMatch(visibleText,/fixture\.yml/);
  assert.equal(visibleText.split('这是真实公开进度').length-1,1);
  state.ai!.cards.shift();
  assert.doesNotMatch(html(row,state),/class="ai-markdown assistant-prose"/);

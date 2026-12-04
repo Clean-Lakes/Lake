@@ -6,6 +6,11 @@
  padding:0; border:0; background:transparent; color:inherit; text-align:start; font:inherit; cursor:pointer;
 }
 .codex-group-toggle:is(:hover,:focus-visible) { color:color-mix(in srgb,var(--text-muted) 70%,var(--foreground)); }
+.codex-group-toggle[data-summary="stage"] {
+ color:color-mix(in srgb,var(--text-muted) 72%,var(--foreground));
+ font-family:var(--font-prose); font-size:var(--font-size-reading); font-weight:var(--font-weight-ui); line-height:1.55;
+}
+.codex-group-toggle[data-summary="stage"]:is(:hover,:focus-visible) { color:color-mix(in srgb,var(--text-muted) 56%,var(--foreground)); }
 .codex-group-label { min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
 .codex-group-chevron { flex:none; margin-inline-start:-4px; opacity:0; transform:rotate(-90deg); }
 .codex-group-toggle:is(:hover,:focus-visible,[aria-expanded="true"]) .codex-group-chevron { opacity:1; }

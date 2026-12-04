@@ -65,6 +65,25 @@ test('the live caption reflects the active call and the saved summary retains al
  assert.match(next,/正在检查服务状态/);
  assert.doesNotMatch(next,/systemctl status example|正在检查主机状态/);
 });
+test('conversation summaries show the work stage and group issues without exposing individual operations',()=>{
+ const discovery={id:'discovery',kind:'integration',text:'list_mcp_tools',status:'completed',at} as const;
+ const receipt={id:'receipt',kind:'integration',text:'mcp__lake__read_tool_output',status:'running',at,output:'recorded output'} as const;
+ const render=(calls:CodexActivityItem[],live=true)=>renderToStaticMarkup(createElement(CodexActivity,{items:calls,stageSummary:true,live}));
+ const running=render([discovery,receipt]);
+ assert.match(running,/data-summary="stage".*codex-group-label">正在核对结果</s);
+ assert.match(running,/data-glyph="lakeNetwork" data-active="true"/);
+ const failure={...receipt,status:'failed'} as const;
+ for(const live of [true,false]){
+  const failed=render([discovery,failure],live);
+  assert.match(failed,/codex-group-label">核对结果 · 1 项操作失败</);
+  assert.doesNotMatch(failed,/list_mcp_tools|read_tool_output|recorded output|data-active="true"/);
+ }
+ const edit={id:'edit',kind:'edit',text:'/tmp/private-note.txt',status:'running',at} as const;
+ const next=render([discovery,failure,{...receipt,id:'unknown',status:'unknown'},edit]);
+ assert.match(next,/codex-group-label">正在调整内容 · 1 项操作失败 · 1 项结果待核实</);
+ assert.match(next,/data-glyph="edit" data-active="true"/);
+ assert.doesNotMatch(next,/private-note\.txt|read_tool_output/);
+});
 test('late public stage text appears before its tool block in the conversation',()=>{
  const items:CodexActivityItem[]=[
   {id:'first-call',kind:'integration',text:'inspect_host',status:'completed',at},

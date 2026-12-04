@@ -12,16 +12,21 @@ import {specialistElapsed} from './replyDurationState';
 import {shellDescription,toolLabels} from './activity';
 
 type Call=Exclude<CodexActivityItem,{kind:'text'}>;
-type ActionPresentation={verb:string;unit:string;glyph:GlyphName;fallback:string};
+type ActionPresentation={verb:string;unit:string;glyph:GlyphName;fallback:string;stage:string};
 const actions:Record<CodexAction,ActionPresentation>={
-  command:{verb:'运行',unit:'条命令',glyph:'lakeTerminal',fallback:'运行命令'},
-  read:{verb:'读取',unit:'个文件',glyph:'lakeFile',fallback:'读取文件'},
-  edit:{verb:'编辑',unit:'个文件',glyph:'edit',fallback:'编辑文件'},
-  integration:{verb:'调用',unit:'个工具',glyph:'lakeNetwork',fallback:'调用工具'},
-  task:{verb:'更新',unit:'项任务',glyph:'listTasks',fallback:'更新任务'},
+  command:{verb:'运行',unit:'条命令',glyph:'lakeTerminal',fallback:'运行命令',stage:'执行任务'},
+  read:{verb:'读取',unit:'个文件',glyph:'lakeFile',fallback:'读取文件',stage:'查阅资料'},
+  edit:{verb:'编辑',unit:'个文件',glyph:'edit',fallback:'编辑文件',stage:'调整内容'},
+  integration:{verb:'调用',unit:'个工具',glyph:'lakeNetwork',fallback:'调用工具',stage:'执行任务'},
+  task:{verb:'更新',unit:'项任务',glyph:'listTasks',fallback:'更新任务',stage:'更新进度'},
 };
-const desktop:ActionPresentation={verb:'执行',unit:'次桌面操作',glyph:'local',fallback:'执行桌面操作'};
+const desktop:ActionPresentation={verb:'执行',unit:'次桌面操作',glyph:'local',fallback:'执行桌面操作',stage:'处理界面'};
 const actionFor=(call:Call)=>call.kind==='integration'&&call.displayTarget==='desktop'?desktop:actions[call.kind];
+const integrationStages:Readonly<Record<string,string>>={
+  list_mcp_servers:'查找所需资源',list_mcp_tools:'查找所需资源',list_assets:'查找所需资源',
+  inspect_host:'检查运行状态',observe_host:'检查运行状态',
+  read_tool_output:'核对结果',read_tool_result:'核对结果',
+};
 
 function callPrefix(call:Call,live:boolean){
   return call.status==='running'?(live?'正在':'待确认 · '):call.status==='completed'?'已':
@@ -53,6 +58,20 @@ function groupLabel(calls:Call[],live:boolean){
   return [...counts].map(([key,count])=>{const [action,unit]=key.split('|');return action+' '+count+' '+unit;}).join('，');
 }
 
+/** The conversation describes the work at a stage level, using recorded calls as evidence. */
+function stageLabel(calls:Call[],featured:Call,live:boolean){
+  const action=actionFor(featured);
+  const tool=featured.kind==='integration'&&action!==desktop?featured.text.trim().replace(/^(?:mcp__lake__|lake \/ )/,''):'';
+  const stage=Object.hasOwn(integrationStages,tool)?integrationStages[tool]:action.stage;
+  const label=live&&featured.status==='running'?`正在${stage}`:stage;
+  const issues={failed:0,unknown:0,stopped:0};
+  for(const {status} of calls){
+    if(status==='failed'||status==='unknown'||status==='stopped')issues[status]++;
+  }
+  return [label,issues.failed&&`${issues.failed} 项操作失败`,issues.unknown&&`${issues.unknown} 项结果待核实`,
+    issues.stopped&&`${issues.stopped} 项操作已停止`].filter(Boolean).join(' · ');
+}
+
 function OperationIcon({call,active=false}:{call:Call;active?:boolean}){
   const {glyph}=actionFor(call);
   const size=glyph==='local'?15:glyph==='lakeTerminal'||glyph==='lakeFile'?18:16;
@@ -65,7 +84,7 @@ function OperationIcon({call,active=false}:{call:Call;active?:boolean}){
   </span>;
 }
 
-function ToolGroup({calls,live,activeId}:{calls:Call[];live:boolean;activeId?:string}){
+function ToolGroup({calls,live,activeId,stageSummary}:{calls:Call[];live:boolean;activeId?:string;stageSummary:boolean}){
   const featured=calls.find(call=>call.id===activeId)??calls.filter(call=>call.status==='running').at(-1)??calls.at(-1)!;
   const [details,setDetails]=useState<'closed'|'live'|'saved'>('closed');
   const open=details!=='closed';
@@ -80,9 +99,9 @@ function ToolGroup({calls,live,activeId}:{calls:Call[];live:boolean;activeId?:st
     scroll.follower.jump();
     return ()=>{scroll.dispose();body.style.removeProperty('block-size');};
   },[details]);
-  const label=live?liveCallLabel(featured):groupLabel(calls,false);
+  const label=stageSummary?stageLabel(calls,featured,live):live?liveCallLabel(featured):groupLabel(calls,false);
   return <div className="codex-tool-group">
-    <button type="button" title={label} aria-expanded={open} aria-controls={bodyId} className="codex-group-toggle" onClick={()=>setDetails(open?'closed':live?'live':'saved')}>
+    <button type="button" title={label} aria-expanded={open} aria-controls={bodyId} className="codex-group-toggle" data-summary={stageSummary?'stage':undefined} onClick={()=>setDetails(open?'closed':live?'live':'saved')}>
       <OperationIcon call={featured} active={featured.id===activeId}/>
       <span className="codex-group-label">{label}</span><Glyph name="chevron" size={13} className="codex-group-chevron"/>
     </button>
@@ -124,7 +143,7 @@ function TaskEvent({call}:{call:Call}){
   </div>;
 }
 
-export function CodexActivity({items,live=false,animateInitial,reportText,cursorAvatar,stageTextFirst=false}:{items:CodexActivityItem[];live?:boolean;animateInitial?:boolean;reportText?:string;cursorAvatar?:LakeAvatarName;stageTextFirst?:boolean}){
+export function CodexActivity({items,live=false,animateInitial,reportText,cursorAvatar,stageTextFirst=false,stageSummary=false}:{items:CodexActivityItem[];live?:boolean;animateInitial?:boolean;reportText?:string;cursorAvatar?:LakeAvatarName;stageTextFirst?:boolean;stageSummary?:boolean}){
   const groups:(CodexActivityItem|Call[])[]=[];
   let latestProse:CodexActivityItem|undefined;
   let activeId:string|undefined;
@@ -169,7 +188,7 @@ export function CodexActivity({items,live=false,animateInitial,reportText,cursor
   }
   return <div className="codex-activity" aria-label="专员执行记录">{rows.map(group=>{
     if(Array.isArray(group)){
-      return <ToolGroup key={keys.get(group[0]!.id)} calls={group} live={live} activeId={activeId}/>;
+      return <ToolGroup key={keys.get(group[0]!.id)} calls={group} live={live} activeId={activeId} stageSummary={stageSummary}/>;
     }
     // The caller owns the current cursor. Tool timers can pause separately.
     if(group.kind==='text'){
@@ -181,7 +200,7 @@ export function CodexActivity({items,live=false,animateInitial,reportText,cursor
 }
 
 /** Keep the same recorded calls as the live process becomes a report. */
-export function SpecialistExecutionProcess({collapse=false,connected=true,onInspect,report,...activity}:Omit<ComponentProps<typeof CodexActivity>,'reportText'>&{
+export function SpecialistExecutionProcess({collapse=false,connected=true,onInspect,report,...activity}:Omit<ComponentProps<typeof CodexActivity>,'reportText'|'stageSummary'>&{
   collapse?: boolean;
   connected?: boolean;
   onInspect?: ()=>void;
@@ -199,7 +218,7 @@ export function SpecialistExecutionProcess({collapse=false,connected=true,onInsp
       action={{controls:id,expanded:open,label:report?.author?.name?`查看${report.author.name}的执行过程`:undefined,
         onClick:()=>{onInspect?.();setExpandedReport(open?undefined:report?.id);}}}/>}>
     <ExecutionDetailsOpen.Provider value={open}>
-      <CodexActivity {...activity} reportText={report?.text}/>
+      <CodexActivity {...activity} reportText={report?.text} stageSummary/>
       <PilotCoordinationRecords reportId={report?.id}/>
     </ExecutionDetailsOpen.Provider>
   </PilotReportFold>;

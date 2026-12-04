@@ -52,7 +52,7 @@ export function SpecialistLiveReply({text,worker,snapshot,turnId,connected=true}
  const showCursor=hasProse&&!!(roleId||worker?.roleName);
  const prose=useRef<HTMLSpanElement>(null);
  useReplyWaitingMotion(prose,interim,showCursor&&!showsTranscript);
- if(showsTranscript)return <><CodexActivity items={items} live={moving&&visible} stageTextFirst cursorAvatar={moving?icon:undefined}/>{label&&(!connected||waiting)&&<small>{label}</small>}</>;
+ if(showsTranscript)return <><CodexActivity items={items} live={moving&&visible} stageTextFirst stageSummary cursorAvatar={moving?icon:undefined}/>{label&&(!connected||waiting)&&<small>{label}</small>}</>;
  if(!label)return null;
  return <div className={`specialist-live-reply${moving?' is-running':''}`} role="status" aria-live="polite" aria-atomic="true" data-phase={!connected?'disconnected':waiting?'waiting':moving?'running':'idle'}>
   <SpecialistReplyTransition revision="progress" text={label} enabled={moving&&visible}>
