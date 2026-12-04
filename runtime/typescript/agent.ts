@@ -518,14 +518,15 @@ export class LakeAgents {
     );
   }
   redactLive(text: string) {
-    // A partial credential must not be persisted while its remaining bytes are in flight.
+    // Withhold ambiguous trailing bytes without appending tentative "[REDACTED]" so
+    // live streaming preserves monotonic prefix growth while secrets remain hidden.
     let keep = 0;
     for (const key of this.keys) for (let size = 1; size < key.length && size <= text.length; size++)
       if (text.endsWith(key.slice(0, size))) keep = Math.max(keep, size);
     const header = text.lastIndexOf("-----");
     if (header >= 0 && /^-----(?:BEGIN [A-Z ]*)?$/.test(text.slice(header))) keep = Math.max(keep, text.length - header);
     for (let size = 1; size < 5; size++) if (text.endsWith("-----".slice(0, size))) keep = Math.max(keep, size);
-    return this.redact(keep ? text.slice(0, -keep) : text) + (keep ? "[REDACTED]" : "");
+    return this.redact(keep ? text.slice(0, -keep) : text);
   }
   private scrub<T>(value: T): T {
     return redactModelValue(value,text=>this.redact(text));

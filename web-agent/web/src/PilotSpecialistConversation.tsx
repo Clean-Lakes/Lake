@@ -63,7 +63,8 @@ function useSpecialistReply(row:PilotSpecialistRow,connected:boolean,visible:boo
      latest=acceptSnapshot(latest??null,next);
     }
     const snapshot=latest;
-    if(frame===undefined)setState(current=>current?.binding===binding&&current.snapshot===snapshot&&!current.failed?current:{binding,snapshot,failed:false});
+    if(frame===undefined)setState(current=>current?.binding===binding&&current.snapshot===snapshot&&!current.failed?current:{binding,snapshot,failed:false,
+     livePacket:current?.binding===binding&&current.snapshot?.ai?.rootTurnId===snapshot?.ai?.rootTurnId&&current.livePacket});
    }catch{
     if(disposed)return;
     healthy=false;

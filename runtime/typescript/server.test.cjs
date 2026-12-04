@@ -2831,26 +2831,25 @@ test("an agent report ends execution without certifying prose or invented eviden
   assert.equal(f.app.store.list("superDeliveries").length,1);
 });
 
-test("one delegated task gets a Lake conclusion bound to the original delivered report", async t=>{
+test("one delegated task delivers the specialist report directly without a redundant Lake summary", async t=>{
  const f=await fixture(t,'super-single-conclusion');
  const path='/api/projects/'+f.project.id+'/superagent';
  const {routerSessionId:pilot}=await f.api(path,'POST',{});
  const session='/api/sessions/'+pilot;
  await f.api(session+'/messages','POST',{text:'请专员检查当前项目文件。'},202);
- const hasConclusion=snapshot=>snapshot.messages.some(message=>message.jointReport?.kind==='summary');
- const done=await until(()=>f.api(session+'/snapshot'),hasConclusion);
+ await until(()=>f.api(path),state=>state.workers.length===1&&state.workers[0].assignmentState==='parked');
+ const done=await until(()=>f.api(session+'/snapshot'),snapshot=>snapshot.messages.some(message=>message.author?.kind==='specialist'));
  const report=done.messages.find(message=>message.author?.kind==='specialist');
- const summary=done.messages.find(message=>message.jointReport?.kind==='summary');
  const user=done.messages.find(message=>message.role==='user');
- assert.ok(report&&summary&&user);
+ assert.ok(report&&user);
  assert.equal(report.replyToMessageId,user.id);
- assert.equal(summary.replyToMessageId,user.id);
- assert.equal(summary.jointReport.taskId,report.author.taskId);
- assert.equal(summary.text,'本次已核对工作区文件清单，具体结果见专员报告。');
- assert.ok(done.messages.indexOf(report)<done.messages.indexOf(summary));
+ assert.equal(done.messages.some(message=>message.jointReport?.kind==='summary'),false);
+ assert.equal(f.app.store.list('superConversations').some(round=>round.kind==='task-summary'),false);
+ assert.equal(f.requests.some(isTaskSummaryRequest),false);
  await f.restart();
  const restored=await f.api(session+'/snapshot');
- assert.deepEqual(restored.messages.filter(message=>message.jointReport?.kind==='summary').map(message=>message.id),[summary.id]);
+ assert.equal(restored.messages.some(message=>message.jointReport?.kind==='summary'),false);
+ assert.equal(restored.messages.some(message=>message.id===report.id),true);
 });
 
 test("an incomplete Worker reports its current explanation once without claiming task acceptance", async (t) => {
@@ -5244,4 +5243,31 @@ for(const automatic of [true,false])test(`Pilot explicitly tests and binds a sav
  const binding=(await f.api(`/api/projects/${f.project.id}/security/mcp-bindings`)).bindings.find(b=>b.ServerID===server.id);assert.equal(binding.Enabled,true);assert.deepEqual(binding.ToolNames,['count_documents']);
  assert.ok(!JSON.stringify(f.requests).includes('synthetic-mcp-token'));assert.equal(f.app.store.list('superGoals').length,0);assert.equal(f.app.store.list('superOperations').length,0);
  const records=f.app.store.list('pilotConfigMutations');await f.restart();assert.deepEqual(f.app.store.list('pilotConfigMutations'),records);assert.equal(mcp.requests.filter(r=>r.rpc.method==='initialize').length,1,'restart does not reconnect automatically');
+});
+
+
+test('redactLive withholds ambiguous trailing secret/PEM prefixes without flashing [REDACTED] mid-stream', async t => {
+ const f = await fixture(t);
+ f.app.agents.registerSecret('sk-test-secret-9999');
+ const streamChecks = [
+  ['2026', '2026'],
+  ['2026-', '2026'],
+  ['2026-12-04', '2026-12-04'],
+  ['2026-12-04 ok', '2026-12-04 ok'],
+  ['2026-12-04 ok s', '2026-12-04 ok '],
+  ['2026-12-04 ok status', '2026-12-04 ok statu'],
+  ['2026-12-04 ok status good', '2026-12-04 ok status good'],
+ ];
+ let prev = '';
+ for (const [chunk, expected] of streamChecks) {
+  const actual = f.app.agents.redactLive(chunk);
+  assert.equal(actual, expected);
+  assert.equal(actual.includes('[REDACTED]'), false);
+  assert.equal(actual.startsWith(prev), true);
+  prev = actual;
+ }
+ assert.equal(f.app.agents.redactLive('leak=sk-test-sec'), 'leak=');
+ assert.equal(f.app.agents.redactLive('leak=sk-test-secret-9999 done'), 'leak=[REDACTED] done');
+ assert.equal(f.app.agents.redactLive('key=-----BEGIN RSA '), 'key=');
+ assert.equal(f.app.agents.redactLive('key=-----BEGIN PRIVATE KEY-----\nabc'), 'key=[PRIVATE KEY REDACTED]');
 });

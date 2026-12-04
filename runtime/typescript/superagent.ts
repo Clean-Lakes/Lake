@@ -3644,7 +3644,6 @@ export class LakeSuperagent implements AgentHost {
         if (steps&&steps.steps.length) message.specialistSteps=steps;
         if (source?.sessionId === target) message.replyToMessageId = source.id;
         if (!this.store.get("messages", message.id)) this.store.put("messages", message.id, message);
-        if(target===pilot&&message.replyToMessageId&&sourceEventId)this.queueSpecialistConclusion(goal,sourceEventId,message);
       }
       this.store.put("superReports", key, { key, workerId: worker.id, goalRevision: goal.revision, deliveredAt: now() });
       this.recordGatewayTaskReport(worker,pending,presentation.body);
@@ -3690,21 +3689,6 @@ export class LakeSuperagent implements AgentHost {
       for(const target of targets)this.notify(target,"message");
       for(const member of members)this.agents.memory?.captureTask(member.id);
     }
-  }
-
-  private queueSpecialistConclusion(goal:Goal,eventId:string,report:Message) {
-    if(goal.sharedTaskId||goal.status!=='completed'||!goal.completionReportId||!goal.reportedOutcome||!report.text.trim())return;
-    const source=this.store.get<InputEvent>('superInputs',eventId);
-    if(!source||source.external||source.disposition!=='routed'||source.projectId!==goal.projectId||
-      source.sessionId!==report.sessionId||source.messageId!==report.replyToMessageId)return;
-    const decisions=this.store.list<Decision>('superDecisions').filter(decision=>decision.eventId===eventId&&decision.projectId===goal.projectId);
-    const [decision]=decisions;
-    if(decisions.length!==1||!decision||!['create','assign','followup'].includes(decision.action))return;
-    const assignments=this.decisionAssignments(decision),[assignment]=assignments;
-    if(assignments.length!==1||assignment?.executionId!==goal.id||assignment.workerId!==goal.workerId)return;
-    this.conversations.queueTaskSummary({eventId,projectId:source.projectId,sessionId:source.sessionId,sourceMessageId:source.messageId,
-      quote:this.agents.redact(source.payload),title:goal.title,taskSummary:{taskId:goal.id,reportId:goal.completionReportId,
-        reports:[{messageId:report.id,outcome:goal.reportedOutcome}]}});
   }
 
   private projectRouterRequest<T>(projectId: string, request: T, sessionId=this.store.require<SuperProject>("superProjects",projectId).routerSessionId): T {
