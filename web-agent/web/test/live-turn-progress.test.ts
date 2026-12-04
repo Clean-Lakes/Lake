@@ -8,6 +8,7 @@ import {liveTurnProgress} from '../src/liveTurnProgress';
 import {AITranscript} from '../src/AIPanel';
 import {TurnExecutionDetails} from '../src/TurnExecutionDetails';
 import {conversationGroups} from '../src/conversation-progress-model';
+import {visibleConversationMarkup} from './conversationMarkup';
 const at=(n:number)=>`2026-10-29T01:00:${String(n).padStart(2,'0')}Z`;
 const card=(id:string,type:string,content:string,status='completed',n=1):TranscriptEntry=>({id,at:at(n),card:{id,at:at(n),type,content,status,title:type==='operation'?'shell':undefined,data:type==='operation'?{target:'测试主机',arguments:{command:'uptime'}}:undefined}});
 const note=card('note','message','先核对原记录。');
@@ -59,7 +60,7 @@ test('continuous ordinary and Pilot replies never promote reasoning or tool outp
   const html=renderToStaticMarkup(createElement(AITranscript,{snapshot:current,assistantIdentity:{name:pilot?'Pilot':'Lake',pilot}}));
   const details=html.indexOf('class="turn-execution-details"');
   assert.ok(details>0&&html.includes('aria-hidden="true" inert="" role="region" aria-label="执行详细过程"'));
-  const body=html.slice(0,details);
+  const body=visibleConversationMarkup(html);
   assert.ok(!body.includes('PRIVATE REASONING')&&!body.includes('PRIVATE TOOL OUTPUT')&&!body.includes('PRIVATE LATER OUTPUT'));
   assert.equal((html.match(/先核对原记录。/g)??[]).length,1);
   assert.equal((html.match(/下一步验证连接。/g)??[]).length,1);

@@ -8,28 +8,41 @@ type FooterAction={
  liveMotion?:boolean; onClick:()=>void;
 };
 
+type ReplyFooterProps={
+ duration?:string;status?:string;liveStatus?:string;action?:FooterAction;preview?:boolean;inline?:boolean;
+};
+
 export const ReplyProcessContext=createContext<{
- footer?:{reportId:string;status?:string;records?:ReactNode};
- header?:{id:string;node:ReactNode};
+ footer?:{reportId?:string;workerId?:string;status?:string;records?:ReactNode};
+ header?:{id:string;footer:ReplyFooterProps;records?:ReactNode};
 }>({});
 
-export function ReplyProcessHeader({id}:{id:string}){
+export function ReplyProcessHeader({id,inline,renderIdentity}:{
+ id:string;inline:boolean;renderIdentity:(metadata?:ReactNode)=>ReactNode;
+}){
  const {header}=useContext(ReplyProcessContext);
- return header?.id===id?header.node:null;
+ const process=header?.id===id?header:undefined;
+ const status=process?.footer.status;
+ const timing=process&&<ReplyFooter {...process.footer} inline={inline} status={inline?undefined:status}/>;
+ return <>
+  {renderIdentity(inline?timing:undefined)}
+  {process&&(!inline||status||process.records)&&<div className="reply-execution">
+   {inline?(status&&<ReplyFooter status={status}/>):timing}
+   {process.records}
+  </div>}
+ </>;
 }
 
-export function PilotCoordinationRecords({reportId}:{reportId?:string}){
+export function PilotCoordinationRecords({reportId,workerId}:{reportId?:string;workerId?:string}){
  const {footer}=useContext(ReplyProcessContext);
- if(!reportId||footer?.reportId!==reportId||!footer.records)return null;
+ if(!footer?.records||!(reportId&&footer.reportId===reportId||workerId&&footer.workerId===workerId))return null;
  return <details className="reply-coordination-records">
   <DisclosureSummary>Pilot 协调记录</DisclosureSummary>
   {footer.records}
  </details>;
 }
 
-export function ReplyFooter({duration,status,liveStatus,action,preview=false,inline=false}:{
- duration?:string;status?:string;liveStatus?:string;action?:FooterAction;preview?:boolean;inline?:boolean;
-}) {
+export function ReplyFooter({duration,status,liveStatus,action,preview=false,inline=false}:ReplyFooterProps) {
  const elapsed=duration?.replace(/(\d)(?=小时|分钟|秒)/g,'$1 ');
  const visibleStatus=liveStatus??status;
  if(!action&&!elapsed&&!visibleStatus)return null;

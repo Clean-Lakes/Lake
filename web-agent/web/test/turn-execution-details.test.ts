@@ -5,6 +5,7 @@ import {renderToStaticMarkup} from 'react-dom/server';
 import type {AICard,AIView,ReplyTiming} from '../../shared/contracts';
 import {SessionInspectorProvider} from '../src/SessionInspectorContext';
 import {ReplyProcessHeader} from '../src/ReplyFooter';
+import {ReplyIdentity} from '../src/ReplyIdentity';
 import {TurnExecutionDetails} from '../src/TurnExecutionDetails';
 
 const start='2026-11-16T03:00:00Z';
@@ -68,14 +69,17 @@ test('a conclusion uses one compact footer while streaming and through settlemen
  assert.ok(afterStream.includes('正在思考…')&&!afterStream.includes('is-preview'),'completed public text alone is not a final answer while the turn is running');
 });
 
-test('finished records render under their own disclosure even inside the inspector provider',()=>{
- const body=createElement('article',{},createElement(ReplyProcessHeader,{id:'reply'}),createElement('p',{},'回复正文'));
+test('finished records open under the Lake author even inside the inspector provider',()=>{
+ const body=createElement('article',{},createElement(ReplyProcessHeader,{
+  id:'reply',inline:true,renderIdentity:metadata=>createElement(ReplyIdentity,{metadata}),
+ }),createElement('p',{},'回复正文'));
  const html=renderToStaticMarkup(createElement(SessionInspectorProvider,{children:createElement(TurnExecutionDetails,{
   timing:{...timing,status:'completed',finishedAt:'2026-11-16T03:00:24Z'},
   replyHeaderId:'reply',details:[createElement('p',{key:'record'},'本轮执行记录')],children:body,
  })}));
  const controls=html.match(/aria-controls="([^"]+)"/)?.[1];
  assert.ok(controls);
+ assert.match(html,/<strong>Lake<\/strong><div class="reply-duration [^"]+" data-inline="true"/);
  assert.match(html,/aria-expanded="false"/);
  const details=html.indexOf(`id="${controls}" class="turn-execution-details"`);
  assert.ok(details>html.indexOf('用时 24 秒'));

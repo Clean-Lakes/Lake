@@ -87,8 +87,8 @@ function snapshot(base: SessionSnapshot, worker?: SuperWorker): SessionSnapshot 
     if(ended)messages.push({id:'dialogue-summary',sessionId:router,role:'assistant',createdAt:at(dialogueHandoffMs+1000),text:'七位专员确认样例正常，有一位专员未能回应。',
       conversation:{id:round.id,sourceMessageId:source.id,kind:'summary',summaryRequested:true}});
   }
-  if (ended && !worker && !dialogue) messages.push({id:'rolled-up-report',sessionId:router,role:'assistant',createdAt:at(1000),
-    jointReport:{taskId:'output-task',reportId:'joint'},text:'「核对样例记录」的 5 位专员均已提交报告。\n\n'+reports().map(report=>`${report.author?.name}：${report.text}`).join('\n\n')});
+  if (ended && !worker && !dialogue && names.length>1) messages.push({id:'rolled-up-report',sessionId:router,role:'assistant',createdAt:at(1000),
+    jointReport:{taskId:'output-task',reportId:'joint'},text:`「核对样例记录」的 ${names.length} 位专员均已提交报告。\n\n`+reports().map(report=>`${report.author?.name}：${report.text}`).join('\n\n')});
   if (taskSummary && stage==='finished' && !worker) messages.push({id:'task-conclusion',sessionId:router,role:'assistant',
     text:conclusion,createdAt:at(1100),replyToMessageId:source.id,jointReport:{taskId:'output-task',reportId:'joint',kind:'summary'}});
   const root=worker ? `stage-root-${worker.id}` : 'output-root';
@@ -107,6 +107,13 @@ function snapshot(base: SessionSnapshot, worker?: SuperWorker): SessionSnapshot 
     ai.cards.unshift({id:'pilot-joint-route',type:'operation',title:'route_work',status:'completed',at:at(80),
       data:{root_turn_id:root,source_message_id:source.id,arguments:{event_id:'ops-event',part_key:'check',action:'create',role_ids:assignments.map(item=>item.roleId)}},
       content:JSON.stringify({id:'ops-receipt',eventId:'ops-event',partKey:'check',action:'create',taskId:'output-task',assignments})});
+    for(const {id,roleId,roleName,sessionId} of workers())messages.push({
+      id:`fixture-dispatch-${id}`,sessionId:router,role:'assistant',createdAt:at(85),text:'内部派单记录',
+      dispatch:{id:'ops-receipt',sourceMessageId:source.id,workerId:id,roleId,roleName,sessionId,
+        taskId:'output-task',instruction:'核对样例记录',action:'create'},
+    });
+    ai.status='completed';ai.replyStatus='completed';ai.turnFinishedAt=at(2500);
+    for(const card of ai.cards)if(card.id==='pilot-opening')card.status='completed';
   }
   if(ai&&dialogue){
     ai.status='completed';ai.replyStatus='completed';ai.turnFinishedAt=at(dialogueHandoffMs);

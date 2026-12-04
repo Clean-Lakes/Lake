@@ -7,16 +7,16 @@ import {turnStatus} from './turnStatus';
 import {quietCoordination} from './coordinationActivity';
 import {recoveredRouteFailures} from './routeDispatchPresentation';
 export const RoutingRecoveryContext=createContext<ReadonlySet<string>>(new Set());
-export function TurnExecutionDetails({details,processNotices,onInspect,presentingReply=false,hideLive=false,hideStatus=false,children,specialistReplies,collaboration,footerReportId,replyHeaderId,...timing}:{
- hideStatus?:boolean;hideLive?:boolean;children?:ReactNode;specialistReplies?:ReactNode;collaboration?:(footer:ReactNode)=>ReactNode;
- footerReportId?:string;replyHeaderId?:string;details:ReactNode[];processNotices?:readonly {status:string;label:string}[];onInspect?:()=>void;presentingReply?:boolean;
+export function TurnExecutionDetails({details,processNotices,onInspect,presentingReply=false,hideLive=false,hideStatus=false,children,specialistReplies,collaboration,conclusions,footerReportId,coordinationWorkerId,replyHeaderId,...timing}:{
+ hideStatus?:boolean;hideLive?:boolean;children?:ReactNode;specialistReplies?:ReactNode;collaboration?:(footer:ReactNode)=>ReactNode;conclusions?:ReactNode;
+ footerReportId?:string;coordinationWorkerId?:string;replyHeaderId?:string;details:ReactNode[];processNotices?:readonly {status:string;label:string}[];onInspect?:()=>void;presentingReply?:boolean;
 }&ReplyDurationProps){
  const id=useId();
  const {live,phase,duration,state}=turnStatus(timing.timing,timing.view,timing.cards??[],timing.latestUserAt??'',Date.now());
  const [replyClock,setReplyClock]=useState({presenting:presentingReply,at:Date.now()});
  if(replyClock.presenting!==presentingReply)setReplyClock({presenting:presentingReply,at:Date.now()});
  // A completed view can arrive before its final timing record. Keep the
- // conclusion footer in place while that record catches up.
+ // conclusion timing in place while that record catches up.
  const preview=live&&presentingReply&&!hideLive&&(phase==='streaming'||state==='回复结束');
  // Detail visibility belongs to the reader, never to a streaming/status update.
  const [open,setOpen]=useState(false);
@@ -35,22 +35,27 @@ export function TurnExecutionDetails({details,processNotices,onInspect,presentin
  const footerDuration=preview&&timing.timing?replyElapsed(timing.timing,replyClock.at):duration;
  const displayedDuration=disclosure||replyHeaderId||!timing.assistantIdentity?.pilot?footerDuration:undefined;
  const displayedStatus=preview?liveNotice:footerStatus;
- const summary=live&&!preview?<ReplyDuration {...timing} latestStep={latestStep} detailNotice={liveNotice} disclosure={disclosure}/>
-  :!combinedReportId&&(disclosure||displayedDuration||displayedStatus)&&<ReplyFooter preview={preview} status={displayedStatus} duration={displayedDuration} action={disclosure&&{
+ const settledFooter=!combinedReportId&&(disclosure||displayedDuration||displayedStatus)?{
+  preview,status:displayedStatus,duration:displayedDuration,action:disclosure&&{
    text:timing.processLabel,controls:id,expanded:open,onClick:disclosure.onToggle
-  }}/>;
+  },
+ }:undefined;
  const detailNotice=processNotices?.map(item=>item.label).join(' · ')??timing.detailNotice;
  const notice=[foldFailure?settledStatus:undefined,detailNotice].filter(Boolean).join(' · ');
  const records=<>{notice&&<p className="execution-detail-note">{notice}</p>}{details}</>;
- const process=!hideStatus&&(!live||!hideLive)&&summary&&<div className="reply-execution">
+ const executionRecords=disclosure&&<InlineExecutionRecords id={id} open={open}>{records}</InlineExecutionRecords>;
+ const showProcess=!hideStatus&&(!live||!hideLive);
+ const header=showProcess&&(!live||preview)&&replyHeaderId&&settledFooter
+  ?{id:replyHeaderId,footer:settledFooter,records:executionRecords}:undefined;
+ const summary=live&&!preview?<ReplyDuration {...timing} latestStep={latestStep} detailNotice={liveNotice} disclosure={disclosure}/>
+  :settledFooter&&<ReplyFooter {...settledFooter}/>;
+ const standalone=showProcess&&!header&&summary&&<div className="reply-execution">
   {summary}
-  {disclosure&&<InlineExecutionRecords id={id} open={open}>{records}</InlineExecutionRecords>}
+  {executionRecords}
  </div>;
- const header=(!live||preview)&&replyHeaderId&&process?{id:replyHeaderId,node:process}:undefined;
- const standalone=header?undefined:process;
  return <RoutingRecoveryContext.Provider value={recoveredRouting}><ReplyProcessContext.Provider value={{
-  footer:combinedReportId?{reportId:combinedReportId,status:footerStatus,records:disclosure?records:undefined}:undefined,header
+  footer:combinedReportId||coordinationWorkerId?{reportId:combinedReportId,workerId:coordinationWorkerId,status:footerStatus,records:disclosure?records:undefined}:undefined,header
  }}>
-  {children}{(!collaboration||live)&&standalone}{specialistReplies}{collaboration?.(live?undefined:standalone)}
+  {children}{(!collaboration||live)&&standalone}{specialistReplies}{collaboration?.(live?undefined:standalone)}{conclusions}
  </ReplyProcessContext.Provider></RoutingRecoveryContext.Provider>;
 }

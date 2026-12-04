@@ -58,6 +58,34 @@ function taskAcknowledgements(turn:readonly TranscriptEntry[],taskId:string) {
  return after.filter(card=>['text','message'].includes(card.type)&&card.content?.trim());
 }
 
+/** Hide the routing acknowledgement only when this turn contains the matching
+ * host forwarding records and the invocation performed pure delegation. */
+export function pilotDelegationAcknowledgements(turn:readonly TranscriptEntry[]):Set<string> {
+ const ids=new Set<string>();
+ const user=turn[0]?.message;
+ if(user?.role!=='user'||turn.some(entry=>entry.action||entry.agentRun||entry.sre||entry.card?.type==='error'))return ids;
+ const forwards=turn.flatMap(({message})=>message?.dispatch?[message]:[]);
+ if(!forwards.length)return ids;
+ const cards=turn.flatMap(({card})=>card?[card]:[]);
+ for(const root of new Set(cards.map(rootOf))){
+  if(!root)continue;
+  const invocation=cards.filter(card=>rootOf(card)===root);
+  if(invocation.some(card=>!normal.has(card.status)||!['message','text','thinking'].includes(card.type)&&
+     (card.type!=='operation'||!handoffTools.has(card.title??'')||!settled.has(card.status))))continue;
+  const routes=invocation.filter(card=>card.type==='operation'&&card.title==='route_work');
+  if(!routes.length||!routes.every(card=>{
+   const receipt=confirmedRouteReceipt(card);
+   if(!receipt)return false;
+   const matching=forwards.filter(message=>matchesPilotForwarding(message,user,receipt));
+   const recipients=Array.isArray(receipt.assignments)?receipt.assignments.length:1;
+   return new Set(matching.map(message=>message.dispatch!.workerId)).size===recipients;
+  }))continue;
+  const tail=invocation.slice(invocation.indexOf(routes.at(-1)!)+1).filter(card=>['message','text'].includes(card.type)&&card.content?.trim());
+  if(tail.length===1)ids.add(tail[0]!.id);
+ }
+ return ids;
+}
+
 export type PilotSummarySlot = {
  id:string;
  round?:SpecialistConversation;
@@ -65,6 +93,10 @@ export type PilotSummarySlot = {
  acknowledgement?:AICard;
  acknowledgements?:AICard[];
 };
+
+export function isTaskConclusion(slot:PilotSummarySlot){
+ return slot.round?.kind==='task-summary'||!!slot.final?.jointReport?.kind;
+}
 
 /** Draft packets and the saved message claim one slot, including when either
  * the conversation snapshot or its final message arrives first. */
@@ -76,7 +108,7 @@ export function pilotSummarySlots(turn:readonly TranscriptEntry[],rounds:readonl
   if(message?.role!=='assistant'||message.author||message.dispatch||message.sessionId!==user.sessionId||!message.text.trim())continue;
   const dialogue=message.conversation;
   if(dialogue?.kind==='summary'&&dialogue.summaryRequested===true&&dialogue.sourceMessageId===user.id||
-    message.jointReport?.kind==='summary'&&message.replyToMessageId===user.id)slots.set(message.id,{id:message.id,final:message});
+    message.jointReport?.kind&&message.replyToMessageId===user.id)slots.set(message.id,{id:message.id,final:message});
  }
  for(const round of rounds){
   const id=round.summary?.id??round.summaryMessageId;

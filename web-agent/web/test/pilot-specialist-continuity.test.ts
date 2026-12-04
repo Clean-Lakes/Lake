@@ -61,6 +61,7 @@ test('an active specialist has a real opening stage before the first tool even w
  const process=html(row,state);
  assert.match(process,/pilot-specialist-opening-stage"><p>读取服务器指标<\/p>.*正在查询过去一小时的服务器指标/s);
  assert.match(process,/data-glyph="lakeServiceCall" data-active="true"/);
+ assert.match(process,/class="status-text status-text--active[^"]*">正在查询过去一小时的服务器指标/);
  assert.doesNotMatch(process,/reply-process-status|正在执行工具|get_metrics/);
  assert.doesNotMatch(html(row,{...state,ai:{...state.ai!,status:'waiting_input'}}),/正在查询过去一小时的服务器指标/);
  assert.doesNotMatch(html(row,{...state,ai:{...state.ai!,rootTurnId:'foreign'}}),/正在查询过去一小时的服务器指标/);

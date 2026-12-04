@@ -9,6 +9,7 @@ import {InlineExecutionRecords} from './InlineExecutionRecords';
 import {ReplyFooter,PilotCoordinationRecords,ReplyProcessContext} from './ReplyFooter';
 import {ReplyExecutionSource,TaskExecutionRecords} from './TaskExecutionRecords';
 import {SpecialistStepRecords} from './SpecialistStepRecords';
+import {StatusText} from './StatusText';
 import {progressGlyph} from './activity';
 import {specialistElapsed} from './replyDurationState';
 
@@ -49,7 +50,7 @@ export function SpecialistReplyFlow({binding,author,report,progress,step,activit
      data-specialist-process={author.taskId} data-specialist-session={author.sessionId} onClick={toggle}>
      <span key={painted.id} className="specialist-live-step-caption">
       <CodexOperationIcon glyph={step?glyph:previous?.glyph??'lakeWorkflow'} active={!!step}/>
-      <span aria-live="polite">{/^正在/.test(painted.title)?painted.title:`正在${painted.title}`}</span>
+      <span aria-live="polite"><StatusText active={!!step} text={/^正在/.test(painted.title)?painted.title:`正在${painted.title}`}/></span>
      </span>
      <Glyph name="next" size={12} className="turn-duration-chevron"/>
     </button>}
@@ -66,7 +67,7 @@ export function SpecialistReplyFlow({binding,author,report,progress,step,activit
      :(hasOperations||report)&&<DeferredDisclosure className="reply-coordination-records" summary="原始执行记录">
       <TaskExecutionRecords target={target} workerId={author.workerId} root={author.rootTurnId} live={live} hideChecklist/>
      </DeferredDisclosure>)}
-    <PilotCoordinationRecords reportId={report?.id}/>
+    <PilotCoordinationRecords reportId={report?.id} workerId={author.workerId}/>
    </>}
   </InlineExecutionRecords>
  </div>;

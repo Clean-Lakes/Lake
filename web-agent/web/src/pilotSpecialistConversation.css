@@ -14,11 +14,13 @@
 .specialist-live-step-slot[data-shown] { grid-template-rows:1fr; opacity:1; transform:none; }
 .specialist-live-step-slot > div { min-block-size:0; overflow:clip; overflow-clip-margin:3px; }
 .specialist-live-step {
+ --status-text-base:var(--text-muted);
+ --status-text-highlight:color-mix(in srgb,var(--info) 60%,var(--foreground));
  display:flex; align-items:center; gap:6px; min-height:28px; max-width:100%;
  padding:0; border:0; background:transparent; color:var(--text-muted);
  font:var(--font-weight-ui) var(--font-size-reading)/1.55 var(--font-prose); text-align:start; cursor:pointer;
 }
-.specialist-live-step:is(:hover,:focus-visible) { color:var(--foreground); }
+.specialist-live-step:is(:hover,:focus-visible) { color:var(--foreground); --status-text-base:var(--foreground); }
 .specialist-live-step:focus-visible { outline:2px solid var(--focus-outline); outline-offset:2px; border-radius:3px; }
 .specialist-live-step-caption {
  display:flex; align-items:center; gap:7px; min-width:0;

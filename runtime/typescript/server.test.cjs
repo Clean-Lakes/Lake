@@ -1043,6 +1043,22 @@ function fullAgentReply(request,mode,home){
 }
 
 function superReply(request, mode, home) {
+  const content = (message) => typeof message.content === "string" ? message.content : (message.content ?? []).map((part) => part.text ?? "").join("");
+  if(request.messages.some(message=>message.role==='system'&&content(message).includes("Give the task's outcome"))){
+    assert.equal((request.tools??[]).length,0);
+    const {reports}=JSON.parse(content(request.messages.findLast(message=>message.role==='user')));
+    if(mode==='super-single-conclusion'){
+      assert.equal(reports.length,1);
+      assert.match(reports[0].reply,/本次实际文件清单/);
+      return {content:'本次已核对工作区文件清单，具体结果见专员报告。'};
+    }
+    if(mode==='super-joint-contribution'){
+      assert.match(reports[0].reply,/已检查甲目录/);
+      assert.match(reports[1].reply,/已复核乙目录/);
+      return {content:'甲、乙两个目录均已完成本次核对。'};
+    }
+    return {content:reports.map(report=>report.reply).join('\n')};
+  }
   if (mode.startsWith("super-memory-recheck")) {
     if (request.tools.some(tool=>tool.function.name==="route_work")) return hostRetryReply(request,mode.endsWith("predecessor")?"predecessor":"followup",true);
     const plain=m=>typeof m.content==="string"?m.content:(m.content??[]).map(p=>p.text??"").join("");
@@ -1064,7 +1080,6 @@ function superReply(request, mode, home) {
     return hostRetryReply(request, mode.endsWith("predecessor") ? "predecessor" : "followup");
   let names = request.messages.flatMap((message) => (message.tool_calls ?? []).map((call) => call.function.name));
   const exposes = (name) => request.tools?.some((tool) => tool.function?.name === name);
-  const content = (message) => typeof message.content === "string" ? message.content : (message.content ?? []).map((part) => part.text ?? "").join("");
   const call = (name, input, id = name) => ({ tool_calls: [{ index: 0, id, type: "function", function: { name, arguments: JSON.stringify(input) } }] });
   const finish = (summary, id) => {
     const schema = request.tools.find((tool) => tool.function.name === "work_finish")?.function.parameters;
@@ -1083,13 +1098,6 @@ function superReply(request, mode, home) {
     return {content:'已派发给巡检专员。'};
   }
   if (mode === "super-joint-contribution") {
-    if(request.messages.some(message=>message.role==='system'&&content(message).includes('giving the outcome of a joint task'))){
-      assert.equal((request.tools??[]).length,0);
-      const input=request.messages.filter(message=>message.role==='user').map(content).join('\n');
-      assert.match(input,/已检查甲目录/);
-      assert.match(input,/已复核乙目录/);
-      return {content:'甲、乙两个目录均已完成本次核对。'};
-    }
     if (router) {
       const start = request.messages.findLastIndex(m => m.role === "user" && content(m).startsWith("[LAKE ADMITTED HUMAN EVENTS"));
       const event = JSON.parse(content(request.messages[start]).split("\n")[1])[0];
@@ -2821,6 +2829,28 @@ test("an agent report ends execution without certifying prose or invented eviden
   assert.equal(f.app.store.list("superDeliveries").length,1);
 });
 
+test("one delegated task gets a Lake conclusion bound to the original delivered report", async t=>{
+ const f=await fixture(t,'super-single-conclusion');
+ const path='/api/projects/'+f.project.id+'/superagent';
+ const {routerSessionId:pilot}=await f.api(path,'POST',{});
+ const session='/api/sessions/'+pilot;
+ await f.api(session+'/messages','POST',{text:'请专员检查当前项目文件。'},202);
+ const hasConclusion=snapshot=>snapshot.messages.some(message=>message.jointReport?.kind==='summary');
+ const done=await until(()=>f.api(session+'/snapshot'),hasConclusion);
+ const report=done.messages.find(message=>message.author?.kind==='specialist');
+ const summary=done.messages.find(message=>message.jointReport?.kind==='summary');
+ const user=done.messages.find(message=>message.role==='user');
+ assert.ok(report&&summary&&user);
+ assert.equal(report.replyToMessageId,user.id);
+ assert.equal(summary.replyToMessageId,user.id);
+ assert.equal(summary.jointReport.taskId,report.author.taskId);
+ assert.equal(summary.text,'本次已核对工作区文件清单，具体结果见专员报告。');
+ assert.ok(done.messages.indexOf(report)<done.messages.indexOf(summary));
+ await f.restart();
+ const restored=await f.api(session+'/snapshot');
+ assert.deepEqual(restored.messages.filter(message=>message.jointReport?.kind==='summary').map(message=>message.id),[summary.id]);
+});
+
 test("an incomplete Worker reports its current explanation once without claiming task acceptance", async (t) => {
   const f = await fixture(t, "super-incomplete-report"), project = await f.api(`/api/projects/${f.project.id}/superagent`, "POST", {});
   await f.api(`/api/sessions/${project.routerSessionId}/messages`, "POST", { text: "检查服务器的使用情况。" }, 202);
@@ -3747,7 +3777,7 @@ for (const entrance of ['followup','predecessor']) {
   assert.equal(f.app.store.list('superTaskPredecessors').length,0);
   const plain=m=>typeof m.content==='string'?m.content:(m.content??[]).map(p=>p.text??'').join('');
   const requests=f.requests.slice(offset);
-  const raw=requests.find(r=>r.tools.some(tool=>tool.function.name==='route_work')).messages
+  const raw=requests.find(r=>r.tools?.some(tool=>tool.function.name==='route_work')).messages
     .map(plain).findLast(text=>text.startsWith('[LAKE ADMITTED HUMAN EVENTS'));
   const context=JSON.parse(raw.split('[CURRENT CONVERSATION WORKING SET]\n')[1]);
   assert.equal(context.focus[0].task.id,taskId);
@@ -4149,7 +4179,7 @@ test('Pilot saves a random role model and real native Worker requests keep it af
   const state=await until(()=>f.api(`/api/projects/${f.project.id}/superagent`),s=>s.workers.length===attempt&&s.workers.every(w=>w.task.state==='completed'));
   await f.app.agents.wait(project.routerSessionId);
   const requests=f.requests.slice(before).filter(isIndependentWorkerRequest);assert.ok(requests.length);assert.ok(requests.every(request=>request.model===actualModel.name));
-  assert.ok(f.requests.slice(before).filter(request=>request.tools.some(tool=>tool.function.name==='route_work')).every(request=>request.model===other.name));
+  assert.ok(f.requests.slice(before).filter(request=>request.tools?.some(tool=>tool.function.name==='route_work')).every(request=>request.model===other.name));
   assert.equal(JSON.stringify(f.app.store.require('superRoles',role.id).execution),saved);
   assert.ok(state.workers.every(worker=>JSON.stringify(worker.execution.backend)===saved));
   assert.deepEqual(f.app.store.modelSelection(),{providerId:provider.id,modelId:other.id});
@@ -4177,12 +4207,12 @@ test('default resource delegation creates a missing specialist and reuses its st
  for(const row of done.workers){assert.notEqual(row.sessionId,project.routerSessionId);assert.equal(row.task.acceptanceState,"not_evaluated");assert.equal(row.task.reportedOutcome,"completed");}
  assert.equal(f.app.store.list('superAcceptance').length,0);
  assert.ok(f.app.store.list('superWorkers').every(w=>!w.inline));
- const routerRequests=f.requests.filter(r=>r.tools.some(t=>t.function.name==='route_work'));
+ const routerRequests=f.requests.filter(r=>r.tools?.some(t=>t.function.name==='route_work'));
  const contexts=routerRequests.map(r=>r.messages.findLast(m=>typeof m.content==='string'&&m.content.startsWith('[LAKE ADMITTED HUMAN EVENTS'))?.content)
    .filter(Boolean).map(raw=>JSON.parse(raw.split('[CURRENT CONVERSATION WORKING SET]\n')[1]));
  assert.ok(contexts.some(c=>!c.specialists.items.length));assert.ok(contexts.some(c=>c.specialists.items.length===1));
  assert.ok(contexts.every(c=>c.coordinationPolicy.resourceWork==='delegate_by_default'));
- assert.ok(f.requests.every(r=>!r.tools.some(t=>['work_begin','work_update'].includes(t.function.name))));
+ assert.ok(f.requests.every(r=>!r.tools?.some(t=>['work_begin','work_update'].includes(t.function.name))));
  assert.equal(f.app.store.list('superOperations').filter(o=>o.tool==='Bash'&&o.status==='succeeded').length,2);
 });
 test('Pilot executes native Bash on the current local resource with an empty automatic catalog snapshot', {skip:process.platform!=='darwin'},async t=>{

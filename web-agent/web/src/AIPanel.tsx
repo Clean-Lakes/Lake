@@ -9,7 +9,7 @@ import {pilotWorkerFailure} from './superPilotActivity';
 import type {SubscribePilotWorkerEvents} from './PilotWorkspace';
 import {PilotReportGroup} from './PilotReportGroup';
 import {PilotReportFoldScope} from './PilotReportFold';
-import {PilotSummaryReply} from './PilotSummaryReply';
+import {PilotSummaryReply,PilotTaskConclusion} from './PilotSummaryReply';
 import {pilotReportParticipants,pilotSpecialistCount,redundantJointReports,type PilotSpecialistParticipant} from './pilotReportGroups';
 import {hasTaskProcess,SpecialistProcessLink} from './SpecialistProcessLink';
 import {ReplyExecutionSource,TaskExecutionRecords} from './TaskExecutionRecords';
@@ -30,7 +30,7 @@ import {workerTranscriptCards,workerConversationTurns,isDeliveredWorkerInterim} 
 import {completedTurnInterimIds,isAssistantProse,trailingTurnReplyId} from './completedTurnProse';
 import {SettledReply} from './SettledReply';
 import {pilotReplyContinuations,replyRoleBreaks} from './replyGrouping';
-import {pilotHandoffInterimIds,pilotSummarySlots,recoveredRouteFailures,type PilotSummarySlot} from './routeDispatchPresentation';
+import {isTaskConclusion,pilotDelegationAcknowledgements,pilotHandoffInterimIds,pilotSummarySlots,recoveredRouteFailures,type PilotSummarySlot} from './routeDispatchPresentation';
 import {OperationOutcomes} from './OperationOutcomes';
 import {MessageText} from './MessageText';
 import {specialistReportMarkdown} from './assistantProse';
@@ -190,12 +190,12 @@ export function TranscriptMessage({
  const reportText=message.author?.kind==='specialist'&&!message.conversation?specialistReportMarkdown(replyText):replyText;
  const collapseProcess=!!activity&&foldSpecialistProcess&&!!reportText.trim();
  const steps=message.author?.rootTurnId&&message.specialistSteps?.rootTurnId===message.author.rootTurnId?message.specialistSteps:undefined;
- const renderHeader=(metadata?:ReactNode)=><>
-  {message.role==='assistant'&&<ReplyIdentity identity={assistantIdentity} author={message.author} showBackendName={message.codexActivity?.some(item=>item.kind!=='text')} onSpecialist={onSpecialist}
-   hidden={hideIdentity} continued={continued} motion={motion} nameMotion={nameMotion} metadata={metadata}/>}
-  {taskLabel&&<small className="pilot-specialist-task-label">{taskLabel}</small>}
-  {message.role==='assistant'&&<ReplyProcessHeader id={processHeaderId}/>}
- </>;
+ const renderHeader=(metadata?:ReactNode)=>message.role==='assistant'&&<ReplyProcessHeader id={processHeaderId}
+  inline={!message.author&&!hideIdentity&&!continued} renderIdentity={timing=><>
+   <ReplyIdentity identity={assistantIdentity} author={message.author} showBackendName={message.codexActivity?.some(item=>item.kind!=='text')} onSpecialist={onSpecialist}
+    hidden={hideIdentity} continued={continued} motion={motion} nameMotion={nameMotion} metadata={metadata??timing}/>
+   {taskLabel&&<small className="pilot-specialist-task-label">{taskLabel}</small>}
+  </>}/>;
  const specialistHeader=message.role==='assistant'&&message.author?.kind==='specialist'&&!hideIdentity&&!continued?renderHeader:undefined;
  const process=activity&&<SpecialistExecutionProcess key="process" items={activity} report={message} collapse={collapseProcess} onInspect={onInspectProcess} renderHeader={specialistHeader}>
    {steps?.steps.length?<SpecialistStepRecords progress={steps} activity={activity} reportText={message.text}/>:undefined}
@@ -328,6 +328,7 @@ function AITranscriptContent({ history,proseInChannel=false,pilotWorkspace,pilot
     {turns.map((turn, index) => {
       const canFoldPilotProcess=mode==='conversation'&&assistantIdentity?.pilot&&!(index===0&&before>0)&&!(turn===currentTurn&&(snapshot.ai?.pending||snapshot.ai?.question));
       const handoffInterim=canFoldPilotProcess?pilotHandoffInterimIds(turn):new Set<string>();
+      const delegation=canFoldPilotProcess?pilotDelegationAcknowledgements(turn):new Set<string>();
       const groups=mode==='conversation'?conversationDisplayGroups(sreConversationRoles(conversationTurnEntries(turn)),turn===currentTurn&&liveConversation,snapshot.resources):transcriptGroups(turn.filter(entry=>!isFileChangeCard(entry.card)&&activityEntry(entry))).map(entries=>({progress:false,entries}));
       const processGroups=mode==='conversation'?groups.filter(group=>group.progress):[];
       const activeReply=turn===currentTurn&&(!currentTiming||currentTiming.status==='running')?turn.filter(isAssistantProse).at(-1)?.id:undefined;
@@ -339,13 +340,18 @@ function AITranscriptContent({ history,proseInChannel=false,pilotWorkspace,pilot
         ?(pilotWorkspace?.conversations??snapshot.chatGroupRounds)?.filter(round=>round.projectId===snapshot.session.projectId&&round.sessionId===snapshot.session.id&&round.sourceMessageId===turn[0]!.id)??[]:[];
       const turnConversations=turnRounds.filter(round=>round.kind!=='task-summary');
       const summarySlots=mode==='conversation'&&assistantIdentity?.pilot?pilotSummarySlots(turn,turnRounds,!!canFoldPilotProcess):[];
-      const summaryById=new Map(summarySlots.map(slot=>[slot.id,slot]));
-      const summaryByAnchor=new Map(summarySlots.flatMap(slot=>slot.acknowledgement?[[slot.acknowledgement.id,slot] as const]:[]));
+      const dialogueSummaries=summarySlots.filter(slot=>!isTaskConclusion(slot));
+      const taskSummaries=summarySlots.filter(isTaskConclusion);
+      const taskSummaryIds=new Set(taskSummaries.map(slot=>slot.id));
+      const summaryById=new Map(dialogueSummaries.map(slot=>[slot.id,slot]));
+      const summaryByAnchor=new Map(dialogueSummaries.flatMap(slot=>slot.acknowledgement?[[slot.acknowledgement.id,slot] as const]:[]));
       const presentedReply=mode==='conversation'?trailingTurnReplyId(turn):undefined;
       const presentingReply=!!presentedReply&&(!completed||['running','completed'].includes(completed));
       const interimProse=mode==='conversation'&&!(index===0&&before>0)&&!(turn===currentTurn&&(snapshot.ai?.pending||snapshot.ai?.question))
         ?completedTurnInterimIds(turn,completed==='completed',presentedReply,executionEnded):new Set<string>();
       for(const id of handoffInterim)interimProse.add(id);
+      for(const id of delegation)interimProse.add(id);
+      for(const slot of taskSummaries)if(slot.acknowledgement)interimProse.add(slot.acknowledgement.id);
       for(const slot of summarySlots)for(const card of slot.acknowledgements?.slice(0,-1)??[])interimProse.add(card.id);
       for(const entry of turn)if(isDeliveredWorkerInterim(entry,projected.reported))interimProse.add(entry.id);
       const fallbackDiagnostic=turn.find(isCompactionFallbackEntry);
@@ -395,7 +401,9 @@ function AITranscriptContent({ history,proseInChannel=false,pilotWorkspace,pilot
       for(const slot of summarySlots)hiddenProse.add(slot.id);
       const continuations=mode==='conversation'&&assistantIdentity?.pilot?pilotReplyContinuations(turn,hiddenProse,hiddenProcess):new Set<string>();
       const roleBreaks=mode==='conversation'&&!hideReplyIdentity?replyRoleBreaks(turn,hiddenProse,hiddenProcess):new Set<string>();
-      const activeIdentity=activeReply&&continuations.has(activeReply)?turn.slice(0,turn.findIndex(entry=>entry.id===activeReply)).filter(entry=>isAssistantProse(entry)&&!hiddenProse.has(entry.id)&&!continuations.has(entry.id)).at(-1)?.id:activeReply;
+      const replyIdentityAnchor=(id:string)=>continuations.has(id)?turn.slice(0,turn.findIndex(entry=>entry.id===id))
+        .filter(entry=>isAssistantProse(entry)&&!hiddenProse.has(entry.id)&&!continuations.has(entry.id)).at(-1)?.id??id:id;
+      const activeIdentity=activeReply&&replyIdentityAnchor(activeReply);
       const activity=conversationActivity(snapshot.ai);
       const replyMotion=(id:string)=>id===activeIdentity?conversationAvatarMotion(activity):'idle';
       const renderGroup=({entries:group,progress,resource}:ConversationGroup,settledReply=false)=>{
@@ -422,10 +430,11 @@ function AITranscriptContent({ history,proseInChannel=false,pilotWorkspace,pilot
         const card=entry.card!;
         const freshText=connected&&turn===currentTurn&&!restoredText.current.has(card.id);
         const arrive=mode==='conversation'&&freshText&&isAssistantProse(entry)&&(completed==='running'||completed==='completed');
-        return <ReplyArrival key={entry.id} entryId={entry.id} continued={continuations.has(entry.id)} arrive={false}>{['text','message'].includes(card.type) && <>
-          <ReplyIdentity identity={assistantIdentity} hidden={hideReplyIdentity} continued={continuations.has(entry.id)} motion={replyMotion(entry.id)}/>
-          <ReplyProcessHeader id={entry.id}/>
-        </>}<Card card={card} animateInitial={freshText} arrive={arrive} onOpenPlans={onOpenPlans} onOpenMemory={onOpenMemory}
+        return <ReplyArrival key={entry.id} entryId={entry.id} continued={continuations.has(entry.id)} arrive={false}>
+          {['text','message'].includes(card.type)&&<ReplyProcessHeader id={entry.id} inline={!hideReplyIdentity&&!continuations.has(entry.id)}
+            renderIdentity={timing=><ReplyIdentity identity={assistantIdentity} hidden={hideReplyIdentity} continued={continuations.has(entry.id)}
+              motion={replyMotion(entry.id)} metadata={timing}/>}/>}
+          <Card card={card} animateInitial={freshText} arrive={arrive} onOpenPlans={onOpenPlans} onOpenMemory={onOpenMemory}
           replySessionId={settledReply?snapshot.session.id:undefined} replyAt={settledReply?timing?.finishedAt:undefined}/></ReplyArrival>;
       };
       const pilotLive=miniScope.live&&turn.some(entry=>entry.sre?.task.pilot);
@@ -450,7 +459,7 @@ function AITranscriptContent({ history,proseInChannel=false,pilotWorkspace,pilot
           :<Fragment key={canonicalGoalId}>{records}</Fragment>);
       }
       const hasPilotProcess=executionDetails.length>0||notices.length>0;
-      const hideConversationStatus=turnConversations.length>0&&!turnDispatchRows.length&&!canonicalGoalId&&!pilotTurnLive&&!hasPilotProcess;
+      const hideDialogueStatus=turnConversations.length>0&&!turnDispatchRows.length&&!canonicalGoalId&&!pilotTurnLive&&!hasPilotProcess;
       const visibleGroups=groups.filter(group=>!detailGroups.includes(group)&&!(proseInChannel&&group.entries.every(channelBody)));
       const dialogueGroups=new Set<ConversationGroup>();
       const dialogueReplies=new Map<string,SessionSnapshot['messages']>();
@@ -480,7 +489,7 @@ function AITranscriptContent({ history,proseInChannel=false,pilotWorkspace,pilot
         (roleWorkers.get(worker.roleId)?.size??0)>1?[[worker.id,worker.task.title] as const]:[]));
       const fold=reports.length>1&&!singleSpecialist&&!pilotTurnLive&&!collaborationLive&&specialistRowsSettled&&
         (!onPilotReportsPresented||turnDispatchRows.every(row=>row.finalReport&&presentedPilotReports?.has(row.finalReport.id)));
-      const lastMessage=reports.at(-1)??visibleGroups.at(-1)?.entries.at(-1)?.message;
+      const lastMessage=reports.at(-1)??visibleGroups.filter(group=>!taskSummaryIds.has(group.entries[0]!.id)).at(-1)?.entries.at(-1)?.message;
       const footerReport=lastMessage?.role==='assistant'&&snapshot.session.projectId&&hasTaskProcess(lastMessage.author)?lastMessage:undefined;
       const specialistReplies=(turnDispatchRows.length>0||savedReports.length>0)&&
         <PilotReportGroup members={participants} count={reports.length} fold={fold} connected={pilotConnected&&connected}>
@@ -498,11 +507,12 @@ function AITranscriptContent({ history,proseInChannel=false,pilotWorkspace,pilot
             assistantIdentity={assistantIdentity} onSpecialist={onSpecialist}
             foldSpecialistProcess={foldSpecialistProcess} onInspectProcess={onInspect}/>)}/>;
       }):undefined;
-      const replyGroups=visibleGroups.filter(group=>!dialogueGroups.has(group)&&!groupedReports.includes(group));
+      const replyGroups=visibleGroups.filter(group=>!dialogueGroups.has(group)&&!groupedReports.includes(group)&&!taskSummaryIds.has(group.entries[0]!.id));
       const finalEntry=replyGroups.flatMap(group=>group.entries).filter(isAssistantProse).at(-1);
-      const headerSlot=finalEntry?(summaryByAnchor.get(finalEntry.id)??summaryById.get(finalEntry.id)):summarySlots.at(-1);
+      const headerSlot=finalEntry?(summaryByAnchor.get(finalEntry.id)??summaryById.get(finalEntry.id)):dialogueSummaries.at(-1);
       const replyHeaderId=headerSlot?.acknowledgement?.id??headerSlot?.id??finalEntry?.id;
-      const hasPilotReplyAvatar=assistantIdentity?.pilot&&!hideReplyIdentity&&(summarySlots.length>0||replyGroups.some(({entries:[entry]})=>
+      const hideDelegationStatus=delegation.size>0&&!replyHeaderId&&(turnDispatchRows.length>0||!!footerReport);
+      const hasPilotReplyAvatar=assistantIdentity?.pilot&&!hideReplyIdentity&&(dialogueSummaries.length>0||replyGroups.some(({entries:[entry]})=>
         entry&&isAssistantProse(entry)&&!continuations.has(entry.id)));
       const placedSummaries=new Set<string>();
       const renderSummary=(slot:PilotSummarySlot)=>{
@@ -513,8 +523,9 @@ function AITranscriptContent({ history,proseInChannel=false,pilotWorkspace,pilot
         const arrive=slot.final?replyArrives(slot.final.id):connected&&!!slot.acknowledgement&&!restoredText.current.has(anchor);
         return <SettledReply key={slot.id} continued={continued} roleBreak={roleBreaks.has(anchor)}>
           <ReplyArrival entryId={anchor} arrive={false} continued={continued}>
-            <ReplyIdentity identity={assistantIdentity} hidden={hideReplyIdentity} continued={continued} motion={working?'working':summarizing?'still':'idle'} nameMotion={working}/>
-            <ReplyProcessHeader id={anchor}/>
+            <ReplyProcessHeader id={anchor} inline={!hideReplyIdentity&&!continued}
+              renderIdentity={timing=><ReplyIdentity identity={assistantIdentity} hidden={hideReplyIdentity} continued={continued}
+                motion={working?'working':summarizing?'still':'idle'} nameMotion={working} metadata={timing}/>}/>
             <PilotSummaryReply slot={slot} connected={connected&&pilotConnected} subscribe={subscribeWorkerEvents} arrive={arrive} showReplyActions={replyHeaderId===anchor}/>
           </ReplyArrival>
         </SettledReply>;
@@ -526,15 +537,27 @@ function AITranscriptContent({ history,proseInChannel=false,pilotWorkspace,pilot
         const settledReply=entryId===finalEntry?.id&&(!!finalEntry.message||executionEnded||finalEntry.card?.status!=='running'&&!(turn===currentTurn&&liveConversation));
         return [mode==='conversation'&&group.entries.every(isAssistantProse)?<SettledReply key={entryId} roleBreak={roleBreaks.has(entryId)} continued={continuations.has(entryId)}>{renderGroup(group,settledReply)}</SettledReply>:renderGroup(group)];
       });
-      for(const slot of summarySlots)if(!placedSummaries.has(slot.id))replyContent.push(renderSummary(slot));
+      for(const slot of dialogueSummaries)if(!placedSummaries.has(slot.id))replyContent.push(renderSummary(slot));
+      const conclusions=taskSummaries.filter(slot=>slot.final||specialistRowsSettled).map(slot=>
+        <PilotTaskConclusion key={slot.id} slot={slot} connected={connected&&pilotConnected} subscribe={subscribeWorkerEvents}
+          arrive={!!slot.final&&replyArrives(slot.final.id)} renderReply={(body,working)=>
+            <SettledReply roleBreak={!!(specialistReplies||collaboration)}>
+              <ReplyArrival entryId={slot.id} arrive={false}>
+                <ReplyIdentity identity={assistantIdentity} hidden={hideReplyIdentity}
+                  motion={working?'working':!slot.final&&slot.round?.state==='summarizing'?'still':'idle'} nameMotion={working}/>
+                {body}
+              </ReplyArrival>
+            </SettledReply>}/>);
       return <ReplyReferenceScope key={turn[0]!.id} cards={turn.flatMap(entry => entry.card ? [entry.card] : [])}><div className="ai-turn" id={conversationTurnId(snapshot.session.id, turn[0]!.id)}>
       {mode==='conversation'&&turn.filter(entry=>entry.message?.role==='user').map(entry=><TranscriptMessage key={entry.id} sessionId={snapshot.session.id} message={entry.message!} resources={snapshot.resources} assistantIdentity={assistantIdentity} onSpecialist={onSpecialist} hideIdentity={hideReplyIdentity} arrive={entry.message!.id===latestUser?.id&&!restoredMessageIds.current.has(entry.message!.id)}/>)}
       {mode==='activity'&&<ReplyDuration assistantIdentity={assistantIdentity} {...timingProps}/>}
       {mode==='conversation'?<TurnExecutionDetails {...timingProps}
         assistantIdentity={assistantIdentity} showThinkingAvatar={!hasPilotReplyAvatar}
-        presentingReply={presentingReply} hideStatus={hideConversationStatus} hideLive={turn.some(entry=>entry.sre?.task.pilot)}
+        presentingReply={presentingReply} hideStatus={hideDialogueStatus||hideDelegationStatus} hideLive={turn.some(entry=>entry.sre?.task.pilot)}
         processNotices={pilotLive?undefined:notices} details={pilotLive?[]:executionDetails} onInspect={onInspect}
-        footerReportId={footerReport?.id} replyHeaderId={replyHeaderId} specialistReplies={specialistReplies} collaboration={collaboration}
+        footerReportId={footerReport?.id} coordinationWorkerId={hideDelegationStatus&&turnDispatchRows.length===1?turnDispatchRows[0]!.worker.id:undefined}
+        replyHeaderId={replyHeaderId&&replyIdentityAnchor(replyHeaderId)} specialistReplies={specialistReplies}
+        collaboration={collaboration} conclusions={conclusions}
       >{replyContent}</TurnExecutionDetails>:replyContent}
       <FileChanges live={turn===currentTurn&&(currentTiming?currentTiming.status==='running':liveConversation)} deferUntilEnd={mode==='conversation'} cards={turn.flatMap(entry => entry.card && (entry.card.type === "diff" || entry.card.type === "operation" && ["write", "edit", "multi_edit", "append", "delete"].includes(entry.card.title || "")) ? [entry.card] : [])} resources={snapshot.resources ?? []} partial={index === 0 && before > 0}/>
       <TaskProgress cards={turn.flatMap(entry => entry.card ? [entry.card] : [])} executionId={snapshot.superagent?.task.executionGoalId??snapshot.superagent?.task.taskId} legacyTurn historical={!liveConversation || (!!snapshot.superagent?.task && !hasCurrentTaskProgress(snapshot.superagent.task.state)) || turn!==(latestUser?currentTurn:turns.at(-1))}/>

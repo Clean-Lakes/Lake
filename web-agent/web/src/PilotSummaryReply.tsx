@@ -1,4 +1,4 @@
-import {useEffect,useRef,useState} from 'react';
+import {useEffect,useRef,useState,type ReactNode} from 'react';
 import {AssistantMarkdown} from './AssistantMarkdown';
 import {ReplyActions} from './ReplyActions';
 import type {SubscribePilotWorkerEvents} from './PilotWorkspace';
@@ -60,4 +60,20 @@ export function PilotSummaryReply({slot,connected,subscribe,arrive=false,showRep
    animateInitial={summary&&reveal} finishPending={connected&&summary&&!active} arrive={connected&&arrive&&!reveal}/>
   {showReplyActions&&summary&&slot.final&&<ReplyActions sessionId={slot.final.sessionId} id={slot.final.id} text={slot.final.text} createdAt={slot.final.createdAt}/>}
  </div>;
+}
+
+export function PilotTaskConclusion({slot,connected,subscribe,arrive,renderReply}:{
+ slot:PilotSummarySlot;connected:boolean;subscribe?:SubscribePilotWorkerEvents;arrive:boolean;
+ renderReply:(body:ReactNode,working:boolean)=>ReactNode;
+}){
+ const working=connected&&!slot.final&&slot.round?.state==='summarizing';
+ const preview=useSummaryPreview(slot,working,subscribe);
+ const text=slot.final?.text??preview;
+ if(!text)return null;
+ if(slot.final?.jointReport?.kind==='notice')return renderReply(<p className="execution-detail-note" role="status">{text}</p>,false);
+ return renderReply(<div className="ai-card ai-message" data-pilot-summary={slot.id}>
+  <SummaryProse text={text} working={working} reveal={working} animateInitial={working}
+   finishPending={connected&&!working} arrive={connected&&(working||arrive)}/>
+  {slot.final&&<ReplyActions sessionId={slot.final.sessionId} id={slot.final.id} text={slot.final.text} createdAt={slot.final.createdAt}/>}
+ </div>,working);
 }

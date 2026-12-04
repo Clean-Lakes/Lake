@@ -179,7 +179,7 @@ test('HTTP-inserted dispatch forwarding bridges only its exact successful receip
  cards.unshift(bound({id:'earlier-card',type:'message',status:'completed',content:'前一轮的回复',at:'2026-11-05T00:01:00Z'},'earlier-root'));
  const html=handoffHTML(snapshot),main=mainReply(html);
  assert.ok(!main.includes('我安排重新检查运行时长。')&&!html.includes('内部转发'));
- assert.ok(main.includes('已安排重新检查运行时长。')&&html.includes('我安排重新检查运行时长。'));
+ assert.ok(!main.includes('已安排重新检查运行时长。')&&html.includes('已安排重新检查运行时长。')&&html.includes('我安排重新检查运行时长。'));
  const entries=orderedTranscript(snapshot,cards,0).filter(entry=>entry.id!=='earlier');
  assert.deepEqual([...pilotHandoffInterimIds(entries)],['before']);
  for(const changed of [{id:'other'},{sourceMessageId:'other'},{workerId:'other'},{taskId:'other'},{action:'followup'}]){
@@ -235,14 +235,14 @@ test('a finished Ops handoff archives the pre-check narration through the exact 
   {id:'joint-conclusion',sessionId:'pilot',role:'assistant',text:'两个样例均完成核对。',createdAt:at(10),replyToMessageId:'user',
    jointReport:{taskId:'task',reportId:'result',kind:'summary'}}]};
  const result=handoffHTML(summarized),main=mainReply(result);
- assert.match(main,/data-conversation-entry="after"[^>]+>[\s\S]*两个样例均完成核对。/);
+ assert.match(main,/data-conversation-entry="joint-conclusion"[^>]+>[\s\S]*两个样例均完成核对。/);
  assert.doesNotMatch(main,new RegExp(acknowledgement));
  assert.equal((result.match(/两个样例均完成核对。/g)??[]).length,1);
  assert.ok(result.indexOf('两个样例均完成核对。')<result.indexOf('另一项检查'));
  const reports=main.match(/class="pilot-report-toggle" aria-expanded="false" aria-controls="([^"]+)"/);
  assert.ok(reports);
  assert.ok(result.includes(`id="${reports[1]}" class="pilot-report-body" aria-hidden="true" inert=""`));
- assert.ok(main.indexOf('两个样例均完成核对。')<main.indexOf('2 份专员报告'));
+ assert.ok(main.indexOf('2 份专员报告')<main.indexOf('两个样例均完成核对。'));
  assert.ok(result.includes(acknowledgement));
 });
 

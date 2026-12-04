@@ -50,7 +50,7 @@ test('thinking avatar and newest visible sender group animate; historical replie
  assert.match(thinking,/data-motion="working"/);
 });
 
-test('synthesis animates the existing Pilot identity only in the originating turn',()=>{
+test('task synthesis animates Lake only after its first text and in the originating turn',()=>{
  const at=(second:number)=>new Date(Date.UTC(2026,10,4,0,0,second)).toISOString();
  const snapshot={session:{id:'pilot',title:'Pilot',projectId:'p',workspaceRole:'router',status:'completed'},resources:[],actions:[],evidence:[],
   messages:[
@@ -66,14 +66,15 @@ test('synthesis animates the existing Pilot identity only in the originating tur
  } as SessionSnapshot;
  const round:SpecialistConversation={id:'round',kind:'task-summary',projectId:'p',sessionId:'pilot',sourceMessageId:'source',
   state:'summarizing',title:'复测结论',createdAt:at(3),deadlineAt:at(30),summaryRequested:true,members:[]};
- const render=(change:Partial<SpecialistConversation>={},pilotConnected=true)=>{
+ const render=(change:Partial<SpecialistConversation>={},pilotConnected=true,hasPreview=true)=>{
   const current={...round,...change},task=current.kind==='task-summary';
   const assignments=['db','ops'].map(roleId=>({roleId,workerId:roleId+'-worker',sessionId:roleId+'-session',dispatch:{state:'queued'}}));
   const operation={id:'route',type:'operation',status:'completed',at:at(1),title:task?'route_work':'convene_specialists',
    content:JSON.stringify(task?{eventId:'event',partKey:'check',action:'create',taskId:'task',assignments}:current),
    data:{...snapshot.ai!.cards[0]!.data as object,arguments:{event_id:'event',part_key:'check',action:'create',role_ids:['db','ops']}}};
   const pilotWorkspace:SuperWorkspace={active:true,project:{projectId:'p',routerSessionId:'pilot',version:1},workers:[],
-   conversations:[{...current,summary:{id:'conclusion',taskId:task?'task':undefined}}]};
+   conversations:[{...current,summary:{id:'conclusion',taskId:task?'task':undefined,
+    preview:task&&current.state==='summarizing'&&hasPreview?{seq:24,text:'已从报告核对状态。'}:undefined}}]};
   const view={...snapshot,ai:{...snapshot.ai!,cards:[operation,...snapshot.ai!.cards]}};
   return renderToStaticMarkup(createElement(AITranscript,{snapshot:view,pilotWorkspace,pilotConnected,assistantIdentity:{name:'Pilot',pilot:true}}));
  };
@@ -81,8 +82,11 @@ test('synthesis animates the existing Pilot identity only in the originating tur
   const html=render({kind});
   assert.equal((html.match(/data-motion="working"/g)??[]).length,1);
   assert.equal((html.match(/data-live-motion="active"/g)??[]).length,2);
-  assert.match(html,/data-conversation-entry="handoff"[^>]*><div class="response-identity"><span[^>]+><span[^>]+data-motion="working"/);
+  const entry=kind?'conclusion':'handoff';
+  assert.match(html,new RegExp(`data-conversation-entry="${entry}"[^>]*><div class="response-identity"><span[^>]+><span[^>]+data-motion="working"`));
+  if(kind)assert.ok(html.indexOf('已完成核对。')<html.indexOf('data-conversation-entry="conclusion"'));
  }
+ assert.doesNotMatch(render({},true,false),/data-pilot-summary|data-motion="working"/);
  for(const change of [{state:'queued'},{state:'completed'},{state:'failed'},{state:'cancelled'},
   {sourceMessageId:'missing'},{sessionId:'other-session'},{projectId:'other-project'}] as const){
   assert.doesNotMatch(render(change),/data-motion="working"|data-live-motion="active"/);
