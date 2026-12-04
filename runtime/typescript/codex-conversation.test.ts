@@ -8,7 +8,7 @@ import {captureSpecialistActivity,specialistClosingMessages,legacyCommandBodies}
 import {specialistActivity} from '../../web-agent/shared/codex-activity';
 import type {AICard,AIView} from '../../web-agent/shared/contracts';
 import type {ExternalRun,ExternalEvent} from './acp/types';
-import {commitSpecialistSteps,specialistChecklistResult} from './specialist-steps';
+import {commitSpecialistSteps,recordSpecialistReplyPhase,specialistChecklistResult} from './specialist-steps';
 
 const at='2026-11-25T01:00:00Z';
 const run={id:'run',purpose:'worker',agent:'codex',taskId:'task',rootTurnId:'root'} as ExternalRun;
@@ -21,8 +21,15 @@ test('saved steps are stable through progress updates and receipts stay with the
  const view={rootTurnId:'root'} as AIView;
  assert.equal(commitSpecialistSteps(view,{...plan,rootTurnId:'old'}),undefined);
  assert.equal(commitSpecialistSteps(view,plan),plan);
+ assert.equal(view.specialistReplyPhase?.phase,'working');
+ recordSpecialistReplyPhase(view,'task','root','writing');
  assert.equal(commitSpecialistSteps(view,{...plan,steps:structuredClone(steps)}),undefined);
  assert.equal(commitSpecialistSteps(view,{...plan,source:'plan',steps:[]}),undefined);
+ const pending={id:'next-step',title:'核对样例结果',status:'pending' as const};
+ assert.ok(commitSpecialistSteps(view,{...plan,steps:[...steps,pending]}));
+ assert.equal(view.specialistReplyPhase?.phase,'writing','updating the same checklist does not bring back the step');
+ recordSpecialistReplyPhase(view,'task','old','working');
+ assert.equal(view.specialistReplyPhase?.phase,'writing');
  const file=operation();
  const receipt:ExternalEvent={kind:'tool',callId:'first',status:'running',displayKind:'read',detail:'today.json',sequence:1,at};
  captureSpecialistActivity(run,receipt,file,steps[0]!.id);
@@ -33,6 +40,8 @@ test('saved steps are stable through progress updates and receipts stay with the
  const finished=captureSpecialistActivity(run,{...receipt,kind:'tool_update',status:'completed',sequence:2},file,'next-step')?.codexItem;
  assert.ok(finished&&finished.kind!=='text');
  assert.equal(finished.stepId,steps[0]!.id);
+ assert.ok(commitSpecialistSteps(view,{...plan,steps:[...complete,{...pending,status:'in_progress'}]}));
+ assert.equal(view.specialistReplyPhase?.phase,'working','a distinct step can resume after a public update');
 });
 test('only messages first spoken after a successful work_finish belong to the report handoff',()=>{
  const text=(publicTextId:string):ExternalEvent=>({kind:'text',publicTextId,sequence:1,at});

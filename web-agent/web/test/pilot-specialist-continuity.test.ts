@@ -68,6 +68,12 @@ test('an active specialist has a real opening stage before the first tool even w
  const spoken=html(row,state);
  assert.doesNotMatch(spoken,/pilot-specialist-opening-stage/);
  assert.match(spoken,/主机已找到.*正在查询过去一小时的服务器指标/s);
+ state.ai!.specialistReplyPhase={taskId:row.worker.task.executionGoalId!,rootTurnId:root!,phase:'writing'};
+ const writing=html(row,state);
+ assert.match(writing,/主机已找到/);
+ assert.doesNotMatch(writing,/正在查询过去一小时的服务器指标/,'the live draft takes over while the last checklist item is still in progress');
+ assert.match(html(row,{...state,ai:{...state.ai!,specialistReplyPhase:{...state.ai!.specialistReplyPhase,taskId:'other'}}}),
+  /正在查询过去一小时的服务器指标/,'another task cannot retire this step');
 });
 
 test('both specialist surfaces keep one animal on the latest Codex prose through a tool call',()=>{

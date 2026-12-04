@@ -1,5 +1,6 @@
 import {specialistActivity,type CodexActivityItem} from '../../web-agent/shared/codex-activity';
 import {specialistStepsForTurn,type SpecialistSteps} from '../../web-agent/shared/specialist-steps';
+import {commitSpecialistSteps} from './specialist-steps';
 import {redactModelValue} from "./model-errors";
 import type {PilotConfiguration} from "./pilot-configuration";
 import {pilotConfigurationToolNames} from "./configuration-tool-names";
@@ -3245,7 +3246,11 @@ export class LakeSuperagent implements AgentHost {
     if (!worker) return;
     const goal = this.ledger.get(worker.taskId), view = this.store.view(sessionId);
     view.workGoals = [this.publicGoal(goal)];
-    if(!worker.inline)view.specialistSteps=this.publicTaskSteps(goal,view);
+    if(!worker.inline){
+      const progress=this.publicTaskSteps(goal,view);
+      if(progress&&progress!==view.specialistSteps)commitSpecialistSteps(view,progress);
+      if(!progress)view.specialistSteps=undefined;
+    }
     this.store.put("views", sessionId, view);
     const project = this.store.require<SuperProject>("superProjects", worker.projectId);
     // A text delta is already delivered on the subscribed Worker stream. The

@@ -2,8 +2,9 @@ import {pilotConfigurationToolNames} from './configuration-tool-names';
 import {externalExecutionName,isExternalAgentId} from '../../web-agent/shared/external-agents';
 import {captureSpecialistActivity} from './codex-conversation';
 import {externalReplyTextUpdate,externalToolProgressUpdate} from './external-reply-events';
-import {commitSpecialistSteps,specialistChecklistResult} from './specialist-steps';
+import {commitSpecialistSteps,recordSpecialistReplyPhase,specialistChecklistResult} from './specialist-steps';
 import {currentSpecialistStep,specialistStepsForTurn} from '../../web-agent/shared/specialist-steps';
+import type {CodexActivityItem} from '../../web-agent/shared/codex-activity';
 import {prepareSessionArchive} from "./session-archive";
 import {finalReportBoundary} from "./final-report";
 import {messageReferences, type MessageInput} from "./message-input";
@@ -57,6 +58,7 @@ connectAgentToolCatalog(builtInTools);
 import type { LakeMemory, NativeMemoryWork } from "./memory";
 import {LakeExternalAgents} from './acp/service';
 import {externalAgentIds,externalControlTools} from './acp/catalog';
+import {codexToolDetail} from './acp/codex-activity';
 import type {ExternalActor,ExternalRun,ExternalEvent,ExternalResult} from './acp/types';
 
 class ExternalWorkerFailure extends HttpError {
@@ -74,6 +76,8 @@ type Live = {
   children?: { registry: InMemoryRuntimeTaskRegistry; active: () => boolean; cancel: () => Promise<void> };
 };
 const nativeControlTools = new Set(["Agent", "Task", "TaskOutput", "TaskStop", "SendMessage"]);
+const specialistReplyControlTools = new Set([...nativeControlTools,"TodoRead","ToolSearch","LocalToolSearch","DeferredToolCall",
+  "AskUserQuestion","ask_user_question","EnterPlanMode","ExitPlanMode"]);
 const childForbiddenTools = new Set([...pilotConfigurationToolNames,...nativeControlTools, "work_begin", "work_update", "work_finish", "work_wait", "recall_task_context", "recall_memory", "route_work", "manage_specialist", "create_chat_group", "ask_user_question", "EnterPlanMode", "ExitPlanMode"]);
 function guardedRegistry(transform:(entry:ToolEntry)=>ToolEntry){
   const base=createToolRegistry(),wrapped=new WeakSet<ToolEntry>();
@@ -159,7 +163,14 @@ export class LakeAgents {
       external_events:run.events.filter(item=>item.kind==='tool'||item.kind==='tool_update').slice(-16),
       ...(externalToolUpdate&&{external_tool_progress:externalToolUpdate.progress})};
     const step=currentSpecialistStep(specialistStepsForTurn(view.specialistSteps,run.taskId,run.rootTurnId));
+    const previousItems=(card.data as {codex_activity?:CodexActivityItem[]}).codex_activity;
     const activity=captureSpecialistActivity(run,event,card,step?.id);
+    const item=activity?.codexItem,previous=previousItems?.find(entry=>entry.id===item?.id);
+    if(item?.kind==='text'&&item.text.trim()&&(previous?.kind!=='text'||previous.text.trim()!==item.text.trim()))
+      recordSpecialistReplyPhase(view,run.taskId,run.rootTurnId,'writing');
+    else if(item&&item.kind!=='text'&&item.kind!=='task'&&event.kind==='tool'&&item.status==='running'&&!previous&&
+      !specialistReplyControlTools.has(event.title??''))
+      recordSpecialistReplyPhase(view,run.taskId,run.rootTurnId,'working');
     this.update(sessionId,view,activity?{textUpdate:activity,...(externalToolUpdate&&{externalToolUpdate})}:externalToolUpdate?{externalToolUpdate}:
       externalReplyTextUpdate(run,event,{...card,content:this.redact(card.content??'')},rootTurnId));
   }
@@ -232,7 +243,9 @@ export class LakeAgents {
               ? "completed"
               : "idle";
     this.store.put("sessions", sessionId, session);
-    this.publishSessionChange(sessionId,extra);
+    const phase=view.specialistReplyPhase;
+    this.publishSessionChange(sessionId,phase&&phase.rootTurnId===view.rootTurnId&&(extra.textUpdate||extra.externalToolUpdate||extra.specialistSteps)
+      ? {...extra,specialistReplyPhase:phase}:extra);
   }
   private publishSessionChange(sessionId:string,extra:Partial<SessionEvent>={}) {
     const event=this.store.event(sessionId, "session", extra);
@@ -266,6 +279,7 @@ export class LakeAgents {
       case "turn_started":
         this.toolActivity.clear(sessionId);
         view.rootTurnId = String(event.turnId ?? id());
+        view.specialistReplyPhase = undefined;
         view.status = "running";
         view.turnStartedAt = now();
         break;
@@ -283,6 +297,10 @@ export class LakeAgents {
         );
         const card = this.card(view, key, type);
         card.content += String(payload.delta);
+        if(type==='message'&&String(payload.delta).trim()&&this.store.session(sessionId).workspaceRole==='worker'){
+          const data=card.data as {taskId?:string;root_turn_id?:string}|undefined;
+          recordSpecialistReplyPhase(view,data?.taskId,String(event.turnId??data?.root_turn_id??''),'writing');
+        }
         extra = {
           textUpdate: {
             target: "card",
@@ -312,15 +330,19 @@ export class LakeAgents {
         card.data = { ...(card.data&&typeof card.data==='object'?card.data:{}), call_id: callId, arguments: call.input, ...(nativeControlTools.has(String(call.name ?? call.toolName)) ? { source: "native_subagent_control" } : {}) };
         break;
       }
-      case "tool_call_started":
-        this.toolActivity.start(sessionId, String(payload.toolCallId), String(payload.toolName ?? ""), now());
-        this.card(
-          view,
-          String(payload.toolCallId),
-          "operation",
-          String(payload.toolName ?? "工具"),
-        ).status = "running";
+      case "tool_call_started": {
+        const callId=String(payload.toolCallId),name=String(payload.toolName??'');
+        this.toolActivity.start(sessionId,callId,name,now());
+        const card=this.card(view,callId,'operation',name||'工具');
+        const data=card.data as {taskId?:string;root_turn_id?:string;toolStarted?:boolean}|undefined;
+        if(data?.taskId&&!data.toolStarted&&card.status==='running'&&this.store.session(sessionId).workspaceRole==='worker'){
+          const detail=name&&!specialistReplyControlTools.has(name)?codexToolDetail({type:'mcpToolCall',tool:name}):undefined;
+          if(detail&&detail.displayKind!=='task')recordSpecialistReplyPhase(view,data.taskId,String(event.turnId??data.root_turn_id??''),'working');
+          card.data={...data,toolStarted:true};
+        }
+        card.status = "running";
         break;
+      }
       case "tool_call_result": {
         this.toolActivity.finish(sessionId, String(payload.toolCallId));
         const card = this.card(view, String(payload.toolCallId), "operation");

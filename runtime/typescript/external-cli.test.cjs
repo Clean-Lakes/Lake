@@ -24,7 +24,7 @@ const localClaude=agent==='claude-code'&&!process.env.ANTHROPIC_API_KEY&&!proces
 assert.equal(process.env.HOME.startsWith(process.cwd()+'/'),!localClaude);
 assert.ok(!process.env.LAKE_TEST_PARENT_ENV);
 let sequence=0;
-async function submitReport(rpc){
+async function submitReport(rpc,emitDraft){
  const tools=(await rpc('tools/list',{})).tools;
  for(const name of ['TodoWrite','work_finish'])assert.ok(tools.some(tool=>tool.name===name),name);
  const writeTodos=todos=>rpc('tools/call',{name:'TodoWrite',arguments:{todos}});
@@ -36,11 +36,12 @@ async function submitReport(rpc){
  assert.ok(!(await writeTodos([running,second])).isError);
  assert.ok(!(await writeTodos([running,second])).isError);
  assert.ok(!(await rpc('tools/call',{name:'list_assets',arguments:{query:'isolated-fixture'}})).isError);
- assert.ok(!(await writeTodos([{...first,status:'completed'},second])).isError);
+ assert.ok(!(await writeTodos([{...first,status:'completed'},emitDraft?{...second,status:'in_progress'}:second])).isError);
+ emitDraft?.();
  const result=await rpc('tools/call',{name:'work_finish',arguments:{summary:'ISOLATED_CLI_REPORT',outcome:'completed'}});
  assert.ok(result&&!result.isError);
 }
-async function reportViaBridge(mcp){
+async function reportViaBridge(mcp,emitDraft){
  assert.ok(mcp);
  if(mcp.serverUrl){
   assert.equal(new URL(mcp.serverUrl).hostname,'127.0.0.1');
@@ -50,7 +51,7 @@ async function reportViaBridge(mcp){
     body:JSON.stringify({jsonrpc:'2.0',id:++sequence,method,params})});
    assert.equal(response.status,200);return (await response.json()).result;
   };
-  await submitReport(rpc);
+  await submitReport(rpc,emitDraft);
   return;
  }
  const child=spawn(mcp.command,mcp.args,{stdio:['pipe','pipe','inherit']});
@@ -65,7 +66,7 @@ async function reportViaBridge(mcp){
  try{
   await rpc('initialize',{protocolVersion:'2025-11-25',capabilities:{},clientInfo:{name:'cli-fixture',version:'1'}});
   child.stdin.write(JSON.stringify({jsonrpc:'2.0',method:'notifications/initialized'})+'\n');
-  await submitReport(rpc);
+  await submitReport(rpc,emitDraft);
  }finally{child.stdin.end();child.kill();}
 }
 
@@ -110,11 +111,12 @@ if(agent==='claude-code'){
    await result.body.cancel();
   }
   send({type:'system',subtype:'init',session_id,model});
-  await reportViaBridge(mcp.lake);
   const message={id:'report',model,usage:{input_tokens:12,cache_read_input_tokens:3000,cache_creation_input_tokens:128}};
-  send({type:'stream_event',session_id,event:{type:'message_start',message}});
-  for(const text of ['ISOLATED_','CLI_REPORT'])send({type:'stream_event',session_id,event:{type:'content_block_delta',delta:{type:'text_delta',text}}});
-  send({type:'assistant',session_id,message:{...message,content:[{type:'text',text:'ISOLATED_CLI_REPORT'}],usage:{...message.usage,output_tokens:4}}});
+  await reportViaBridge(mcp.lake,()=>{
+   send({type:'stream_event',session_id,event:{type:'message_start',message}});
+   for(const text of ['ISOLATED_','CLI_REPORT'])send({type:'stream_event',session_id,event:{type:'content_block_delta',delta:{type:'text_delta',text}}});
+   send({type:'assistant',session_id,message:{...message,content:[{type:'text',text:'ISOLATED_CLI_REPORT'}],usage:{...message.usage,output_tokens:4}}});
+  });
   send({type:'result',session_id,subtype:'success',usage:{input_tokens:3,output_tokens:5},modelUsage:{'other-model':{contextWindow:100000},[model]:{contextWindow:8000}}});
  });
 }else{
@@ -224,6 +226,15 @@ test('CLI profiles bind specialists, dispatch through the private bridge, and pu
  const web=join(home,'web');await mkdir(web);await writeFile(join(web,'index.html'),'fixture');
  const app=await startLakeServer({home,data:join(home,'data'),port:0,staticRoot:web});
  t.after(async()=>{await app.close();await rm(home,{recursive:true,force:true});});
+ const published=app.agents.publish;
+ const draftFrames=[];
+ t.mock.method(app.agents,'publish',event=>{
+  if(event.textUpdate?.codexItem?.kind==='text'&&event.textUpdate.codexItem.text==='ISOLATED_'){
+   const view=app.store.view(event.sessionId);
+   draftFrames.push({sessionId:event.sessionId,phase:event.specialistReplyPhase,steps:view.specialistSteps?.steps.map(step=>step.status)});
+  }
+  published(event);
+ });
  const realFetch=globalThis.fetch;
  const claudeModels=['claude-test-model','claude-test-alt'];
  let catalogReads=0;
@@ -305,7 +316,13 @@ test('CLI profiles bind specialists, dispatch through the private bridge, and pu
   const changes=[
    ['查看样例目录','pending',true],['核对样例记录','pending',true],
    ['查看样例目录','in_progress',false],['查看样例目录','completed',false],
+   ...(!agy?[['核对样例记录','in_progress',false]]:[]),
   ];
+  if(!agy){
+   const phase={taskId:run.taskId,rootTurnId:run.rootTurnId,phase:'writing'};
+   assert.deepEqual(draftFrames.find(frame=>frame.sessionId===run.sessionId),{sessionId:run.sessionId,phase,steps:['completed','in_progress']});
+   assert.deepEqual(taskDetail.ai.specialistReplyPhase,phase,'a refreshed view still knows the specialist is writing');
+  }
   const todoEvents=run.events.filter(event=>event.title==='TodoWrite'&&event.displayKind==='task');
   assert.deepEqual(todoEvents.filter(event=>event.taskState).map(event=>[event.detail,event.taskState,!!event.createdTask]),changes);
   assert.deepEqual(todoEvents.filter(event=>!event.taskState).map(event=>event.status),['failed']);

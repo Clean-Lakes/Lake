@@ -3,7 +3,7 @@ import './readme-workbench';
 import '../../src/assistantProse.css';
 import type {AIView, Message, SessionEvent, SessionSnapshot, SpecialistConversation, SuperWorker, SuperWorkspace} from '../../../shared/contracts';
 import {updateCodexActivity,type CodexActivityItem} from '../../../shared/codex-activity';
-import type {SpecialistSteps} from '../../../shared/specialist-steps';
+import type {SpecialistReplyPhase,SpecialistSteps} from '../../../shared/specialist-steps';
 
 const router = 'demo-session-0', project = 'demo-project';
 const baseFetch = window.fetch.bind(window);
@@ -28,6 +28,7 @@ const streams = new Set<FixtureStream>();
 const workerText=new Map<string,string>();
 let codexItems:CodexActivityItem[]=[];
 let taskSteps:SpecialistSteps|undefined;
+let replyPhase:SpecialistReplyPhase|undefined;
 let workerSnapshotReads=0,pilotSnapshotReads=0;
 let summaryPreview:{seq:number;text:string}|undefined;
 
@@ -116,7 +117,10 @@ function snapshot(base: SessionSnapshot, worker?: SuperWorker): SessionSnapshot 
   if(ai&&worker&&replyMotion)ai.cards=[{id:'codex-run',type:'operation',status:'running',at:at(300),data:{
     root_turn_id:root,taskId:worker.id,source:'external_agent',external_agent:'codex',external_run_id:'codex-run',codex_activity:codexItems,
   }}];
-  if(ai&&worker&&stepsFlow)ai.specialistSteps=taskSteps;
+  if(ai&&worker&&stepsFlow){
+    ai.specialistSteps=taskSteps;
+    ai.specialistReplyPhase=replyPhase;
+  }
   if(ai)ai.totalCards=ai.cards.length;
   return {...base, cursor, messages, ai, superagent:worker?{roleId:worker.roleId, task:worker.task} as SessionSnapshot['superagent']:undefined,
     session:{...base.session,id:worker?.sessionId??router,projectId:project,title:worker?.roleName??'Pilot',workspaceRole:worker?'worker':'router',status:active?'investigating':'completed'},
@@ -201,11 +205,12 @@ Object.assign(window,{pilotOutputQA:{transport(){
   taskSteps={taskId:worker.id,rootTurnId:`stage-root-${worker.id}`,source:'checklist',steps};
   const event:SessionEvent={sessionId:worker.sessionId,seq:++cursor,type:'specialist',createdAt:at(390),specialistSteps:taskSteps};
   for(const stream of streams)stream.publish(event);
-},codexItem(item:CodexActivityItem){
+},codexItem(item:CodexActivityItem,phase?:SpecialistReplyPhase['phase']){
   const worker=workers()[0];
   if(!replyMotion||!worker)return;
+  if(phase&&stepsFlow)replyPhase={taskId:worker.id,rootTurnId:`stage-root-${worker.id}`,phase};
   codexItems=updateCodexActivity(codexItems,item);
-  const event:SessionEvent={sessionId:worker.sessionId,seq:++cursor,type:'message',createdAt:at(400),
+  const event:SessionEvent={sessionId:worker.sessionId,seq:++cursor,type:'message',createdAt:at(400),specialistReplyPhase:replyPhase,
     textUpdate:{target:'card',cardType:'operation',id:'codex-run',rootTurnId:`stage-root-${worker.id}`,content:'',codexTaskId:worker.id,codexItem:item}};
   for(const stream of streams)stream.publish(event);
 },setNetwork(next:Network){

@@ -1,7 +1,13 @@
 import {updateCodexActivity,type CodexActivityItem} from '../../shared/codex-activity';
 import type {SessionEvent,SessionSnapshot} from '../../shared/contracts';
 import {directExternalOperationData,isExternalAgentId,isExternalToolProgress} from '../../shared/external-agents';
-import {specialistStepsForTurn} from '../../shared/specialist-steps';
+import {specialistReplyPhaseForTurn,specialistStepsForTurn} from '../../shared/specialist-steps';
+
+function replyPhaseUpdate(snapshot:SessionSnapshot,event:SessionEvent){
+ const task=snapshot.superagent?.task;
+ const phase=event.specialistReplyPhase;
+ return specialistReplyPhaseForTurn(phase,task?.executionGoalId??task?.taskId,snapshot.ai?.rootTurnId)?{specialistReplyPhase:phase}:{};
+}
 
 export function applySpecialistSteps(previous:SessionSnapshot|null,event:SessionEvent):SessionSnapshot|null {
  const ai=previous?.ai,task=previous?.superagent?.task;
@@ -9,7 +15,7 @@ export function applySpecialistSteps(previous:SessionSnapshot|null,event:Session
  if(!previous||previous.session.id!==event.sessionId||!ai||!progress)return null;
  if(event.seq<=previous.cursor)return previous;
  if(ai.specialistSteps?.source==='explicit_plan')return {...previous,cursor:event.seq};
- return {...previous,cursor:event.seq,ai:{...ai,specialistSteps:progress}};
+ return {...previous,cursor:event.seq,ai:{...ai,specialistSteps:progress,...replyPhaseUpdate(previous,event)}};
 }
 
 // Live events address one item. They carry its received prefix, making replay,
@@ -37,12 +43,12 @@ export function applyLiveText(previous:SessionSnapshot|null,event:SessionEvent):
   const cards=ai.cards.slice();
   cards[index]={...cards[index]!,content:update.content,data:{...data,codex_activity:updateCodexActivity(data.codex_activity??[],update.codexItem),
     ...(update.externalReply&&{external_reply:update.externalReply})}};
-  return {...previous,cursor:event.seq,ai:{...ai,cards}};
+  return {...previous,cursor:event.seq,ai:{...ai,cards,...replyPhaseUpdate(previous,event)}};
  }
  if(index<0&&!update.at)return null;
  if(index>=0&&ai.cards[index]!.status!=='running')return null;
  const cards=index<0?[...ai.cards,{id:update.id,type:update.cardType!,content:update.content,status:'running',at:update.at!,data:{root_turn_id:update.rootTurnId,source_message_id:ai.sourceMessageIds?.[0]}}]:ai.cards.map((card,i)=>i===index?{...card,content:update.content,...(update.externalReply?{data:{...(card.data as Record<string,unknown>),external_reply:update.externalReply}}:{})}:card);
- return {...previous,cursor:event.seq,ai:{...ai,cards,totalCards:ai.totalCards+(index<0?1:0)}};
+ return {...previous,cursor:event.seq,ai:{...ai,cards,totalCards:ai.totalCards+(index<0?1:0),...replyPhaseUpdate(previous,event)}};
 }
 
 /** Live counts update one known root operation while the rest of the snapshot stays intact. */
@@ -57,5 +63,5 @@ export function applyExternalToolUpdate(previous:SessionSnapshot|null,event:Sess
  const cards=ai.cards.slice();
  const detailed=event.textUpdate?.codexItem?applyLiveText(previous,event)?.ai?.cards[index]:undefined;
  cards[index]={...(detailed??card),data:{...data,...(detailed?.data as object|undefined),external_tool_progress:update.progress}};
- return {...previous,cursor:event.seq,ai:{...ai,cards}};
+ return {...previous,cursor:event.seq,ai:{...ai,cards,...replyPhaseUpdate(previous,event)}};
 }

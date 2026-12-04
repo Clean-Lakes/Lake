@@ -1,14 +1,21 @@
 import type {AIView} from '../../web-agent/shared/contracts';
-import {specialistStepsForTurn,type SpecialistStep,type SpecialistSteps} from '../../web-agent/shared/specialist-steps';
+import {currentSpecialistStep,specialistReplyPhaseForTurn,specialistStepsForTurn,type SpecialistReplyPhase,type SpecialistStep,type SpecialistSteps} from '../../web-agent/shared/specialist-steps';
 import {publicSpecialistChecklist,readCodexChecklist} from './acp/codex-activity';
+
+export function recordSpecialistReplyPhase(view:AIView,taskId:string|undefined,rootTurnId:string|undefined,phase:SpecialistReplyPhase['phase']){
+ if(!taskId||!rootTurnId||view.rootTurnId!==rootTurnId||specialistReplyPhaseForTurn(view.specialistReplyPhase,taskId,rootTurnId)===phase)return;
+ view.specialistReplyPhase={taskId,rootTurnId,phase};
+}
 
 /** A saved Lake checklist takes precedence over an executor's local plan. */
 export function commitSpecialistSteps(view:AIView,progress:SpecialistSteps){
  if(view.rootTurnId!==progress.rootTurnId)return;
  const previous=specialistStepsForTurn(view.specialistSteps,progress.taskId,progress.rootTurnId);
- if(previous?.source==='explicit_plan'||previous?.source==='checklist'&&progress.source==='plan')return;
+ if(previous?.source==='explicit_plan'&&progress.source!=='explicit_plan'||previous?.source==='checklist'&&progress.source==='plan')return;
  if(previous?.source===progress.source&&JSON.stringify(previous.steps)===JSON.stringify(progress.steps))return;
  view.specialistSteps=progress;
+ const active=currentSpecialistStep(progress);
+ if(active&&active.id!==currentSpecialistStep(previous)?.id)recordSpecialistReplyPhase(view,progress.taskId,progress.rootTurnId,'working');
  return progress;
 }
 

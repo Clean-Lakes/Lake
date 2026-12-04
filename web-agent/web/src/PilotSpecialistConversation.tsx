@@ -1,7 +1,7 @@
 import {useCallback,useEffect,useLayoutEffect,useRef,useState,type ReactNode} from 'react';
 import type {SessionEvent,SessionSnapshot,SpecialistReplyAuthor} from '../../shared/contracts';
 import {specialistActivity} from '../../shared/codex-activity';
-import {currentSpecialistStep,specialistStepsForTurn} from '../../shared/specialist-steps';
+import {currentSpecialistStep,specialistReplyPhaseForTurn,specialistStepsForTurn} from '../../shared/specialist-steps';
 import {api} from './api';
 import {applyExternalToolUpdate,applyLiveText,applySpecialistSteps} from './liveTextUpdates';
 import {acceptSnapshot} from './snapshotUpdates';
@@ -189,6 +189,7 @@ export function PilotSpecialistReplyView({
  const previousProse=previous.current?.binding===binding&&previous.current.prose?.root===root?previous.current.prose:undefined;
  const prose=awaitingReport?previousProse??sourceProse:sourceProse??(row.continuity||!available?previousProse:undefined);
  const currentStep=currentSpecialistStep(progress);
+ const writing=specialistReplyPhaseForTurn(invocation?.view.specialistReplyPhase,executionId,root)==='writing';
  const conclusion=awaitingReport||!!prose&&(!currentStep||!!report);
  const text=failure??(projected?.card?.type==='plan_reference'?'':report?specialistReportMarkdown(planMarkdown(report.text)):
   prose?(conclusion&&progress?specialistReportMarkdown(prose.text):specialistInterimText(prose.text)):'');
@@ -215,7 +216,7 @@ export function PilotSpecialistReplyView({
   :interruptionLabel??waitingLabel??(updating||row.activity.phase==='queued'?row.activity.label:undefined);
  const inlineWait=available&&!report&&!awaitingReport&&!updating?waitingLabel:undefined;
  const planState=!failure&&projected?.card?.type==='plan_reference'?(projected.card.data as {state:'saved'|'writing'|'incomplete'}).state:undefined;
- const activeStep=statusMotion&&!inlineWait&&!failure&&!planState&&currentStep?.title.trim()&&currentStep.title!=='内容已隐藏'?currentStep:undefined;
+ const activeStep=statusMotion&&!writing&&!inlineWait&&!failure&&!planState&&currentStep?.title.trim()&&currentStep.title!=='内容已隐藏'?currentStep:undefined;
  const openingStageTitle=!report&&!failure&&!text.trim()&&!planState&&(working||hasActivity)
   ?row.worker.task.title.trim():'';
  const nativeCalls=invocation?.view.cards.filter(card=>{
@@ -252,7 +253,7 @@ export function PilotSpecialistReplyView({
   onFocus={entering?()=>setEntering(false):undefined}
   onAnimationEnd={entering?event=>{if(event.target===event.currentTarget&&event.animationName==='reply-arrival')setEntering(false);}:undefined}>
   <SpecialistReplyFlow binding={binding} author={author} report={report} progress={progress} step={activeStep}
-   activity={records} nativeCalls={nativeCalls} settling={conclusion&&!!text} waiting={inlineWait} waitingInBody={waitingInBody}
+   activity={records} nativeCalls={nativeCalls} settling={(conclusion||writing)&&!!text} waiting={inlineWait} waitingInBody={waitingInBody}
    hasOperations={hasOperations} showLegacyRecords={showLegacyRecords}
    live={available&&!report&&!failure} onInspect={onInspectProcess}
    renderHeader={metadata=><>

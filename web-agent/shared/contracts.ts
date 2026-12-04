@@ -338,6 +338,7 @@ export type SessionEvent = {
   textUpdate?: {target:"card"|"agent";id:string;content:string;cardType?:string;at?:string;rootTurnId?:string;textId?:string;codexItem?:import('./codex-activity').CodexActivityItem;codexTaskId?:string;externalReply?:{id:string;content:string}};
   externalToolUpdate?: {id:string;taskId:string;rootTurnId:string;progress:ExternalToolProgress};
   specialistSteps?:import('./specialist-steps').SpecialistSteps;
+  specialistReplyPhase?:import('./specialist-steps').SpecialistReplyPhase;
 };
 
 export type TerminalHistory = {
@@ -400,7 +401,7 @@ export type ProposedPlan = {id:string;content:string;at:string};
 export type ExternalWorkWatch={adapter:string;operationId:string;handle:string;state:string;lastObservedAt?:string};
 export type WorkAttemptView = {id:string; status:string; createdAt:string};
 export type WorkGoal={userText?:string;id:string;sessionId:string;originRootTurnId:string;title:string;status:string;revision:number;items:{id:string;title:string;status:string;reason?:string;attempts?:WorkAttemptView[];watch?:ExternalWorkWatch}[]|null;modelRounds:number;roundLimit?:number;deadlineAt:string;updatedAt:string;summary?:string};
-export type AIView = {replyTimings?:ReplyTiming[];sourceMessageIds?:string[];replyStatus?:string;workGoals?:WorkGoal[]; specialistSteps?:import('./specialist-steps').SpecialistSteps; proposedPlan?: ProposedPlan; operationOutcomes?: AIOperationOutcome[]; todos?: AITodo[]; question?: AIQuestionRequest; session: string; status: string; cards: AICard[]; agentRuns?: AgentRun[]; rootTurnId?: string; delegatedUsage?: AIUsage; pending?: AIApproval; pendingApprovals?: AIApproval[]; usage: AIUsage; context?: AIContextUsage; profile: string; summary?: string; memoryStatus?: string; memoryAccess?: MemoryAccess[]; turns: number; cardsOffset: number; totalCards: number; startedAt?: string; turnStartedAt?: string; turnFinishedAt?: string };
+export type AIView = {replyTimings?:ReplyTiming[];sourceMessageIds?:string[];replyStatus?:string;workGoals?:WorkGoal[]; specialistSteps?:import('./specialist-steps').SpecialistSteps; specialistReplyPhase?:import('./specialist-steps').SpecialistReplyPhase; proposedPlan?: ProposedPlan; operationOutcomes?: AIOperationOutcome[]; todos?: AITodo[]; question?: AIQuestionRequest; session: string; status: string; cards: AICard[]; agentRuns?: AgentRun[]; rootTurnId?: string; delegatedUsage?: AIUsage; pending?: AIApproval; pendingApprovals?: AIApproval[]; usage: AIUsage; context?: AIContextUsage; profile: string; summary?: string; memoryStatus?: string; memoryAccess?: MemoryAccess[]; turns: number; cardsOffset: number; totalCards: number; startedAt?: string; turnStartedAt?: string; turnFinishedAt?: string };
 export type AIPreset = { id: string; title: string; content: string };
 
 export type AIImage = { id: string; mimeType: string; base64: string; sizeBytes: number; width: number; height: number; name?: string; url?: string };

@@ -8,10 +8,17 @@ export type SpecialistSteps = {
  steps:SpecialistStep[];
 };
 
+/** The latest public output or actual work in the same specialist invocation. */
+export type SpecialistReplyPhase = {taskId:string;rootTurnId:string;phase:'writing'|'working'};
+
 export function specialistStepsForTurn(progress:SpecialistSteps|undefined,taskId:string|undefined,rootTurnId:string|undefined){
  return taskId&&rootTurnId&&progress?.taskId===taskId&&progress.rootTurnId===rootTurnId?progress:undefined;
 }
 
 export function currentSpecialistStep(progress:SpecialistSteps|undefined){
  return progress?.steps.find(step=>step.status==='in_progress');
+}
+
+export function specialistReplyPhaseForTurn(value:SpecialistReplyPhase|undefined,taskId:string|undefined,rootTurnId:string|undefined){
+ return value&&value.taskId===taskId&&value.rootTurnId===rootTurnId?value.phase:undefined;
 }

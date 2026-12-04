@@ -10,7 +10,9 @@ export function SpecialistStepRecords({progress,activeId,activity,nativeCalls=[]
 }){
  const steps=progress?.steps??[];
  const stepIds=new Set(steps.map(step=>step.id));
- const other=activity.filter(item=>item.kind==='text'||!item.stepId||!stepIds.has(item.stepId));
+ const other=activity.filter(item=>item.kind==='text'
+  ?!!item.text.trim()&&item.text.trim()!==reportText?.trim()
+  :!item.stepId||!stepIds.has(item.stepId));
  return <>
   {steps.length>0&&<section className="specialist-step-records" aria-label="任务步骤">
    <div className="specialist-step-heading">任务步骤</div>

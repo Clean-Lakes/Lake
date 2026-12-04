@@ -22,6 +22,19 @@ test('live steps update only the active task invocation and preserve the streame
  const host={...before,ai:{...before.ai!,specialistSteps:hostSteps}};
  assert.equal(applySpecialistSteps(host,packet)!.ai!.specialistSteps,hostSteps);
 });
+test('the first public fragment updates the reply phase without changing an unfinished checklist',()=>{
+ const before=snapshot();
+ before.superagent={task:{taskId:'shared-task',executionGoalId:'execution'}} as SessionSnapshot['superagent'];
+ before.ai!.specialistSteps={taskId:'execution',rootTurnId:'turn',source:'checklist',
+  steps:[{id:'lookup',title:'核对样例结果',status:'in_progress'}]};
+ const phase={taskId:'execution',rootTurnId:'turn',phase:'writing' as const};
+ const packet={...event(card('本次核对的结果')),specialistReplyPhase:phase};
+ const writing=applyLiveText(before,packet)!;
+ assert.equal(writing.ai!.specialistReplyPhase,phase);
+ assert.equal(writing.ai!.specialistSteps,before.ai!.specialistSteps);
+ assert.equal(applyLiveText(before,{...packet,specialistReplyPhase:{...phase,rootTurnId:'old'}})!.ai!.specialistReplyPhase,undefined);
+ assert.equal(acceptSnapshot(writing,before),writing);
+});
 test('ACP public text prefixes update only an existing exact root execution card',()=>{
  const before=snapshot();before.ai!.cards.push({id:'acp',type:'operation',status:'running',at:'now',content:'',data:{source:'external_agent',external_run_id:'acp',root_turn_id:'turn'}});
  const prefix={target:'card' as const,id:'acp',cardType:'operation',content:'公开的 Codex 回复',rootTurnId:'turn'};
