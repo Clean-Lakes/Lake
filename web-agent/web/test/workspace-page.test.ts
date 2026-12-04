@@ -123,3 +123,21 @@ test('each project can open directly and the bulk mode uses checkboxes instead',
  assert.match(html,/已选 1 项/);
  assert.match(html,/class="workspace-project-resource-count">1/);
 });
+
+test('sidebar project trigger opens the workspace console without rendering a collapsed rail dropdown',()=>{
+ const sidebar=renderToStaticMarkup(createElement(SidebarWorkspaceNavigation,{
+  projectId:project.id, specialists:null, children:null, resourceCount:0, selectionId:project.id, selectedPanel:'specialists',
+  projectTrigger:{name:project.name, open:false, onOpen:noop},
+  workspace:{open:false, unreadUpdate:false, onOpen:noop},
+ }));
+ assert.match(sidebar,/class="sidebar-project-trigger"[^>]*aria-haspopup="dialog"[^>]*aria-expanded="false"[^>]*aria-controls="workspace-console"[^>]*aria-keyshortcuts="Meta\+P Control\+P"/);
+ assert.match(sidebar,/class="sidebar-project-trigger-name">测试项目<\/span>/);
+ assert.doesNotMatch(sidebar,/role="combobox"|is-icon-only/);
+});
+
+test('workspace project page renders project search id and monogram tiles',()=>{
+ const html=renderToStaticMarkup(createElement(WorkspacePage,{...props,project,projects:[project,{...project,id:'other',name:'支付核心'}]}));
+ assert.match(html,/id="workspace-project-search"/);
+ assert.match(html,/class="workspace-project-monogram" data-tone="(?:info|success|warning|purple|database)"[^>]*>测<\/span>/);
+ assert.match(html,/class="workspace-project-monogram" data-tone="(?:info|success|warning|purple|database)"[^>]*>支<\/span>/);
+});
