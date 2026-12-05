@@ -636,14 +636,12 @@ test('awaiting formal report retains trailing completed grey stage until the set
  state.ai!.specialistReplyPhase={taskId,rootTurnId,phase:'working'};
  state.ai!.specialistSteps={source:'checklist',taskId,rootTurnId,steps:[{id:'check',title:'核对业务可用性',status:'completed'}]};
  const awaiting=html(row,state);
- assert.ok(awaiting.includes('class="ui-ansc lake-ai-answer"'));
  assert.match(awaiting.replace(/<[^>]*>/g,''),/主机层与审计计数已经采集完成.*运行了命令/s);
  assert.match(awaiting,/codex-group-label">运行了命令</);
 
  const final={...report(row,rootTurnId),text:'复测完成：主机和业务均正常。',
   author:{...row.author,rootTurnId,durationMs:18000},codexActivity:activity};
  const settled=html({...row,finalReport:final},state);
- assert.ok(settled.includes('class="ui-ansc lake-ai-answer"'));
  assert.match(settled,/复测完成：主机和业务均正常/);
  assert.doesNotMatch(settled,/codex-group-toggle/);
 });

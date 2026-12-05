@@ -20,7 +20,7 @@ import {canonicalGoalForExecution} from './sessionInspectorModel';
 import {MiniBoxCompletionNotice} from './MiniBox';
 import {hasMultipleMiniResources,isTerminalCommand} from './miniBoxModel';
 import {UserMessageCopy,type UserMessageProcess} from './UserMessageCopy';
-import {LakeAIAnswer} from './LakeAIAnswer';
+import {ReplyActions} from './ReplyActions';
 import {ReplyProcessHeader} from './ReplyFooter';
 import {MemoryAccessSummary} from "./MemoryAccessSummary";
 import type {MemoryAccess} from "../../shared/contracts";
@@ -121,16 +121,12 @@ export const Card = memo(function Card({ card, streaming, animateInitial = false
   if (card.type === "chart") return <Chart card={card}/>;
   if (card.type === "diff") { const data = card.data as { before: string; after: string }; return <details className="ai-diff"><DisclosureSummary>文件变更 · {card.title}</DisclosureSummary><div className="ai-diff-columns"><pre>{data.before || "（新文件）"}</pre><pre>{data.after || "（空文件或删除）"}</pre></div></details>; }
   if (card.type === "operation") return <details className="ai-operation"><DisclosureSummary><span>{card.title}</span><small>{card.status === "pending" ? "等待确认" : card.status === "running" ? "执行中" : card.status === "failed" ? "未完成" : "已结束"}</small></DisclosureSummary><pre>{JSON.stringify(card.data, null, 2)}</pre>{card.content && <pre>{card.content}</pre>}</details>;
-  return <div className={`ai-card ai-${card.type}`}>{assistantText ? <LakeAIAnswer
-    sessionId={replySessionId} id={card.id} text={visibleContent} createdAt={replyAt||card.at}
-    streaming={streaming!==false&&card.status==='running'}
-    showActions={!!replySessionId&&card.status!=='running'}>
-    <AssistantMarkdown
-      reveal={streaming!==false&&card.status==="running"}
-      animateInitial={animateInitial} finishPending={streaming!==false&&card.status==='completed'} arrive={arrive}>
-      {visibleContent}
-    </AssistantMarkdown>
-   </LakeAIAnswer> : <div className="ai-markdown"><Markdown remarkPlugins={[remarkGfm]} skipHtml components={cardMarkdownComponents}>{visibleContent}</Markdown></div>}
+  return <div className={`ai-card ai-${card.type}`}>{assistantText ? <AssistantMarkdown
+    reveal={streaming!==false&&card.status==="running"}
+    animateInitial={animateInitial} finishPending={streaming!==false&&card.status==='completed'} arrive={arrive}>
+    {visibleContent}
+  </AssistantMarkdown> : <div className="ai-markdown"><Markdown remarkPlugins={[remarkGfm]} skipHtml components={cardMarkdownComponents}>{visibleContent}</Markdown></div>}
+   {assistantText&&replySessionId&&<ReplyActions sessionId={replySessionId} id={card.id} text={visibleContent} createdAt={replyAt||card.at}/>}
    {card.status === "running" && !assistantText && <span className="ai-stream-dot"/>}</div>;
 }, (previous, next) => previous.streaming===next.streaming&&previous.arrive===next.arrive&&sameCard(previous.card, next.card)&&previous.onOpenPlans===next.onOpenPlans&&previous.replySessionId===next.replySessionId&&previous.replyAt===next.replyAt);
 
@@ -206,17 +202,8 @@ export function TranscriptMessage({
    {steps?.steps.length?<SpecialistStepRecords progress={steps} activity={activity} reportText={message.text} chronological={collapseProcess}/>:undefined}
  </SpecialistExecutionProcess>;
  const reply=<Fragment key="reply">
-  {message.text ? (message.role === 'assistant' ? (
-   <LakeAIAnswer sessionId={sessionId} id={message.id} text={reportText} createdAt={message.createdAt} showActions={showReplyActions}>
-    <AssistantMarkdown arrive={arrive}>{reportText}</AssistantMarkdown>
-    {attachments}
-   </LakeAIAnswer>
-  ) : (
-   <>
-    <div className={message.role==='user'?'user-message-text':undefined}>{message.role === "system" ? displayAiError(message.text) : <MessageText text={message.text} mentions={message.mentions} resources={resources}/>}</div>
-    {attachments}
-   </>
-  )) : attachments}
+  {message.text && (message.role === 'assistant' ? <AssistantMarkdown arrive={arrive}>{reportText}</AssistantMarkdown> : <div className={message.role==='user'?'user-message-text':undefined}>{message.role === "system" ? displayAiError(message.text) : <MessageText text={message.text} mentions={message.mentions} resources={resources}/>}</div>)}
+  {attachments}
  </Fragment>;
    return <div className={`ai-chat-message ai-role-${message.role}${roleBreak?' is-role-break':''}${continued?' is-reply-continuation':''}${message.images?.length?" has-message-images":""}${animate?" user-message-arrival":""}`}>
           {message.role==='system'&&<small>系统</small>}
@@ -225,6 +212,7 @@ export function TranscriptMessage({
           {message.role==='user'&&message.taskReference&&<div className="message-task-context"><PilotTaskReferenceChip task={message.taskReference}/></div>}
           {message.role==='assistant'&&!activity&&<SpecialistProcessLink author={message.author} reportId={message.id} reportText={message.text} progress={steps} onInspect={onInspectProcess} renderHeader={specialistHeader} chronological={foldSpecialistProcess}/>}
           {process}{reply}
+          {message.role==='assistant'&&showReplyActions&&<ReplyActions sessionId={sessionId} id={message.id} text={reportText} createdAt={message.createdAt}/>}
           {pendingImages!==undefined&&<small className="supplement-delivery-status" role="status">补充已发送 · 等待接入{pendingImages>0?` · ${pendingImages} 张图片`:''}</small>}
           {message.role==='user'&&(!!message.text||requestProcess)&&<UserMessageCopy text={message.text} process={requestProcess}/>}
         </div>;

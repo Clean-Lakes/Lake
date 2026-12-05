@@ -1,6 +1,6 @@
 import {useEffect,useRef,useState,type ReactNode} from 'react';
 import {AssistantMarkdown} from './AssistantMarkdown';
-import {LakeAIAnswer} from './LakeAIAnswer';
+import {ReplyActions} from './ReplyActions';
 import type {SubscribePilotWorkerEvents} from './PilotWorkspace';
 import type {PilotSummarySlot} from './routeDispatchPresentation';
 import {usePilotSummaryHandoff} from './usePilotSummaryHandoff';
@@ -55,17 +55,10 @@ export function PilotSummaryReply({slot,connected,subscribe,arrive=false,showRep
  });
  const summary=visible&&!!text;
  return <div ref={body} className="ai-card ai-message" data-pilot-summary={slot.id}>
-  {summary ? (
-   <LakeAIAnswer sessionId={slot.final?.sessionId} id={slot.final?.id} text={text} createdAt={slot.final?.createdAt} streaming={active} showActions={showReplyActions&&!!slot.final} showSources={!!slot.final}>
-    <SummaryProse key={slot.id} text={text}
-     working={connected&&active} reveal={connected&&active}
-     animateInitial={reveal} finishPending={connected&&!active} arrive={connected&&arrive&&!reveal}/>
-   </LakeAIAnswer>
-  ) : (
-   <SummaryProse key="acknowledgement" text={acknowledgement}
-    working={connected&&active} reveal={false}
-    animateInitial={false} finishPending={false} arrive={connected&&arrive&&!reveal}/>
-  )}
+  <SummaryProse key={summary?slot.id:'acknowledgement'} text={summary?text:acknowledgement}
+   working={connected&&active} reveal={connected&&summary&&active}
+   animateInitial={summary&&reveal} finishPending={connected&&summary&&!active} arrive={connected&&arrive&&!reveal}/>
+  {showReplyActions&&summary&&slot.final&&<ReplyActions sessionId={slot.final.sessionId} id={slot.final.id} text={slot.final.text} createdAt={slot.final.createdAt}/>}
  </div>;
 }
 
@@ -79,9 +72,8 @@ export function PilotTaskConclusion({slot,connected,subscribe,arrive,renderReply
  if(!text)return null;
  if(slot.final?.jointReport?.kind==='notice')return renderReply(<p className="execution-detail-note" role="status">{text}</p>,false);
  return renderReply(<div className="ai-card ai-message" data-pilot-summary={slot.id}>
-  <LakeAIAnswer sessionId={slot.final?.sessionId} id={slot.final?.id} text={text} createdAt={slot.final?.createdAt} streaming={working} showActions={!!slot.final} showSources={!!slot.final}>
-   <SummaryProse text={text} working={working} reveal={working} animateInitial={working}
-    finishPending={connected&&!working} arrive={connected&&(working||arrive)}/>
-  </LakeAIAnswer>
+  <SummaryProse text={text} working={working} reveal={working} animateInitial={working}
+   finishPending={connected&&!working} arrive={connected&&(working||arrive)}/>
+  {slot.final&&<ReplyActions sessionId={slot.final.sessionId} id={slot.final.id} text={slot.final.text} createdAt={slot.final.createdAt}/>}
  </div>,working);
 }

@@ -19,7 +19,7 @@ import {SpecialistReplyFlow} from './SpecialistReplyFlow';
 import {CodexActivity} from './CodexActivity';
 import {quietCoordination} from './coordinationActivity';
 import {executionCard,nativeControlCard} from './workerExecutionModel';
-import {LakeAIAnswer} from './LakeAIAnswer';
+import {ReplyActions} from './ReplyActions';
 import {turnStatus} from './turnStatus';
 import {useSpecialistAppearance} from './SuperRoleAvatar';
 import {PilotReplyContent,type PilotReplyContentState} from './PilotReplyContent';
@@ -149,11 +149,10 @@ type PublicProse={id:string;text:string;root:string};
 type PublicTimeline={root:string;items:CodexActivityItem[]};
 
 export function pilotSpecialistTimelineStages({
- transcript,writing,awaitingReport:_awaitingReport,stageEnd,
+ transcript,writing,stageEnd,
 }:{
  transcript:readonly CodexActivityItem[];
  writing:boolean;
- awaitingReport?:boolean;
  stageEnd:number;
 }):CodexActivityItem[]{
  const end=writing&&stageEnd>=0?stageEnd+1:undefined;
@@ -274,7 +273,7 @@ export function PilotSpecialistReplyView({
  let body:ReactNode;
  if(planState)body=<PlanReference state={planState}/>;
  else if(showTimeline){
-  const stages=pilotSpecialistTimelineStages({transcript,writing,awaitingReport,stageEnd});
+  const stages=pilotSpecialistTimelineStages({transcript,writing,stageEnd});
   body=<div className="ai-card ai-message">
    {showOpeningStage&&<OpeningStageProse text={openingStageTitle} cursorAvatar={proseMotion?appearance.icon:undefined}/>}
    <CodexActivity items={stages} live={proseMotion}
@@ -300,25 +299,12 @@ export function PilotSpecialistReplyView({
   <SpecialistReplyFlow binding={binding} author={author} report={report} progress={progress} step={showTimeline?undefined:activeStep} animateStep={statusMotion}
    activity={records} nativeCalls={nativeCalls} waiting={inlineWait} hasOperations={hasOperations}
    live={available&&!report&&!failure} onInspect={onInspectProcess}
-   wrapReply={(proseNode, trailing) => (
-    <LakeAIAnswer
-     sessionId={report?.sessionId}
-     id={report?.id}
-     text={report&&!planState?text:''}
-     createdAt={report?.createdAt}
-     streaming={!report}
-     showSources={!!report&&!planState}
-     showActions={!!report&&!planState}
-     afterAnswer={trailing}
-    >
-     {proseNode}
-    </LakeAIAnswer>
-   )}
    renderHeader={(metadata,mergedBackend=false)=><>
     <ReplyIdentity identity={pilotIdentity} author={author} showBackendName={!mergedBackend&&(hasActivity||!!progress?.steps.length)} hideBackend={mergedBackend} authorMotion={moving?'working':'still'}
      nameMotion={statusMotion} onSpecialist={onSpecialist} metadata={metadata}/>
     {taskLabel&&taskLabel!==openingStageTitle&&<small className="pilot-specialist-task-label">{taskLabel}</small>}
    </>}>{reply}</SpecialistReplyFlow>
+  {report&&!planState&&<ReplyActions sessionId={report.sessionId} id={report.id} text={text} createdAt={report.createdAt}/>}
   {!report&&text&&(!available||updating&&!awaitingReport)&&<small className="pilot-specialist-connection" role="status">{label}</small>}
  </section>;
 }

@@ -21,5 +21,3 @@ import './composerModelSelect.css';
 import './composerCompletion.css';
 import './assistantProse.css';
 import './objectReferences.css';
-import './components/ui/ai-answer-clean.css';
-import './lakeAIAnswer.css';
