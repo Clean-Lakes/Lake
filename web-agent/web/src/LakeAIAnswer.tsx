@@ -294,6 +294,7 @@ export function LakeAIAnswer({
       statusContent={!errorNotice && dated ? <time dateTime={date.toISOString()} title={exactTime}>{timeStatus}</time> : undefined}
       actionsActive={menuOpen || speaking || !!notice}
       labels={lakeLabels}
+      inlineStyles={false}
       afterAnswer={afterAnswer}
       renderAnswer={() => (
         <AnswerSourceHighlightContext.Provider value={highlightCtx}>

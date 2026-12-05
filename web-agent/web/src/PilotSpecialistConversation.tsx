@@ -149,14 +149,14 @@ type PublicProse={id:string;text:string;root:string};
 type PublicTimeline={root:string;items:CodexActivityItem[]};
 
 export function pilotSpecialistTimelineStages({
- transcript,writing,awaitingReport,stageEnd,
+ transcript,writing,awaitingReport:_awaitingReport,stageEnd,
 }:{
  transcript:readonly CodexActivityItem[];
  writing:boolean;
- awaitingReport:boolean;
+ awaitingReport?:boolean;
  stageEnd:number;
 }):CodexActivityItem[]{
- const end=(writing||awaitingReport)&&stageEnd>=0?stageEnd+1:undefined;
+ const end=writing&&stageEnd>=0?stageEnd+1:undefined;
  return transcript.slice(0,end).filter(item=>item.kind==='text'?!!item.text.trim():item.kind!=='task')
   .map(item=>item.kind==='text'?{...item,text:specialistInterimText(item.text)}:item);
 }
@@ -220,7 +220,9 @@ export function PilotSpecialistReplyView({
   prose?specialistInterimText(prose.text):'');
  const planState=!failure&&projected?.card?.type==='plan_reference'?(projected.card.data as {state:'saved'|'writing'|'incomplete'}).state:undefined;
  const checklistComplete=!!progress?.steps.length&&progress.steps.every(step=>step.status==='completed');
- const concluding=checklistComplete&&(writing&&!!latestSegment||awaitingReport&&!!prose);
+ const stageEnd=latestSegment?transcript.lastIndexOf(latestSegment):-1;
+ const hasTrailingTool=stageEnd>=0&&transcript.slice(stageEnd+1).some(item=>item.kind!=='text'&&item.kind!=='task');
+ const concluding=checklistComplete&&(writing&&!!latestSegment||awaitingReport&&!!prose&&!hasTrailingTool);
  const timelineItems=transcript.filter(item=>item.kind!=='task'&&(item.kind!=='text'||!!item.text.trim()));
  const showTimeline=!report&&!failure&&!planState&&!concluding&&timelineItems.length>0&&(!!latestSegment||!prose);
  const observedRoot=entry?.reply?.turnId??(invocation&&(progress||latestSegment)?invocation.rootTurnId:row.observedRootTurnId);
@@ -258,7 +260,6 @@ export function PilotSpecialistReplyView({
  })??[];
  const hasOperations=!!failure||hasActivity||pilotSpecialistHasOperations(row,statusSnapshot);
  const bodyStatus=!report&&!awaitingReport&&!inlineWait?label:undefined;
- const stageEnd=latestSegment?transcript.lastIndexOf(latestSegment):-1;
  const previouslyPublished=!!previousProse||!!previous.current?.prose&&previous.current.binding===binding;
  const showOpeningStage=!report&&!latestSegment&&!!openingStageTitle;
  const contentState:PilotReplyContentState={
@@ -299,11 +300,20 @@ export function PilotSpecialistReplyView({
   <SpecialistReplyFlow binding={binding} author={author} report={report} progress={progress} step={showTimeline?undefined:activeStep} animateStep={statusMotion}
    activity={records} nativeCalls={nativeCalls} waiting={inlineWait} hasOperations={hasOperations}
    live={available&&!report&&!failure} onInspect={onInspectProcess}
-   wrapSettledReply={report&&!planState ? (proseNode, executionRecords) => (
-    <LakeAIAnswer sessionId={report.sessionId} id={report.id} text={text} createdAt={report.createdAt} afterAnswer={executionRecords} showActions>
+   wrapReply={(proseNode, trailing) => (
+    <LakeAIAnswer
+     sessionId={report?.sessionId}
+     id={report?.id}
+     text={report&&!planState?text:''}
+     createdAt={report?.createdAt}
+     streaming={!report}
+     showSources={!!report&&!planState}
+     showActions={!!report&&!planState}
+     afterAnswer={trailing}
+    >
      {proseNode}
     </LakeAIAnswer>
-   ) : undefined}
+   )}
    renderHeader={(metadata,mergedBackend=false)=><>
     <ReplyIdentity identity={pilotIdentity} author={author} showBackendName={!mergedBackend&&(hasActivity||!!progress?.steps.length)} hideBackend={mergedBackend} authorMotion={moving?'working':'still'}
      nameMotion={statusMotion} onSpecialist={onSpecialist} metadata={metadata}/>

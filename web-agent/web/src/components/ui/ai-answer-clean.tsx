@@ -106,6 +106,8 @@ export type AIAnswerProps = {
   labels?: Partial<AIAnswerLabels>;
   /** Extra collapsible details placed between the answer body and action footer */
   afterAnswer?: ReactNode;
+  /** Inject component CSS inline via React 19 hoisted `<style>` (disable when imported via bundler stylesheet) */
+  inlineStyles?: boolean;
   /** More text is still coming from your model, keep the cursor going */
   streaming?: boolean;
   /** Stream the text in; false shows it at once */
@@ -245,6 +247,7 @@ export function AIAnswer({
   getCopyText,
   labels: labelOverrides,
   afterAnswer,
+  inlineStyles = true,
   streaming = false,
   animate = true,
   speed = 38,
@@ -464,10 +467,12 @@ export function AIAnswer({
       data-actions-active={footActive || undefined}
       onMouseLeave={() => setHoverSource(null)}
     >
-      {/* React 19 hoists this into <head> once, no matter how many answers render */}
-      <style href="ui-ai-answer-clean" precedence="default">
-        {css}
-      </style>
+      {/* React 19 hoists this into <head> once, unless bundled via CSS stylesheet */}
+      {inlineStyles && (
+        <style href="ui-ai-answer-clean" precedence="default">
+          {css}
+        </style>
+      )}
 
       <div className="ui-ansc__card">
         {/* Only the content glides to its new height – the last row below always stays in view */}
