@@ -1,6 +1,6 @@
 ---
 goal: Lake 全盘采用 affectUI 的界面改造方案
-version: "1.0"
+version: "1.1"
 date_created: 2026-12-05
 last_updated: 2026-12-05
 status: Planned
@@ -11,11 +11,11 @@ tags: [design, affectui, agent, chat, desktop]
 
 ![Status: Planned](https://img.shields.io/badge/status-Planned-blue)
 
-**先改「这次执行了什么」，再改「现在需要我做什么」，最后改「为什么慢、为什么失败」。** 对话负责读结论和继续追问，Lake Island 负责提示需要关注的事，任务详情负责解释哪位专员做了哪一步。三处都打开同一条原始记录。首批只引入一个 Agents 组件，用免费的 **Tool Call Card · Clean** 做完一条真实链路，再决定是否扩大 Pro 组件的使用范围。
+**先改群组回答。** 一条群消息发出后，Agent Router 显示 Super-agent 把它交给了谁，Agent Tree 从同一节点逐层展开实际参与的专员。读者可以沿树看分工，也可以直接读随后到达的回答。第一期随后在执行详情接入免费的 Tool Call Card。后续再扩展到待办和诊断。
 
 本方案以 `develop@83e4bfacb94f055b371153e5fad6a15b496f55c8` 为代码基线。2026-12-05 的官网分类与已配置 MCP 均列出 **93 个 Agents 组件，1 个免费、92 个 Pro**。逐项核对了 MCP 文档中的用途、输入及交互，classic 与 clean 计作同一个组件。本机 skill 的目录有 87 项，另 6 项以在线文档补齐。聊天、反馈和整屏模板列在页面方案中，独立于这个计数。[官方 Agents 目录](https://www.affectui.com/category/agents) · [组件接入文档](https://www.affectui.com/docs/ai)
 
-**从一个例子看最终体验。** 用户在 Pilot 输入「帮我查订单服务为什么变慢」。回复里先看到专员和结论。点「执行过程」才看到「已读取指标」「日志查询失败」等可展开记录。若下一步需要用户选择资源，状态岛提示「需要你选择」并定位原问题；若下一步需要批准一条操作，原任务展示确切目标、命令和本次授权范围。用户离开后再打开历史任务，能看到当时收到的回执，失败的读取和后来成功的重试各有一行。这个例子描述目标交互，界面中的文字、数据和可执行动作都以该任务实际收到的事件为准。
+**从一个例子看最终体验。** 用户在运维群问「帮我查订单服务为什么变慢」。Super-agent 派给指标专员时，路由光点抵达第一个分支。如果指标专员又委派数据库专员，下一层才从指标专员下面展开。若两人由 Super-agent 分别派发，两人显示为同级。结论到达时，回复正文立即可读。点「执行过程」才看到「已读取指标」「日志查询失败」等可展开记录。若下一步需要用户选择资源，状态岛提示「需要你选择」并定位原问题；若下一步需要批准一条操作，原任务展示确切目标、命令和本次授权范围。用户离开后再打开历史任务，能看到当时收到的回执，失败的读取和后来成功的重试各有一行。这个例子描述目标交互，界面中的文字、数据和可执行动作都以该任务实际收到的事件为准。
 
 ## 1. Requirements & Constraints
 
@@ -23,17 +23,17 @@ tags: [design, affectui, agent, chat, desktop]
 
 | Lake 入口和用户问题 | 首选呈现 | 现有接线处与取舍 |
 | --- | --- | --- |
-| 主聊天、Pilot、专员频道和群聊：回复说了什么？ | 正文保持流式 Markdown。回复操作可试 **Message Actions**（Chat，免费）。有真实对象引用时复核 **AI Answer**（Chat，Pro）在途实现 | 从 `ReplyActions`、`AssistantMarkdown` 和 `SpecialistReplyFlow` 接。保留纯文本/Markdown 复制、按消息保存的反馈、真实朗读与时间。对象卡可打开对应资源；逐句引文需要可核验的原文片段才用 **Cited Answer**。 |
+| 主聊天、Pilot、专员频道和群聊：回复说了什么？ | 正文保持流式 Markdown。回复操作可试 **Message Actions**（Chat，免费）。有真实对象引用时沿用 **AI Answer**（Chat，Pro） | 从 `ReplyActions`、`AssistantMarkdown` 和 `SpecialistReplyFlow` 接。保留纯文本/Markdown 复制、按消息保存的反馈、真实朗读与时间。对象卡可打开对应资源；逐句引文需要可核验的原文片段才用 **Cited Answer**。 |
 | 回复的「执行过程」：它到底查了什么？ | **Tool Call Card** 一行显示工具、动作、结果；展开看可复制的授权摘要。连续调用才分组，正文和报告保留原时间顺序 | 从 `ThinkingTimeline.ToolStep` 及其在 `SpecialistStepRecords` 的调用切入；保留打开检查器的入口、工具图标、目标与恢复说明。Mini Box、原始终端和终端会话有独立能力。 |
 | 专员任务详情：现在到哪一步？ | 单专员用 **Agent Trail**；确有子专员时才在同一详情切到 **Agent Tree**。单根单步骤不额外画树 | 从 `TaskExecutionRecords`、`WorkerExecutionTree` 复用现有身份校验和按需加载。点节点看该步证据；模型返回的正文仅进入其所属消息。 |
 | Lake Island、任务目录：哪件事需要我？ | 岛维持一个主状态，展开后列需答复和执行中的任务。**Running Now** 是展开列表的候选；**Agent Inbox** 是目录的候选。优先验证这两处的动作能否完全受宿主控制 | `WorkbenchIsland` 管位置、收展和焦点，`LakeIslandDrawer` 管入口，`PilotTaskDirectory` 管搜索、定位、归档语义和续问。已有入口继续打开原任务。较窄窗口切到单栏列表。 |
 | 用户提问与危险操作：我这次同意的是什么？ | 一般单选可用 **Decision Card**；二选一待答可评估 **Decision Inbox**（Feedback，免费）；执行授权才用 **Approval Card**，资源权限申请另评 **Permission Request** | `LakeIslandQuestionCard` 与 `AgentQuestion` 提交原答复；多选、多题、跳过及 Pilot 选项预览继续走原表单。`OperationApproval` 保留风险、完整命令/SQL、目标复输与指纹。列表只定位原审批，历史回放只读。 |
-| Pilot 派发与多专员协作：谁接手了什么？ | 群聊消息仍按会话排列。单任务协作详情用 **Collaboration Stream**；有发送和接收两端记录后再试 **Agent Handoff**。专员路由解释读取已确认的派发回执 | `ChatGroup`、`PilotSpecialistConversation` 与任务 transcript 复用已有身份和可见范围。工作台的群聊、浏览器群聊及本地专员能力分别遵守自己的访问边界。 |
+| Pilot 派发与多专员协作：谁接手了什么？ | 群聊首轮试点把 **Agent Router + Agent Tree** 合成一个随回执展开的回答区域。单任务协作详情再考虑 **Collaboration Stream** 和 **Agent Handoff** | `AIPanel` 按群会话与原消息整理已确认的分派和专员答复，`ChatGroup` 管导航，`PilotSpecialistConversation` 保留对话归属。工作台的群聊、浏览器群聊及本地专员能力分别遵守自己的访问边界。 |
 | 输入框、首次使用和设置：怎么开始下一步？ | 首次体验、动物思考动效、资源引用输入框和模型选择保留 Lake 的交互。**Chat Composer** 与 **Model Picker** 用作布局对照；普通无品牌等待位可单独比较免费的 **Thinking Loader** | `ComposerTextInput`、`ComposerSurface`、`ComposerModelSelect`、`AppSelect`、`ProviderIcon`、`AnimalThinkingBubble`。原生模型菜单和窗口框架由各平台负责。没有真实反馈改善的入口无需换件。 |
 | Items、Memory、Security：它访问了哪里，记住了什么？ | 资产树打开真实资源；自然记忆可试 **Memory Panel** 并展示来源及可见范围；权限界面保留逐项策略。跨任务审阅可试 **Review Center**，先定位、后决定 | `ResourceTree`、`NaturalMemoryPreferences`、`ProjectMemoryGate`、`PermissionSettings` 和原操作审批。记忆自动形成与允许召回是两个开关。只有相应接口支持的变更才显示入口。 |
 | 任务检查器、SRE 和工作流：谁最慢、哪次失败？ | 先按真实时序做 **Trace Waterfall**，明细量大再加 **Tool Calls Network**。有完整用量才加 **Token Budget**，有逐调用价格才评估 **Cost Waterfall** | 在 `SessionInspector`、`SREReport`、`Workflows` 按需加载。计划、实际尝试、报告和操作回执分别读取。排程组件留在候选表，现有手动工作流照常使用。 |
 
-**已合入和在途的实现。** 基线已包含 Lake Island 的第一响应、问题卡、专员思考动效和回复操作。本地 `codex/affectui-ai-answer` 的 `6ccb04c0c` 已试接 AI Answer Clean，`9eeb244d3` 调整显示；其中的资源、任务与文件卡来自显式引用。评审时先比较这份试作与当前基线，避免再次复制组件。主工作区的 `PendingInboxDrawer.tsx`、`GroupDispatchReceipt.tsx` 属于另一路在途工作。实施第二期前重新核对分支和合并情况，沿用最终合入的投影和入口。专员 Web 接入移除在另一个 PR 中，本方案的任务、权限和协作均通过 Lake 当前宿主读取。[已合入的状态岛工作](https://github.com/Clean-Lakes/Lake/pull/340) · [专员 Web 服务移除 PR](https://github.com/Clean-Lakes/Lake/pull/341)
+**已合入和在途的实现。** 状态岛第一响应、问题卡、专员思考动效和回复操作已在工作台使用。群组动效以 `develop@3588f17` 为集成基线，AI Answer Clean 也已合入，继续承载 Markdown、显式资源引用与消息操作。Router 与 Tree 共用群组执行提示的位置，回答正文随原消息立即呈现。实施第二期收件箱时应复核另一路在途的派发回执与待办抽屉。专员 Web 接入已移除，本方案的任务与协作读取当前宿主。[群组状态岛](https://github.com/Clean-Lakes/Lake/pull/340) · [已合入的 AI Answer](https://github.com/Clean-Lakes/Lake/pull/343) · [专员 Web 接入移除](https://github.com/Clean-Lakes/Lake/pull/341)
 
 - **REQ-001**：每个操作只从所属项目、会话、任务和调用的既有记录派生；一次展开、刷新、断线重连或重复回执都保持稳定身份。同一身份下的阅读、详情和审阅共享事实来源。
 - **SEC-001**：仅向卡片传入可在该身份下显示及复制的字段。折叠、CSS 隐藏和前端遮罩均无法替代宿主裁剪。特别核对浏览器群组访客的摘要投影与桌面专员的详情权限。
@@ -43,13 +43,37 @@ tags: [design, affectui, agent, chat, desktop]
 
 ## 2. Implementation Steps
 
-### 第一期 · 一条可验证的执行记录
+### 第一期 · 群组回答先展示路由，再逐层展开
 
-- **GOAL-001**：只交付「打开回复 → 展开一条工具调用 → 查看或复制安全摘要」这条链路；可在一个 UI PR 内回退。
+群聊消息下方共用一个回答位置。Agent Router 提供“请求到达、派给某人”的光点，Agent Tree 提供从已到达的节点长出连线和下一层卡片的方式。Super-agent 是这次派发的起点；同一位受派专员在路由结束和树展开时沿用同一个节点。参考用户指定的 [Agent Router](https://affectui.collectui.pro/components/agent-router) 与 [Agent Tree](https://affectui.collectui.pro/components/agent-tree)。
+
+| 何时 | 同一个回答区域怎样变 | 证据与边界 |
+| --- | --- | --- |
+| 宿主接纳这条群消息 | 显示 Super-agent，若已进入路由态才显示「正在分派」。只出现一个等待提示。 | 按项目、群会话及原消息标识本轮。读取已派发专员的头像；仅出现在群成员名单里的专员保持静默。 |
+| 宿主确认派发 | 光点从 Super-agent 抵达对应专员，第一个分支就位。并行派给两位专员时，两条线共享同一个起点。 | 用该轮的持久派发回执与转发/接手记录关联受派者。Router 的每个 `to` 表达一次具体派发，省略缺失的置信度和候选分数。 |
+| 确有后续委派 | 从已出现的父节点连向新子节点，随后显出专员名和这次任务的状态。新节点用稳定 ID 就地更新，保留用户手动折叠的分支。 | 只连同一任务内可见的 `SuperWorker.parentWorkerId`，或同一运行内可见的 `AgentRun.parentRunId`。缺少父记录时仍可阅读原回复，待来源和父节点核实后再连线。各派发根独立呈现；同时到达的同级可错峰入场。 |
+| 首段公开回答、部分报告、失败或最终总结到达 | 正文立刻按原消息顺序呈现，已报告专员停止动效，其余专员保持各自真实状态。结束后自动收成可回看的摘要。用户已手动展开、折叠或正在树内用键盘阅读时，保留其选择和焦点。 | 不能为等动效而推迟首字。等待外部、待用户回答、失败和已停止分别呈现；授权操作仍定位原任务的审批。直接群回复没有分派回执时直接显示正文。 |
+
+**替换位置。** 群聊的当前回答使用这一处派发/接手动效，同一事件不再另起会话等待气泡或在岛内重复播放派发动画。Lake Island 继续提供任务定位和待处理入口；用户消息、Markdown 正文、附件、真实工具结果及审批各自保有可达位置。普通主聊天、单人专员频道和旁边的群导航使用原来的展示规则。
+
+**历史与可访问性。** 默认只为当前正在看的群聊中、新收到的事实做一次入场。初次打开历史、刷新、切群再返回或重连补帧时直接呈现已知结构；后续新节点可继续展开。减少动态效果时直接呈现相同层级、状态和正文；窄窗使用纵向缩进。键盘可收展已有分支，更新保留焦点和用户阅读位置。读屏仅播报实际的派发、状态或新回答，连接线和光点属于装饰。
+
+**访客展示。** `BrowserGroupWorker` 当前未提供父关系。浏览器群聊只按该轮的公开成员、轮次和回复展示参与者，能核实的派发才连线。不可见的父子关系、内部会话 ID、路由理由和私有工具参数均不进入访客数据。断线时保留最后已知事实并停止动效。
+
+- **GOAL-004**：用户看同一条群消息时能说出「派给了谁、谁又委派了谁、谁已经答复」，并能在第一段回答到达时立刻阅读。
 
 | Task | Description | Completed | Date |
 | --- | --- | --- | --- |
-| TASK-001 | 在 `web-agent/components.json` 合并已验证的 `@affectui` registry。基线缺少该配置和 `@/` 别名；规划让 `@/` 指向 `web-agent/web/src/`，同步 `web/tsconfig.json` 与 `web/vite.config.ts`，并用 CLI 预览目标落到 `web/src/components/ui`。用已忽略的本地环境或进程环境提供 registry token，先检查忽略规则。按现有 pnpm 版本仅安装 `@affectui/tool-call-card-clean`，记录来源与许可证。 | 待实施 | — |
+| TASK-012 | [群组归属投影](../web-agent/web/src/groupRoutingModel.ts) 归集当前群、原消息、已确认派发、真实专员轮次与子运行。[共同回答位置](../web-agent/web/src/GroupRoutingReply.tsx) 使用 Router 的路由光与 Tree 的分支展开，增量添加节点，状态变化就地更新。 | 已实现，待合入 | 2026-12-05 |
+| TASK-013 | 分别核对 `browserGroupSnapshot.ts` 的公开字段和桌面授权视图。对当前、历史、断线、减少动态效果及群切换走同一份投影。通过 TEST-007 后，再把相同树的表达用于专员任务详情。 | 已验证共享 Web 界面，待合入 | 2026-12-05 |
+
+### 第一期 · 执行详情中的工具调用
+
+- **GOAL-001**：在群组回答试点后，另批交付「打开回复 → 展开一条工具调用 → 查看或复制安全摘要」，可独立验证与回退。
+
+| Task | Description | Completed | Date |
+| --- | --- | --- | --- |
+| TASK-001 | 在 `web-agent/components.json` 合并已验证的 `@affectui` registry。基线缺少该配置和 `@/` 别名；规划让 `@/` 指向 `web-agent/web/src/`，同步 `web/tsconfig.json` 与 `web/vite.config.ts`，并用 CLI 预览目标落到 `web/src/components/ui`。用已忽略的本地环境或进程环境提供 registry token，先检查忽略规则。群组试点已从两份 Clean 源码提取路由光点与分支展开部件，并保留 Pro 声明；工具详情依照现有 pnpm 版本接入 `@affectui/tool-call-card-clean`，分别记录来源与许可证。 | 待实施 | — |
 | TASK-002 | 在 `web/src/theme.css` 将 `--aui-ink/surface/border/primary/focus` 分别映射至 Lake 的 `--foreground/surface/border/primary/focus`，字体使用 `--font-ui`、`--font-mono`。保留 22/14/10px 的设置弹窗、面板、控件层级，按宿主设置卡片与嵌套弹层的半径；检查 clean 源文件实际读取的 token。可读性不达标时改用同主题合格前景。 | 待实施 | — |
 | TASK-003 | 在 `web/src/ThinkingTimeline.tsx` 的 `ToolStep` 旁接小型展示适配，第一刀限定在一处专员执行详情。只将宿主确认的执行中、成功、失败投影为库支持的三种状态。待批准、待外部、未执行、撤销、结果未知、重试后恢复及缺字段旧记录显示原 Lake 行。首次接入隐藏重试。展开和剪贴板使用同一份脱敏摘要，保留原检查器入口。 | 待实施 | — |
 | TASK-004 | 以真实调用 ID 对齐更新。组合连续工具调用时保留中间的文字和证据位置，同时核对主会话、Pilot、专员、SRE 及 `group-chat.html` 是否共享这段代码。按第 6 节完成验收后再扩大覆盖面。 | 待实施 | — |
@@ -63,7 +87,7 @@ tags: [design, affectui, agent, chat, desktop]
 | TASK-005 | 先把 `SpecialistStepRecords` 的公开步骤接到 Agent Trail。第二个独立 PR 再把 `WorkerExecutionTree` 中真实父子关系接到 Agent Tree；同一任务缺步骤或缺父节点时仍能阅读。保留查询来源任务的校验及读取失败重试。 | 待实施 | — |
 | TASK-006 | 先复核在途收件箱，再对 `LakeIslandDrawer`、`LakeIslandQuestionCard`、`PilotTaskDirectory` 分别试 Running Now、Decision Card、Agent Inbox。一个位置只保留一个任务清单。待外部与需处理分开；两端同时回答、过期、失联、切换项目均按宿主回执更新。简单二选一可先试免费 Decision Inbox；它会自行显示确认并折叠，无法等回执时保留原交互。 | 待实施 | — |
 | TASK-007 | 在 `OperationApproval` 对单笔授权做兼容验证。Approval Card 的默认长期允许、倒计时、卡片获得焦点时的快捷键均需核对；隐藏快捷键提示并不等于禁用响应。若现有组件接口无法保留完整命令、确认词、Esc、忙态和后端拒绝反馈，则继续使用 Lake 审批控件。Permission Request 只适用于宿主已支持的授权范围。 | 待实施 | — |
-| TASK-008 | 将已确认且可见的 `SRETranscriptEntry` 按 `sequence` 投影到单任务 Collaboration Stream，可选的 Away Summary 读取同一会话已读游标。复核本地 AI Answer 分支；若做回复操作试点，显式列出可用动作、复用朗读和复制失败反馈，先验中文文案和历史反馈。 | 待实施 | — |
+| TASK-008 | 将已确认且可见的 `SRETranscriptEntry` 按 `sequence` 投影到单任务 Collaboration Stream，可选的 Away Summary 读取同一会话已读游标。沿用已合入的 AI Answer；若做回复操作试点，显式列出可用动作、复用朗读和复制失败反馈，先验中文文案和历史反馈。 | 待实施 | — |
 
 ### 第三期 · 诊断、记忆和跨任务复盘
 
@@ -100,7 +124,7 @@ tags: [design, affectui, agent, chat, desktop]
 
 ## 5. Files
 
-以下路径均相对仓库根目录。执行按页面分 PR，不需要一次触碰全部文件。
+以下路径均相对仓库根目录。执行按页面分 PR。群组首轮试点位于[共享会话记录](../web-agent/web/src/AIPanel.tsx)，引用[派发回执展示](../web-agent/web/src/routeDispatchPresentation.ts)和[访客群聊投影](../web-agent/web/src/browserGroupSnapshot.ts)。
 
 - **FILE-001**：接入与主题从 [web-agent/package.json](../web-agent/package.json)、[TypeScript 配置](../web-agent/web/tsconfig.json)、[Vite 双入口](../web-agent/web/vite.config.ts)、[主题变量](../web-agent/web/src/theme.css) 开始；新增配置的计划路径为 `web-agent/components.json`。
 - **FILE-002**：首期用 [ThinkingTimeline](../web-agent/web/src/ThinkingTimeline.tsx)、[专员步骤](../web-agent/web/src/SpecialistStepRecords.tsx)、[任务执行记录](../web-agent/web/src/TaskExecutionRecords.tsx) 核对共享调用点。
@@ -119,6 +143,7 @@ tags: [design, affectui, agent, chat, desktop]
 | TEST-004 · 视觉与负载 | Lake Dev 实看明暗主题、窄窗、宽窗、减少动态效果、长命令和长中文标签。焦点对比至少 3:1、正文至少 4.5:1。用同一历史样本比较改造前后的首次展开及重绘；折叠时不持续拉取明细，历史卡不运行计时器。 |
 | TEST-005 · 工具链与双平台 | 在 `web-agent` 运行 `pnpm run check`、`pnpm run test:frontend`、`pnpm run build:web`。在受影响共享入口分别验证工作台和浏览器群聊。macOS 使用签名的 `scripts/build_lake_desktop.sh --dev --install` 与独立 Dev Home；Windows 使用共享 TS 与 WebView2 做实机冒烟。各 PR 记录平台、被测提交 SHA 和未覆盖项。 |
 | TEST-006 · 诊断可信度 | 选含缺值、父子调用、重复回执和失败重试的样本，核对任务、资源、时间单位、归属与总数。总量可对账才展示拆分或金额；权限与来源变化后无法通过旧链接读到私有内容。 |
+| TEST-007 · 群组路由与回答 | 验证直接回答、单人派发、多人同时派发、真实两级委派、缺父/补父、回复先于派发记录及独立多根。重复事件不重复入场，快速结论不等动效。切群、断线恢复、历史、窄屏、键盘与减少动态效果均可读。桌面和旁听者分开检查，访客只显示可见参与者。 |
 
 ## 7. Risks & Assumptions
 
@@ -135,7 +160,7 @@ tags: [design, affectui, agent, chat, desktop]
 
 ### 附录 · 93 个 Agent 组件逐项取舍
 
-每项按主用途列一次。第一期 1 项，第二期 9 项，第三期 11 项，储备 45 项，暂缓 27 项。第二、三期的条目是通过该阶段数据及交互验收后可选用的候选，表内写明各项门槛。
+每项按主用途列一次。第一期 3 项，第二期 8 项，第三期 10 项，储备 45 项，暂缓 27 项。第二、三期的条目是通过该阶段数据及交互验收后可选用的候选，表内写明各项门槛。
 
 | 官方组件 | 权益 | 建议 | 在 Lake 的落点与采用条件 |
 | --- | --- | --- | --- |
@@ -161,14 +186,14 @@ tags: [design, affectui, agent, chat, desktop]
 | [Agent Plan](https://www.affectui.com/components/agent-plan) | Pro | 储备 | 任务计划可沿用稳定步骤 ID 和计划版本显示。可编辑草案、排序、运行与从某步重试要逐项绑定现有控制接口、revision 和依赖校验。 |
 | [Agent Queue](https://www.affectui.com/components/agent-queue) | Pro | 储备 | 调度诊断里查看队列积压和工作槽。需真实排队、开始、结束和并发上限数据，聊天的待发送消息有独立语义。 |
 | [Agent Recap](https://www.affectui.com/components/agent-recap) | Pro | 第三期 | 回到项目时汇总离开期间待响应、失败和完成的事件。先建立按用户与项目的查看游标、去重和历史读取；点击直达原任务。 |
-| [Agent Router](https://www.affectui.com/components/agent-router) | Pro | 第三期 | 派发详情可解释某条请求去了哪位专员。用已确认的路由回执关联原消息、任务和接收者，置信度、备选得分、改派均需各自有真实来源。 |
+| [Agent Router](https://www.affectui.com/components/agent-router) | Pro | 第一期 | 在群组回答区域与 Agent Tree 共用派发起点和受派节点，光点抵达后从同一处展开。用已确认的路由回执关联原消息、任务和接收者，置信度、备选得分、改派均需各自有真实来源。 |
 | [Agent Sequence](https://www.affectui.com/components/agent-sequence) | Pro | 储备 | 调试一次运行中谁发起哪次工具调用、谁回复，用关联 ID 和顺序号对齐。并行框和重试框只从有依据的因果记录生成。 |
 | [Agent State Machine](https://www.affectui.com/components/agent-state-machine) | Pro | 储备 | 任务诊断页可解释状态怎样转移和重复了几次。需带时间的转移历史；只有当前状态的旧任务继续显示普通状态标签。 |
 | [Agent Steering](https://www.affectui.com/components/agent-steering) | Pro | 储备 | 执行中补充说明可在任务详情显示排队和被采纳的时点。需有指令、目标尝试、接收确认和取消语义；普通续聊另起回合。 |
 | [Agent Time Split](https://www.affectui.com/components/agent-time-split) | Pro | 储备 | 统计单专员花在工作、工具和等待上的时长。约定互斥区间与统计窗口，重叠并行时间分别计量，缺报区间标未知。 |
 | [Agent Timing](https://www.affectui.com/components/agent-timing) | Pro | 储备 | 调试多个专员谁先动、谁在等。每阶段需要开始、结束与参与者，组件单位为相对本轮开始的秒，需明确转换 Lake 时间戳。 |
 | [Agent Trail](https://www.affectui.com/components/agent-trail) | Pro | 第二期 | 接专员详情“执行过程”及已公开的步骤、工具回执；按 taskId、rootTurnId 和 stepId 对齐。续接、断线及已归档的“上次运行中”要显示历史状态。 |
-| [Agent Tree](https://www.affectui.com/components/agent-tree) | Pro | 第二期 | 同一运行按 SuperWorker.parentWorkerId 展示派生关系。独立根分开展示，等待外部不提示人工审批，缺失父节点与成本各自标未知或省略。 |
+| [Agent Tree](https://www.affectui.com/components/agent-tree) | Pro | 第一期 | 紧接群组 Router 的派发，按真实父子关系逐层展开；同一运行内用稳定 ID 更新。独立根分开展示，等待外部不提示人工审批，缺失父节点与成本各自标未知或省略。 |
 | [Agent Workbench](https://www.affectui.com/components/agent-workbench) | Pro | 暂缓 | 单请求全景能展示发起人、已附文件、获准工具和执行步骤。作为深度操作页的候选，等已有请求能关联到实际读到哪个文件再引入。 |
 | [Approval Card](https://www.affectui.com/components/approval-card) | Pro | 第二期 | 在聊天中展示单笔操作的目标、风险和命令。复用原审批 ID、指纹和确认文字；关闭默认「总是允许」，处理快捷键，收到宿主回执后才收起。 |
 | [Approval Gates](https://www.affectui.com/components/approval-gates) | Pro | 储备 | 同一运行有多笔审批时，在任务详情按发生顺序列出。需保存已决记录、关联阻塞步骤；编辑参数须重新产生提案和指纹。 |
