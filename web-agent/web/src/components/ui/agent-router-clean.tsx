@@ -87,12 +87,6 @@ export type AgentRouterProps = {
    */
   layout?: "lanes" | "columns";
   className?: string;
-  /** Lake: hand the confirmed assignment to its companion tree when the light reaches it. */
-  onRequestArrive?: (requestId: string) => void;
-  /** Lake: make a restored or hidden route static. */
-  animate?: boolean;
-  /** Lake: one new chat snapshot can already include intake or confirmed dispatch. */
-  animateOnMount?: boolean;
 };
 
 const STATUS: Record<RouterStatus, string> = { active: "Working", idle: "Idle", waiting: "Needs you", paused: "Paused", done: "Done", failed: "Failed" };
@@ -240,7 +234,7 @@ type Pulse = { key: string; link: string; to: string; side: Side; req?: string }
 
 /* ---------- Component ---------- */
 
-export function AgentRouter({ router, agents, requests, title = "Router", max = 4, onReroute, onSelect, layout = "lanes", className, onRequestArrive, animate = true, animateOnMount = false }: AgentRouterProps) {
+export function AgentRouter({ router, agents, requests, title = "Router", max = 4, onReroute, onSelect, layout = "lanes", className }: AgentRouterProps) {
   const boxRef = useRef<HTMLDivElement>(null);
   const every = (Array.isArray(requests) ? requests : []).filter((r) => r && typeof r.id === "string" && r.id);
   const team = (Array.isArray(agents) ? agents : []).filter((a) => a && typeof a.id === "string" && a.id).map((a) => ({ ...a, name: named(a) }));
@@ -428,10 +422,10 @@ export function AgentRouter({ router, agents, requests, title = "Router", max = 
     const now = new Map(list.map((r) => [r.id, `${r.status}:${r.to ?? ""}`]));
     const before = seen.current;
     seen.current = now;
-    if (!before && !animateOnMount) return;
+    if (!before) return;
     const add: Pulse[] = [];
     for (const r of list) {
-      const was = before?.get(r.id) ?? "new:";
+      const was = before.get(r.id) ?? "new:";
       const is = now.get(r.id);
       if (was === is) continue;
       const sep = was.indexOf(":");
@@ -445,9 +439,8 @@ export function AgentRouter({ router, agents, requests, title = "Router", max = 
       }
     }
     if (!add.length) return;
-    if (!animate || document.hidden || reduced()) {
-      for (const p of add) if (p.req) onRequestArrive?.(p.req);
-    } else {
+    if (reduced()) setRang((x) => Object.fromEntries([...Object.entries(x), ...add.map((p) => [p.to, { n: (x[p.to]?.n ?? 0) + 1, side: p.side }])]));
+    else if (!document.hidden) {
       setPulses((x) => [...x, ...add]);
       const going = add.flatMap((p) => (p.req ? [p.req] : []));
       if (going.length && mode === "lanes") setLanding((x) => [...x, ...going]);
@@ -455,19 +448,10 @@ export function AgentRouter({ router, agents, requests, title = "Router", max = 
   }); // eslint-disable-line react-hooks/exhaustive-deps
   const arrived = (p: Pulse) => {
     setRang((x) => ({ ...x, [p.to]: { n: (x[p.to]?.n ?? 0) + 1, side: p.side } }));
-    if (p.req) {
-      setLanding((x) => x.filter((id) => id !== p.req));
-      onRequestArrive?.(p.req);
-    }
+    if (p.req) setLanding((x) => x.filter((id) => id !== p.req));
   };
   const finished = (p: Pulse) => setPulses((x) => x.filter((y) => y.key !== p.key));
-  useEffect(() => {
-    if (animate || pulses.length === 0) return;
-    for (const p of pulses) if (p.req) onRequestArrive?.(p.req);
-    setLanding([]);
-    setPulses([]);
-    setRang({});
-  }, [animate, onRequestArrive, pulses]);
+
 
   /* ----- Details: a click on a request opens why it went where it went ----- */
   const [openId, setOpenId] = useState<string | null>(null);
@@ -774,6 +758,7 @@ export function AgentRouter({ router, agents, requests, title = "Router", max = 
       <style href="ui-agent-router-clean" precedence="default">
         {css}
       </style>
+      <AgentRouterMotionStyles />
       <header className="ui-artrc__bar">
         <span className="ui-artrc__title" dir="auto" title={title}>
           {title}
@@ -805,7 +790,7 @@ export function AgentRouter({ router, agents, requests, title = "Router", max = 
             <path key={l.id} d={l.d} pathLength={1} className="ui-artrc__link" data-rest={l.rest ? "" : undefined} data-dim={l.dim ? "" : undefined} mask={l.fade ? `url(#${uid}-${l.id.replace(/[^\w-]/g, "_")})` : undefined} />
             ),
           )}
-          {animate && pulses.map((p) => {
+          {pulses.map((p) => {
             const l = byLink.get(p.link);
             return (
               <g key={p.key} mask={l?.fade ? `url(#${uid}-${l.id.replace(/[^\w-]/g, "_")})` : undefined}>
@@ -924,14 +909,19 @@ export function AgentRouter({ router, agents, requests, title = "Router", max = 
  */
 const LIGHT = 44;
 const LAYERS = 8;
-function Light({ hops, onArrive, onDone }: { hops: { d?: string; back: boolean }[]; onArrive: () => void; onDone: () => void }) {
+function Light({ hops, startDelay = 0, onArrive, onDone }: {
+  hops: { d?: string; back: boolean }[];
+  startDelay?: number;
+  onArrive: () => void;
+  onDone: () => void;
+}) {
   const refs = useRef<(SVGPathElement | null)[][]>([]);
   const done = useRef(onDone);
   done.current = onDone;
   const arrive = useRef(onArrive);
   arrive.current = onArrive;
   useEffect(() => {
-    let delay = 0;
+    let delay = startDelay;
     const anims: Animation[] = [];
     hops.forEach((h, i) => {
       const layer = refs.current[i]?.filter(Boolean) as SVGPathElement[] | undefined;
@@ -1034,7 +1024,7 @@ const shapePath = (p: Shape, t: number) => {
   );
 };
 let floorIds = 0;
-function Floor({ side }: { side: Side }) {
+function Floor({ side, onDone }: { side: Side; onDone?: () => void }) {
   const id = useRef(`ui-artrc-gf${++floorIds}`).current;
   const color = useRef<SVGPathElement>(null);
   const light = useRef<SVGPathElement>(null);
@@ -1051,7 +1041,9 @@ function Floor({ side }: { side: Side }) {
     return () => cancelAnimationFrame(frame);
   }, []);
   return (
-    <span className="ui-artrc__got" data-side={side} aria-hidden="true">
+    <span className="ui-artrc__got" data-side={side} aria-hidden="true" onAnimationEnd={onDone ? (event) => {
+      if (event.animationName === "ui-artrc-got") onDone();
+    } : undefined}>
       <span className="ui-artrc__floor">
         <span className="ui-artrc__floor-turn">
           <span className="ui-artrc__floor-rise">
@@ -1182,6 +1174,62 @@ function Details({
   );
 }
 
+
+// Lake can play the original handoff on another measured graph.
+export { Light as AgentRouterLight, Floor as AgentRouterFloor };
+export function AgentRouterMotionStyles() {
+  return <style href="ui-agent-router-clean-motion" precedence="default">{motionCss}</style>;
+}
+
+const motionCss = /* css */ `
+.ui-artrc-motion {
+  --ui-artrc-light: var(--aui-blue, #0190fe);
+  --ui-artrc-c: var(--ui-artrc-light);
+  --ui-artrc-floor-veil: rgba(255, 255, 255, 0.4);
+}
+:where(.dark, [data-theme="dark"]) .ui-artrc-motion {
+  --ui-artrc-light: #4fb0fe;
+  --ui-artrc-floor-veil: transparent;
+}
+/* A handoff: a short, deeper blue light with a soft glow, running along the connector */
+/* Each of the stacked dashes is faint – together they run from 0% at the ends to full in the middle */
+.ui-artrc__light path { fill: none; stroke: var(--ui-artrc-lc, var(--ui-artrc-light)); filter: drop-shadow(0 0 1.5px color-mix(in srgb, var(--ui-artrc-lc, var(--ui-artrc-light)) 30%, transparent)); stroke-width: 1.5; stroke-linecap: butt; stroke-opacity: 0.2; opacity: 0; }
+/* A handoff arrives: a soft blue floor of light starts full where the connector enters, spreads across the card and fades */
+/* Affectui's Gradient Floor, turned toward the edge the light came in by: it arrives full, rises across the card and fades */
+/* Its colors come from the agent it reaches: a light tint at the crest, the color itself, a deeper shade below */
+.ui-artrc__got {
+  --ui-artrc-floor-1: color-mix(in srgb, color-mix(in srgb, var(--ui-artrc-c) 55%, #fff) 55%, transparent);
+  --ui-artrc-floor-2: color-mix(in srgb, var(--ui-artrc-c) 50%, transparent);
+  --ui-artrc-floor-3: color-mix(in srgb, color-mix(in srgb, var(--ui-artrc-c) 85%, #000) 45%, transparent);
+}
+.ui-artrc__got { position: absolute; inset: 0; z-index: 0; overflow: hidden; border-radius: inherit; pointer-events: none; container-type: size; isolation: isolate; }
+.ui-artrc__floor { position: absolute; top: 0; left: 0; width: 100cqw; height: 100cqh; container-type: inline-size; animation: ui-artrc-got ${FLOOR}ms cubic-bezier(0.22, 1, 0.36, 1) both; }
+.ui-artrc__floor-turn { position: absolute; inset: 0; container-type: inline-size; }
+.ui-artrc__got[data-side="top"] .ui-artrc__floor-turn { transform: rotate(180deg); }
+.ui-artrc__got[data-side="left"] .ui-artrc__floor-turn { inset: auto; top: 0; left: 0; width: 100cqh; height: 100cqw; transform-origin: 0 0; transform: translateX(100cqw) rotate(90deg); }
+/* One size whichever edge it comes in by – the same width along the edge, the same rise – so it looks alike from the top, the side or below */
+.ui-artrc__floor-rise { position: absolute; top: 0; bottom: 0; left: 50%; width: ${EDGE}px; margin-left: -${EDGE / 2}px; container-type: inline-size; }
+.ui-artrc__gf { position: absolute; pointer-events: none; }
+/* A white veil over the floor – the blues come out lighter, as if seen through frosted white */
+.ui-artrc__floor::after { content: ""; position: absolute; inset: 0; background: var(--ui-artrc-floor-veil); }
+.ui-artrc__gf--color { left: ${u(-290)}; bottom: ${u(-484.5)}; width: ${u(2864.5)}; height: ${u(931.5)}; }
+.ui-artrc__gf--light { left: ${u(-65)}; bottom: ${u(-507)}; width: ${u(2414)}; height: ${u(785)}; mix-blend-mode: plus-lighter; }
+.ui-artrc__gf-bleed { position: absolute; inset: -31.27% -10.17%; transform-origin: 50% 70%; }
+.ui-artrc__gf-bleed svg { position: absolute; inset: 0; display: block; width: 100%; height: 100%; overflow: visible; }
+.ui-artrc__gf--color svg { filter: blur(${u(145.65)}); }
+.ui-artrc__gf--light svg { filter: blur(${u(122.74)}); }
+.ui-artrc__gf--color .ui-artrc__gf-bleed { animation: ui-artrc-gf-color ${FLOOR}ms ease-in-out both; }
+.ui-artrc__gf--light .ui-artrc__gf-bleed { animation: ui-artrc-gf-light ${FLOOR}ms ease-in-out both; }
+/* Arrives at full strength at the edge, rises across the card while it fades */
+@keyframes ui-artrc-got { 0%, 30% { opacity: 1; } 100% { opacity: 0; } }
+@keyframes ui-artrc-gf-color { 0% { transform: translate(0, 0) scale(1, 1); } 100% { transform: translate(${u(-120)}, ${u(-860)}) scale(1.08, 2); } }
+@keyframes ui-artrc-gf-light { 0% { transform: translate(0, 0) scale(1, 1); } 100% { transform: translate(${u(-100)}, ${u(-760)}) scale(1.04, 1.8); } }
+:where(.dark, [data-theme="dark"]) .ui-artrc__gf--light { opacity: 0.2; }
+@media (prefers-reduced-motion: reduce) {
+  .ui-artrc__got { display: none; }
+}
+`;
+
 const css = /* css */ `
 /* Colors and motion as variables – override them on .ui-artrc */
 .ui-artrc {
@@ -1251,42 +1299,11 @@ const css = /* css */ `
 .ui-artrc__dot[data-ghost] { stroke: var(--ui-artrc-ghost); }
 .ui-artrc__dots { z-index: 2; }
 .ui-artrc__dot { fill: var(--ui-artrc-card); stroke: color-mix(in srgb, var(--ui-artrc-lc, var(--ui-artrc-light)) 50%, var(--ui-artrc-card)); stroke-width: 1.5; }
-/* A handoff: a short, deeper blue light with a soft glow, running along the connector */
-/* Each of the stacked dashes is faint – together they run from 0% at the ends to full in the middle */
-.ui-artrc__light path { fill: none; stroke: var(--ui-artrc-lc, var(--ui-artrc-light)); filter: drop-shadow(0 0 1.5px color-mix(in srgb, var(--ui-artrc-lc, var(--ui-artrc-light)) 30%, transparent)); stroke-width: 1.5; stroke-linecap: butt; stroke-opacity: 0.2; opacity: 0; }
-
-
 /* ----- One agent: a small white card ----- */
 .ui-artrc__node { position: relative; display: grid; gap: 6px; padding: 10px 10px 9px; border-radius: calc(var(--aui-radius-lg, 10px) - 2px); background: var(--aui-surface, var(--ui-artrc-card)); box-shadow: var(--aui-shadow-card, var(--ui-artrc-shadow)); outline: none; transition: box-shadow 200ms ease; }
 .ui-artrc__node:focus-visible { outline: 2px solid var(--ui-artrc-focus); outline-offset: 2px; }
 .ui-artrc__node { cursor: pointer; }
 .ui-artrc__node:hover, .ui-artrc__node[data-open] { box-shadow: 0 0 0 0.5px var(--aui-border-strong, rgba(0, 0, 0, 0.1)), 0 2px 6px -2px rgba(0, 0, 0, 0.12); }
-/* A handoff arrives: a soft blue floor of light starts full where the connector enters, spreads across the card and fades */
-/* Affectui's Gradient Floor, turned toward the edge the light came in by: it arrives full, rises across the card and fades */
-/* Its colors come from the agent it reaches: a light tint at the crest, the color itself, a deeper shade below */
-.ui-artrc__got {
-  --ui-artrc-floor-1: color-mix(in srgb, color-mix(in srgb, var(--ui-artrc-c) 55%, #fff) 55%, transparent);
-  --ui-artrc-floor-2: color-mix(in srgb, var(--ui-artrc-c) 50%, transparent);
-  --ui-artrc-floor-3: color-mix(in srgb, color-mix(in srgb, var(--ui-artrc-c) 85%, #000) 45%, transparent);
-}
-.ui-artrc__got { position: absolute; inset: 0; z-index: 0; overflow: hidden; border-radius: inherit; pointer-events: none; container-type: size; isolation: isolate; }
-.ui-artrc__floor { position: absolute; top: 0; left: 0; width: 100cqw; height: 100cqh; container-type: inline-size; animation: ui-artrc-got ${FLOOR}ms cubic-bezier(0.22, 1, 0.36, 1) both; }
-.ui-artrc__floor-turn { position: absolute; inset: 0; container-type: inline-size; }
-.ui-artrc__got[data-side="top"] .ui-artrc__floor-turn { transform: rotate(180deg); }
-.ui-artrc__got[data-side="left"] .ui-artrc__floor-turn { inset: auto; top: 0; left: 0; width: 100cqh; height: 100cqw; transform-origin: 0 0; transform: translateX(100cqw) rotate(90deg); }
-/* One size whichever edge it comes in by – the same width along the edge, the same rise – so it looks alike from the top, the side or below */
-.ui-artrc__floor-rise { position: absolute; top: 0; bottom: 0; left: 50%; width: ${EDGE}px; margin-left: -${EDGE / 2}px; container-type: inline-size; }
-.ui-artrc__gf { position: absolute; pointer-events: none; }
-/* A white veil over the floor – the blues come out lighter, as if seen through frosted white */
-.ui-artrc__floor::after { content: ""; position: absolute; inset: 0; background: var(--ui-artrc-floor-veil); }
-.ui-artrc__gf--color { left: ${u(-290)}; bottom: ${u(-484.5)}; width: ${u(2864.5)}; height: ${u(931.5)}; }
-.ui-artrc__gf--light { left: ${u(-65)}; bottom: ${u(-507)}; width: ${u(2414)}; height: ${u(785)}; mix-blend-mode: plus-lighter; }
-.ui-artrc__gf-bleed { position: absolute; inset: -31.27% -10.17%; transform-origin: 50% 70%; }
-.ui-artrc__gf-bleed svg { position: absolute; inset: 0; display: block; width: 100%; height: 100%; overflow: visible; }
-.ui-artrc__gf--color svg { filter: blur(${u(145.65)}); }
-.ui-artrc__gf--light svg { filter: blur(${u(122.74)}); }
-.ui-artrc__gf--color .ui-artrc__gf-bleed { animation: ui-artrc-gf-color ${FLOOR}ms ease-in-out both; }
-.ui-artrc__gf--light .ui-artrc__gf-bleed { animation: ui-artrc-gf-light ${FLOOR}ms ease-in-out both; }
 .ui-artrc__node > :not(.ui-artrc__got) { position: relative; z-index: 1; }
 
 .ui-artrc__top { display: flex; align-items: center; gap: 8px; min-width: 0; }
@@ -1450,11 +1467,6 @@ button.ui-artrc__score:focus-visible { outline: 2px solid var(--ui-artrc-focus);
 @keyframes ui-artrc-pixel { 0%, 100% { opacity: 1; } 50% { opacity: 0.2; } }
 @keyframes ui-artrc-shine { from { background-position: 100% 0; } to { background-position: 0 0; } }
 @keyframes ui-artrc-spin { to { transform: rotate(360deg); } }
-/* Arrives at full strength at the edge, rises across the card while it fades */
-@keyframes ui-artrc-got { 0%, 30% { opacity: 1; } 100% { opacity: 0; } }
-@keyframes ui-artrc-gf-color { 0% { transform: translate(0, 0) scale(1, 1); } 100% { transform: translate(${u(-120)}, ${u(-860)}) scale(1.08, 2); } }
-@keyframes ui-artrc-gf-light { 0% { transform: translate(0, 0) scale(1, 1); } 100% { transform: translate(${u(-100)}, ${u(-760)}) scale(1.04, 1.8); } }
-
 /* Touch screens: the close button and the score rows big enough to tap */
 @media (hover: none) and (pointer: coarse) {
   .ui-artrc__panel-close { width: 32px; height: 32px; margin: -8px -8px -8px 0; }
@@ -1464,7 +1476,6 @@ button.ui-artrc__score:focus-visible { outline: 2px solid var(--ui-artrc-focus);
 @media (prefers-reduced-motion: reduce) {
   .ui-artrc *, .ui-artrc *::before, .ui-artrc *::after { animation: none !important; transition: none !important; }
   .ui-artrc__act[data-live] { background: none; -webkit-text-fill-color: currentColor; }
-  .ui-artrc__got { display: none; }
 }
 
 /* Dark mode: follows a .dark class or data-theme="dark" on any ancestor, e.g. <html> */
@@ -1499,7 +1510,5 @@ button.ui-artrc__score:focus-visible { outline: 2px solid var(--ui-artrc-focus);
   --ui-artrc-focus: rgba(77, 141, 255, 0.8);
   --ui-artrc-shadow: 0 0 0 0.5px rgba(255, 255, 255, 0.08), 0 1px 2px rgba(0, 0, 0, 0.4);
 }
-/* On a dark card the white layer would wash the floor out – it only lifts it a little */
-:where(.dark, [data-theme="dark"]) .ui-artrc__gf--light { opacity: 0.2; }
 :where(.dark, [data-theme="dark"]) .ui-artrc { --ui-artrc-floor-veil: transparent; }
 `;

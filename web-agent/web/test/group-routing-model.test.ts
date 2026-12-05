@@ -1,7 +1,10 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
+import {createElement} from 'react';
+import {renderToStaticMarkup} from 'react-dom/server';
 import type {AgentRun, Message, SpecialistConversation, SuperWorker, SuperWorkspace, WorkSession} from '../../shared/contracts';
 import {browserGroupSnapshot, browserGroupWorkspace} from '../src/browserGroupSnapshot';
+import {GroupRoutingReply} from '../src/GroupRoutingReply';
 import {groupChildRuns, groupRoutingBinding, groupRoutingFacts, groupRoutingForTurn} from '../src/groupRoutingModel';
 
 const group: WorkSession = {id:'group',projectId:'project',title:'值班',workspaceRole:'group',status:'investigating',resourceIds:[],createdAt:'',updatedAt:''};
@@ -19,6 +22,23 @@ const receipt = (recipient: SuperWorker, source: string): Message => ({
     roleId:recipient.roleId,roleName:recipient.roleName,sourceMessageId:source,channelSessionId:'private-channel',instruction:'不可投影的操作内容'},
 });
 const active = (facts: ReturnType<typeof groupRoutingFacts>, id='turn') => groupRoutingForTurn(id,facts.get(id),true,false)!;
+
+test('a live group reply presents its dispatch and delegation in one tree', () => {
+  const html = renderToStaticMarkup(createElement(GroupRoutingReply, {
+    model: {turnId:'turn', phase:'working', nodes:[
+      {id:'ops',name:'服务器运维排查专员',state:'running',label:'执行中'},
+      {id:'observer',name:'可观测性专员',state:'done',label:'已回复'},
+      {id:'child',parentId:'ops',name:'求和复核',state:'running',label:'执行中'},
+    ]},
+    live:true,
+    animateIntake:true,
+  }));
+  assert.equal((html.match(/role="tree"/g) ?? []).length, 1);
+  assert.equal((html.match(/>Super-agent<\/span>/g) ?? []).length, 1);
+  assert.match(html,/aria-label="求和复核: 执行中"/);
+  assert.match(html,/aria-label="可观测性专员: 已回复"/);
+  assert.doesNotMatch(html,/class="ui-agtc__bar"|class="ui-artrc__map"|Task queue|Waiting for the next request/);
+});
 
 test('uses committed branch edges, even when children arrive first; filters other groups, turns, orphan and cyclic parents',()=>{
   const parent=worker('运维','turn'), child=worker('数据库',undefined,parent.id);

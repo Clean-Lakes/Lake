@@ -3,6 +3,7 @@
 "use client";
 
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
+import { AgentRouterFloor, AgentRouterLight, AgentRouterMotionStyles } from "./agent-router-clean";
 
 /*
  * Agent Tree – who started whom, in a single self-contained file.
@@ -71,6 +72,10 @@ export type AgentTreeProps = {
   formatCost?: (amount: number) => string;
   title?: string;
   className?: string;
+  /** Lake: the surrounding reply already has a disclosure and a status. */
+  showHeader?: boolean;
+  /** Lake: play Agent Router's handoff on the new branch as it grows. */
+  showDispatchMotion?: boolean;
   /** Lake: omit cost totals when this surface receives no monetary data. */
   showCost?: boolean;
   /** Lake: skip animation when opening an existing run. */
@@ -184,7 +189,10 @@ const Chevron = () => (
   </svg>
 );
 
-type Link = { id: string; d: string; dot: [number, number]; muted: boolean; leaving?: number; enter: number; dashed?: boolean };
+type ArrivalSide = "top" | "left";
+type Link = { id: string; d: string; dot: [number, number]; muted: boolean; leaving?: number; enter: number; dashed?: boolean;
+  arrival?: { id: string; side: ArrivalSide } };
+type Handoff = { moving: boolean; side?: ArrivalSide };
 /** An agent as it is shown: its sub-agents after folding, and – while it fades out – the delay it leaves with */
 type Shown = { agent: TreeAgent; kids: Shown[]; leaving?: number };
 type Ghost = { shown: Shown; parent: string; index: number };
@@ -238,6 +246,8 @@ export function AgentTree({
   formatCost = dollars,
   title = "Agents",
   className,
+  showHeader = true,
+  showDispatchMotion = false,
   showCost = true,
   animate = true,
   animateOnMount = true,
@@ -277,6 +287,40 @@ export function AgentTree({
   const toShown = (a: TreeAgent): Shown => ({ agent: a, kids: folded.includes(a.id) ? [] : (a.children ?? []).map(toShown) });
   const visible = toShown(root);
   const visibleIds = new Set(flat(visible).map((s) => s.agent.id));
+  const seenDispatch = useRef<Set<string> | null>(null);
+  const [handoffs, setHandoffs] = useState<ReadonlyMap<string, Handoff>>(() => new Map());
+
+  useLayoutEffect(() => {
+    if (!showDispatchMotion) return;
+    const seen = seenDispatch.current ?? new Set<string>();
+    const animateDispatch = animate && !document.hidden && !reduced();
+    const playNew = animateDispatch && (seenDispatch.current !== null || animateOnMount);
+    const added = all.filter(({id}) => playNew && id !== root.id && !seen.has(id) && visibleIds.has(id));
+    for (const {id} of all) seen.add(id);
+    seenDispatch.current = seen;
+    const removed = [...handoffs.keys()].filter(id => !animateDispatch || !visibleIds.has(id));
+    if (!added.length && !removed.length) return;
+    setHandoffs(current => {
+      const next = new Map(current);
+      for (const {id} of added) next.set(id, {moving: true});
+      for (const id of removed) next.delete(id);
+      return next;
+    });
+  });
+
+  const updateHandoff = (id: string, patch: Partial<Handoff>) => {
+    setHandoffs(current => {
+      const before = current.get(id);
+      if (!before) return current;
+      const handoff = {...before, ...patch};
+      if (before.moving === handoff.moving && before.side === handoff.side) return current;
+      const next = new Map(current);
+      if (handoff.moving || handoff.side) next.set(id, handoff);
+      else next.delete(id);
+      return next;
+    });
+  };
+
   const [ghosts, setGhosts] = useState<Ghost[]>([]);
   const leavingNow = ghosts.filter((g) => !visibleIds.has(g.shown.agent.id));
   const merge = (s: Shown): Shown => {
@@ -366,7 +410,7 @@ export function AgentTree({
             const r1 = Math.max(0, Math.min(R, Math.abs(dx) / 2 - r, (mid - y1) / 2));
             const from = muted ? `M${x1 + sg * r1} ${mid}` : `M${x1} ${y1}V${mid - r1}Q${x1} ${mid} ${x1 + sg * r1} ${mid}`;
             const d = Math.abs(dx) < 12 ? `${muted ? `M${x1} ${mid}` : `M${x1} ${y1}V${mid}`}V${y2}` : `${from}H${x2 - sg * r}Q${x2} ${mid} ${x2} ${mid + r}V${y2}`;
-            next.push({ ...base, d, dot: [x1, y1] });
+            next.push({ ...base, d, dot: [x1, y1], arrival: {id: k.agent.id, side: "top"} });
             // The stem, once per parent – it stays while any child is still there
             const stem = `${s.agent.id}>stem`;
             const prev = next.find((l) => l.id === stem);
@@ -384,7 +428,7 @@ export function AgentTree({
             const y2 = q.y + 20;
             const r = Math.max(0, Math.min(R, (x2 - x1) / 2, (y2 - y1) / 2));
             const d = x2 - x1 < 2 ? `M${x1} ${y1}V${q.y}` : `M${x1} ${y1}V${y2 - r}Q${x1} ${y2} ${x1 + r} ${y2}H${x2}`;
-            next.push({ ...base, d, dot: [x1, y1] });
+            next.push({ ...base, d, dot: [x1, y1], arrival: {id: k.agent.id, side: x2 - x1 < 2 ? "top" : "left"} });
           }
         }
         visit(k, depth + 1);
@@ -576,6 +620,7 @@ export function AgentTree({
     const hidden = isFolded ? walk(a).length - 1 : 0;
     const leaving = s.leaving !== undefined;
     const enter = enterDelay.current.get(a.id) ?? 0;
+    const arrived = animate && !leaving ? handoffs.get(a.id)?.side : undefined;
     return (
       <div
         className="ui-agtc__node"
@@ -605,6 +650,7 @@ export function AgentTree({
         data-kept={kept?.has(a.id) ? "" : undefined}
         aria-current={selected === a.id ? "true" : undefined}
       >
+        {arrived && <AgentRouterFloor side={arrived} onDone={() => updateHandoff(a.id, {side: undefined})}/>}
         <div className="ui-agtc__top">
           <span className="ui-agtc__avatar" data-logo={a.avatar ? "" : undefined}>
             {a.avatar ?? initials(a.name)}
@@ -647,7 +693,7 @@ export function AgentTree({
             </div>
           </div>
         )}
-        <div className="ui-agtc__meta">
+        {(showCost || a.started || kids.length > 0) && <div className="ui-agtc__meta">
           <span className="ui-agtc__cost" title={kids.length ? "This branch, with its sub-agents" : undefined}>
             {showCost && <span className="ui-agtc__amount" data-live={walk(a).some((x) => x.status === "running") ? "" : undefined}>
               {formatCost(branch)}
@@ -675,7 +721,7 @@ export function AgentTree({
               <Chevron />
             </button>
           )}
-        </div>
+        </div>}
       </div>
     );
   };
@@ -724,12 +770,13 @@ export function AgentTree({
   }
 
   return (
-    <div className={["ui-agtc", className].filter(Boolean).join(" ")} data-wide={wide ? "" : undefined} data-picking={kept ? "" : undefined}>
+    <div className={["ui-agtc", showDispatchMotion && "ui-artrc-motion", className].filter(Boolean).join(" ")} data-wide={wide ? "" : undefined} data-picking={kept ? "" : undefined}>
       <style href="ui-agent-tree-clean" precedence="default">
         {css}
       </style>
+      {showDispatchMotion && <AgentRouterMotionStyles/>}
 
-      <header ref={barRef} className="ui-agtc__bar" onKeyDown={opened ? (event) => {
+      {showHeader && <header ref={barRef} className="ui-agtc__bar" onKeyDown={opened ? (event) => {
         if (event.key === "Escape") setOpened(null);
       } : undefined}>
         <span className="ui-agtc__spark">
@@ -789,7 +836,7 @@ export function AgentTree({
             ))}
           </div>
         )}
-      </header>
+      </header>}
 
       {top && <div className="ui-agtc__lead">{top}</div>}
 
@@ -805,6 +852,15 @@ export function AgentTree({
               />
             </g>
           ))}
+          {showDispatchMotion && animate && links.map(l => {
+            const arrival = l.arrival;
+            if (!arrival || l.leaving !== undefined || !handoffs.get(arrival.id)?.moving) return null;
+            return <AgentRouterLight key={l.id} hops={[{d: l.d, back: false}]} startDelay={Math.max(0, l.enter - 160)}
+              onArrive={() => {
+                if (!document.hidden && !reduced()) updateHandoff(arrival.id, {side: arrival.side});
+              }}
+              onDone={() => updateHandoff(arrival.id, {moving: false})}/>;
+          })}
         </svg>
 
         {/* The root on top, the first level side by side (or indented when narrow), the rest hanging below */}

@@ -13,15 +13,21 @@
 }
 
 .group-routing-content {
-  display: grid;
-  gap: 24px;
+  max-inline-size: 760px;
+  margin-inline: auto;
   min-inline-size: 0;
 }
 
 .group-routing-content[hidden] {display: none;}
 
+.group-routing-tree[data-wide] .ui-agtc__level {margin-block-start: 24px;}
+.group-routing-tree .ui-agtc__name {white-space: normal; overflow-wrap: anywhere;}
+.group-routing-tree .ui-agtc__root .ui-agtc__name {white-space: nowrap;}
+.group-routing-tree .ui-agtc__status {align-self: center;}
+.group-routing-tree .ui-agtc__node > :not(.ui-artrc__got) {position: relative; z-index: 1;}
+
 /* Opening a recorded route shows its existing state immediately. */
-.group-routing-content[data-static] :is(.ui-artrc *, .ui-agtc *),
+.group-routing-content[data-static] .ui-agtc *,
 .group-routing-content .ui-agtc__node[data-instant]:not([data-leaving]) {
   animation: none;
 }

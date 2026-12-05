@@ -597,7 +597,7 @@ function AITranscriptContent({ history,proseInChannel=false,pilotWorkspace,pilot
       return <ReplyReferenceScope key={turn[0]!.id} cards={turn.flatMap(entry => entry.card ? [entry.card] : [])}><div className="ai-turn" id={conversationTurnId(snapshot.session.id, turn[0]!.id)}>
       {mode==='activity'&&<ReplyDuration assistantIdentity={assistantIdentity} {...timingProps}/>}
       {mode==='conversation'?<TurnExecutionDetails {...timingProps}
-        groupRouting={routing&&<GroupRoutingReply model={routing} request={turn[0]?.message?.text??''}
+        groupRouting={routing&&<GroupRoutingReply model={routing}
           live={routingLive} animateIntake={!restoredMessageIds.current.has(routing.turnId)}/>}
         delegated={dispatchOnly} quietGroupRouting={quietGroupRouting||!!routing&&pilotTurnStatus?.phase==='delegating'&&!replyHeaderId} renderUser={requestProcess=>turn.filter(entry=>entry.message?.role==='user').map(entry=><TranscriptMessage
           key={entry.id} sessionId={snapshot.session.id} message={entry.message!} resources={snapshot.resources} assistantIdentity={assistantIdentity}

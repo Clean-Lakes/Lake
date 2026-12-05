@@ -11,7 +11,7 @@ tags: [design, affectui, agent, chat, desktop]
 
 ![Status: Planned](https://img.shields.io/badge/status-Planned-blue)
 
-**先改群组回答。** 一条群消息发出后，Agent Router 显示 Super-agent 把它交给了谁，Agent Tree 从同一节点逐层展开实际参与的专员。读者可以沿树看分工，也可以直接读随后到达的回答。第一期随后在执行详情接入免费的 Tool Call Card。后续再扩展到待办和诊断。
+**先改群组回答。** 一条群消息下方使用同一棵分工树。Agent Router 的光沿 Agent Tree 的连线流向实际接手的专员，后续子代理从委派者下方展开。读者可以沿树看分工，也可以直接读随后到达的回答。第一期随后在执行详情接入免费的 Tool Call Card。后续再扩展到待办和诊断。
 
 本方案以 `develop@83e4bfacb94f055b371153e5fad6a15b496f55c8` 为代码基线。2026-12-05 的官网分类与已配置 MCP 均列出 **93 个 Agents 组件，1 个免费、92 个 Pro**。逐项核对了 MCP 文档中的用途、输入及交互，classic 与 clean 计作同一个组件。本机 skill 的目录有 87 项，另 6 项以在线文档补齐。聊天、反馈和整屏模板列在页面方案中，独立于这个计数。[官方 Agents 目录](https://www.affectui.com/category/agents) · [组件接入文档](https://www.affectui.com/docs/ai)
 
@@ -45,12 +45,12 @@ tags: [design, affectui, agent, chat, desktop]
 
 ### 第一期 · 群组回答先展示路由，再逐层展开
 
-群聊消息下方共用一个回答区域，直接呈现官网默认的 Clean 版 Agent Router 和 Agent Tree。保留示例里的请求卡、白底卡片、像素图标、蓝色连线、渐变接收光和分支展开，使用同一 Inter 字体。路由光抵达后，由 Agent Tree 从 Super-agent 根节点接着展开。派发和树共享受派者 ID，卡片内容随 Lake 本轮记录更新。[Agent Router 示例](https://www.affectui.com/components/agent-router) · [Agent Tree 示例](https://www.affectui.com/components/agent-tree)
+群聊消息下方呈现一棵紧凑的分工树。沿用 Clean 版 Agent Tree 的卡片、蓝色连线和分支展开，以及 Clean 版 Agent Router 的路由光和接收光。派发光在树上直接流向受派专员。成员、层级和状态随 Lake 本轮记录更新。[Agent Router 示例](https://www.affectui.com/components/agent-router) · [Agent Tree 示例](https://www.affectui.com/components/agent-tree)
 
 | 何时 | 同一个回答区域怎样变 | 证据与边界 |
 | --- | --- | --- |
-| 宿主接纳这条群消息 | Agent Router 将请求卡放在 Super-agent 上方。进入路由态时，官方光点沿连线流入 Super-agent。 | 按项目、群会话及原消息标识本轮。路由图按已确认的派发展示专员。 |
-| 宿主确认派发 | 光点从 Super-agent 抵达对应专员，专员卡亮起，任务落入队列。此时将对应分支交给 Agent Tree，由组件绘出连线并展开。 | 用该轮的持久派发回执与转发或接手记录关联受派者。Router 的每个 `to` 对应一次实际派发，缺失的置信度和候选分数留空。 |
+| 宿主接纳这条群消息 | 在用户消息下显示 Super-agent 根卡片，卡片就地显示当前状态。 | 按项目、群会话及原消息标识本轮，等待宿主确认受派者。 |
+| 宿主确认派发 | 树枝从 Super-agent 伸向对应专员。光沿该树枝流动，抵达时专员卡亮起。 | 用该轮的持久派发回执与转发或接手记录关联受派者。 |
 | 确有后续委派 | 从已出现的父节点连向新子节点，随后显出专员名和这次任务的状态。新节点用稳定 ID 就地更新，保留用户手动折叠的分支。 | 只连同一任务内可见的 `SuperWorker.parentWorkerId`，或同一运行内可见的 `AgentRun.parentRunId`。缺少父记录时仍可阅读原回复，待来源和父节点核实后再连线。各派发根独立呈现；同时到达的同级可错峰入场。 |
 | 首段公开回答、部分报告、失败或最终总结到达 | 正文立刻按原消息顺序呈现，已报告专员停止动效，其余专员保持各自真实状态。结束后自动收成可回看的摘要。用户已手动展开、折叠或正在树内用键盘阅读时，保留其选择和焦点。 | 不能为等动效而推迟首字。等待外部、待用户回答、失败和已停止分别呈现；授权操作仍定位原任务的审批。直接群回复没有分派回执时直接显示正文。 |
 
@@ -64,7 +64,7 @@ tags: [design, affectui, agent, chat, desktop]
 
 | Task | Description | Completed | Date |
 | --- | --- | --- | --- |
-| TASK-012 | [群组归属投影](../web-agent/web/src/groupRoutingModel.ts) 归集当前群、原消息、已确认派发、真实专员轮次与子运行。[共同回答位置](../web-agent/web/src/GroupRoutingReply.tsx) 接入 [Agent Router Clean](../web-agent/web/src/components/ui/agent-router-clean.tsx) 与 [Agent Tree Clean](../web-agent/web/src/components/ui/agent-tree-clean.tsx)，由路由抵达事件接续树的原版动画。 | 已实现，待合入 | 2026-12-05 |
+| TASK-012 | [群组归属投影](../web-agent/web/src/groupRoutingModel.ts) 归集当前群、原消息、已确认派发、真实专员轮次与子运行。[共同回答位置](../web-agent/web/src/GroupRoutingReply.tsx) 将 [Agent Router Clean](../web-agent/web/src/components/ui/agent-router-clean.tsx) 的派发光接到 [Agent Tree Clean](../web-agent/web/src/components/ui/agent-tree-clean.tsx) 的实际分支。 | 已实现，待合入 | 2026-12-06 |
 | TASK-013 | 分别核对 `browserGroupSnapshot.ts` 的公开字段和桌面授权视图。对当前、历史、断线、减少动态效果及群切换走同一份投影。通过 TEST-007 后，再把相同树的表达用于专员任务详情。 | 已验证共享 Web 界面，待合入 | 2026-12-05 |
 
 ### 第一期 · 执行详情中的工具调用
@@ -143,7 +143,7 @@ tags: [design, affectui, agent, chat, desktop]
 | TEST-004 · 视觉与负载 | Lake Dev 实看明暗主题、窄窗、宽窗、减少动态效果、长命令和长中文标签。焦点对比至少 3:1、正文至少 4.5:1。用同一历史样本比较改造前后的首次展开及重绘；折叠时不持续拉取明细，历史卡不运行计时器。 |
 | TEST-005 · 工具链与双平台 | 在 `web-agent` 运行 `pnpm run check`、`pnpm run test:frontend`、`pnpm run build:web`。在受影响共享入口分别验证工作台和浏览器群聊。macOS 使用签名的 `scripts/build_lake_desktop.sh --dev --install` 与独立 Dev Home；Windows 使用共享 TS 与 WebView2 做实机冒烟。各 PR 记录平台、被测提交 SHA 和未覆盖项。 |
 | TEST-006 · 诊断可信度 | 选含缺值、父子调用、重复回执和失败重试的样本，核对任务、资源、时间单位、归属与总数。总量可对账才展示拆分或金额；权限与来源变化后无法通过旧链接读到私有内容。 |
-| TEST-007 · 群组路由与回答 | 对照官网 Clean 示例验证卡片尺寸、连线、渐变光和树的逐层展开。覆盖直接回答、单人派发、多人同时派发、真实两级委派、缺父或补父、回复先于派发记录及独立多根。重复事件不重复入场，快速结论不等动效。切群、断线恢复、历史、窄屏、键盘与减少动态效果均可读。桌面和旁听者分开检查，访客只显示可见参与者。 |
+| TEST-007 · 群组路由与回答 | 每轮只出现一棵分工树。验证派发光沿同一条分支抵达专员，卡片接收光与子节点逐层展开。覆盖直接回答、单人派发、多人同时派发、真实两级委派、缺父或补父、回复先于派发记录及独立多根。重复事件不重复入场，快速结论不等动效。切群、断线恢复、历史、窄屏、键盘与减少动态效果均可读。桌面和旁听者分开检查，访客只显示可见参与者。 |
 
 ## 7. Risks & Assumptions
 

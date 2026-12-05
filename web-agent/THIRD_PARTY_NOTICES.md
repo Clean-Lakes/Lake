@@ -1,6 +1,6 @@
 # Third-party notices
 
-Lake group replies use [Agent Router (Clean)](https://www.affectui.com/components/agent-router) and [Agent Tree (Clean)](https://www.affectui.com/components/agent-tree). Their source files retain the [affectUI Pro license](https://www.affectui.com/license) notice and the original Hugeicons Free glyph credits. The [Hugeicons MIT license](https://github.com/hugeicons/hugeicons/blob/main/LICENSE.md) is in `licenses/hugeicons-MIT`.
+Lake group replies use the handoff effects of [Agent Router (Clean)](https://www.affectui.com/components/agent-router) on the branches of [Agent Tree (Clean)](https://www.affectui.com/components/agent-tree). Their source files retain the [affectUI Pro license](https://www.affectui.com/license) notice and the original Hugeicons Free glyph credits. The [Hugeicons MIT license](https://github.com/hugeicons/hugeicons/blob/main/LICENSE.md) is in `licenses/hugeicons-MIT`.
 
 These components use the same Latin Inter variable font as the official previews. The [Inter Project](https://github.com/rsms/inter) licenses it under SIL OFL 1.1, included at `web/public/fonts/Inter-OFL`.
 
