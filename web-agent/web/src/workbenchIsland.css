@@ -379,7 +379,7 @@ html.lake-windows-chrome .app-shell.has-workbench-island .terminal-session .xter
   font-size:var(--font-size-toolbar);
   font-weight:var(--font-weight-medium);
   color:var(--text-secondary);
-  animation:lake-island-text-roll 220ms cubic-bezier(.2,.85,.25,1) both;
+  animation:var(--group-intake-animation, lake-island-text-roll 220ms cubic-bezier(.2,.85,.25,1) both);
 }
 .lake-workbench-island[data-compact-pilot-roster] .lake-island-compact-text,
 .lake-workbench-island[data-compact-pilot-status] .lake-island-compact-text {
@@ -398,8 +398,8 @@ html.lake-windows-chrome .app-shell.has-workbench-island .terminal-session .xter
   background-repeat:no-repeat;
   -webkit-background-clip:text;
   background-clip:text;
-  color:transparent;
-  animation:lake-island-text-roll 220ms cubic-bezier(.2,.85,.25,1) both, lake-island-text-shimmer var(--live-light-period, 2.8s) linear infinite;
+  color:var(--group-intake-text-color, transparent);
+  animation:var(--group-intake-animation, lake-island-text-roll 220ms cubic-bezier(.2,.85,.25,1) both, lake-island-text-shimmer var(--live-light-period, 2.8s) linear infinite);
 }
 .lake-island-compact-live[data-stage="waiting"] .lake-island-compact-text {
   color:var(--warning);

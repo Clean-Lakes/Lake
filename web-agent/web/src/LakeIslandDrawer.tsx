@@ -54,6 +54,7 @@ export function LakeIslandCompactLive({
   if (!stage) {
     return <span className="lake-island-compact-live">
       <span className="lake-island-dots" role="img" aria-label={label}><i/><i/><i/></span>
+      <span className="lake-island-compact-route-label">{label}</span>
       <span className="lake-island-elapsed">{elapsed}</span>
     </span>;
   }

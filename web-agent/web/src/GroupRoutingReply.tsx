@@ -225,7 +225,7 @@ function RoutingTurn({model, live}: {model: GroupRoutingModel; live: boolean}) {
     <span className="group-routing-phase">{phaseLabels[model.phase]}</span>
     {roots.length > 0 && <Glyph name={open ? 'chevron' : 'next'} size={12}/>}
   </>;
-  return <section className="group-routing-reply" data-phase={model.phase} aria-label="群组回答路由">
+  return <section className="group-routing-reply" data-phase={model.phase} data-live={live || undefined} aria-label="群组回答路由">
     <div className="group-routing-board" ref={board}>
       <div className="group-routing-anchor group-routing-root" ref={rootAnchor}>
         {roots.length ? <button type="button" className="group-routing-chip" aria-expanded={open}

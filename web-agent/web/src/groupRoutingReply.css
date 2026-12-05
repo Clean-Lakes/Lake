@@ -145,3 +145,21 @@ button.group-routing-chip:focus-visible {outline: 2px solid var(--focus); outlin
   .group-routing-roots[data-columns] > li > .group-routing-anchor {margin-inline: auto;}
   .group-routing-roots[data-columns] > li:has(.group-routing-descendants) > .group-routing-anchor {margin-inline-start: 0;}
 }
+
+/* The compact island remains the status / approval entry. The same live group request
+   already has a dispatch animation in its transcript. Legacy browser-group headers have
+   no intake stage attribute, so use the actual visible routing phase there. */
+.lake-island-compact-route-label {display: none;}
+
+.app-shell:has(.workspace-header[data-lake-island-stage="intake"]):has(.group-routing-reply[data-live]:is([data-phase="routing"], [data-phase="working"])),
+.browser-group:has(.group-routing-reply[data-live][data-phase="routing"]) {
+  --group-intake-animation: none;
+  --group-intake-text-color: var(--foreground);
+}
+
+:is(.app-shell:has(.workspace-header[data-lake-island-stage="intake"]):has(.group-routing-reply[data-live]:is([data-phase="routing"], [data-phase="working"])),
+    .browser-group:has(.group-routing-reply[data-live][data-phase="routing"]))
+:is(.workspace-header-sweep, .lake-island-compact-mark[data-stage="intake"], .lake-island-compact-live:not([data-stage]) .lake-island-dots, .lake-island-drawer-head > .lake-island-dots) {
+  display: none;
+}
+.browser-group:has(.group-routing-reply[data-live][data-phase="routing"]) .lake-island-compact-route-label {display: inline;}

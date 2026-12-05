@@ -83,7 +83,7 @@
 .pilot-active-specialists-strip { display:flex; align-items:center; }
 .pilot-active-specialist-avatar { position:relative; display:grid; place-items:center; width:20px; height:26px; animation:pilot-member-arrival 200ms cubic-bezier(.22,1,.36,1) backwards; }
 .pilot-active-specialists-strip[data-roster-mode] .pilot-active-specialist-avatar { transition:opacity 240ms ease, filter 240ms ease; }
-.pilot-active-specialists-strip[data-roster-mode="intake"] .pilot-active-specialist-avatar > :first-child { animation:lake-island-roster-breath 1.6s ease-in-out infinite; }
+.pilot-active-specialists-strip[data-roster-mode="intake"] .pilot-active-specialist-avatar > :first-child { animation:var(--group-intake-animation, lake-island-roster-breath 1.6s ease-in-out infinite); }
 .pilot-active-specialists-strip[data-roster-mode="intake"] .pilot-active-specialist-avatar:nth-child(2) > :first-child { animation-delay:240ms; }
 .pilot-active-specialists-strip[data-roster-mode="intake"] .pilot-active-specialist-avatar:nth-child(3) > :first-child { animation-delay:480ms; }
 .pilot-active-specialists-strip[data-roster-mode="intake"] .pilot-active-specialist-avatar:nth-child(4) > :first-child { animation-delay:720ms; }
