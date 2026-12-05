@@ -761,10 +761,11 @@ function AppContent() {
         }, 32);
         // Bound snapshot traffic without postponing every update until a
         // continuous token stream finally goes quiet.
+        const delay = event.type === "message" ? 16 : event.type === "terminal" ? 250 : 180;
         if (!refreshTimer) refreshTimer = setTimeout(() => {
           refreshTimer = null;
           void refresh();
-        }, event.type === "terminal" ? 250 : 180);
+        }, delay);
       } catch { /* Keep the current snapshot if an unrelated SSE frame arrives. */ }
     };
     const stopPolling = () => { if (pollTimer) clearInterval(pollTimer); pollTimer = null; };
@@ -1161,7 +1162,7 @@ function AppContent() {
   // Completion can add final text; continue the existing smooth follow without
   // jumping or opting a reader of earlier messages back into following.
   useLayoutEffect(() => { conversationFollower.current?.follower.request(); },
-    [activeSnapshot?.replyTimings?.at(-1)?.finishedAt,activeSnapshot?.ai?.turnFinishedAt]);
+    [activeSnapshot?.replyTimings?.at(-1)?.finishedAt,activeSnapshot?.ai?.turnFinishedAt,activeSnapshot?.messages.at(-1)?.id]);
 
   const refreshCatalog = useCallback(async (signal?: AbortSignal) => {
     const data = await api.catalog(signal);

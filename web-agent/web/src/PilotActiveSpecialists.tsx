@@ -65,7 +65,7 @@ export function PilotActiveSpecialists({participants, visible = true, fixedRoste
         aria-controls={open && expanded ? id : undefined} onClick={() => setOpen(!open)}>
         <span className="pilot-active-specialists-strip" data-roster-mode={rosterMode !== 'idle' ? rosterMode : undefined} aria-hidden="true">
           {preview.map(person => {
-            const focused = person.moving || person.phase === 'waiting_approval' || person.phase === 'waiting_input';
+            const focused = person.moving || person.phase === 'queued' || person.phase === 'waiting_approval' || person.phase === 'waiting_input';
             return <span className="pilot-active-specialist-avatar" key={person.key} data-active={focused || undefined} data-phase={person.phase}>
               <SuperRoleAvatar roleId={person.roleId} name={person.name} avatarId={person.avatarId} motion={expanded && person.moving ? 'working' : 'still'} size={20}/>
               <span className="pilot-specialist-presence-dot" aria-hidden="true"/>

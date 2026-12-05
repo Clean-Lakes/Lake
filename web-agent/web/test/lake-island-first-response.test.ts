@@ -3,11 +3,12 @@ import {readFileSync} from 'node:fs';
 import test from 'node:test';
 import {createElement} from 'react';
 import {renderToStaticMarkup} from 'react-dom/server';
-import type {AIQuestionRequest,SpecialistQuestion,WorkSession} from '../../shared/contracts';
+import type {AIQuestionRequest,SessionEvent,SpecialistQuestion,SuperWorker,SuperWorkspace,WorkSession} from '../../shared/contracts';
 import type {PilotParticipant, SuperPilotActivity} from '../src/superPilotActivity';
 import {deriveLakeIslandPresentation,resolveIslandQuestionTarget} from '../src/lakeIslandStage';
 import {LakeIslandCompactLive, LakeIslandDrawer} from '../src/LakeIslandDrawer';
 import {PilotActiveSpecialists} from '../src/PilotActiveSpecialists';
+import {applyWorkerEventToWorkspace} from '../src/pilotWorkspaceSync';
 import {defaultGroupOrWorkspaceSession} from '../src/sidebarState';
 
 const standbyRoster: PilotParticipant[] = [
@@ -475,4 +476,131 @@ test('defaultGroupOrWorkspaceSession prefers latest group when preferGroup is tr
   assert.equal(defaultGroupOrWorkspaceSession(sessions, 'p1', true)?.id, 'group-latest');
   assert.equal(defaultGroupOrWorkspaceSession(sessions, 'p1', false)?.id, 'router-1');
   assert.equal(defaultGroupOrWorkspaceSession([sessions[0]], 'p1', true)?.id, 'router-1');
+});
+
+test('queued dispatched specialist focuses top Lake Island and avatar immediately without intake lag', () => {
+  const queuedParticipants: PilotParticipant[] = [
+    {key: 'ops', roleId: 'ops', name: '服务器运维排查专员', detail: '准备处理', phase: 'queued', moving: false},
+    {key: 'release', roleId: 'release', name: '发布专员', detail: '', moving: false},
+  ];
+  const queuedActivity: SuperPilotActivity = {
+    status: 'idle',
+    label: '已派发',
+    phase: 'queued',
+    idleLabel: '',
+    animated: false,
+    motion: 'still',
+    workerCount: 1,
+    participants: queuedParticipants,
+  };
+  const island = deriveLakeIslandPresentation({
+    selectedSuperPilot: true,
+    pilotHeaderActivity: queuedActivity,
+    avatarState: 'running',
+    fallbackMotion: 'working',
+    sessionStatus: 'investigating',
+    participants: queuedParticipants,
+    hasSpecialists: true,
+  });
+  assert.deepEqual(island, {
+    stage: 'working',
+    dropletLeading: false,
+    dropletMotion: 'still',
+    compactSummary: '服务器运维排查专员 · 处理中',
+    rosterMode: 'focus',
+  });
+  const stripHtml = renderToStaticMarkup(createElement(PilotActiveSpecialists, {
+    participants: queuedParticipants,
+    visible: true,
+    fixedRoster: true,
+    rosterMode: island.rosterMode,
+  }));
+  assert.match(stripHtml, /data-roster-mode="focus"/);
+  assert.match(stripHtml, /data-active="true" data-phase="queued"/);
+});
+
+test('applyWorkerEventToWorkspace patches active worker activity synchronously on worker SSE events', () => {
+  const mkWorker = (phase: 'queued' | 'tool' | 'thinking' | 'waiting_approval' = 'queued', taskState: SuperWorker['task']['state'] = 'running'): SuperWorker => ({
+    id: 'w1',
+    roleId: 'ops',
+    roleName: '服务器运维排查专员',
+    sessionId: 'sw_1',
+    assignmentState: 'active',
+    task: {
+      taskId: 't1',
+      sessionId: 'sw_1',
+      projectId: 'p1',
+      title: '排查服务器',
+      state: taskState,
+      acceptanceState: 'not_evaluated',
+      revision: 1,
+      originRootTurnId: 'root-1',
+      deadlineAt: '2026-12-05T02:00:00Z',
+    },
+    activity: {phase, label: phase === 'queued' ? '准备处理' : '正在执行操作', updatedAt: '2026-12-05T02:00:00Z'},
+  });
+  const base: SuperWorkspace = {
+    active: true,
+    project: {projectId: 'p1', routerSessionId: 'router-1', version: 1},
+    workers: [mkWorker('queued')],
+  };
+  const cmdEvent: SessionEvent = {
+    seq: 1,
+    sessionId: 'sw_1',
+    type: 'session',
+    createdAt: '2026-12-05T02:00:01Z',
+    textUpdate: {
+      target: 'card',
+      id: 'run-1',
+      content: '',
+      codexItem: {kind: 'command', id: 'cmd-1', text: 'uptime', status: 'running', at: '2026-12-05T02:00:01Z'},
+    },
+  };
+  const afterCmd = applyWorkerEventToWorkspace(base, cmdEvent)!;
+  assert.equal(afterCmd.workers[0]!.activity!.phase, 'tool');
+  assert.equal(afterCmd.workers[0]!.activity!.label, '正在执行命令');
+  assert.equal(applyWorkerEventToWorkspace(afterCmd, cmdEvent), afterCmd, 'unchanged event keeps workspace reference');
+
+  const proseEvent: SessionEvent = {
+    seq: 2,
+    sessionId: 'sw_1',
+    type: 'session',
+    createdAt: '2026-12-05T02:00:02Z',
+    textUpdate: {
+      target: 'card',
+      id: 'run-1',
+      content: '',
+      codexItem: {kind: 'text', id: 'msg-1', text: '主机指标正常。'},
+    },
+  };
+  const afterProse = applyWorkerEventToWorkspace(afterCmd, proseEvent)!;
+  assert.equal(afterProse.workers[0]!.activity!.phase, 'thinking');
+  assert.equal(afterProse.workers[0]!.activity!.label, '正在分析');
+
+  const toolUpdateEvent: SessionEvent = {
+    seq: 3,
+    sessionId: 'sw_1',
+    type: 'session',
+    createdAt: '2026-12-05T02:00:03Z',
+    specialistToolUpdate: {id: 'tool-1', title: 'read_file', status: 'running', at: '2026-12-05T02:00:03Z', taskId: 't1', rootTurnId: 'r1'},
+  };
+  const afterTool = applyWorkerEventToWorkspace(afterProse, toolUpdateEvent)!;
+  assert.equal(afterTool.workers[0]!.activity!.phase, 'tool');
+  assert.equal(afterTool.workers[0]!.activity!.label, '正在读取文件');
+
+  const writingPhaseEvent: SessionEvent = {
+    seq: 4,
+    sessionId: 'sw_1',
+    type: 'session',
+    createdAt: '2026-12-05T02:00:04Z',
+    specialistReplyPhase: {taskId: 't1', rootTurnId: 'r1', phase: 'writing'},
+  };
+  const afterWriting = applyWorkerEventToWorkspace(afterTool, writingPhaseEvent)!;
+  assert.equal(afterWriting.workers[0]!.activity!.phase, 'thinking');
+  assert.equal(afterWriting.workers[0]!.activity!.label, '正在分析');
+
+  const waitingApproval: SuperWorkspace = {...base, workers: [mkWorker('waiting_approval')]};
+  assert.equal(applyWorkerEventToWorkspace(waitingApproval, cmdEvent), waitingApproval);
+  const completed: SuperWorkspace = {...base, workers: [mkWorker('thinking', 'completed')]};
+  assert.equal(applyWorkerEventToWorkspace(completed, cmdEvent), completed);
 });

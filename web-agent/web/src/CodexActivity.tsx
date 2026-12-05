@@ -224,7 +224,7 @@ function TaskEvent({call}:{call:Call}){
   </div>;
 }
 
-export function CodexActivity({items,live=false,animateInitial,reportText,cursorAvatar,stageTextFirst=false,stageSummary=false,animateOperations=true}:{items:CodexActivityItem[];live?:boolean;animateInitial?:boolean;reportText?:string;cursorAvatar?:LakeAvatarName;stageTextFirst?:boolean;stageSummary?:boolean;animateOperations?:boolean}){
+export function CodexActivity({items,live=false,animateInitial,finishPending=false,reportText,cursorAvatar,stageTextFirst=false,stageSummary=false,animateOperations=true}:{items:CodexActivityItem[];live?:boolean;animateInitial?:boolean;finishPending?:boolean;reportText?:string;cursorAvatar?:LakeAvatarName;stageTextFirst?:boolean;stageSummary?:boolean;animateOperations?:boolean}){
   const groups:(CodexActivityItem|Call[])[]=[];
   let latestProse:CodexActivityItem|undefined;
   let currentCall:Call|undefined;
@@ -286,7 +286,7 @@ export function CodexActivity({items,live=false,animateInitial,reportText,cursor
     // The caller owns the current cursor. Tool timers can pause separately.
     if(group.kind==='text'){
       const current=group===latestProse;
-      return <AssistantMarkdown key={group.id} reveal={live&&current} animateInitial={current&&animateInitial} paceBursts cursorAvatar={current?cursorAvatar:undefined}>{group.text}</AssistantMarkdown>;
+      return <AssistantMarkdown key={group.id} reveal={live&&current} animateInitial={current&&animateInitial} finishPending={current&&finishPending} paceBursts cursorAvatar={current?cursorAvatar:undefined}>{group.text}</AssistantMarkdown>;
     }
     return <TaskEvent key={group.id} call={group}/>;
   })}</div>;

@@ -5,7 +5,8 @@ import {renderToStaticMarkup} from 'react-dom/server';
 import type {Message,SessionSnapshot,SuperWorker,SuperWorkspace} from '../../shared/contracts';
 import type {CodexActivityItem} from '../../shared/codex-activity';
 import {awaitingPilotReport,continuePilotSpecialistTimeline,continuousPilotDispatchRows,pilotDispatchRows,pilotSpecialistBinding,pilotSpecialistPresentation,pilotSpecialistReply,pilotSpecialistTimeline,type PilotSpecialistRow} from '../src/pilotSpecialistReplies';
-import {PilotSpecialistReplyView} from '../src/PilotSpecialistConversation';
+import {PilotSpecialistReplyView,pilotSpecialistTimelineStages} from '../src/PilotSpecialistConversation';
+import {CodexActivity} from '../src/CodexActivity';
 import {ReplyExecutionSource} from '../src/TaskExecutionRecords';
 import {SpecialistLiveReply} from '../src/SpecialistChannel';
 import {redundantJointReports} from '../src/pilotReportGroups';
@@ -42,7 +43,7 @@ test('the running reply appends public stages around real operations and gives t
  assert.doesNotMatch(finished,/第一阶段|第二阶段|正在运行命令/);
 });
 
-test('completed calls render chronologically with public stages unless checklist completion folds them during writing',()=>{
+test('completed calls render chronologically with public stages and remain visible when checklist completes during writing',()=>{
  const row=advance([],workspace())[0]!,state=snapshot(row);
  const taskId=row.worker.task.executionGoalId!,rootTurnId=state.ai!.rootTurnId!;
  const activity:CodexActivityItem[]=[
@@ -56,13 +57,12 @@ test('completed calls render chronologically with public stages unless checklist
  const streamed=html(row,state);
  assert.match(streamed.replace(/<[^>]*>/g,''),/已查询信息，运行了命令.*样例记录一致，未发现遗漏/s);
  state.ai!.specialistSteps={source:'checklist',taskId,rootTurnId,steps:[{id:'check',title:'核对样例',status:'completed'}]};
- const folded=html(row,state);
- assert.match(folded.replace(/<[^>]*>/g,''),/样例记录一致，未发现遗漏/);
- assert.doesNotMatch(folded,/codex-group-toggle|运行了命令/);
+ const continuing=html(row,state);
+ assert.match(continuing.replace(/<[^>]*>/g,''),/已查询信息，运行了命令.*样例记录一致，未发现遗漏/s);
  assert.deepEqual(pilotSpecialistTimeline(state.ai,taskId,rootTurnId),activity);
 });
 
-test('writing takes over the last tool row, and completing the checklist folds earlier summaries',()=>{
+test('writing preserves earlier completed summaries and suppresses stale tools after reused prose IDs',()=>{
  const row=advance([],workspace())[0]!,state=snapshot(row);
  const taskId=row.worker.task.executionGoalId!,rootTurnId=state.ai!.rootTurnId!;
  const activity:CodexActivityItem[]=[
@@ -79,8 +79,8 @@ test('writing takes over the last tool row, and completing the checklist folds e
  assert.doesNotMatch(continuing,/已核对结果/,'a tool recorded after a reused prose ID does not resurface while writing');
  state.ai!.specialistSteps={source:'checklist',taskId,rootTurnId,steps:[{id:'check',title:'核对样例',status:'completed'}]};
  const concluding=html(row,state);
- assert.match(concluding.replace(/<[^>]*>/g,''),/开始核对样例.*样例记录一致/s);
- assert.doesNotMatch(concluding,/codex-group-toggle|运行了命令|核对结果/);
+ assert.match(concluding.replace(/<[^>]*>/g,''),/开始核对样例.*运行了命令.*样例记录一致/s);
+ assert.doesNotMatch(concluding,/已核对结果/,'completed earlier tools remain mounted without resurfaced trailing tools');
  state.ai!.specialistReplyPhase.phase='working';
  activity.push({kind:'integration',id:'verify-again',text:'verify_fixture',status:'running',at});
  assert.match(html(row,state).replace(/<[^>]*>/g,''),/样例记录一致.*正在核对结果/s,'a new real call can start the next stage');
@@ -583,4 +583,31 @@ test('specialist chronological timeline interleaves completed groups, prose, and
  assert.match(settledTool.replace(/<[^>]*>/g,''),/主机已找到，继续检查审计计数.*运行了命令/s);
  assert.match(settledTool,/codex-group-label">运行了命令</);
  assert.doesNotMatch(settledTool,/data-running="true"|正在运行/);
+});
+
+test('settled timeline preserves completed tool rows and final stage prose ID without remounting',()=>{
+ const transcript:CodexActivityItem[]=[
+  {kind:'text',id:'stage-1',text:'我先确认资源。'},
+  {kind:'integration',id:'op-1',text:'list_assets',status:'completed',at},
+  {kind:'command',id:'op-2',text:'uptime',status:'running',at},
+  {kind:'text',id:'stage-3',text:'主机目前正常。'},
+ ];
+ const stages=pilotSpecialistTimelineStages({
+  transcript,
+  report:{id:'report-1',text:'这次检查还没完成，已暂停。\n\n主机目前正常，容器全部在线。'},
+  text:'这次检查还没完成，已暂停。\n\n主机目前正常，容器全部在线。',
+  writing:false,
+  awaitingReport:false,
+  stageEnd:3,
+ });
+ assert.equal(stages.length,4);
+ assert.equal(stages[0]!.id,'stage-1');
+ assert.equal((stages[2] as Exclude<CodexActivityItem,{kind:'text'}>).status,'completed','running tool settles to completed');
+ assert.equal(stages[3]!.id,'stage-3','final report reuses the streamed stage ID so Markdown stays mounted');
+ assert.match(stages[3]!.text,/这次检查还没完成，已暂停/);
+ const rendered=renderToStaticMarkup(createElement(CodexActivity,{items:stages,live:false,finishPending:true,stageSummary:true}));
+ assert.match(rendered,/我先确认资源/);
+ assert.match(rendered,/查找了资源，运行了命令/);
+ assert.match(rendered,/这次检查还没完成，已暂停.*主机目前正常，容器全部在线/s);
+ assert.doesNotMatch(rendered,/正在运行/);
 });

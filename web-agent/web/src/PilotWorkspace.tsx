@@ -13,6 +13,7 @@ import {TabSelectionIndicator} from './TabSelectionIndicator';
 import {SidebarPilotEntry} from './SidebarPilotEntry';
 import {AgentBackendLogo,agentTypeName} from './AgentBackendLogo';
 import {reuseUnchanged} from './snapshotUpdates';
+import {applyWorkerEventToWorkspace} from './pilotWorkspaceSync';
 
 function withSeenCursor(channel:SpecialistChannelInfo,cursor:string):SpecialistChannelInfo {
  const state=channel.messageRead;
@@ -94,10 +95,18 @@ export function usePilotWorkspace(projectId:string|undefined,connected:boolean,v
   if(!routerId||!connected||typeof EventSource==='undefined')return;
   const workers=new Set<string>(JSON.parse(workerScope));
   const stream=new EventSource(api.eventsUrl(routerId,cursor.current,[...workers]),{withCredentials:true});
-  let timer:number|undefined;
+  let cooldown:number|undefined;
+  let pendingRefresh=false;
   const refresh=()=>{
-   if(timer!==undefined)return;
-   timer=window.setTimeout(()=>{timer=undefined;void refreshRef.current();},100);
+   if(cooldown===undefined){
+    void refreshRef.current();
+    cooldown=window.setTimeout(()=>{
+     cooldown=undefined;
+     if(pendingRefresh){pendingRefresh=false;refresh();}
+    },50);
+    return;
+   }
+   pendingRefresh=true;
   };
   const ready=(open:boolean)=>{
    streamingWorkers.current=open?workers:null;
@@ -114,13 +123,16 @@ export function usePilotWorkspace(projectId:string|undefined,connected:boolean,v
     }
     if(incoming.type!=='session')refresh();
    }
-   else if(workers.has(event.sessionId))for(const listener of listeners.current.get(event.sessionId)??[])listener.receive(event);
+   else if(workers.has(event.sessionId)){
+    setWorkspace(current=>applyWorkerEventToWorkspace(current,event));
+    for(const listener of listeners.current.get(event.sessionId)??[])listener.receive(event);
+   }
   };
   for(const type of ['specialist','message','session'])stream.addEventListener(type,receive as EventListener);
   stream.addEventListener('open',refresh);
   stream.addEventListener('worker-subscriptions',()=>ready(true));
   stream.onerror=()=>ready(false);
-  return()=>{stream.close();ready(false);window.clearTimeout(timer);};
+  return()=>{stream.close();ready(false);window.clearTimeout(cooldown);};
  },[routerId,connected,workerScope]);
  useEffect(()=>{const refresh=()=>refreshRef.current();window.addEventListener('lake:conversation-read',refresh);return()=>window.removeEventListener('lake:conversation-read',refresh);},[]);
  const saveRole=(channel:SpecialistChannelInfo)=>{

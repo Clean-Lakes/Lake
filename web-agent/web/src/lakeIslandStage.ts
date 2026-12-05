@@ -137,11 +137,21 @@ export function deriveLakeIslandPresentation({
   const hasMovingParticipant =
     participants.some(person => person.moving) ||
     !!pilotHeaderActivity?.participants.some(person => person.moving);
+  const hasQueuedParticipant =
+    participants.some(person => person.phase === 'queued') ||
+    !!pilotHeaderActivity?.participants.some(person => person.phase === 'queued');
+  const hasAssignedParticipant = hasMovingParticipant || hasQueuedParticipant;
 
-  if (pilotHeaderActivity && (pilotHeaderActivity.animated || pilotHeaderActivity.status === 'investigating') && hasMovingParticipant) {
+  if (
+    pilotHeaderActivity &&
+    hasAssignedParticipant &&
+    (pilotHeaderActivity.animated || pilotHeaderActivity.status === 'investigating' || pilotHeaderActivity.phase === 'queued')
+  ) {
     const lead =
       participants.find(person => person.moving) ??
       pilotHeaderActivity.participants.find(person => person.moving) ??
+      participants.find(person => person.phase === 'queued') ??
+      pilotHeaderActivity.participants.find(person => person.phase === 'queued') ??
       pilotHeaderActivity.participants[0];
     const detail = cleanSpecialistDetail(lead?.detail);
     const compactSummary = lead
