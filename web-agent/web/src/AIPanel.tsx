@@ -610,8 +610,6 @@ function AITranscriptContent({ history,proseInChannel=false,groupSummaryOnly:sum
                 {body}
               </ReplyArrival>
             </SettledReply>}/>);
-      const completedGroupTasks=routedGroup&&routing?.phase==='settled'&&!routingLive&&!taskSummaries.length&&
-        !!sourceUser&&restoredMessageIds.current.has(sourceUser)&&routing.nodes.some(node=>node.reported);
       return <ReplyReferenceScope key={turn[0]!.id} cards={turn.flatMap(entry => entry.card ? [entry.card] : [])}><div className="ai-turn" id={conversationTurnId(snapshot.session.id, turn[0]!.id)}>
       {mode==='activity'&&<ReplyDuration assistantIdentity={assistantIdentity} {...timingProps}/>}
       {mode==='conversation'?<TurnExecutionDetails {...timingProps}
@@ -627,10 +625,7 @@ function AITranscriptContent({ history,proseInChannel=false,groupSummaryOnly:sum
         processNotices={pilotLive?undefined:notices} details={pilotLive?[]:executionDetails} onInspect={onInspect}
         footerReportId={footerReport?.id} coordinationWorkerId={hideDelegationStatus&&turnDispatchRows.length===1?turnDispatchRows[0]!.worker.id:undefined}
         replyHeaderId={replyHeaderId&&replyIdentityAnchor(replyHeaderId)} specialistReplies={specialistReplies}
-        collaboration={collaboration} conclusions={<>{conclusions}{completedGroupTasks&&
-          <SettledReply><ReplyIdentity identity={assistantIdentity} motion="still"/>
-            <p className="execution-detail-note">本轮已有专员提交结果，可在对应专员的任务记录里查看。</p>
-          </SettledReply>}</>}
+        collaboration={collaboration} conclusions={conclusions}
       >{replyContent}</TurnExecutionDetails>:replyContent}
       <FileChanges live={turn===currentTurn&&(currentTiming?currentTiming.status==='running':liveConversation)} deferUntilEnd={mode==='conversation'} cards={turn.flatMap(entry => entry.card && (entry.card.type === "diff" || entry.card.type === "operation" && ["write", "edit", "multi_edit", "append", "delete"].includes(entry.card.title || "")) ? [entry.card] : [])} resources={snapshot.resources ?? []} partial={index === 0 && before > 0}/>
       <TaskProgress cards={turn.flatMap(entry => entry.card ? [entry.card] : [])} executionId={snapshot.superagent?.task.executionGoalId??snapshot.superagent?.task.taskId} legacyTurn historical={!liveConversation || (!!snapshot.superagent?.task && !hasCurrentTaskProgress(snapshot.superagent.task.state)) || turn!==(latestUser?currentTurn:turns.at(-1))}/>

@@ -119,11 +119,16 @@ test('a local group keeps its tasks and just the settled Lake answer in the conv
  const final:Message={id:'lake-result',sessionId:'pilot',role:'assistant',text:'Lake 的最终答案',createdAt:at,replyToMessageId:user.id,
   jointReport:{taskId:'w-task',reportId:'result',kind:'summary'}};
  snapshot.messages=[user,dispatch,report,final];
- const html=renderToStaticMarkup(createElement(AITranscript,{snapshot,pilotWorkspace:workspace,groupSummaryOnly:true,
+ const render=()=>renderToStaticMarkup(createElement(AITranscript,{snapshot,pilotWorkspace:workspace,groupSummaryOnly:true,
   assistantIdentity:{name:'Lake',pilot:true}}));
+ const html=render();
  assert.doesNotMatch(html,/专员原始输出|份专员报告|专员协作|内部转发/);
  assert.match(html,/class="group-routing-reply"/);
  assert.equal((html.match(/Lake 的最终答案/g)??[]).length,1);
+ snapshot.messages=[user,dispatch,report];
+ const archived=render();
+ assert.match(archived,/派发记录/);
+ assert.doesNotMatch(archived,/本轮已有专员提交结果|专员原始输出|份专员报告/);
 });
 
 test('specialist process becomes accessible with real live work and survives the report and restored history',()=>{
