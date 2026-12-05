@@ -7,7 +7,9 @@ export type GroupRoutingNode = {
   name: string;
   roleId?: string;
   avatarId?: LakeAvatarName;
+  taskId?: string;
   taskTitle?: string;
+  jointTask?: boolean;
   reported?: boolean;
   parentId?: string;
   model?: AgentModelRef;
@@ -51,6 +53,10 @@ function workerStatus(worker: SuperWorker): NodeStatus {
     if (worker.activity.phase === 'queued') return taskStatus.queued;
   }
   return taskStatus[worker.task.state] ?? {state:'unknown',label:'状态未知'};
+}
+
+function displayedTask(task: SuperWorker['task']) {
+  return {taskId:task.taskId,taskTitle:task.title,jointTask:(task.collaboration?.participants.length??0)>1};
 }
 
 export type GroupRoutingChildren = {binding: string; root: string; nodes: GroupRoutingNode[]};
@@ -131,7 +137,7 @@ export function recordedGroupBranch(record: GroupRoutingRecord, snapshot: Sessio
   const task = snapshot.superagent?.task;
   if (snapshot.session.id !== record.sessionId || snapshot.session.projectId !== record.projectId ||
       snapshot.superagent?.roleId !== record.roleId || task?.taskId !== record.taskId || task.sessionId !== record.sessionId) return;
-  return {workerId:workerNodeId(record.workerId),taskTitle:task.title,
+  return {workerId:workerNodeId(record.workerId),...displayedTask(task),
     children:groupChildRuns({id:record.workerId,sessionId:record.sessionId,task},record.rootTurnId,snapshot.ai?.agentRuns ?? [])};
 }
 
@@ -158,7 +164,7 @@ export function groupRoutingFacts(session: WorkSession, messages: readonly Messa
     records.set(JSON.stringify([receipt.sourceMessageId,receipt.workerId]), receipt);
     const id = workerNodeId(receipt.workerId);
     turn(receipt.sourceMessageId).nodes.set(id, {id,name:receipt.roleName,roleId:receipt.roleId,state:'unknown',label:'已派发',
-      taskTitle:showTasks?receipt.taskTitle:undefined});
+      ...(showTasks&&{taskId:receipt.taskId,taskTitle:receipt.taskTitle})});
   }
   // A later follow-up can reuse the worker. Preserve the older turn's delivered
   // report even after the current workspace snapshot moves to the new request.
@@ -209,7 +215,7 @@ export function groupRoutingFacts(session: WorkSession, messages: readonly Messa
     const current=item.nodes.get(id);
     const avatarId=scoped?.channels?.find(channel=>channel.roleId===worker.roleId)?.avatarId??worker.avatarId;
     item.nodes.set(id, {id,name:worker.roleName,roleId:worker.roleId,avatarId,reported:current?.reported,
-      taskTitle:showTasks?worker.task.title:undefined,...workerStatus(worker),...(model && {model}),...(parent && {parentId:workerNodeId(parent.id)})});
+      ...(showTasks&&displayedTask(worker.task)),...workerStatus(worker),...(model && {model}),...(parent && {parentId:workerNodeId(parent.id)})});
     const observed = observations?.get(groupRoutingBinding(session.projectId,session.id,source,worker));
     for (const child of observed?.nodes ?? []) turn(source).nodes.set(child.id,child);
     sources.set(worker.id, source);

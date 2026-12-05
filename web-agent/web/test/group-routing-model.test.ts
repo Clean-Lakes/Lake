@@ -28,7 +28,7 @@ test('a live group reply presents its dispatch and delegation in one tree', () =
     model: {turnId:'turn', phase:'working', nodes:[
       {id:'ops',name:'服务器运维排查专员',roleId:'ops',avatarId:'kingfisher',taskTitle:'核对项目指标',state:'running',label:'执行中'},
       {id:'observer',name:'可观测性专员',state:'done',label:'已回复'},
-      {id:'child',parentId:'ops',name:'求和复核',state:'running',label:'执行中'},
+      {id:'child',parentId:'ops',name:'求和复核',state:'done',label:'已完成',started:1000,ended:15000},
     ]},
     live:true,
     animateIntake:true,
@@ -36,10 +36,28 @@ test('a live group reply presents its dispatch and delegation in one tree', () =
   assert.equal((html.match(/role="tree"/g) ?? []).length, 1);
   assert.equal((html.match(/>Lake<\/span>/g) ?? []).length, 1);
   assert.match(html,/data-role="kingfisher"[^>]*data-motion="working"/);
-  assert.match(html,/class="group-routing-task"[^>]*>[\s\S]*核对项目指标/);
-  assert.match(html,/aria-label="求和复核: 执行中"/);
+  assert.match(html,/<p class="ui-agtc__task"[^>]*>核对项目指标<\/p>/);
+  assert.match(html,/aria-label="求和复核: 已完成"/);
+  assert.match(html,/aria-label="收起 Lake 的下级分支"/);
+  assert.match(html,/>14秒<\/span>/);
   assert.match(html,/aria-label="可观测性专员: 已回复"/);
   assert.doesNotMatch(html,/class="ui-agtc__bar"|class="ui-artrc__map"|Task queue|Waiting for the next request/);
+});
+
+test('a shared task title stays on Lake as peers arrive, while independent tasks stay with their owners',()=>{
+  const first={id:'one',name:'第一位专员',taskId:'same-task',taskTitle:'复核记录',jointTask:true,state:'running' as const,label:'执行中'};
+  const second={...first,id:'two',name:'第二位专员'};
+  const render=(nodes:typeof first[])=>renderToStaticMarkup(createElement(GroupRoutingReply,{
+    model:{turnId:'turn',phase:'working',nodes},live:true,animateIntake:true,
+  }));
+  for(const stage of [[first],[first,second]]){
+    const html=render(stage);
+    assert.match(html,/class="ui-agtc__root"[\s\S]*<p class="ui-agtc__task"[^>]*>复核记录<\/p>[\s\S]*第一位专员/);
+    assert.equal((html.match(/>复核记录<\/p>/g)??[]).length,1);
+  }
+  const independent=render([{...first,jointTask:false},{...second,taskId:'different-task',jointTask:false}]);
+  assert.equal((independent.match(/>复核记录<\/p>/g)??[]).length,2);
+  assert.match(independent,/第一位专员[\s\S]*>复核记录<\/p>[\s\S]*第二位专员[\s\S]*>复核记录<\/p>/);
 });
 
 test('uses committed branch edges, even when children arrive first; filters other groups, turns, orphan and cyclic parents',()=>{

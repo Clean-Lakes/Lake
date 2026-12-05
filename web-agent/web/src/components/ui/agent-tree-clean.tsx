@@ -70,6 +70,8 @@ export type AgentTreeProps = {
   now?: number;
   /** Formats every cost – defaults to dollars, e.g. "$0.42" */
   formatCost?: (amount: number) => string;
+  formatDuration?: (milliseconds: number) => string | undefined;
+  formatBranchLabel?: (name: string, count: number, expanded: boolean) => string;
   title?: string;
   className?: string;
   /** Lake: the surrounding reply already has a disclosure and a status. */
@@ -227,9 +229,9 @@ const useNow = (active: boolean) => {
   return now;
 };
 /** The time an agent took – while it works, it counts on from `since` (or follows the tree's `now`) */
-const Took = ({ since, until, now }: { since: number; until?: number; now?: number }) => {
+const Took = ({ since, until, now, format = took }: { since: number; until?: number; now?: number; format?: AgentTreeProps["formatDuration"] }) => {
   const tick = useNow(until === undefined && now === undefined);
-  return <>{took((until ?? now ?? tick) - since)}</>;
+  return <>{format((until ?? now ?? tick) - since)}</>;
 };
 
 export function AgentTree({
@@ -244,6 +246,8 @@ export function AgentTree({
   onResolve,
   now: nowProp,
   formatCost = dollars,
+  formatDuration,
+  formatBranchLabel,
   title = "Agents",
   className,
   showHeader = true,
@@ -701,7 +705,7 @@ export function AgentTree({
             {a.started ? (
               <span className="ui-agtc__time">
                 {showCost ? " · " : ""}
-                <Took since={a.started} until={until} now={nowProp} />
+                <Took since={a.started} until={until} now={nowProp} format={formatDuration} />
               </span>
             ) : null}
           </span>
@@ -710,7 +714,8 @@ export function AgentTree({
               type="button"
               className="ui-agtc__fold"
               aria-expanded={!isFolded}
-              aria-label={isFolded ? `Show ${hidden} sub-agents of ${a.name}` : `Fold the sub-agents of ${a.name}`}
+              aria-label={formatBranchLabel?.(a.name, isFolded ? hidden : kids.length, !isFolded) ??
+                (isFolded ? `Show ${hidden} sub-agents of ${a.name}` : `Fold the sub-agents of ${a.name}`)}
               tabIndex={leaving ? -1 : undefined}
               onClick={(e) => {
                 e.stopPropagation();

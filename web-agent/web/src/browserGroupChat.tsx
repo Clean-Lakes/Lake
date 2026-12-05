@@ -226,6 +226,7 @@ function GuestChat({token,onThreadChange}:{token:string;onThreadChange:()=>void}
       }} content={chat
         ?<div className="timeline-list">
           <AITranscript snapshot={snapshot} assistantIdentity={lake} connected={connected} onFollowLatest={jumpToLatest}
+            onInspect={()=>{nearBottom.current=false;}}
             pilotWorkspace={workspace} pilotConnected={connected} workerSnapshots={workerSnapshots}
             history={{loadOlder:hasOlder?()=>void loadEarlier():undefined,loading:loadingOlder}}/>
         </div>

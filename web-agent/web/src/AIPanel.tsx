@@ -617,7 +617,7 @@ function AITranscriptContent({ history,proseInChannel=false,groupSummaryOnly:sum
       {mode==='conversation'?<TurnExecutionDetails {...timingProps}
         groupRouting={routing&&<GroupRoutingReply model={routing}
           live={routingLive} animateIntake={!restoredMessageIds.current.has(routing.turnId)}
-          history={routingHistory?.get(routing.turnId)}/>}
+          history={routingHistory?.get(routing.turnId)} onInspect={onInspect}/>}
         delegated={dispatchOnly} quietGroupRouting={quietGroupRouting||!!routing&&pilotTurnStatus?.phase==='delegating'&&!replyHeaderId} renderUser={requestProcess=>turn.filter(entry=>entry.message?.role==='user').map(entry=><TranscriptMessage
           key={entry.id} sessionId={snapshot.session.id} message={entry.message!} resources={snapshot.resources} assistantIdentity={assistantIdentity}
           onSpecialist={onSpecialist} hideIdentity={hideReplyIdentity} requestProcess={requestProcess}

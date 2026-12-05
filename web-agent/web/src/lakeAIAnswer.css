@@ -1,17 +1,5 @@
 /* Harmonizes affectUI AI Answer (Clean) with Lake's tokens, corner curve, and hover actions. */
 .ui-ansc.lake-ai-answer {
-  --aui-surface: var(--surface);
-  --aui-ink: var(--foreground);
-  --aui-strong: var(--foreground);
-  --aui-muted: var(--text-muted);
-  --aui-placeholder: var(--text-muted);
-  --aui-border: var(--border);
-  --aui-subtle: var(--surface-muted);
-  --aui-focus: var(--focus-outline);
-  --aui-success: var(--success);
-  --aui-font: var(--font-ui);
-  --aui-radius-lg: 12px;
-  --aui-radius-sm: 6px;
   --ui-ansc-line: color-mix(in srgb, var(--border) 78%, transparent);
   --ui-ansc-fill: color-mix(in srgb, var(--foreground) 6%, transparent);
   --ui-ansc-fill-strong: color-mix(in srgb, var(--foreground) 11%, transparent);

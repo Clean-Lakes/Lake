@@ -6,6 +6,7 @@ import {ProviderIcon} from './ProviderIcon';
 import {modelBrand} from './modelBrand';
 import {api} from './api';
 import {SuperRoleAvatar} from './SuperRoleAvatar';
+import {specialistElapsed} from './replyDurationState';
 
 const phaseLabels: Record<GroupRoutingModel['phase'], string> = {
   routing: '正在派发',
@@ -24,9 +25,10 @@ type GroupRoutingReplyProps = {
   live: boolean;
   animateIntake: boolean;
   history?: readonly GroupRoutingRecord[];
+  onInspect?: () => void;
 };
 
-function GroupRoutingTurn({model, live, animateIntake, history}: GroupRoutingReplyProps) {
+function GroupRoutingTurn({model, live, animateIntake, history, onInspect}: GroupRoutingReplyProps) {
   const regionId = useId();
   const group = useRef<HTMLElement>(null);
   const userToggled = useRef(false);
@@ -60,9 +62,9 @@ function GroupRoutingTurn({model, live, animateIntake, history}: GroupRoutingRep
 
   const nodes = new Map(model.nodes.map(node => [node.id,node]));
   if (!live && recorded) {
-    for (const {workerId,taskTitle,children} of recorded.branches) {
+    for (const {workerId,taskId,taskTitle,jointTask,children} of recorded.branches) {
       const worker=nodes.get(workerId);
-      if (worker&&!worker.taskTitle) nodes.set(workerId,{...worker,taskTitle});
+      if (worker) nodes.set(workerId,{...worker,taskId,taskTitle:worker.taskTitle??taskTitle,jointTask});
       for (const child of children) if (!nodes.has(child.id)) nodes.set(child.id,child);
     }
   }
@@ -73,6 +75,10 @@ function GroupRoutingTurn({model, live, animateIntake, history}: GroupRoutingRep
     else byParent.set(node.parentId, [node]);
   }
   const roots = byParent.get(undefined) ?? [];
+  const first = roots.find(node => node.taskTitle);
+  const commonTask = first?.taskId && (first.jointTask || roots.length > 1) &&
+    roots.every(node => node.taskId === first.taskId && (!node.taskTitle || node.taskTitle === first.taskTitle))
+    ? first : undefined;
 
   function branch(node: GroupRoutingNode): TreeAgent {
     const name = node.model?.modelId;
@@ -81,29 +87,33 @@ function GroupRoutingTurn({model, live, animateIntake, history}: GroupRoutingRep
         motion={live&&!node.reported&&node.state==='running'?'working':'still'}/>
       : name?<ProviderIcon brand={modelBrand(name, '', node.model?.providerId)} size={13}/>:<Glyph name="lakeSpecialists" size={14}/>;
     return {
-      id: node.id, name: node.name, task: '', avatar, status: treeStatus[node.state], statusLabel: node.label,
-      extra: node.taskTitle && <div className="group-routing-task">
-        <Glyph name="lakeWorkflow" size={13}/>
-        <span dir="auto" title={node.taskTitle}>{node.taskTitle}</span>
-      </div>,
-      started: node.started, ended: node.ended, children: byParent.get(node.id)?.map(branch),
+      id: node.id, name: node.name, task: !node.parentId&&commonTask?'':node.taskTitle??'', avatar,
+      status: treeStatus[node.state], statusLabel: node.label,
+      started: live||node.ended!==undefined?node.started:undefined, ended: node.ended,
+      children: byParent.get(node.id)?.map(branch),
     };
   }
 
   const phaseLabel = phaseLabels[model.phase];
+  const coordinating = model.phase === 'routing' || model.phase === 'summarizing';
   const root: TreeAgent = {
-    id: 'lake:coordinator', name: 'Lake', task: '',
-    avatar: <SuperRoleAvatar pilot size={20} motion={live&&(model.phase==='routing'||model.phase==='summarizing')?'working':'still'}/>,
-    status: model.phase === 'settled' ? 'done' : model.phase === 'waiting' ? 'waiting' : 'running',
+    id: 'lake:coordinator', name: 'Lake', task: commonTask?.taskTitle??'',
+    avatar: <SuperRoleAvatar pilot size={20} motion={live&&coordinating?'working':'still'}/>,
+    status: coordinating ? 'running' : model.phase === 'waiting' ? 'waiting' : 'done',
     statusLabel: phaseLabel,
     children: roots.map(branch),
   };
+
+  function inspectTree() {
+    userToggled.current = true;
+    onInspect?.();
+  }
 
   return <section className="group-routing-reply" ref={group} data-phase={model.phase}
     data-live={live || undefined} aria-label="群组回答路由">
     {live && <span className="visually-hidden" role="status">{phaseLabel}{roots.length > 0 && `，${roots.length} 位专员`}</span>}
     {!live && roots.length > 0 && <button type="button" className="group-routing-toggle" aria-expanded={open}
-      aria-controls={regionId} onClick={() => {userToggled.current = true; setOpen(current => !current);}}>
+      aria-controls={regionId} onClick={() => {inspectTree(); setOpen(current => !current);}}>
       <Glyph name={open ? 'chevron' : 'next'} size={12}/>
       <span>派发记录</span>
       <span>{roots.length} 位专员</span>
@@ -112,7 +122,9 @@ function GroupRoutingTurn({model, live, animateIntake, history}: GroupRoutingRep
       {!live && open && recorded?.incomplete && <small role="status">部分子代理记录暂不可用</small>}
       {(open || live) && <AgentTree root={root} title="本轮分工" className="group-routing-tree"
         showHeader={false} showCost={false} showDispatchMotion animate={animate}
-        animateOnMount={animateIntake} onCollapsedChange={() => {userToggled.current = true;}}/>}
+        formatDuration={specialistElapsed}
+        formatBranchLabel={(name,count,expanded) => expanded?`收起 ${name} 的下级分支`:`展开 ${name} 的 ${count} 个下级节点`}
+        animateOnMount={animateIntake} onCollapsedChange={inspectTree}/>}
     </div>
   </section>;
 }

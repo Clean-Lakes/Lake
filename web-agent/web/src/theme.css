@@ -108,6 +108,23 @@
   --line: var(--border);
   --paper: var(--background);
   --border-color: var(--border);
+  /* affectUI cards use the workbench palette and typography across the conversation. */
+  --aui-ink: var(--foreground);
+  --aui-strong: var(--foreground);
+  --aui-surface: var(--surface);
+  --aui-border: var(--border);
+  --aui-border-strong: var(--border-strong);
+  --aui-primary: var(--primary);
+  --aui-on-primary: var(--on-primary);
+  --aui-focus: var(--focus-outline);
+  --aui-muted: color-mix(in srgb, var(--foreground) 34%, var(--text-muted));
+  --aui-placeholder: var(--aui-muted);
+  --aui-subtle: var(--surface-muted);
+  --aui-success: var(--success);
+  --aui-warning: var(--warning);
+  --aui-font: var(--font-ui);
+  --aui-radius-lg: 12px;
+  --aui-radius-sm: 6px;
 }
 
 /* Pointer-triggered autofocus stays functional without a keyboard focus ring. */
