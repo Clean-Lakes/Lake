@@ -1,5 +1,5 @@
 .codex-agent-name { font-size:var(--font-size-toolbar); color:var(--text-muted); font-weight:500; }
-.codex-activity { display:grid; gap:12px; min-width:0; margin:5px 0 9px; }
+.codex-activity { display:grid; gap:14px; min-width:0; margin:5px 0 9px; }
 .codex-tool-group { min-width:0; color:var(--text-muted); font-size:var(--font-size-process); }
 .codex-group-toggle {
  display:flex; width:fit-content; max-width:100%; min-height:22px; align-items:center; gap:8px;
@@ -7,10 +7,19 @@
 }
 .codex-group-toggle:is(:hover,:focus-visible) { color:color-mix(in srgb,var(--text-muted) 70%,var(--foreground)); }
 .codex-group-toggle[data-summary="stage"] {
- color:color-mix(in srgb,var(--text-muted) 72%,var(--foreground));
- font-family:var(--font-prose); font-size:var(--font-size-reading); font-weight:var(--font-weight-ui); line-height:1.55;
+ gap:7px; color:var(--text-muted);
+ font-family:var(--font-prose); font-size:var(--font-size-process); font-weight:450; line-height:1.5;
 }
-.codex-group-toggle[data-summary="stage"]:is(:hover,:focus-visible) { color:color-mix(in srgb,var(--text-muted) 56%,var(--foreground)); }
+.codex-group-toggle[data-summary="stage"]:is(:hover,:focus-visible) { color:color-mix(in srgb,var(--text-muted) 70%,var(--foreground)); }
+.codex-group-toggle[data-summary="stage"][data-running="true"] {
+ --status-text-base:color-mix(in srgb,var(--text-muted) 88%,transparent);
+ --status-text-highlight:color-mix(in srgb,var(--text-muted) 34%,var(--foreground));
+}
+.codex-group-toggle[data-summary="stage"][data-fade] .codex-group-label {
+ max-width:min(100%,34ch); text-overflow:clip;
+ -webkit-mask-image:linear-gradient(to right,#000 58%,transparent 100%);
+ mask-image:linear-gradient(to right,#000 58%,transparent 100%);
+}
 .codex-group-label { min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
 .codex-group-chevron { flex:none; margin-inline-start:-4px; opacity:0; transform:rotate(-90deg); }
 .codex-group-toggle:is(:hover,:focus-visible,[aria-expanded="true"]) .codex-group-chevron { opacity:1; }

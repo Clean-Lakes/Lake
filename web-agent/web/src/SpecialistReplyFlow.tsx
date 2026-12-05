@@ -2,7 +2,7 @@ import {useContext,useId,useLayoutEffect,useRef,useState,type ReactNode} from 'r
 import type {AICard,Message,SpecialistReplyAuthor} from '../../shared/contracts';
 import type {CodexActivityItem} from '../../shared/codex-activity';
 import type {SpecialistStep,SpecialistSteps} from '../../shared/specialist-steps';
-import {CodexOperationIcon,codexOperationGlyph,liveStepCallLabel} from './CodexActivity';
+import {CodexOperationIcon,codexOperationGlyph} from './CodexActivity';
 import {DeferredDisclosure} from './DisclosureSummary';
 import {Glyph,type GlyphName} from './Icons';
 import {InlineExecutionRecords} from './InlineExecutionRecords';
@@ -10,7 +10,7 @@ import {ReplyFooter,PilotCoordinationRecords,ReplyProcessContext} from './ReplyF
 import {ReplyExecutionSource,TaskExecutionRecords} from './TaskExecutionRecords';
 import {SpecialistStepRecords} from './SpecialistStepRecords';
 import {StatusText} from './StatusText';
-import {progressGlyph,toolDescription} from './activity';
+import {progressGlyph} from './activity';
 import {specialistElapsed} from './replyDurationState';
 
 /** The report header and live step share a disclosure while the body stays mounted. */
@@ -44,19 +44,6 @@ export function SpecialistReplyFlow({binding,author,report,progress,step,animate
   :latestNative?progressGlyph(latestNative)
   :'lakeWorkflow';
  useLayoutEffect(()=>{if(step)lastStep.current={binding,step,glyph};},[binding,step,glyph]);
- const totalCalls=stepCalls.length+stepNative.length||(runningCall||runningNative?1:0);
- let liveMeta:string|undefined;
- if(step){
-  if(runningCall){
-   const action=liveStepCallLabel(runningCall);
-   liveMeta=totalCalls>1?`正在${action} · 第 ${totalCalls} 项操作`:`正在${action}`;
-  }else if(runningNative){
-   const action=toolDescription(runningNative);
-   liveMeta=totalCalls>1?`正在${action} · 第 ${totalCalls} 项操作`:`正在${action}`;
-  }else if(totalCalls>1){
-   liveMeta=`已执行 ${totalCalls} 项操作`;
-  }
- }
  const painted=step??previous?.step;
  const moving=!!step&&animateStep;
  const target=projectId&&author.roleId&&author.taskId?{projectId,roleId:author.roleId,taskId:author.taskId,sessionId:author.sessionId}:undefined;
@@ -80,7 +67,6 @@ export function SpecialistReplyFlow({binding,author,report,progress,step,animate
       <CodexOperationIcon glyph={step?glyph:previous?.glyph??'lakeWorkflow'} active={moving}/>
       <span aria-live="polite"><StatusText active={moving} text={/^正在/.test(painted.title)?painted.title:`正在${painted.title}`}/></span>
      </span>
-     {liveMeta&&<span className="specialist-live-step-meta">{liveMeta}</span>}
      <Glyph name="next" size={12} className="turn-duration-chevron"/>
     </button>}
    </div>

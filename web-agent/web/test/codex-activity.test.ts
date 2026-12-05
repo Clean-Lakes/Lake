@@ -27,7 +27,7 @@ test('live and saved transcripts start with collapsed call groups in message ord
    {id:'3',kind:'text',text:'核对日志'},{id:'4',kind:'task',text:'核对巡检日志',status:'completed',at},
    {id:'5',kind:'command',text:'journalctl -u inspector -n 20',status:'running',at,output:'scan started'}];
  const html=renderToStaticMarkup(createElement(CodexActivity,{items,live:true}));
- assert.match(html,/检查服务.*已读取 inspector\.yaml.*核对日志.*核对巡检日志.*正在运行命令/s);
+ assert.match(html,/检查服务.*已读取 inspector\.yaml.*核对日志.*核对巡检日志.*正在查看系统日志/s);
  assert.doesNotMatch(html,/journalctl|scan started|<li/);
  assert.equal(html.match(/aria-expanded="false"/g)?.length,2);
  assert.match(html,/<div class="codex-task-event">.*?<span class="codex-task-chip">核对巡检日志<\/span>/);
@@ -65,38 +65,59 @@ test('the live caption reflects the active call and the saved summary retains al
  assert.match(next,/正在检查服务状态/);
  assert.doesNotMatch(next,/systemctl status example|正在检查主机状态/);
 });
-test('conversation summaries show only the work stage while results stay in the operation details',()=>{
+test('conversation summaries use past tense when settled and show live running commands with fade',()=>{
  const discovery={id:'discovery',kind:'integration',text:'list_mcp_tools',status:'completed',at} as const;
  const receipt={id:'receipt',kind:'integration',text:'mcp__lake__read_tool_output',status:'running',at,output:'recorded output'} as const;
  const render=(calls:CodexActivityItem[],live=true)=>renderToStaticMarkup(createElement(CodexActivity,{items:calls,stageSummary:true,live}));
  const running=render([discovery,receipt]);
- assert.match(running,/data-summary="stage" data-stage-transition="true".*codex-group-label">正在查询信息</s);
+ assert.match(running,/data-summary="stage" data-running="true" data-stage-transition="true".*class="status-text status-text--active[^"]*">正在查询信息</s);
  assert.match(running,/data-glyph="lakeServiceCall" data-active="true"/);
  const failure={...receipt,status:'failed'} as const;
  for(const live of [true,false]){
   const failed=render([discovery,failure],live);
-  assert.match(failed,/codex-group-label">查询信息</);
-  assert.doesNotMatch(failed,/成功|失败|list_mcp_tools|read_tool_output|recorded output|data-active="true"/);
+  assert.match(failed,/codex-group-label">已查看 MCP 工具，已查询信息</);
+  assert.doesNotMatch(failed,/成功|失败|list_mcp_tools|read_tool_output|recorded output|data-active="true"|data-running/);
  }
+ const finderCmd:CodexActivityItem[]=[
+  {id:'finder',kind:'integration',text:'mcp__Finder__select',status:'completed',at},
+  {id:'cmd',kind:'command',text:'ls -la',status:'completed',at},
+ ];
+ assert.match(render(finderCmd,false),/codex-group-label">已使用 Finder 集成运行了命令</);
+ const searchAfterCmd:CodexActivityItem[]=[
+  {id:'cmd',kind:'command',text:'ls',status:'completed',at},
+  {id:'search',kind:'integration',text:'WebSearch',status:'completed',at},
+ ];
+ assert.match(render(searchAfterCmd,false),/codex-group-label">运行了命令已搜索网页</);
+ const assetsAndHost:CodexActivityItem[]=[
+  {id:'assets',kind:'integration',text:'list_assets',status:'completed',at},
+  {id:'host',kind:'integration',text:'inspect_host',status:'completed',at},
+ ];
+ assert.match(render(assetsAndHost,false),/codex-group-label">查找了资源，检查了主机状态</);
+ const longRunning:CodexActivityItem={id:'py',kind:'command',text:'python3 -u /private/tmp/check.py',status:'running',at};
+ const runningCmd=render([longRunning]);
+ assert.match(runningCmd,/data-running="true" data-fade="true".*>正在运行 python3 -u \/private\/tmp\/check\.py</);
+ const shortHost:CodexActivityItem={id:'ih',kind:'integration',text:'inspect_host',status:'running',at};
+ const runningHost=render([shortHost]);
+ assert.match(runningHost,/data-running="true" data-stage-transition="true".*>正在检查主机状态</);
+ assert.doesNotMatch(runningHost,/data-fade="true"/);
  const edit={id:'edit',kind:'edit',text:'/tmp/private-note.txt',status:'running',at} as const;
  const next=render([discovery,failure,{...receipt,id:'unknown',status:'unknown'},{...receipt,id:'stopped',status:'stopped'},edit]);
- assert.match(next,/codex-group-label">正在调整内容</);
+ assert.match(next,/class="status-text status-text--active[^"]*">正在编辑 private-note\.txt</);
  assert.match(next,/data-glyph="lakeDocumentEdit" data-active="true"/);
- assert.doesNotMatch(next,/成功|失败|待核实|已停止|private-note\.txt|read_tool_output/);
+ assert.doesNotMatch(next,/成功|失败|待核实|已停止|\/tmp\/|read_tool_output/);
 });
-test('stage categories apply across integrations without tool-specific captions',()=>{
+test('stage categories classify lake/unrecognized tools safely and show external MCP integrations',()=>{
  for(const [tool,stage] of [
-  ['list_release_orders','查询信息'],
-  ['mcp__any-provider__list_invoices','查询信息'],
-  ['storage / verify_backup','核对结果'],
-  ['mcp__other_provider__update_invoices','变更内容'],
-  ['unrecognized_service_tool','处理服务请求'],
-  ['read result with arguments','处理服务请求'],
+  ['list_release_orders','正在查询信息'],
+  ['mcp__any-provider__list_invoices','正在使用 any-provider 集成'],
+  ['storage / verify_backup','正在使用 storage 集成'],
+  ['unrecognized_service_tool','正在处理服务请求'],
+  ['read result with arguments','正在处理服务请求'],
  ]){
   const running:CodexActivityItem={id:'release',kind:'integration',text:tool!,status:'running',at};
   const markup=renderToStaticMarkup(createElement(CodexActivity,{items:[running],live:true,stageSummary:true}));
-  assert.ok(markup.includes(`class="codex-group-label">正在${stage}</span>`));
-  assert.ok(!markup.includes(tool!));
+  assert.ok(markup.includes(`>${stage}</span>`));
+  if(!tool!.startsWith('mcp__any-provider__')&&!tool!.startsWith('storage '))assert.ok(!markup.includes(tool!));
  }
 });
 test('late public stage text appears before its tool block in the conversation',()=>{
@@ -137,11 +158,11 @@ test('only the latest successful specialist summary keeps moving as work continu
  const conclusion={id:'conclusion',kind:'text',text:'样例已经核对完成。'} as const;
  const reporting=[{...latest,status:'running' as const},conclusion];
  const streamed=render({items:reporting,stageTextFirst:true,animateInitial:true});
- assert.match(streamed,/<p>样<\/p>.*data-stage-transition="true".*codex-group-label">查询信息</s);
+ assert.match(streamed,/<p>样<\/p>.*data-stage-transition="true".*codex-group-label">已查询信息</s);
  assert.doesNotMatch(streamed,/正在查询信息|data-active="true"/);
  assert.doesNotMatch(render({items:[latest,conclusion]}),/data-active="true"/);
  const resumed=render({items:[...reporting,{...earlier,id:'next-call',status:'running'}]});
- assert.match(resumed,/codex-group-label">查询信息<.*data-glyph="lakeDocumentRead" data-active="true".*codex-group-label">正在查阅资料</s);
+ assert.match(resumed,/codex-group-label">已查询信息<.*data-glyph="lakeDocumentRead" data-active="true".*>正在读取 notes\.txt</s);
  assert.doesNotMatch(resumed,/正在查询信息/);
  for(const props of [{live:false},{animateOperations:false},{stageSummary:false}]){
   assert.doesNotMatch(render(props),/data-active="true"|data-stage-transition="true"/);

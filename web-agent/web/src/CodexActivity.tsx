@@ -8,6 +8,7 @@ import type {LakeAvatarName} from './lakeAvatarCatalog';
 import {PilotReportFold} from './PilotReportFold';
 import {PilotCoordinationRecords,ReplyFooter,ReplyProcessContext} from './ReplyFooter';
 import {ExecutionDetailsOpen} from './InlineExecutionRecords';
+import {StatusText} from './StatusText';
 import {specialistElapsed} from './replyDurationState';
 import {shellDescription,toolLabels} from './activity';
 
@@ -67,17 +68,87 @@ function operationStage(call:Call){
   return (tool&&integrationStages.find(([pattern])=>pattern.test(tool))?.[1])||action.stage;
 }
 
-export function liveStepCallLabel(call:Call):string{
-  const action=actionFor(call);
-  if(call.kind==='command')return shellDescription(call.text)??action.stage;
-  if(action===desktop)return action.stage;
+const completedIntegrationLabels:Record<string,string>={
+  WebSearch:'已搜索网页',web_search:'已搜索网页',search_web:'已搜索网页',
+  WebFetch:'读取了网页',web_fetch:'读取了网页',fetch_url:'读取了网页',
+  list_assets:'查找了资源',
+  inspect_host:'检查了主机状态',observe_host:'检查了主机状态',
+  inspect_postgres:'检查了 PostgreSQL 状态',
+  query_kubernetes:'查询了集群状态',observe_cluster:'查询了集群状态',
+  query_grafana:'查询了监控指标',
+};
+
+function externalIntegrationName(raw:string){
+  return /^mcp__(?!lake__)([a-z0-9_-]+)__/i.exec(raw)?.[1]
+    ??/^([A-Za-z0-9_.-]+)\s+\/\s+/.exec(raw)?.[1];
+}
+
+function completedCallPhrase(call:Call):string{
+  if(call.kind==='command')return '运行了命令';
+  if(call.kind==='read')return '读取了文件';
+  if(call.kind==='edit')return '编辑了文件';
   if(call.kind==='integration'){
+    if(call.displayTarget==='desktop')return '执行了桌面操作';
     const raw=call.text.trim().split(/\r?\n/,1)[0]?.trim()??'';
+    const integration=externalIntegrationName(raw);
+    if(integration)return `已使用 ${integration} 集成`;
     const normalized=raw.startsWith('mcp__lake__')?raw.slice('mcp__lake__'.length):raw;
-    if(normalized&&Object.hasOwn(toolLabels,normalized))return toolLabels[normalized]!;
-    return operationStage(call);
+    if(normalized&&Object.hasOwn(completedIntegrationLabels,normalized))return completedIntegrationLabels[normalized]!;
+    if(normalized&&Object.hasOwn(toolLabels,normalized))return `已${toolLabels[normalized]!}`;
+    return `已${operationStage(call)}`;
   }
-  return action.stage;
+  return `已${actionFor(call).stage}`;
+}
+
+function completedStageSummary(calls:Call[]):string{
+  const phrases:string[]=[];
+  for(const call of calls){
+    const phrase=completedCallPhrase(call);
+    if(!phrases.includes(phrase))phrases.push(phrase);
+    if(phrases.length>=3)break;
+  }
+  let text='';
+  for(let i=0;i<phrases.length;i++){
+    const phrase=phrases[i]!;
+    if(/^已使用 .+ 集成$/.test(phrase)&&phrases[i+1]==='运行了命令'){
+      text+=(text?'，':'')+`${phrase}运行了命令`;
+      i++;
+      continue;
+    }
+    if(text.endsWith('运行了命令')&&phrase.startsWith('已'))text+=phrase;
+    else text+=(text?'，':'')+phrase;
+  }
+  return text||'运行了命令';
+}
+
+function runningStageLabel(call:Call):string{
+  if(call.kind==='command'){
+    const cmd=call.text.trim().split(/\r?\n/,1)[0]?.trim()??'';
+    if(cmd&&!['内容已隐藏','运行命令','Bash','shell','terminal_execute_command'].includes(cmd))return `正在运行 ${cmd}`;
+    return `正在${shellDescription(call.text)??'运行命令'}`;
+  }
+  if(call.kind==='read'){
+    const target=call.text.trim().split(/\r?\n/,1)[0]?.trim()??'';
+    const leaf=target.split(/[/\\]/).filter(Boolean).at(-1);
+    if(leaf&&!['内容已隐藏','读取文件','Read','read','read_file'].includes(leaf))return `正在读取 ${leaf}`;
+    return '正在查阅资料';
+  }
+  if(call.kind==='edit'){
+    const target=call.text.trim().split(/\r?\n/,1)[0]?.trim()??'';
+    const leaf=target.split(/[/\\]/).filter(Boolean).at(-1);
+    if(leaf&&!['内容已隐藏','编辑文件','Edit','edit','edit_file','Write','write','write_file'].includes(leaf))return `正在编辑 ${leaf}`;
+    return '正在调整内容';
+  }
+  if(call.kind==='integration'){
+    if(call.displayTarget==='desktop')return '正在执行桌面操作';
+    const raw=call.text.trim().split(/\r?\n/,1)[0]?.trim()??'';
+    const integration=externalIntegrationName(raw);
+    if(integration)return `正在使用 ${integration} 集成`;
+    const normalized=raw.startsWith('mcp__lake__')?raw.slice('mcp__lake__'.length):raw;
+    if(normalized&&Object.hasOwn(toolLabels,normalized))return `正在${toolLabels[normalized]!}`;
+    return `正在${operationStage(call)}`;
+  }
+  return `正在${actionFor(call).stage}`;
 }
 
 function OperationIcon({call,active=false}:{call:Call;active?:boolean}){
@@ -105,12 +176,15 @@ function ToolGroup({calls,live,activeId,motionId,stageSummary,animateStageChange
     scroll.follower.jump();
     return ()=>{scroll.dispose();body.style.removeProperty('block-size');};
   },[details]);
-  const label=stageSummary?`${featured.id===activeId?'正在':''}${operationStage(featured)}`:live?liveCallLabel(featured):groupLabel(calls,false);
+  const isRunning=stageSummary&&featured.id===activeId;
+  const label=stageSummary?(isRunning?runningStageLabel(featured):completedStageSummary(calls)):live?liveCallLabel(featured):groupLabel(calls,false);
+  const fadeLabel=stageSummary&&isRunning&&label.length>16;
   return <div className="codex-tool-group">
     <button type="button" title={label} aria-expanded={open} aria-controls={bodyId} className="codex-group-toggle" data-summary={stageSummary?'stage':undefined}
+      data-running={isRunning?'true':undefined} data-fade={fadeLabel||undefined}
       data-stage-transition={animateStageChange||undefined} onClick={()=>setDetails(open?'closed':live?'live':'saved')}>
       <OperationIcon key={stageSummary?actionFor(featured).glyph:undefined} call={featured} active={featured.id===motionId}/>
-      <span key={stageSummary?label:undefined} className="codex-group-label">{label}</span><Glyph name="chevron" size={13} className="codex-group-chevron"/>
+      <span key={stageSummary?label:undefined} className="codex-group-label">{isRunning?<StatusText active={featured.id===motionId} text={label}/>:label}</span><Glyph name="chevron" size={13} className="codex-group-chevron"/>
     </button>
     <ul ref={list} id={bodyId} hidden={!open} aria-label="调用明细" tabIndex={details==='live'?0:undefined} className={details==='live'?'codex-live-details':undefined}>{open&&calls.map(call=>{
       const body=call.text==='内容已隐藏'?'旧记录未保存可展示的正文':call.text;

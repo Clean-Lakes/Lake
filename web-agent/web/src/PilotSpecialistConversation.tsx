@@ -235,7 +235,8 @@ export function PilotSpecialistReplyView({
  const hasOperations=!!failure||hasActivity||pilotSpecialistHasOperations(row,statusSnapshot);
  const bodyStatus=!report&&!awaitingReport&&!inlineWait?label:undefined;
  const stageEnd=latestSegment?transcript.lastIndexOf(latestSegment):-1;
- const showTimeline=!report&&!failure&&!planState&&stageEnd>=0;
+ const timelineItems=transcript.filter(item=>item.kind!=='task'&&(item.kind!=='text'||!!item.text.trim()));
+ const showTimeline=!report&&!failure&&!planState&&timelineItems.length>0;
  const previouslyPublished=!!previousProse||!!previous.current?.prose&&previous.current.binding===binding;
  const contentState:PilotReplyContentState={
   binding,
@@ -248,13 +249,12 @@ export function PilotSpecialistReplyView({
  let body:ReactNode;
  if(planState)body=<PlanReference state={planState}/>;
  else if(showTimeline){
-  // Work before the first public stage belongs to the execution disclosure.
-  // Writing can extend an existing message ID without moving it past its tools.
-  const firstStage=transcript.findIndex(item=>item.kind==='text'&&!!item.text.trim());
-  const end=activeStep||writing||awaitingReport?stageEnd+1:undefined;
+  // Render chronological operations and public prose together, except while
+  // writing or handing off a completed report where later tools fold away.
+  const end=(writing||awaitingReport)&&stageEnd>=0?stageEnd+1:undefined;
   const checklistComplete=!!progress?.steps.length&&progress.steps.every(step=>step.status==='completed');
   const foldOperations=awaitingReport||writing&&checklistComplete;
-  const stages=transcript.slice(firstStage,end).filter(item=>item.kind==='text'||!foldOperations&&item.kind!=='task')
+  const stages=transcript.slice(0,end).filter(item=>item.kind==='text'?!!item.text.trim():!foldOperations&&item.kind!=='task')
    .map(item=>item.kind==='text'?{...item,text:specialistInterimText(item.text)}:item);
   body=<div className="ai-card ai-message"><CodexActivity items={stages} live={proseMotion}
    animateInitial={!!livePacket||observed} animateOperations={statusMotion} stageSummary
@@ -275,7 +275,7 @@ export function PilotSpecialistReplyView({
   data-worker-id={row.worker.id} data-task-id={row.worker.task.taskId} data-phase={report?'settled':failure?'incomplete':row.activity.phase} data-report-id={report?.id} aria-label={`${row.author.name}的回复`}
   onFocus={entering?()=>setEntering(false):undefined}
   onAnimationEnd={entering?event=>{if(event.target===event.currentTarget&&event.animationName==='reply-arrival')setEntering(false);}:undefined}>
-  <SpecialistReplyFlow binding={binding} author={author} report={report} progress={progress} step={activeStep} animateStep={statusMotion}
+  <SpecialistReplyFlow binding={binding} author={author} report={report} progress={progress} step={showTimeline?undefined:activeStep} animateStep={statusMotion}
    activity={records} nativeCalls={nativeCalls} waiting={inlineWait} hasOperations={hasOperations}
    live={available&&!report&&!failure} onInspect={onInspectProcess}
    renderHeader={(metadata,mergedBackend=false)=><>
