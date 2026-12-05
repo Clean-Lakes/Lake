@@ -4,6 +4,7 @@
 .pilot-specialist-reply-body { display:flow-root; min-width:0; }
 .pilot-specialist-flow { display:flex; flex-direction:column; min-width:0; }
 .pilot-specialist-flow > .pilot-specialist-reply-content { order:2; }
+.pilot-specialist-opening-stage + .codex-activity { margin-top:10px; }
 .pilot-specialist-flow > :is(.specialist-live-step-slot,.specialist-waiting-entry) { order:3; }
 .pilot-specialist-flow > .turn-execution-details { order:4; }
 .pilot-specialist-flow[data-settlement] > .turn-execution-details { order:1; }

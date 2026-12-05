@@ -278,10 +278,13 @@ export function PilotSpecialistReplyView({
   // Render chronological operations and public prose together without wiping
   // completed stage history during writing or final report settlement.
   const stages=pilotSpecialistTimelineStages({transcript,report,text,writing,awaitingReport,stageEnd});
-  body=<div className="ai-card ai-message"><CodexActivity items={stages} live={proseMotion}
-   finishPending={hadLiveTimeline&&!!report}
-   animateInitial={!!livePacket||observed} animateOperations={statusMotion} stageSummary
-   cursorAvatar={proseMotion?appearance.icon:undefined}/></div>;
+  body=<div className="ai-card ai-message">
+   {!report&&!latestSegment&&openingStageTitle&&<div className="ai-markdown assistant-prose pilot-specialist-opening-stage"><p>{openingStageTitle}</p></div>}
+   <CodexActivity items={stages} live={proseMotion}
+    finishPending={hadLiveTimeline&&!!report}
+    animateInitial={!!livePacket||observed} animateOperations={statusMotion} stageSummary
+    cursorAvatar={proseMotion?appearance.icon:undefined}/>
+  </div>;
  }
  else if(text)body=<PilotReplyProse text={text} active={proseMotion} animateInitial={livePacket||!!latestSegment&&observed}
   paceBursts={!!latestSegment||!!report} cursorAvatar={proseMotion?appearance.icon:undefined}/>;

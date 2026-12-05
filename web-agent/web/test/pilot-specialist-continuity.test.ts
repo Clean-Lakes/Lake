@@ -137,8 +137,9 @@ test('an active specialist has a real opening stage before the first tool even w
   }
  }
  state.ai!.cards=[{...run,data:{...data,codex_activity:calls}}];
- assert.match(html(row,state),/data-summary="stage".*codex-group-label">已查询信息</s,'first real call shows chronological summary');
- assert.doesNotMatch(html(row,state),/get_metrics|specialist-live-step-meta/);
+ const withCall=html(row,state);
+ assert.match(withCall,/pilot-specialist-opening-stage"><p>读取服务器指标<\/p>.*data-summary="stage".*codex-group-label">已查询信息/s,'opening black stage stays above chronological tool row until prose arrives');
+ assert.doesNotMatch(withCall,/get_metrics|specialist-live-step-meta/);
  // Checklist step row is shown while no operations or prose have started yet.
  state.ai!.cards=[run];
  state.ai!.specialistSteps={source:'checklist',taskId:row.worker.task.executionGoalId!,rootTurnId:root!,
@@ -171,7 +172,7 @@ test('the first real operation replaces the opening title without a separate exe
  }));
  state.ai!.cards=[externalCall];
  const opening=render();
- assert.match(opening,/正在核对结果/);
+ assert.match(opening,/pilot-specialist-opening-stage"><p>读取服务器指标<\/p>.*正在核对结果/s);
  assert.doesNotMatch(opening,/inspect_fixture|specialist-waiting-entry|data-specialist-process|执行过程/);
  state.ai!.cards=[publicCard!];
  const speaking=render();
