@@ -15,7 +15,7 @@ import {hasTaskProcess,SpecialistProcessLink} from './SpecialistProcessLink';
 import {ReplyExecutionSource,TaskExecutionRecords} from './TaskExecutionRecords';
 import {usePilotSpecialistRows} from './usePilotSpecialistRows';
 import {GroupRoutingReply} from './GroupRoutingReply';
-import {groupRoutingFacts,groupRoutingForTurn,type GroupRoutingChildren} from './groupRoutingModel';
+import {groupRoutingFacts,groupRoutingForTurn,groupRoutingHistory,type GroupRoutingChildren} from './groupRoutingModel';
 import {PilotConversationProgress} from './PilotConversationProgress';
 import {pendingUserSupplements} from "./messageQueue";
 import {canonicalGoalForExecution} from './sessionInspectorModel';
@@ -270,6 +270,9 @@ function AITranscriptContent({ history,proseInChannel=false,pilotWorkspace,pilot
   const routingFacts=useMemo(()=>groupReply?groupRoutingFacts(snapshot.session,snapshot.messages,pilotWorkspace,
     pilotWorkspace?.conversations??snapshot.chatGroupRounds,observations):undefined,
     [groupReply,snapshot.session,snapshot.messages,pilotWorkspace,snapshot.chatGroupRounds,observations]);
+  const routingHistory=useMemo(()=>groupReply&&connected&&!workerSnapshots?
+    groupRoutingHistory(snapshot.session,snapshot.messages):undefined,
+    [groupReply,connected,workerSnapshots,snapshot.session,snapshot.messages]);
   // Restoring a session shows existing text immediately. Replies first observed
   // after mount reveal their first packet too (cards mount only once nonempty).
   const restoredMessageIds=useRef(new Set(snapshot.messages.map(message=>message.id)));
@@ -598,7 +601,8 @@ function AITranscriptContent({ history,proseInChannel=false,pilotWorkspace,pilot
       {mode==='activity'&&<ReplyDuration assistantIdentity={assistantIdentity} {...timingProps}/>}
       {mode==='conversation'?<TurnExecutionDetails {...timingProps}
         groupRouting={routing&&<GroupRoutingReply model={routing}
-          live={routingLive} animateIntake={!restoredMessageIds.current.has(routing.turnId)}/>}
+          live={routingLive} animateIntake={!restoredMessageIds.current.has(routing.turnId)}
+          history={routingHistory?.get(routing.turnId)}/>}
         delegated={dispatchOnly} quietGroupRouting={quietGroupRouting||!!routing&&pilotTurnStatus?.phase==='delegating'&&!replyHeaderId} renderUser={requestProcess=>turn.filter(entry=>entry.message?.role==='user').map(entry=><TranscriptMessage
           key={entry.id} sessionId={snapshot.session.id} message={entry.message!} resources={snapshot.resources} assistantIdentity={assistantIdentity}
           onSpecialist={onSpecialist} hideIdentity={hideReplyIdentity} requestProcess={requestProcess}

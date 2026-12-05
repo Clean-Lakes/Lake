@@ -1,4 +1,4 @@
-import type {AgentRun, Message, SpecialistConversation, SuperWorker, SuperWorkspace, WorkSession} from '../../shared/contracts';
+import type {AgentRun, Message, SessionSnapshot, SpecialistConversation, SuperWorker, SuperWorkspace, WorkSession} from '../../shared/contracts';
 import type {AgentModelRef} from '../../shared/external-agents';
 
 export type GroupRoutingNode = {
@@ -53,9 +53,8 @@ export function groupRoutingBinding(projectId: string, sessionId: string, source
   return JSON.stringify([projectId,sessionId,source,worker.id,worker.sessionId,worker.task.taskId,worker.task.executionGoalId]);
 }
 
-// Called only for the existing desktop specialist subscription after pilotWorkerInvocation
-// validates the session, task, role, invocation root and the source message time.
-export function groupChildRuns(worker: SuperWorker, root: string, runs: readonly AgentRun[]): GroupRoutingNode[] {
+// The live invocation or its saved report binds the root before projecting any runs.
+export function groupChildRuns(worker: Pick<SuperWorker,'id'|'sessionId'|'task'>, root: string, runs: readonly AgentRun[]): GroupRoutingNode[] {
   const owner = workerNodeId(worker.id);
   const owned = new Map(runs.filter(run =>
     (run.source === 'native_subagent' || run.source === 'acp_subagent') && !!run.childSessionId &&
@@ -85,6 +84,49 @@ export function groupChildRuns(worker: SuperWorker, root: string, runs: readonly
   }
   for (const run of owned.values()) emit(run);
   return [...emitted.values()];
+}
+
+export type GroupRoutingRecord = {
+  projectId: string;
+  workerId: string;
+  sessionId: string;
+  taskId: string;
+  roleId: string;
+  rootTurnId: string;
+};
+
+export function groupRoutingHistory(session: WorkSession, messages: readonly Message[]) {
+  const history = new Map<string,GroupRoutingRecord[]>();
+  const dispatches = new Map<string,NonNullable<Message['dispatch']>>();
+  for (const {dispatch,sessionId} of messages) {
+    if (dispatch && sessionId === session.id) {
+      dispatches.set(JSON.stringify([dispatch.sourceMessageId,dispatch.workerId]),dispatch);
+    }
+  }
+  const seen = new Set<string>();
+  for (const message of messages) {
+    const {author,replyToMessageId: source} = message;
+    if (message.sessionId !== session.id || message.role !== 'assistant' || message.conversation ||
+        !source || author?.kind !== 'specialist' || !author.rootTurnId) continue;
+    const dispatch = dispatches.get(JSON.stringify([source,author.workerId]));
+    if (!dispatch || dispatch.sessionId !== author.sessionId || dispatch.taskId !== author.taskId ||
+        dispatch.roleId !== author.roleId) continue;
+    const key = JSON.stringify([source,author.workerId,author.rootTurnId]);
+    if (seen.has(key)) continue;
+    seen.add(key);
+    const records = history.get(source) ?? [];
+    records.push({projectId:session.projectId,workerId:dispatch.workerId,sessionId:dispatch.sessionId,
+      taskId:dispatch.taskId,roleId:dispatch.roleId,rootTurnId:author.rootTurnId});
+    history.set(source,records);
+  }
+  return history;
+}
+
+export function recordedGroupChildRuns(record: GroupRoutingRecord, snapshot: SessionSnapshot) {
+  const task = snapshot.superagent?.task;
+  if (snapshot.session.id !== record.sessionId || snapshot.session.projectId !== record.projectId ||
+      snapshot.superagent?.roleId !== record.roleId || task?.taskId !== record.taskId || task.sessionId !== record.sessionId) return [];
+  return groupChildRuns({id:record.workerId,sessionId:record.sessionId,task},record.rootTurnId,snapshot.ai?.agentRuns ?? []);
 }
 
 /** Only use host-owned assignments and the invitation's existing projection. No tool payloads or role-roster guesses. */

@@ -2,10 +2,10 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import {createElement} from 'react';
 import {renderToStaticMarkup} from 'react-dom/server';
-import type {AgentRun, Message, SpecialistConversation, SuperWorker, SuperWorkspace, WorkSession} from '../../shared/contracts';
+import type {AgentRun, Message, SessionSnapshot, SpecialistConversation, SuperWorker, SuperWorkspace, WorkSession} from '../../shared/contracts';
 import {browserGroupSnapshot, browserGroupWorkspace} from '../src/browserGroupSnapshot';
 import {GroupRoutingReply} from '../src/GroupRoutingReply';
-import {groupChildRuns, groupRoutingBinding, groupRoutingFacts, groupRoutingForTurn} from '../src/groupRoutingModel';
+import {groupChildRuns, groupRoutingBinding, groupRoutingFacts, groupRoutingForTurn, groupRoutingHistory, recordedGroupChildRuns} from '../src/groupRoutingModel';
 
 const group: WorkSession = {id:'group',projectId:'project',title:'值班',workspaceRole:'group',status:'investigating',resourceIds:[],createdAt:'',updatedAt:''};
 const user = (id: string): Message => ({id,sessionId:'group',role:'user',text:'核查',createdAt:''});
@@ -111,4 +111,30 @@ test('native and ACP runs from the current worker snapshot join below their owne
   assert.equal(graph.nodes[1]?.parentId,graph.nodes[0]?.id);
   assert.equal(graph.nodes[2]?.state,'waiting');
   assert.doesNotMatch(JSON.stringify(graph),/私有|private-child-session|unbound|foreign-task|alien|stale/);
+});
+
+test('reopening a delivered dispatch binds persisted children to the reported invocation, even after a worker follow-up',()=>{
+  const specialist=worker('运维','new');
+  specialist.task.executionGoalId='execution';
+  const report:Message={...user('report'),role:'assistant',replyToMessageId:'old',
+    author:{kind:'specialist',name:'运维',workerId:specialist.id,roleId:specialist.roleId,
+      sessionId:specialist.sessionId,taskId:specialist.task.taskId,rootTurnId:'reported'}};
+  const unrelated={...report,id:'wrong-owner',author:{...report.author!,sessionId:'other-worker',rootTurnId:'unrelated'}};
+  const records=groupRoutingHistory(group,[user('old'),receipt(specialist,'old'),report,unrelated,
+    {...report,id:'duplicate'},user('new'),receipt(specialist,'new')]);
+  const historical=records.get('old')!;
+  assert.equal(historical.length,1);
+  assert.equal(records.has('new'),false);
+  const child:AgentRun={id:'proof',sessionId:specialist.sessionId,workerId:specialist.id,taskId:'execution',
+    rootTurnId:'reported',source:'acp_subagent',childSessionId:'child-session',role:'investigator',
+    name:'求和复核',task:'',resourceIds:[],status:'completed',createdAt:''};
+  const snapshot={
+    session:{...group,id:specialist.sessionId,workspaceRole:'worker'},
+    superagent:{roleId:specialist.roleId,task:specialist.task},
+    ai:{rootTurnId:'next-invocation',agentRuns:[child,{...child,id:'new-child',rootTurnId:'next-invocation'}]},
+  } as SessionSnapshot;
+  const restored=recordedGroupChildRuns(historical[0]!,snapshot);
+  assert.deepEqual(restored.map(node=>node.name),['求和复核']);
+  assert.equal(restored[0]?.parentId,JSON.stringify(['worker',specialist.id]));
+  assert.deepEqual(recordedGroupChildRuns(historical[0]!,{...snapshot,session:{...snapshot.session,projectId:'other-project'}}),[]);
 });
