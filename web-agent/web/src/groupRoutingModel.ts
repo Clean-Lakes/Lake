@@ -1,9 +1,14 @@
 import type {AgentRun, Message, SessionSnapshot, SpecialistConversation, SuperWorker, SuperWorkspace, WorkSession} from '../../shared/contracts';
 import type {AgentModelRef} from '../../shared/external-agents';
+import type {LakeAvatarName} from '../../shared/specialist-avatars';
 
 export type GroupRoutingNode = {
   id: string;
   name: string;
+  roleId?: string;
+  avatarId?: LakeAvatarName;
+  taskTitle?: string;
+  reported?: boolean;
   parentId?: string;
   model?: AgentModelRef;
   started?: number;
@@ -122,16 +127,17 @@ export function groupRoutingHistory(session: WorkSession, messages: readonly Mes
   return history;
 }
 
-export function recordedGroupChildRuns(record: GroupRoutingRecord, snapshot: SessionSnapshot) {
+export function recordedGroupBranch(record: GroupRoutingRecord, snapshot: SessionSnapshot) {
   const task = snapshot.superagent?.task;
   if (snapshot.session.id !== record.sessionId || snapshot.session.projectId !== record.projectId ||
-      snapshot.superagent?.roleId !== record.roleId || task?.taskId !== record.taskId || task.sessionId !== record.sessionId) return [];
-  return groupChildRuns({id:record.workerId,sessionId:record.sessionId,task},record.rootTurnId,snapshot.ai?.agentRuns ?? []);
+      snapshot.superagent?.roleId !== record.roleId || task?.taskId !== record.taskId || task.sessionId !== record.sessionId) return;
+  return {workerId:workerNodeId(record.workerId),taskTitle:task.title,
+    children:groupChildRuns({id:record.workerId,sessionId:record.sessionId,task},record.rootTurnId,snapshot.ai?.agentRuns ?? [])};
 }
 
 /** Only use host-owned assignments and the invitation's existing projection. No tool payloads or role-roster guesses. */
 export function groupRoutingFacts(session: WorkSession, messages: readonly Message[], workspace?: SuperWorkspace|null, rounds?: readonly SpecialistConversation[],
-  observations?: ReadonlyMap<string, GroupRoutingChildren>) {
+  observations?: ReadonlyMap<string, GroupRoutingChildren>, showTasks=false) {
   const facts = new Map<string, RoundFacts>();
   if (session.workspaceRole !== 'group') return facts;
   const users = new Set(messages.filter(m => m.role === 'user' && m.sessionId === session.id).map(m => m.id));
@@ -151,7 +157,8 @@ export function groupRoutingFacts(session: WorkSession, messages: readonly Messa
     forwards.set(receipt.workerId, receipt);
     records.set(JSON.stringify([receipt.sourceMessageId,receipt.workerId]), receipt);
     const id = workerNodeId(receipt.workerId);
-    turn(receipt.sourceMessageId).nodes.set(id, {id,name:receipt.roleName,state:'unknown',label:'已派发'});
+    turn(receipt.sourceMessageId).nodes.set(id, {id,name:receipt.roleName,roleId:receipt.roleId,state:'unknown',label:'已派发',
+      taskTitle:showTasks?receipt.taskTitle:undefined});
   }
   // A later follow-up can reuse the worker. Preserve the older turn's delivered
   // report even after the current workspace snapshot moves to the new request.
@@ -162,17 +169,19 @@ export function groupRoutingFacts(session: WorkSession, messages: readonly Messa
     const receipt = records.get(JSON.stringify([source,author.workerId]));
     if (!receipt || receipt.taskId !== author.taskId || receipt.sessionId !== author.sessionId || receipt.roleId !== author.roleId) continue;
     const node = turn(source).nodes.get(workerNodeId(author.workerId));
-    if (node) {node.state = 'done'; node.label = '已回复';}
+    if (node) {node.state = 'done'; node.label = '已回复'; node.avatarId=author.avatarId; node.reported=true;}
   }
   const scoped = workspace?.project.projectId === session.projectId && workspace.project.routerSessionId === session.id ? workspace : undefined;
   for (const round of rounds ?? scoped?.conversations ?? []) {
-    if (round.kind === 'task-summary' || round.sessionId !== session.id || round.projectId !== session.projectId || !users.has(round.sourceMessageId)) continue;
+    if (round.sessionId !== session.id || round.projectId !== session.projectId || !users.has(round.sourceMessageId)) continue;
     const item = turn(round.sourceMessageId);
-    item.summarizing ||= round.state === 'summarizing';
+    item.summarizing ||= round.state === 'summarizing' || round.kind === 'task-summary' && round.state === 'queued';
+    if (round.kind === 'task-summary') continue;
     for (const member of round.members) {
       const id = JSON.stringify(['round',round.id,member.id]);
       const model = member.execution?.model;
-      item.nodes.set(id, {id,name:member.roleName,...memberStatus[member.state],...(model && {model})});
+      item.nodes.set(id, {id,name:member.roleName,roleId:member.roleId,avatarId:member.avatarId,
+        ...memberStatus[member.state],...(model && {model})});
     }
   }
   const workers = new Map((scoped?.workers ?? []).filter(worker =>
@@ -196,7 +205,11 @@ export function groupRoutingFacts(session: WorkSession, messages: readonly Messa
     if (!parentTurn && worker.sourceSessionId && worker.sourceSessionId !== session.id && !dispatched) return;
     const id = workerNodeId(worker.id);
     const model = worker.execution?.backend.model;
-    turn(source).nodes.set(id, {id,name:worker.roleName,...workerStatus(worker),...(model && {model}),...(parent && {parentId:workerNodeId(parent.id)})});
+    const item=turn(source);
+    const current=item.nodes.get(id);
+    const avatarId=scoped?.channels?.find(channel=>channel.roleId===worker.roleId)?.avatarId??worker.avatarId;
+    item.nodes.set(id, {id,name:worker.roleName,roleId:worker.roleId,avatarId,reported:current?.reported,
+      taskTitle:showTasks?worker.task.title:undefined,...workerStatus(worker),...(model && {model}),...(parent && {parentId:workerNodeId(parent.id)})});
     const observed = observations?.get(groupRoutingBinding(session.projectId,session.id,source,worker));
     for (const child of observed?.nodes ?? []) turn(source).nodes.set(child.id,child);
     sources.set(worker.id, source);
@@ -212,7 +225,7 @@ export function groupRoutingForTurn(turnId: string, facts: RoundFacts|undefined,
   let phase: GroupRoutingModel['phase'] = 'settled';
   if (waiting || nodes.some(n => n.state === 'waiting')) phase = 'waiting';
   else if (facts?.summarizing) phase = 'summarizing';
-  else if (nodes.some(n => ['queued','running','external','paused'].includes(n.state))) phase = 'working';
+  else if (nodes.some(n => !n.reported && ['queued','running','external','paused'].includes(n.state))) phase = 'working';
   else if (routing) phase = nodes.length ? 'working' : 'routing';
   return {turnId,phase,nodes};
 }

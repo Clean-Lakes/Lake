@@ -5,7 +5,7 @@ import {renderToStaticMarkup} from 'react-dom/server';
 import type {AgentRun, Message, SessionSnapshot, SpecialistConversation, SuperWorker, SuperWorkspace, WorkSession} from '../../shared/contracts';
 import {browserGroupSnapshot, browserGroupWorkspace} from '../src/browserGroupSnapshot';
 import {GroupRoutingReply} from '../src/GroupRoutingReply';
-import {groupChildRuns, groupRoutingBinding, groupRoutingFacts, groupRoutingForTurn, groupRoutingHistory, recordedGroupChildRuns} from '../src/groupRoutingModel';
+import {groupChildRuns, groupRoutingBinding, groupRoutingFacts, groupRoutingForTurn, groupRoutingHistory, recordedGroupBranch} from '../src/groupRoutingModel';
 
 const group: WorkSession = {id:'group',projectId:'project',title:'值班',workspaceRole:'group',status:'investigating',resourceIds:[],createdAt:'',updatedAt:''};
 const user = (id: string): Message => ({id,sessionId:'group',role:'user',text:'核查',createdAt:''});
@@ -26,7 +26,7 @@ const active = (facts: ReturnType<typeof groupRoutingFacts>, id='turn') => group
 test('a live group reply presents its dispatch and delegation in one tree', () => {
   const html = renderToStaticMarkup(createElement(GroupRoutingReply, {
     model: {turnId:'turn', phase:'working', nodes:[
-      {id:'ops',name:'服务器运维排查专员',state:'running',label:'执行中'},
+      {id:'ops',name:'服务器运维排查专员',roleId:'ops',avatarId:'kingfisher',taskTitle:'核对项目指标',state:'running',label:'执行中'},
       {id:'observer',name:'可观测性专员',state:'done',label:'已回复'},
       {id:'child',parentId:'ops',name:'求和复核',state:'running',label:'执行中'},
     ]},
@@ -34,7 +34,9 @@ test('a live group reply presents its dispatch and delegation in one tree', () =
     animateIntake:true,
   }));
   assert.equal((html.match(/role="tree"/g) ?? []).length, 1);
-  assert.equal((html.match(/>Super-agent<\/span>/g) ?? []).length, 1);
+  assert.equal((html.match(/>Lake<\/span>/g) ?? []).length, 1);
+  assert.match(html,/data-role="kingfisher"[^>]*data-motion="working"/);
+  assert.match(html,/class="group-routing-task"[^>]*>[\s\S]*核对项目指标/);
   assert.match(html,/aria-label="求和复核: 执行中"/);
   assert.match(html,/aria-label="可观测性专员: 已回复"/);
   assert.doesNotMatch(html,/class="ui-agtc__bar"|class="ui-artrc__map"|Task queue|Waiting for the next request/);
@@ -133,8 +135,9 @@ test('reopening a delivered dispatch binds persisted children to the reported in
     superagent:{roleId:specialist.roleId,task:specialist.task},
     ai:{rootTurnId:'next-invocation',agentRuns:[child,{...child,id:'new-child',rootTurnId:'next-invocation'}]},
   } as SessionSnapshot;
-  const restored=recordedGroupChildRuns(historical[0]!,snapshot);
-  assert.deepEqual(restored.map(node=>node.name),['求和复核']);
-  assert.equal(restored[0]?.parentId,JSON.stringify(['worker',specialist.id]));
-  assert.deepEqual(recordedGroupChildRuns(historical[0]!,{...snapshot,session:{...snapshot.session,projectId:'other-project'}}),[]);
+  const restored=recordedGroupBranch(historical[0]!,snapshot)!;
+  assert.equal(restored.taskTitle,specialist.task.title);
+  assert.deepEqual(restored.children.map(node=>node.name),['求和复核']);
+  assert.equal(restored.children[0]?.parentId,JSON.stringify(['worker',specialist.id]));
+  assert.equal(recordedGroupBranch(historical[0]!,{...snapshot,session:{...snapshot.session,projectId:'other-project'}}),undefined);
 });

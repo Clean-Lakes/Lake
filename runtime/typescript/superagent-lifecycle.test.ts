@@ -338,6 +338,51 @@ test('a group keeps its claimed specialist in preparation until execution starts
   f.settleWorker(handoff.taskId);
   assert.equal(snapshot().pilotWorkPending, undefined);
   assert.equal(activity(), undefined);
+  await f.activate();
+  const summaryRequest=f.requests.find(request=>request.input?.reports?.length===1)!;
+  assert.equal(summaryRequest.input.task,'整理样例清单');
+  assert.equal(summaryRequest.input.reports[0].workerId,handoff.workerId);
+  f.store.put('views',summaryRequest.sessionId,{...f.store.view(summaryRequest.sessionId),status:'completed'});
+  f.host.settled(summaryRequest.sessionId,{response:'样例清单已经整理。'});
+  assert.equal(f.store.messages(group.sessionId).filter(message=>message.jointReport?.kind==='summary').length,1);
+});
+
+test('a group summarizes independent assignments once, after every report from the same message arrives',async t=>{
+  const f=await fixture(t);
+  const second={...f.role,id:'role-notes',roleKey:'notes',name:'记录专员'};
+  f.store.put('superRoles',second.id,second);
+  const group=f.host.conversations.createGroup(f.project.id,{
+    title:'双任务群',roleIds:[f.role.id,second.id],requestId:'create-two-task-group',
+  });
+  const user=await f.host.sendGroupMessage(f.project.id,group.sessionId,{text:'读取样例目录。整理本轮记录。',requestId:'two-tasks'});
+  const event=f.store.list<any>('superInputs').find(input=>input.messageId===user.id)!;
+  await f.activate();
+  const assign=(roleId:string,part:string,title:string)=>f.internal.route(group.sessionId,{
+    event_id:event.id,part_key:part,action:'create',role_id:roleId,title,quote:title,reason:'本轮请求',
+  });
+  const first=assign(f.role.id,'folder','读取样例目录'),next=assign(second.id,'notes','整理本轮记录');
+  f.store.put('views',group.sessionId,{...f.store.view(group.sessionId),status:'completed'});
+  f.internal.routerFinished(group.sessionId);
+  await f.activate();
+  await f.read(first.taskId);
+  await f.finish(first.taskId);
+  f.settleWorker(first.taskId);
+  await f.activate();
+  assert.equal(f.requests.some(request=>request.input?.reports),false);
+  await f.read(next.taskId);
+  await f.finish(next.taskId);
+  f.settleWorker(next.taskId);
+  await f.activate();
+  const summaries=f.requests.filter(request=>request.input?.reports);
+  assert.equal(summaries.length,1);
+  assert.deepEqual(summaries[0]!.input.reports.map((report:{task:string})=>report.task),['读取样例目录','整理本轮记录']);
+  f.store.put('views',summaries[0]!.sessionId,{...f.store.view(summaries[0]!.sessionId),status:'completed'});
+  f.host.settled(summaries[0]!.sessionId,{response:'两项工作都已完成。'});
+  f.internal.deliverReports();
+  await f.activate();
+  assert.equal(f.requests.filter(request=>request.input?.reports).length,1);
+  assert.equal(f.store.messages(group.sessionId).filter(message=>message.jointReport?.kind==='summary').length,1);
+  assert.equal(f.store.messages(f.router).some(message=>message.jointReport?.kind==='summary'),false);
 });
 
 test('Pilot accepts B and C during A, routes their exact sources in order and keeps same-role tasks independent',async t=>{

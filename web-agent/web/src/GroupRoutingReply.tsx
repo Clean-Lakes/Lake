@@ -1,10 +1,11 @@
 import {useEffect, useId, useLayoutEffect, useRef, useState} from 'react';
 import {AgentTree, type TreeAgent, type TreeAgentStatus} from './components/ui/agent-tree-clean';
-import {recordedGroupChildRuns, type GroupRoutingModel, type GroupRoutingNode, type GroupRoutingRecord} from './groupRoutingModel';
+import {recordedGroupBranch, type GroupRoutingModel, type GroupRoutingNode, type GroupRoutingRecord} from './groupRoutingModel';
 import {Glyph} from './Icons';
 import {ProviderIcon} from './ProviderIcon';
 import {modelBrand} from './modelBrand';
 import {api} from './api';
+import {SuperRoleAvatar} from './SuperRoleAvatar';
 
 const phaseLabels: Record<GroupRoutingModel['phase'], string> = {
   routing: '正在派发',
@@ -31,7 +32,7 @@ function GroupRoutingTurn({model, live, animateIntake, history}: GroupRoutingRep
   const userToggled = useRef(false);
   const previous = useRef({phase: model.phase, live});
   const [open, setOpen] = useState(live || model.phase !== 'settled');
-  const [recorded, setRecorded] = useState<{nodes: GroupRoutingNode[]; incomplete: boolean}>();
+  const [recorded, setRecorded] = useState<{branches: NonNullable<ReturnType<typeof recordedGroupBranch>>[]; incomplete: boolean}>();
   const animate = live && open && previous.current.live;
   useLayoutEffect(() => {
     if (previous.current.live && previous.current.phase !== 'settled' && model.phase === 'settled'
@@ -46,11 +47,11 @@ function GroupRoutingTurn({model, live, animateIntake, history}: GroupRoutingRep
     const controller = new AbortController();
     const signal = AbortSignal.any([controller.signal,AbortSignal.timeout(12000)]);
     void Promise.allSettled(history.map(async record =>
-      recordedGroupChildRuns(record,await api.snapshot(record.sessionId,signal,record.taskId)),
+      recordedGroupBranch(record,await api.snapshot(record.sessionId,signal,record.taskId)),
     )).then(results => {
       if (controller.signal.aborted) return;
       setRecorded({
-        nodes: results.flatMap(result => result.status === 'fulfilled' ? result.value : []),
+        branches: results.flatMap(result => result.status === 'fulfilled' && result.value ? [result.value] : []),
         incomplete: results.some(result => result.status === 'rejected'),
       });
     });
@@ -59,8 +60,10 @@ function GroupRoutingTurn({model, live, animateIntake, history}: GroupRoutingRep
 
   const nodes = new Map(model.nodes.map(node => [node.id,node]));
   if (!live && recorded) {
-    for (const node of recorded.nodes) {
-      if (!nodes.has(node.id)) nodes.set(node.id,node);
+    for (const {workerId,taskTitle,children} of recorded.branches) {
+      const worker=nodes.get(workerId);
+      if (worker&&!worker.taskTitle) nodes.set(workerId,{...worker,taskTitle});
+      for (const child of children) if (!nodes.has(child.id)) nodes.set(child.id,child);
     }
   }
   const byParent = new Map<string | undefined, GroupRoutingNode[]>();
@@ -73,18 +76,24 @@ function GroupRoutingTurn({model, live, animateIntake, history}: GroupRoutingRep
 
   function branch(node: GroupRoutingNode): TreeAgent {
     const name = node.model?.modelId;
-    const avatar = name
-      ? <ProviderIcon brand={modelBrand(name, '', node.model?.providerId)} size={13}/>
-      : <Glyph name="lakeSpecialists" size={14}/>;
+    const avatar = node.roleId
+      ? <SuperRoleAvatar roleId={node.roleId} name={node.name} avatarId={node.avatarId} size={20}
+        motion={live&&!node.reported&&node.state==='running'?'working':'still'}/>
+      : name?<ProviderIcon brand={modelBrand(name, '', node.model?.providerId)} size={13}/>:<Glyph name="lakeSpecialists" size={14}/>;
     return {
       id: node.id, name: node.name, task: '', avatar, status: treeStatus[node.state], statusLabel: node.label,
+      extra: node.taskTitle && <div className="group-routing-task">
+        <Glyph name="lakeWorkflow" size={13}/>
+        <span dir="auto" title={node.taskTitle}>{node.taskTitle}</span>
+      </div>,
       started: node.started, ended: node.ended, children: byParent.get(node.id)?.map(branch),
     };
   }
 
   const phaseLabel = phaseLabels[model.phase];
   const root: TreeAgent = {
-    id: 'lake:super-agent', name: 'Super-agent', task: '', avatar: <Glyph name="lakeNetwork" size={14}/>,
+    id: 'lake:coordinator', name: 'Lake', task: '',
+    avatar: <SuperRoleAvatar pilot size={20} motion={live&&(model.phase==='routing'||model.phase==='summarizing')?'working':'still'}/>,
     status: model.phase === 'settled' ? 'done' : model.phase === 'waiting' ? 'waiting' : 'running',
     statusLabel: phaseLabel,
     children: roots.map(branch),

@@ -117,7 +117,7 @@ export type Message = {
   jointReport?: {taskId:string;reportId:string;kind?:'summary'|'notice'};
   author?: SpecialistReplyAuthor;
   external?: ExternalMessageOrigin;
-  dispatch?: {id:string;sourceMessageId:string;workerId:string;sessionId:string;taskId:string;roleId:string;roleName:string;channelSessionId:string;instruction:string;action:'create'|'followup'};
+  dispatch?: {id:string;sourceMessageId:string;workerId:string;sessionId:string;taskId:string;taskTitle?:string;roleId:string;roleName:string;channelSessionId:string;instruction:string;action:'create'|'followup'};
   id: string;
   sessionId: string;
   role: "user" | "assistant" | "system";

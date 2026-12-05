@@ -107,6 +107,25 @@ test('the current Pilot turn keeps a compact live status and preserves task-spec
  assert.match(render(),/turn-duration-disclosure/,'a turn linked to a different task retains its own entry');
 });
 
+test('a local group keeps its tasks and just the settled Lake answer in the conversation',()=>{
+ const snapshot=pilot();
+ snapshot.session.workspaceRole='group';
+ snapshot.ai!.cards=[{id:'ack',type:'message',status:'completed',at,content:'内部派发说明'}];
+ const dispatch:Message={id:'dispatch',sessionId:'pilot',role:'assistant',text:'内部转发',createdAt:at,
+  dispatch:{id:'receipt',sourceMessageId:user.id,workerId:'w',sessionId:'w-session',taskId:'w-task',taskTitle:'核对样例目录',
+   roleId:'role',roleName:'检查专员',channelSessionId:'channel',action:'create',instruction:'内部指令'}};
+ const report:Message={id:'worker-report',sessionId:'pilot',role:'assistant',text:'专员原始输出',createdAt:at,replyToMessageId:user.id,
+  author:{kind:'specialist',name:'检查专员',roleId:'role',workerId:'w',sessionId:'w-session',taskId:'w-task'}};
+ const final:Message={id:'lake-result',sessionId:'pilot',role:'assistant',text:'Lake 的最终答案',createdAt:at,replyToMessageId:user.id,
+  jointReport:{taskId:'w-task',reportId:'result',kind:'summary'}};
+ snapshot.messages=[user,dispatch,report,final];
+ const html=renderToStaticMarkup(createElement(AITranscript,{snapshot,pilotWorkspace:workspace,groupSummaryOnly:true,
+  assistantIdentity:{name:'Lake',pilot:true}}));
+ assert.doesNotMatch(html,/专员原始输出|份专员报告|专员协作|内部转发/);
+ assert.match(html,/class="group-routing-reply"/);
+ assert.equal((html.match(/Lake 的最终答案/g)??[]).length,1);
+});
+
 test('specialist process becomes accessible with real live work and survives the report and restored history',()=>{
  const worker={id:'worker',roleId:'role',roleName:'检查专员',sessionId:'source',assignmentState:'active',task:{taskId:'task',sessionId:'source',projectId:'project',title:'样例检查',state:'running' as const,acceptanceState:'not_evaluated' as const,revision:1,originRootTurnId:'task-origin',deadlineAt:at},activity:{phase:'thinking' as const,label:'正在分析',updatedAt:at,sourceSessionId:'pilot',sourceMessageId:user.id}};
  const w={...workspace,workers:[worker],conversations:[]};

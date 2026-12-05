@@ -119,6 +119,7 @@ type ObservedTurn=(row:PilotSpecialistRow,root:string)=>void;
 type ReportPresented=(id:string)=>void;
 type SpecialistReplyProps={
  groupRouting?:boolean;
+ summaryOnly?:boolean;
  onRoutingChildren?:(observation:GroupRoutingChildren)=>void;
  row:PilotSpecialistRow;
  onSpecialist?:(author:SpecialistReplyAuthor)=>void;
@@ -166,7 +167,7 @@ export function pilotSpecialistTimelineStages({
 
 /** Public reply presentation is separate from the exact-worker live subscription. */
 export function PilotSpecialistReplyView({
- row,snapshot,livePacket,groupRouting=false,onRoutingChildren,available=true,visible=true,onSpecialist,onInspectProcess,onObservedTurn,onReportPresented,
+ row,snapshot,livePacket,groupRouting=false,summaryOnly=false,onRoutingChildren,available=true,visible=true,onSpecialist,onInspectProcess,onObservedTurn,onReportPresented,
  arrive=false,arriveReport,taskLabel,
 }:SpecialistReplyProps&{snapshot?:SessionSnapshot;livePacket?:boolean;available?:boolean;visible?:boolean}){
  const canAnimate=available&&visible;
@@ -258,6 +259,16 @@ export function PilotSpecialistReplyView({
   :updating&&row.continuity==='terminal'?row.activity.label
   :interruptionLabel??waitingLabel??(updating||row.activity.phase==='queued'?row.activity.label:undefined);
  const inlineWait=available&&!report&&!awaitingReport&&!updating?waitingLabel:undefined;
+ if(summaryOnly){
+  const needsUser=['waiting_approval','waiting_input'].includes(row.activity.phase)||statusSnapshot?.ai?.question||
+    statusSnapshot?.ai?.pending||statusSnapshot?.ai?.pendingApprovals?.length||statusSnapshot?.hostKeyTrust;
+  if(!inlineWait||!needsUser)return null;
+  const author=root?{...row.author,rootTurnId:root}:row.author;
+  return <div className="group-routing-interaction" aria-label={`${row.author.name}需要你处理`}>
+   <SpecialistReplyFlow binding={binding} author={author} animateStep={false} activity={[]} nativeCalls={[]}
+    waiting={inlineWait} hasOperations live onInspect={onInspectProcess} renderHeader={()=>null}>{null}</SpecialistReplyFlow>
+  </div>;
+ }
  const activeStep=statusActive&&!writing&&!inlineWait&&!failure&&!planState&&
   currentStep?.title.trim()&&currentStep.title!=='内容已隐藏'?currentStep:undefined;
  const openingStageTitle=!groupRouting&&!report&&!failure&&!text.trim()&&!planState&&(working||hasActivity)

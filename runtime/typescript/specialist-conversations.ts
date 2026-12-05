@@ -11,7 +11,7 @@ import {maxExternalConversationRuns} from './acp/types';
 
 export type ConversationRole = { id:string; projectId:string; name:string; duties:string; revision:number; deletedAt?:string;execution?:AgentBackendRef;avatarId?:LakeAvatarName };
 type Member = SpecialistConversationMember & { roleSnapshot:ConversationRole; reply?:string };
-type TaskSummary = {taskId:string;reportId:string;reports:{messageId:string;outcome?:'completed'|'partial'}[]};
+type TaskSummary = {taskId:string;reportId:string;groupTurn?:true;reports:{messageId:string;taskId?:string;taskTitle?:string;outcome?:'completed'|'partial'}[]};
 type Round = Omit<SpecialistConversation, 'members'|'summary'> & {
   eventId:string; requestHash:string; quote:string; instruction:string; members:Member[];
   dialogue?:{speaker:string;text:string}[];
@@ -198,7 +198,7 @@ export class SpecialistConversations {
   }
   groupRounds(sessionId:string) {
     return this.store.db.prepare(`SELECT value FROM records WHERE kind='superConversations'
-      AND json_extract(value,'$.sessionId')=? AND json_extract(value,'$.kind')='group' ORDER BY rowid`)
+      AND json_extract(value,'$.sessionId')=? ORDER BY rowid`)
       .all(sessionId).map(row=>this.view(JSON.parse(String(row.value)) as Round));
   }
   private check(round:Round,member?:Member){
@@ -281,7 +281,8 @@ export class SpecialistConversations {
    * publishes the original reports and queues this in its delivery transaction. */
   queueTaskSummary(input:{eventId:string;projectId:string;sessionId:string;sourceMessageId:string;
     quote:string;title:string;taskSummary:TaskSummary}) {
-    const roundId='task_summary_'+digest([input.sessionId,input.sourceMessageId,input.taskSummary.taskId,input.taskSummary.reportId]).slice(0,32);
+    const key=input.taskSummary.groupTurn?[input.sessionId,input.sourceMessageId]:[input.sessionId,input.sourceMessageId,input.taskSummary.taskId,input.taskSummary.reportId];
+    const roundId='task_summary_'+digest(key).slice(0,32);
     if(this.closed||this.store.get('superConversations',roundId))return;
     const round:Round={...input,id:roundId,kind:'task-summary',requestHash:input.taskSummary.reportId,instruction:input.title,
       state:'queued',createdAt:now(),deadlineAt:new Date(this.time()+120000).toISOString(),summarySessionId:roundId+'_pilot',summaryRequested:true,members:[]};
@@ -289,12 +290,12 @@ export class SpecialistConversations {
   }
   private taskReports(round:Round) {
     const task=round.taskSummary!;
-    const reports=task.reports.map(({messageId,outcome})=>{
+    const reports=task.reports.map(({messageId,taskId,taskTitle,outcome})=>{
       const message=this.store.get<Message>('messages',messageId);
       if(message?.role!=='assistant'||message.sessionId!==round.sessionId||message.replyToMessageId!==round.sourceMessageId||
-         message.author?.kind!=='specialist'||message.author.taskId!==task.taskId||!message.text.trim())
+         message.author?.kind!=='specialist'||message.author.taskId!==(taskId??task.taskId)||!message.text.trim())
         throw new HttpError(409,'本次任务的专员报告已变化');
-      return {id:message.id,workerId:message.author.workerId,name:message.author.name,outcome,
+      return {id:message.id,workerId:message.author.workerId,name:message.author.name,outcome,task:taskTitle,
         reply:this.agents.redact(bounded(message.text,Math.min(16384,Math.floor(65536/task.reports.length))))};
     });
     if(!reports.length||new Set(reports.map(report=>report.workerId)).size!==reports.length)
@@ -446,6 +447,13 @@ export class SpecialistConversations {
     this.store.put<Message>('messages',key,{id:key,sessionId:round.sessionId,role:'assistant',createdAt:now(),
       text:reply?this.agents.redact(bounded(reply,32768)):failure,...metadata});
   }
+  private summaryFailure(round:Round,timedOut:boolean) {
+    if (this.group(round.projectId,round.sessionId))
+      return timedOut?'Lake 汇总超时，可在分工记录中查看任务状态。':'Lake 本次汇总未完成，可在分工记录中查看任务状态。';
+    if (round.taskSummary)
+      return timedOut?'Pilot 汇总等待超时，可展开查看专员报告。':'Pilot 本次汇总未完成，可展开查看专员报告。';
+    return timedOut?'Pilot 汇总等待超时；各专员的实际回应和缺席状态已保留。':'Pilot 本次汇总未完成；各专员的实际回应和缺席状态已保留。';
+  }
   settled(sessionId:string,outcome?:TurnOutcome){
     const execution=this.execution(sessionId);if(!execution)return false;
     const {round,member}=execution;
@@ -470,7 +478,7 @@ export class SpecialistConversations {
         }else member.reason=member.state==='timed_out'?'等待回应超时':!valid?'当前项目、角色或来源已失效':modelFailureReason(outcome?.failure)??'未收到完整回复';
       }else{
         round.state=success?'completed':'failed';
-        this.saveSummary(round,success?reply:undefined,round.taskSummary?'Pilot 本次汇总未完成，可展开查看专员报告。':'Pilot 本次汇总未完成；各专员的实际回应和缺席状态已保留。');
+        this.saveSummary(round,success?reply:undefined,this.summaryFailure(round,false));
       }
       this.save(round);
     });
@@ -486,7 +494,7 @@ export class SpecialistConversations {
       }
       if(round.state==='summarizing'&&this.time()>=Date.parse(round.summaryDeadlineAt!)){
         aborts.push(round.summarySessionId);round.state='failed';notice=true;
-        this.saveSummary(round,undefined,round.taskSummary?'Pilot 汇总等待超时，可展开查看专员报告。':'Pilot 汇总等待超时；各专员的实际回应和缺席状态已保留。');
+        this.saveSummary(round,undefined,this.summaryFailure(round,true));
       }
       if(changedMembers.length||notice){this.save(round);this.changed(round,changedMembers,notice);}
       await Promise.allSettled(aborts.map(session=>this.agents.abort(session)));

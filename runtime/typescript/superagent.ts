@@ -1530,10 +1530,11 @@ export class LakeSuperagent implements AgentHost {
           if (worker.inline) continue;
           const channel = this.store.require<Channel>("superChannels", worker.roleId);
           const forward = decision.action === "followup" ? "followup" : "create";
-          const instruction = decision.recoveryOfTaskId ? this.ledger.get(worker.taskId).title : assignment.instruction ?? (decision.action === "create" ? String(input.title) : quote);
+          const taskTitle = this.agents.redact(this.ledger.get(worker.taskId).title);
+          const instruction = decision.recoveryOfTaskId ? taskTitle : assignment.instruction ?? (decision.action === "create" ? String(input.title) : quote);
           const dispatch: Message = { id: "pilot_dispatch_" + digest([key, worker.id]), sessionId, role: "assistant", createdAt: now(),
             text: "@" + worker.roleSnapshot.name + (forward === "create" ? "，请去做一下：" : "，请继续处理：") + instruction,
-            dispatch: { id: key, sourceMessageId: event.messageId, workerId: worker.id, sessionId: worker.sessionId, taskId: decision.taskId!,
+            dispatch: { id: key, sourceMessageId: event.messageId, workerId: worker.id, sessionId: worker.sessionId, taskId: decision.taskId!, taskTitle,
               roleId: worker.roleId, roleName: worker.roleSnapshot.name, channelSessionId: channel.sessionId, instruction, action: forward } };
           this.store.put("superDispatchMessages", dispatch.id, dispatch);
         }
@@ -2653,7 +2654,7 @@ export class LakeSuperagent implements AgentHost {
             .filter(role=>role.projectId===projectId&&!role.deletedAt&&(!group||group.roleIds.includes(role.id))).sort((a,b)=>a.id.localeCompare(b.id));
           return this.conversations.start({eventId:event.id,partKey:text(a.part_key,'part_key',128),projectId,sessionId,sourceMessageId:event.messageId,
             quote:a.quote,instruction:a.instruction,roles,requestHash:digest(a),timeoutSeconds:a.timeout_seconds,
-            summaryRequested:a.summarize??(!event.external?.connectionId&&roles.length>1),
+            summaryRequested:!!group&&!event.external||(a.summarize??(!event.external?.connectionId&&roles.length>1)),
             ...(event.external?.connectionId&&{dialogue:this.gatewayDialogue(event)})});
         }),
       this.entry('inspect_specialist_conversation','Read the host-tracked recipient and response states of a shared conversation in this project. A reply receipt establishes attendance only, never business task acceptance.',
@@ -3612,6 +3613,35 @@ export class LakeSuperagent implements AgentHost {
         {eventId:event.id,workerId:worker.id,taskId:worker.taskId,reportKey,text:this.agents.redact(body),createdAt:pending.createdAt});
     }
   }
+  /** A local group gets one conclusion after every committed assignment for
+   * the human message has delivered its report. Called in report delivery. */
+  private queueGroupTaskConclusion(eventId: string) {
+    const event = this.store.get<InputEvent>('superInputs',eventId);
+    if (!event || event.external || event.disposition !== 'routed' ||
+        !this.conversations.group(event.projectId,event.sessionId) ||
+        this.stoppingGroups.has(event.sessionId) || this.stoppingProjects.has(event.projectId)) return;
+    const source = this.reportSourceMessage(event.projectId,event.id);
+    if (!source) return;
+    const forwards = new Map(this.store.list<Message>('superDispatchMessages').flatMap(({sessionId,dispatch}) =>
+      sessionId===event.sessionId&&dispatch?.sourceMessageId===source.id?[[dispatch.workerId,dispatch] as const]:[]));
+    if (!forwards.size) return;
+    const reports = new Map<string,{messageId:string;taskId:string;taskTitle?:string}>();
+    for (const message of this.store.messages(event.sessionId)) {
+      const author = message.author;
+      if(message.role!=='assistant'||message.replyToMessageId!==source.id||author?.kind!=='specialist'||
+        message.conversation||!message.text.trim()) continue;
+      const forward = forwards.get(author.workerId);
+      if (forward && forward.sessionId===author.sessionId && forward.taskId===author.taskId && forward.roleId===author.roleId) {
+        reports.set(author.workerId,{messageId:message.id,taskId:forward.taskId,taskTitle:forward.taskTitle});
+      }
+    }
+    if (reports.size!==forwards.size) return;
+    const first = forwards.values().next().value!;
+    this.conversations.queueTaskSummary({eventId:event.id,projectId:event.projectId,sessionId:event.sessionId,
+      sourceMessageId:source.id,quote:this.agents.redact(event.payload),title:forwards.size===1?first.taskTitle??'本轮任务':'本轮派发任务',
+      taskSummary:{taskId:first.taskId,reportId:digest(event.id),reports:[...reports.values()],groupTurn:true}});
+  }
+
   private deliverReports() {
     if (this.closed) return;
     for (const pending of this.store.list<PendingReport>("superPendingReports")) {
@@ -3637,7 +3667,7 @@ export class LakeSuperagent implements AgentHost {
         const message: Message = { id: specialistReportMessageId(key, target), sessionId: target, role: "assistant", text: this.agents.redact(body), createdAt: pending.createdAt,
           author: { kind: "specialist", name: worker.roleSnapshot.name, roleId: worker.roleId, workerId: worker.id,
             sessionId: worker.sessionId, taskId: goal.sharedTaskId ?? goal.id, channelSessionId: channel.sessionId,rootTurnId:pending.rootTurnId,
-            execution,durationMs:pending.durationMs } };
+            execution,avatarId:worker.roleSnapshot.avatarId,durationMs:pending.durationMs } };
         if (activity.some(item=>item.kind!=='text')) message.codexActivity=activity;
         if (steps&&steps.steps.length) message.specialistSteps=steps;
         if (source?.sessionId === target) message.replyToMessageId = source.id;
@@ -3645,6 +3675,7 @@ export class LakeSuperagent implements AgentHost {
       }
       this.store.put("superReports", key, { key, workerId: worker.id, goalRevision: goal.revision, deliveredAt: now() });
       this.recordGatewayTaskReport(worker,pending,presentation.body);
+      if (source?.sessionId===pilot && sourceEventId) this.queueGroupTaskConclusion(sourceEventId);
       });
       for (const target of [pilot, channel.sessionId,worker.sessionId]) this.notify(target, "message");
       if(pilot!==project.routerSessionId)this.notify(project.routerSessionId,'specialist');
@@ -3679,7 +3710,7 @@ export class LakeSuperagent implements AgentHost {
             text:`「${joint.title}」的 ${members.length} 位专员均已提交报告。\n\n${joint.summary ?? ""}`,
           });
         }
-        if(source&&members.length>1)this.conversations.queueTaskSummary({eventId:source.id,projectId:joint.projectId,sessionId:pilot,
+        if(source&&members.length>1&&!this.conversations.group(joint.projectId,pilot))this.conversations.queueTaskSummary({eventId:source.id,projectId:joint.projectId,sessionId:pilot,
           sourceMessageId:source.messageId,quote:this.agents.redact(source.payload),title:joint.title,
           taskSummary:{taskId:joint.id,reportId,reports:originals.map((message,index)=>({messageId:message!.id,outcome:members[index]!.reportedOutcome}))}});
         this.store.delete("superPendingJointReports",item.taskId);

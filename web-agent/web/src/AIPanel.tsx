@@ -231,7 +231,7 @@ export function TranscriptMessage({
           {message.role==='user'&&(!!message.text||requestProcess)&&<UserMessageCopy text={message.text} process={requestProcess}/>}
         </div>;
 }
-type TranscriptProps = {connected?:boolean;history?:{loadOlder?:()=>void;loading:boolean};proseInChannel?:boolean;pilotWorkspace?:SuperWorkspace|null;pilotTaskDirectory?:Pick<PilotTaskDirectoryData,'currentTaskId'|'error'|'onContinue'>;pilotConnected?:boolean;subscribeWorkerEvents?:SubscribePilotWorkerEvents;workerSnapshots?:ReadonlyMap<string,SessionSnapshot>;presentedPilotReports?:ReadonlySet<string>;onPilotReportsPresented?:(sessionId:string,ids:readonly string[])=>void;superTask?:SuperTask;onSpecialist?:(author:SpecialistReplyAuthor)=>void;assistantIdentity?:AssistantIdentity;onOpenMemory?:()=>void;onOpenPlans?:()=>void; refresh?: () => Promise<unknown>; mode?: "conversation" | "activity" | "evidence"; snapshot: SessionSnapshot; renderAction?: (action: SessionSnapshot["actions"][number]) => ReactNode; onInspect?: () => void; onFollowLatest?: () => void; onStopTurn?: () => void; stopping?: boolean; disabled?: boolean};
+type TranscriptProps = {connected?:boolean;history?:{loadOlder?:()=>void;loading:boolean};proseInChannel?:boolean;groupSummaryOnly?:boolean;pilotWorkspace?:SuperWorkspace|null;pilotTaskDirectory?:Pick<PilotTaskDirectoryData,'currentTaskId'|'error'|'onContinue'>;pilotConnected?:boolean;subscribeWorkerEvents?:SubscribePilotWorkerEvents;workerSnapshots?:ReadonlyMap<string,SessionSnapshot>;presentedPilotReports?:ReadonlySet<string>;onPilotReportsPresented?:(sessionId:string,ids:readonly string[])=>void;superTask?:SuperTask;onSpecialist?:(author:SpecialistReplyAuthor)=>void;assistantIdentity?:AssistantIdentity;onOpenMemory?:()=>void;onOpenPlans?:()=>void; refresh?: () => Promise<unknown>; mode?: "conversation" | "activity" | "evidence"; snapshot: SessionSnapshot; renderAction?: (action: SessionSnapshot["actions"][number]) => ReactNode; onInspect?: () => void; onFollowLatest?: () => void; onStopTurn?: () => void; stopping?: boolean; disabled?: boolean};
 export function AITranscript(props: TranscriptProps) {
   const {snapshot} = props;
   const resources = useMemo(() => (snapshot.resources ?? []).filter(resource => !resource.projectId || resource.projectId === snapshot.session.projectId), [snapshot.resources, snapshot.session.projectId]);
@@ -244,7 +244,7 @@ export function AITranscript(props: TranscriptProps) {
     </ReplyExecutionSource.Provider>
   </ObjectReferencesProvider>;
 }
-function AITranscriptContent({ history,proseInChannel=false,pilotWorkspace,pilotTaskDirectory,subscribeWorkerEvents,workerSnapshots,presentedPilotReports,onPilotReportsPresented,superTask,onSpecialist,assistantIdentity,onOpenMemory,snapshot, renderAction, onInspect, onFollowLatest, onStopTurn, stopping = false, disabled = false, connected = !disabled, pilotConnected = connected, mode = "conversation", refresh, onOpenPlans }: TranscriptProps) {
+function AITranscriptContent({ history,proseInChannel=false,groupSummaryOnly:summaryGroupReports=false,pilotWorkspace,pilotTaskDirectory,subscribeWorkerEvents,workerSnapshots,presentedPilotReports,onPilotReportsPresented,superTask,onSpecialist,assistantIdentity,onOpenMemory,snapshot, renderAction, onInspect, onFollowLatest, onStopTurn, stopping = false, disabled = false, connected = !disabled, pilotConnected = connected, mode = "conversation", refresh, onOpenPlans }: TranscriptProps) {
   const {rows:dispatchRows,arriving:arrivingSpecialists,onObservedTurn}=usePilotSpecialistRows(
     mode==='conversation'&&assistantIdentity?.pilot?pilotWorkspace:undefined,snapshot.session.id,snapshot.messages,connected&&pilotConnected);
   const dispatchesBySource=new Map<string,PilotSpecialistParticipant[]>();
@@ -256,6 +256,7 @@ function AITranscriptContent({ history,proseInChannel=false,pilotWorkspace,pilot
   }
   const foldSpecialistProcess=mode==='conversation'&&!!assistantIdentity?.pilot;
   const groupReply=foldSpecialistProcess&&snapshot.session.workspaceRole==='group';
+  const groupSummaryOnly=groupReply&&summaryGroupReports;
   const [observations,setObservations]=useState(()=>new Map<string,GroupRoutingChildren>());
   const observeChildren=useCallback((next:GroupRoutingChildren)=>{
     setObservations(current=>{
@@ -268,8 +269,8 @@ function AITranscriptContent({ history,proseInChannel=false,pilotWorkspace,pilot
     });
   },[]);
   const routingFacts=useMemo(()=>groupReply?groupRoutingFacts(snapshot.session,snapshot.messages,pilotWorkspace,
-    pilotWorkspace?.conversations??snapshot.chatGroupRounds,observations):undefined,
-    [groupReply,snapshot.session,snapshot.messages,pilotWorkspace,snapshot.chatGroupRounds,observations]);
+    pilotWorkspace?.conversations??snapshot.chatGroupRounds,observations,groupSummaryOnly):undefined,
+    [groupReply,groupSummaryOnly,snapshot.session,snapshot.messages,pilotWorkspace,snapshot.chatGroupRounds,observations]);
   const routingHistory=useMemo(()=>groupReply&&connected&&!workerSnapshots?
     groupRoutingHistory(snapshot.session,snapshot.messages):undefined,
     [groupReply,connected,workerSnapshots,snapshot.session,snapshot.messages]);
@@ -304,7 +305,7 @@ function AITranscriptContent({ history,proseInChannel=false,pilotWorkspace,pilot
   // Restored or fast replies that have no live slot enter the transcript in
   // this commit. Slotted replies acknowledge after their replacement finishes.
   const standaloneReportIds=JSON.stringify(onPilotReportsPresented&&mode==='conversation'?snapshot.messages.flatMap(message=>
-    message.role==='assistant'&&message.author?.kind==='specialist'&&!slottedReports.has(message.id)?[message.id]:[]):[]);
+    message.role==='assistant'&&message.author?.kind==='specialist'&&(groupSummaryOnly||!slottedReports.has(message.id))?[message.id]:[]):[]);
   useLayoutEffect(()=>{
     if(standaloneReportIds!=='[]')onPilotReportsPresented?.(snapshot.session.id,JSON.parse(standaloneReportIds));
   },[onPilotReportsPresented,snapshot.session.id,standaloneReportIds]);
@@ -372,9 +373,9 @@ function AITranscriptContent({ history,proseInChannel=false,pilotWorkspace,pilot
       const turnRounds=mode==='conversation'&&assistantIdentity?.pilot&&turn[0]?.message?.role==='user'
         ?(pilotWorkspace?.conversations??snapshot.chatGroupRounds)?.filter(round=>round.projectId===snapshot.session.projectId&&round.sessionId===snapshot.session.id&&round.sourceMessageId===turn[0]!.id)??[]:[];
       const turnConversations=turnRounds.filter(round=>round.kind!=='task-summary');
-      const summarySlots=mode==='conversation'&&assistantIdentity?.pilot?pilotSummarySlots(turn,turnRounds,!!canFoldPilotProcess):[];
-      const dialogueSummaries=summarySlots.filter(slot=>!isTaskConclusion(slot));
-      const taskSummaries=summarySlots.filter(isTaskConclusion);
+      const summarySlots=mode==='conversation'&&assistantIdentity?.pilot?pilotSummarySlots(turn,turnRounds,!!canFoldPilotProcess&&!groupSummaryOnly):[];
+      const dialogueSummaries=groupSummaryOnly?[]:summarySlots.filter(slot=>!isTaskConclusion(slot));
+      const taskSummaries=groupSummaryOnly?summarySlots:summarySlots.filter(isTaskConclusion);
       const taskSummaryIds=new Set(taskSummaries.map(slot=>slot.id));
       const summaryById=new Map(dialogueSummaries.map(slot=>[slot.id,slot]));
       const summaryByAnchor=new Map(dialogueSummaries.flatMap(slot=>slot.acknowledgement?[[slot.acknowledgement.id,slot] as const]:[]));
@@ -414,8 +415,15 @@ function AITranscriptContent({ history,proseInChannel=false,pilotWorkspace,pilot
       const routing=sourceUser&&routingFacts?groupRoutingForTurn(sourceUser,routingFacts.get(sourceUser),
         pilotTurnLive&&(pilotTurnStatus?.phase==='thinking'||pilotTurnStatus?.phase==='delegating'),
         !!pilotTurnStatus?.waiting&&!!(snapshot.ai?.question||snapshot.ai?.pending||snapshot.ai?.pendingApprovals?.length)):undefined;
+      const routedGroup=groupSummaryOnly&&!!routing?.nodes.length&&
+        (!!sourceUser&&dispatchesBySource.has(sourceUser)||turnDispatchRows.length>0||
+          turnRounds.some(round=>round.summaryRequested||['queued','running','summarizing'].includes(round.state)));
       const routingLive=!!routing&&routing.phase!=='settled'&&connected&&pilotConnected&&
-        (pilotTurnLive||collaborationLive||turnDispatchRows.some(row=>!row.finalReport&&row.continuity!=='terminal'));
+        (pilotTurnLive||collaborationLive||routedGroup&&turnRounds.some(round=>round.kind==='task-summary'&&['queued','summarizing'].includes(round.state))||
+          turnDispatchRows.some(row=>!row.finalReport&&row.continuity!=='terminal'));
+      if(routedGroup)for(const entry of turn){
+        if(isAssistantProse(entry)&&!entry.message?.author&&!taskSummaryIds.has(entry.id)&&entry.message?.conversation?.kind!=='notice')interimProse.add(entry.id);
+      }
       const knownSpecialists: PilotSpecialistParticipant[]=[
         ...(sourceUser?dispatchesBySource.get(sourceUser)??[]:[]),
         ...turnDispatchRows.map(row=>row.author),
@@ -530,13 +538,17 @@ function AITranscriptContent({ history,proseInChannel=false,pilotWorkspace,pilot
         (!onPilotReportsPresented||turnDispatchRows.every(row=>row.finalReport&&presentedPilotReports?.has(row.finalReport.id)));
       const lastMessage=reports.at(-1)??visibleGroups.filter(group=>!taskSummaryIds.has(group.entries[0]!.id)).at(-1)?.entries.at(-1)?.message;
       const footerReport=lastMessage?.role==='assistant'&&snapshot.session.projectId&&hasTaskProcess(lastMessage.author)?lastMessage:undefined;
-      const specialistReplies=(turnDispatchRows.length>0||savedReports.length>0)&&
+      const specialistConversation=<PilotSpecialistConversation onRoutingChildren={routing&&!workerSnapshots?observeChildren:undefined}
+        groupRouting={!!routing} summaryOnly={groupSummaryOnly} rows={turnDispatchRows} arriving={arrivingSpecialists} onSpecialist={onSpecialist}
+        connected={pilotConnected} subscribeWorkerEvents={subscribeWorkerEvents} workerSnapshots={workerSnapshots} onObservedTurn={onObservedTurn}
+        onReportPresented={onPilotReportsPresented?onReportPresented:undefined} reportArrives={replyArrives} taskLabels={taskLabels} onInspectProcess={onInspect}/>;
+      const specialistReplies=groupSummaryOnly?turnDispatchRows.length>0&&specialistConversation:(turnDispatchRows.length>0||savedReports.length>0)&&
         <PilotReportGroup members={participants} count={reports.length} fold={fold} defaultOpen={!!routing&&!taskSummaries.some(slot=>slot.final)} connected={pilotConnected&&connected}>
-          <PilotSpecialistConversation onRoutingChildren={routing&&!workerSnapshots?observeChildren:undefined} groupRouting={!!routing} rows={turnDispatchRows} arriving={arrivingSpecialists} onSpecialist={onSpecialist} connected={pilotConnected} subscribeWorkerEvents={subscribeWorkerEvents} workerSnapshots={workerSnapshots} onObservedTurn={onObservedTurn} onReportPresented={onPilotReportsPresented?onReportPresented:undefined} reportArrives={replyArrives} taskLabels={taskLabels} onInspectProcess={onInspect}/>
+          {specialistConversation}
           {savedReports.map(message=><TranscriptMessage key={message.id} message={message} sessionId={snapshot.session.id} arrive={replyArrives(message.id)} assistantIdentity={assistantIdentity} onSpecialist={onSpecialist} hideIdentity={hideReplyIdentity} taskLabel={taskLabels.get(message.author!.workerId)}
             foldSpecialistProcess={foldSpecialistProcess} onInspectProcess={onInspect}/>)}
         </PilotReportGroup>;
-      const collaboration=turnConversations.length?(footer:ReactNode)=>turnConversations.map((round,index)=>{
+      const collaboration=!groupSummaryOnly&&turnConversations.length?(footer:ReactNode)=>turnConversations.map((round,index)=>{
         const messages=dialogueReplies.get(round.id)??[];
         const summaryDelivered=summarySlots.some(slot=>slot.final?.conversation?.id===round.id);
         return <PilotConversationProgress key={round.id} round={round} groupRouting={!!routing} connected={pilotConnected}
@@ -546,7 +558,8 @@ function AITranscriptContent({ history,proseInChannel=false,pilotWorkspace,pilot
             assistantIdentity={assistantIdentity} onSpecialist={onSpecialist}
             foldSpecialistProcess={foldSpecialistProcess} onInspectProcess={onInspect}/>)}/>;
       }):undefined;
-      const replyGroups=visibleGroups.filter(group=>!dialogueGroups.has(group)&&!groupedReports.includes(group)&&!taskSummaryIds.has(group.entries[0]!.id));
+      const replyGroups=visibleGroups.filter(group=>!dialogueGroups.has(group)&&!groupedReports.includes(group)&&!taskSummaryIds.has(group.entries[0]!.id)&&
+        (!groupSummaryOnly||!group.entries.some(entry=>entry.message?.author?.kind==='specialist')));
       const finalEntry=replyGroups.flatMap(group=>group.entries).filter(isAssistantProse).at(-1);
       const headerSlot=finalEntry?(summaryByAnchor.get(finalEntry.id)??summaryById.get(finalEntry.id)):dialogueSummaries.at(-1);
       const replyHeaderId=headerSlot?.acknowledgement?.id??headerSlot?.id??finalEntry?.id;
@@ -558,7 +571,7 @@ function AITranscriptContent({ history,proseInChannel=false,pilotWorkspace,pilot
       const hideDelegationStatus=dispatchOnly&&!pilotNeedsAttention&&
         (pilotTurnLive||turn===currentTurn&&!!snapshot.pilotWorkPending||turnDispatchRows.length>0||!!footerReport);
       // Lake Island carries group routing even before the first tool or receipt.
-      const quietGroupRouting=snapshot.session.workspaceRole==='group'&&!!assistantIdentity?.pilot&&!!sourceUser&&!replyHeaderId&&
+      const quietGroupRouting=routedGroup&&!pilotNeedsAttention||snapshot.session.workspaceRole==='group'&&!!assistantIdentity?.pilot&&!!sourceUser&&!replyHeaderId&&
         (pilotTurnStatus?.phase==='thinking'||pilotTurnStatus?.phase==='compacting'||
          pilotTurnStatus?.phase==='settled'&&pilotTurnStatus.state==='回复结束');
       const hasPilotReplyAvatar=assistantIdentity?.pilot&&!hideReplyIdentity&&(dialogueSummaries.length>0||replyGroups.some(({entries:[entry]})=>
@@ -597,6 +610,8 @@ function AITranscriptContent({ history,proseInChannel=false,pilotWorkspace,pilot
                 {body}
               </ReplyArrival>
             </SettledReply>}/>);
+      const completedGroupTasks=routedGroup&&routing?.phase==='settled'&&!routingLive&&!taskSummaries.length&&
+        !!sourceUser&&restoredMessageIds.current.has(sourceUser)&&routing.nodes.some(node=>node.reported);
       return <ReplyReferenceScope key={turn[0]!.id} cards={turn.flatMap(entry => entry.card ? [entry.card] : [])}><div className="ai-turn" id={conversationTurnId(snapshot.session.id, turn[0]!.id)}>
       {mode==='activity'&&<ReplyDuration assistantIdentity={assistantIdentity} {...timingProps}/>}
       {mode==='conversation'?<TurnExecutionDetails {...timingProps}
@@ -608,11 +623,14 @@ function AITranscriptContent({ history,proseInChannel=false,pilotWorkspace,pilot
           onSpecialist={onSpecialist} hideIdentity={hideReplyIdentity} requestProcess={requestProcess}
           arrive={entry.id===latestUser?.id&&!restoredMessageIds.current.has(entry.id)}/>)}
         assistantIdentity={assistantIdentity} showThinkingAvatar={!hasPilotReplyAvatar}
-        presentingReply={presentingReply} hideStatus={hideDialogueStatus||hideDelegationStatus} hideLive={turn.some(entry=>entry.sre?.task.pilot)}
+        presentingReply={presentingReply&&!routedGroup} hideStatus={routedGroup&&!pilotNeedsAttention||hideDialogueStatus||hideDelegationStatus} hideLive={turn.some(entry=>entry.sre?.task.pilot)}
         processNotices={pilotLive?undefined:notices} details={pilotLive?[]:executionDetails} onInspect={onInspect}
         footerReportId={footerReport?.id} coordinationWorkerId={hideDelegationStatus&&turnDispatchRows.length===1?turnDispatchRows[0]!.worker.id:undefined}
         replyHeaderId={replyHeaderId&&replyIdentityAnchor(replyHeaderId)} specialistReplies={specialistReplies}
-        collaboration={collaboration} conclusions={conclusions}
+        collaboration={collaboration} conclusions={<>{conclusions}{completedGroupTasks&&
+          <SettledReply><ReplyIdentity identity={assistantIdentity} motion="still"/>
+            <p className="execution-detail-note">本轮已有专员提交结果，可在对应专员的任务记录里查看。</p>
+          </SettledReply>}</>}
       >{replyContent}</TurnExecutionDetails>:replyContent}
       <FileChanges live={turn===currentTurn&&(currentTiming?currentTiming.status==='running':liveConversation)} deferUntilEnd={mode==='conversation'} cards={turn.flatMap(entry => entry.card && (entry.card.type === "diff" || entry.card.type === "operation" && ["write", "edit", "multi_edit", "append", "delete"].includes(entry.card.title || "")) ? [entry.card] : [])} resources={snapshot.resources ?? []} partial={index === 0 && before > 0}/>
       <TaskProgress cards={turn.flatMap(entry => entry.card ? [entry.card] : [])} executionId={snapshot.superagent?.task.executionGoalId??snapshot.superagent?.task.taskId} legacyTurn historical={!liveConversation || (!!snapshot.superagent?.task && !hasCurrentTaskProgress(snapshot.superagent.task.state)) || turn!==(latestUser?currentTurn:turns.at(-1))}/>

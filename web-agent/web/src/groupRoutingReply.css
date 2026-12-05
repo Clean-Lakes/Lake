@@ -26,6 +26,28 @@
 .group-routing-tree .ui-agtc__status {align-self: center;}
 .group-routing-tree .ui-agtc__node > :not(.ui-artrc__got) {position: relative; z-index: 1;}
 
+.group-routing-task {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  align-items: start;
+  gap: 6px;
+  padding: 6px 7px;
+  border-radius: 7px;
+  background: var(--surface-muted);
+  color: var(--text-muted);
+  font-size: 12px;
+  line-height: 16px;
+}
+
+.group-routing-task > svg {margin-block-start: 1px;}
+.group-routing-task > span {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  overflow: hidden;
+  overflow-wrap: anywhere;
+}
+
 /* Opening a recorded route shows its existing state immediately. */
 .group-routing-content[data-static] .ui-agtc *,
 .group-routing-content .ui-agtc__node[data-instant]:not([data-leaving]) {
