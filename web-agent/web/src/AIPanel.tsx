@@ -14,6 +14,8 @@ import {pilotReportParticipants,pilotSpecialistCount,redundantJointReports,type 
 import {hasTaskProcess,SpecialistProcessLink} from './SpecialistProcessLink';
 import {ReplyExecutionSource,TaskExecutionRecords} from './TaskExecutionRecords';
 import {usePilotSpecialistRows} from './usePilotSpecialistRows';
+import {GroupRoutingReply} from './GroupRoutingReply';
+import {groupRoutingFacts,groupRoutingForTurn,type GroupRoutingChildren} from './groupRoutingModel';
 import {PilotConversationProgress} from './PilotConversationProgress';
 import {pendingUserSupplements} from "./messageQueue";
 import {canonicalGoalForExecution} from './sessionInspectorModel';
@@ -253,6 +255,21 @@ function AITranscriptContent({ history,proseInChannel=false,pilotWorkspace,pilot
     dispatchesBySource.set(dispatch.sourceMessageId,dispatches);
   }
   const foldSpecialistProcess=mode==='conversation'&&!!assistantIdentity?.pilot;
+  const groupReply=foldSpecialistProcess&&snapshot.session.workspaceRole==='group';
+  const [observations,setObservations]=useState(()=>new Map<string,GroupRoutingChildren>());
+  const observeChildren=useCallback((next:GroupRoutingChildren)=>{
+    setObservations(current=>{
+      const previous=current.get(next.binding);
+      if(!previous&&!next.nodes.length||previous?.root===next.root&&JSON.stringify(previous.nodes)===JSON.stringify(next.nodes))return current;
+      const updated=new Map(current);
+      if(next.nodes.length)updated.set(next.binding,next);
+      else updated.delete(next.binding);
+      return updated;
+    });
+  },[]);
+  const routingFacts=useMemo(()=>groupReply?groupRoutingFacts(snapshot.session,snapshot.messages,pilotWorkspace,
+    pilotWorkspace?.conversations??snapshot.chatGroupRounds,observations):undefined,
+    [groupReply,snapshot.session,snapshot.messages,pilotWorkspace,snapshot.chatGroupRounds,observations]);
   // Restoring a session shows existing text immediately. Replies first observed
   // after mount reveal their first packet too (cards mount only once nonempty).
   const restoredMessageIds=useRef(new Set(snapshot.messages.map(message=>message.id)));
@@ -391,6 +408,11 @@ function AITranscriptContent({ history,proseInChannel=false,pilotWorkspace,pilot
       const specialistRowsSettled=turnDispatchRows.every(row=>row.finalReport&&(['completed','failed','cancelled'].includes(row.worker.task.state)||pilotWorkerFailure(row.worker))&&
         row.worker.pilotReport?.executionSettled!==false);
       const sourceUser=turn[0]?.message?.role==='user'?turn[0]!.id:undefined;
+      const routing=sourceUser&&routingFacts?groupRoutingForTurn(sourceUser,routingFacts.get(sourceUser),
+        pilotTurnLive&&(pilotTurnStatus?.phase==='thinking'||pilotTurnStatus?.phase==='delegating'),
+        !!pilotTurnStatus?.waiting&&!!(snapshot.ai?.question||snapshot.ai?.pending||snapshot.ai?.pendingApprovals?.length)):undefined;
+      const routingLive=!!routing&&routing.phase!=='settled'&&connected&&pilotConnected&&
+        (pilotTurnLive||collaborationLive||turnDispatchRows.some(row=>!row.finalReport&&row.continuity!=='terminal'));
       const knownSpecialists: PilotSpecialistParticipant[]=[
         ...(sourceUser?dispatchesBySource.get(sourceUser)??[]:[]),
         ...turnDispatchRows.map(row=>row.author),
@@ -506,15 +528,15 @@ function AITranscriptContent({ history,proseInChannel=false,pilotWorkspace,pilot
       const lastMessage=reports.at(-1)??visibleGroups.filter(group=>!taskSummaryIds.has(group.entries[0]!.id)).at(-1)?.entries.at(-1)?.message;
       const footerReport=lastMessage?.role==='assistant'&&snapshot.session.projectId&&hasTaskProcess(lastMessage.author)?lastMessage:undefined;
       const specialistReplies=(turnDispatchRows.length>0||savedReports.length>0)&&
-        <PilotReportGroup members={participants} count={reports.length} fold={fold} connected={pilotConnected&&connected}>
-          <PilotSpecialistConversation rows={turnDispatchRows} arriving={arrivingSpecialists} onSpecialist={onSpecialist} connected={pilotConnected} subscribeWorkerEvents={subscribeWorkerEvents} workerSnapshots={workerSnapshots} onObservedTurn={onObservedTurn} onReportPresented={onPilotReportsPresented?onReportPresented:undefined} reportArrives={replyArrives} taskLabels={taskLabels} onInspectProcess={onInspect}/>
+        <PilotReportGroup members={participants} count={reports.length} fold={fold} defaultOpen={!!routing&&!taskSummaries.some(slot=>slot.final)} connected={pilotConnected&&connected}>
+          <PilotSpecialistConversation onRoutingChildren={routing&&!workerSnapshots?observeChildren:undefined} groupRouting={!!routing} rows={turnDispatchRows} arriving={arrivingSpecialists} onSpecialist={onSpecialist} connected={pilotConnected} subscribeWorkerEvents={subscribeWorkerEvents} workerSnapshots={workerSnapshots} onObservedTurn={onObservedTurn} onReportPresented={onPilotReportsPresented?onReportPresented:undefined} reportArrives={replyArrives} taskLabels={taskLabels} onInspectProcess={onInspect}/>
           {savedReports.map(message=><TranscriptMessage key={message.id} message={message} sessionId={snapshot.session.id} arrive={replyArrives(message.id)} assistantIdentity={assistantIdentity} onSpecialist={onSpecialist} hideIdentity={hideReplyIdentity} taskLabel={taskLabels.get(message.author!.workerId)}
             foldSpecialistProcess={foldSpecialistProcess} onInspectProcess={onInspect}/>)}
         </PilotReportGroup>;
       const collaboration=turnConversations.length?(footer:ReactNode)=>turnConversations.map((round,index)=>{
         const messages=dialogueReplies.get(round.id)??[];
         const summaryDelivered=summarySlots.some(slot=>slot.final?.conversation?.id===round.id);
-        return <PilotConversationProgress key={round.id} round={round} connected={pilotConnected}
+        return <PilotConversationProgress key={round.id} round={round} groupRouting={!!routing} connected={pilotConnected}
           process={index===0?footer:undefined} onSpecialist={onSpecialist}
           summaryDelivered={summaryDelivered} replyMemberIds={summaryDelivered?new Set(messages.map(message=>message.author!.workerId)):undefined}
           replies={messages.map(message=><TranscriptMessage key={message.id} message={message} sessionId={snapshot.session.id} arrive={replyArrives(message.id)}
@@ -575,7 +597,8 @@ function AITranscriptContent({ history,proseInChannel=false,pilotWorkspace,pilot
       return <ReplyReferenceScope key={turn[0]!.id} cards={turn.flatMap(entry => entry.card ? [entry.card] : [])}><div className="ai-turn" id={conversationTurnId(snapshot.session.id, turn[0]!.id)}>
       {mode==='activity'&&<ReplyDuration assistantIdentity={assistantIdentity} {...timingProps}/>}
       {mode==='conversation'?<TurnExecutionDetails {...timingProps}
-        delegated={dispatchOnly} quietGroupRouting={quietGroupRouting} renderUser={requestProcess=>turn.filter(entry=>entry.message?.role==='user').map(entry=><TranscriptMessage
+        groupRouting={routing&&<GroupRoutingReply model={routing} live={routingLive}/>}
+        delegated={dispatchOnly} quietGroupRouting={quietGroupRouting||!!routing&&pilotTurnStatus?.phase==='delegating'&&!replyHeaderId} renderUser={requestProcess=>turn.filter(entry=>entry.message?.role==='user').map(entry=><TranscriptMessage
           key={entry.id} sessionId={snapshot.session.id} message={entry.message!} resources={snapshot.resources} assistantIdentity={assistantIdentity}
           onSpecialist={onSpecialist} hideIdentity={hideReplyIdentity} requestProcess={requestProcess}
           arrive={entry.id===latestUser?.id&&!restoredMessageIds.current.has(entry.id)}/>)}

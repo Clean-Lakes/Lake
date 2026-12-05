@@ -4,18 +4,19 @@ import {TaskSpecialistAvatars} from './TaskSpecialistAvatars';
 import {PilotReportFold, readingPilotReport} from './PilotReportFold';
 import type {SpecialistTaskMember} from './specialistTaskListModel';
 
-export function PilotReportGroup({members, count, fold, connected, children}: {
+export function PilotReportGroup({members, count, fold, defaultOpen=false, connected, children}: {
   members: readonly SpecialistTaskMember[];
   count: number;
   fold: boolean;
+  defaultOpen?: boolean;
   connected: boolean;
   children: ReactNode;
 }) {
   const id = useId();
   const body = useRef<HTMLDivElement>(null);
   const [expanded, setExpanded] = useState<boolean>();
-  const keepReading = fold && expanded === undefined && readingPilotReport(body.current);
-  const open = !fold || (expanded ?? keepReading);
+  const keepReading = fold && !defaultOpen && expanded === undefined && readingPilotReport(body.current);
+  const open = !fold || (expanded ?? (defaultOpen || keepReading));
   useLayoutEffect(() => {if (keepReading) setExpanded(true);}, [keepReading]);
 
   return <PilotReportFold id={id} bodyRef={body} open={open} automatic={fold && expanded === undefined}

@@ -19,8 +19,9 @@ function Participants({members,roundId,onSpecialist}:{members:readonly Specialis
   })}</ul>;
 }
 
-export function PilotConversationProgress({round,replies,replyMemberIds,summaryDelivered=false,process,connected=true,onSpecialist}:{
+export function PilotConversationProgress({round,replies,replyMemberIds,groupRouting=false,summaryDelivered=false,process,connected=true,onSpecialist}:{
   round:SpecialistConversation;
+  groupRouting?:boolean;
   replies:readonly ReactNode[];
   replyMemberIds?:ReadonlySet<string>;
   summaryDelivered?:boolean;
@@ -47,16 +48,16 @@ export function PilotConversationProgress({round,replies,replyMemberIds,summaryD
   const headline=running.length?`${running.length} 位回复中`:reported.length||!live?`${reported.length} 份专员报告`:'正在召集';
   const waitingLabel=[queued.length?`${queued.length} 位排队`:'',missing.length?`${missing.length} 位未回应`:''].filter(Boolean).join(' · ');
   const state=!connected&&live?'正在重连':live&&round.state==='summarizing'?'Pilot 正在总结':round.state==='cancelled'?'召集已停止':round.state==='interrupted'?'召集已中断':undefined;
-  const autoFold=summaryDelivered&&replies.length>1||reported.length>1&&replies.length===reported.length&&!running.length&&!queued.length&&
+  const autoFold=summaryDelivered&&replies.length>1||!groupRouting&&reported.length>1&&replies.length===reported.length&&!running.length&&!queued.length&&
     (round.state==='summarizing'||round.state==='completed');
   // Session replies and workspace status can arrive in either order.
   const awaitingReplies=connected&&observedLive.current&&round.state==='completed'&&!summaryDelivered&&replies.length<reported.length;
-  const defaultOpen=inlineReply||replies.length>0&&(live&&!autoFold||awaitingReplies);
+  const defaultOpen=inlineReply||replies.length>0&&(groupRouting&&!summaryDelivered||live&&!autoFold||awaitingReplies);
   const keepReading=!defaultOpen&&pane===undefined&&readingPilotReport(body.current);
   const repliesOpen=pane==='replies'||pane===undefined&&(defaultOpen||keepReading);
   const waitingOpen=pane==='waiting';
   useLayoutEffect(()=>{if(keepReading)setPane('replies');},[keepReading]);
-  const status=<>
+  const status=groupRouting&&live?<span>{replies.length?`${replies.length} 份专员回复`:'参与专员'}</span>:<>
     {!!shown.length&&<span className="pilot-conversation-avatars" aria-hidden="true">
       {shown.slice(0,3).map(member=><span className="pilot-conversation-avatar" key={member.id} data-report-avatar={member.roleId} title={member.roleName}>
         <SuperRoleAvatar name={member.roleName} roleId={member.roleId} avatarId={member.avatarId} size={20} motion={connected&&member.state==='running'?'working':'still'}/>
@@ -66,7 +67,7 @@ export function PilotConversationProgress({round,replies,replyMemberIds,summaryD
     <span>{headline}</span>
   </>;
   const strip=<div className="pilot-conversation-bar">
-      {!inlineReply&&(hasReportDisclosure?<button type="button" className="pilot-conversation-toggle" data-active={connected&&running.length>0||undefined}
+      {!inlineReply&&(hasReportDisclosure?<button type="button" className="pilot-conversation-toggle" data-active={!groupRouting&&connected&&running.length>0||undefined}
         aria-expanded={repliesOpen} aria-controls={`${id}-replies`} aria-describedby={shown.length?`${id}-speakers`:undefined} onClick={()=>setPane(repliesOpen?null:'replies')}>
         {status}<Glyph name="next" size={12} className="pilot-conversation-chevron"/>
       </button>:<span className="pilot-conversation-static">{status}</span>)}
@@ -75,7 +76,7 @@ export function PilotConversationProgress({round,replies,replyMemberIds,summaryD
         aria-expanded={waitingOpen} aria-controls={`${id}-waiting`} onClick={()=>setPane(waitingOpen?null:'waiting')}>
         {waitingLabel||'排队情况'}<Glyph name="next" size={12} className="pilot-conversation-chevron"/>
       </button>}
-      {running.length>0&&reported.length>0&&<span className="pilot-conversation-meta">{reported.length} 份已收到</span>}
+      {!groupRouting&&running.length>0&&reported.length>0&&<span className="pilot-conversation-meta">{reported.length} 份已收到</span>}
       {state&&<span className="pilot-conversation-meta" role="status">{state}</span>}
     </div>;
   return <section className="pilot-conversation-progress" aria-label="专员协作" data-conversation-id={round.id} data-state={round.state}>

@@ -1,0 +1,147 @@
+/* affectUI Pro – licensed under https://www.affectui.com/license, not under this project's open-source license. Don't copy it out of this project.
+   Adapted from https://www.affectui.com/components/agent-router and https://www.affectui.com/components/agent-tree. */
+.group-routing-reply {
+  --routing-ink: var(--foreground);
+  --routing-link: color-mix(in srgb, var(--info) 38%, var(--border));
+  --routing-neutral: color-mix(in srgb, var(--foreground) 68%, var(--surface));
+  container-type: inline-size;
+  inline-size: 100%;
+  min-inline-size: 0;
+  margin-block: 6px 10px;
+  color: var(--routing-ink);
+}
+
+.group-routing-board {
+  position: relative;
+  isolation: isolate;
+  padding: 2px;
+}
+
+.group-routing-board ul {
+  padding: 0;
+  margin: 0;
+  list-style: none;
+}
+
+.group-routing-board li {
+  padding: 0;
+  margin: 0;
+  min-width: 0;
+}
+
+.group-routing-board .group-routing-roots,
+.group-routing-board .group-routing-descendants {
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 8px;
+  margin-block-start: 8px;
+  margin-inline-start: 26px;
+}
+
+.group-routing-board .group-routing-roots[hidden] {display: none;}
+
+.group-routing-anchor {
+  position: relative;
+  z-index: 1;
+  width: fit-content;
+  max-width: 100%;
+  min-width: 0;
+}
+
+.group-routing-chip {
+  appearance: none;
+  display: inline-flex;
+  box-sizing: border-box;
+  align-items: center;
+  gap: 6px;
+  min-height: 29px;
+  max-width: 100%;
+  padding: 3px 8px 3px 5px;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-settings-control);
+  corner-shape: var(--corner-window);
+  color: var(--routing-ink);
+  font: inherit;
+  font-size: var(--font-size-process);
+  vertical-align: top;
+}
+
+button.group-routing-chip {cursor: pointer;}
+button.group-routing-chip:hover {background: var(--surface-hover);}
+button.group-routing-chip:focus-visible {outline: 2px solid var(--focus); outline-offset: 2px;}
+.group-routing-chip > svg {flex: none; color: var(--routing-neutral);}
+
+.group-routing-mark {
+  flex: none;
+  width: 21px;
+  height: 21px;
+  display: grid;
+  place-items: center;
+  color: var(--routing-neutral);
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .group-routing-mark[data-routing] {animation: group-routing-read 1.4s ease-in-out infinite alternate;}
+  @keyframes group-routing-read {from {opacity: .55;} to {opacity: 1;}}
+}
+
+.group-routing-mark[data-router] {
+  color: var(--pilot-wordmark-active, var(--primary));
+}
+
+.group-routing-name,
+.group-routing-phase,
+.group-routing-state {
+  min-width: 0;
+  overflow-wrap: anywhere;
+  text-align: start;
+}
+
+.group-routing-name {font-weight: var(--font-weight-semibold);}
+.group-routing-phase, .group-routing-state {color: var(--routing-neutral);}
+.group-routing-state[data-state="waiting"] {color: var(--warning);}
+.group-routing-state[data-state="failed"] {color: var(--danger);}
+.group-routing-state[data-state="done"] {color: var(--success);}
+
+.group-routing-links {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  z-index: 0;
+  overflow: visible;
+  fill: none;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  pointer-events: none;
+}
+
+.group-routing-link {
+  stroke: var(--routing-link);
+  stroke-width: 1.2px;
+  stroke-dasharray: 1;
+}
+
+.group-routing-light path {
+  stroke: var(--info);
+  stroke-opacity: 0.22;
+  stroke-width: 2.4px;
+}
+
+@container (min-width: 560px) {
+  .group-routing-board:has(.group-routing-roots[data-columns]) .group-routing-root {margin-inline: auto;}
+  .group-routing-board .group-routing-roots[data-columns]:not([hidden]) {
+    display: grid;
+    grid-template-columns: repeat(var(--routing-columns), minmax(0, 1fr));
+    align-items: start;
+    justify-content: center;
+    margin: 24px 0 0;
+  }
+  .group-routing-roots[data-columns="1"] {--routing-columns: 1;}
+  .group-routing-roots[data-columns="2"] {--routing-columns: 2;}
+  .group-routing-roots[data-columns="3"] {--routing-columns: 3;}
+  .group-routing-roots[data-columns] > li > .group-routing-anchor {margin-inline: auto;}
+  .group-routing-roots[data-columns] > li:has(.group-routing-descendants) > .group-routing-anchor {margin-inline-start: 0;}
+}

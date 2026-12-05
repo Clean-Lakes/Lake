@@ -47,7 +47,7 @@ test('a completed consultation cannot silence an actually thinking or waiting Pi
  }
 });
 
-test('group routing keeps the transcript quiet from submission until there is actual activity to show',t=>{
+test('the group router replaces the old waiting effect and preserves real tool, approval and answer rows',t=>{
  t.mock.method(Date,'now',()=>Date.parse(at)+5000);
  const snapshot=pilot('running');
  snapshot.session.workspaceRole='group';
@@ -61,6 +61,7 @@ test('group routing keeps the transcript quiet from submission until there is ac
   snapshot.ai!.cards=cards;
   const html=markup(snapshot);
   assert.doesNotMatch(html,/turn-thinking-avatar|class="reply-duration|已处理|正在思考|正在执行工具|正在压缩上下文/);
+  if (!cards.length) assert.match(html,/class="group-routing-reply"/);
   if(cards.includes(search)||cards.includes(invite)){
    assert.match(html,/class="user-message-dispatch" aria-label="查看执行过程"[^>]*aria-expanded="false"/);
    assert.match(html,/class="turn-execution-details" aria-hidden="true"/);

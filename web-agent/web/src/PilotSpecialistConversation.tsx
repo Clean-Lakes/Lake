@@ -1,3 +1,4 @@
+import {groupChildRuns,groupRoutingBinding,type GroupRoutingChildren} from './groupRoutingModel';
 import {useCallback,useEffect,useLayoutEffect,useRef,useState,type ReactNode} from 'react';
 import type {SessionEvent,SessionSnapshot,SpecialistReplyAuthor} from '../../shared/contracts';
 import type {CodexActivityItem} from '../../shared/codex-activity';
@@ -117,6 +118,8 @@ function useSpecialistReply(row:PilotSpecialistRow,connected:boolean,visible:boo
 type ObservedTurn=(row:PilotSpecialistRow,root:string)=>void;
 type ReportPresented=(id:string)=>void;
 type SpecialistReplyProps={
+ groupRouting?:boolean;
+ onRoutingChildren?:(observation:GroupRoutingChildren)=>void;
  row:PilotSpecialistRow;
  onSpecialist?:(author:SpecialistReplyAuthor)=>void;
  onInspectProcess?:()=>void;
@@ -163,7 +166,7 @@ export function pilotSpecialistTimelineStages({
 
 /** Public reply presentation is separate from the exact-worker live subscription. */
 export function PilotSpecialistReplyView({
- row,snapshot,livePacket,available=true,visible=true,onSpecialist,onInspectProcess,onObservedTurn,onReportPresented,
+ row,snapshot,livePacket,groupRouting=false,onRoutingChildren,available=true,visible=true,onSpecialist,onInspectProcess,onObservedTurn,onReportPresented,
  arrive=false,arriveReport,taskLabel,
 }:SpecialistReplyProps&{snapshot?:SessionSnapshot;livePacket?:boolean;available?:boolean;visible?:boolean}){
  const canAnimate=available&&visible;
@@ -183,6 +186,12 @@ export function PilotSpecialistReplyView({
  const awaitingReport=awaitingPilotReport(row,snapshot);
  const statusSnapshot=snapshot&&specialistSnapshotMatches(row,snapshot)&&(!row.continuity||!!row.observedRootTurnId&&snapshot.ai?.rootTurnId===row.observedRootTurnId)?snapshot:undefined;
  const invocation=statusSnapshot&&pilotWorkerInvocation(row,statusSnapshot);
+ const routingRoot=invocation?.rootTurnId,routingRuns=invocation?.view.agentRuns;
+ useEffect(()=>{
+  if(!onRoutingChildren||!routingRoot||!row.routerSessionId)return;
+  onRoutingChildren({binding:groupRoutingBinding(row.projectId,row.routerSessionId,row.sourceMessageId,row.worker),root:routingRoot,
+   nodes:groupChildRuns(row.worker,routingRoot,routingRuns??[])});
+ },[onRoutingChildren,routingRoot,routingRuns,row.projectId,row.routerSessionId,row.sourceMessageId,row.worker]);
  const observed=previous.current?.binding===binding&&previous.current.observed;
  const status=statusSnapshot?.ai?turnStatus(undefined,statusSnapshot.ai,statusSnapshot.ai.cards,statusSnapshot.ai.turnStartedAt??row.sourceCreatedAt,Date.now()):undefined;
  const candidate=row.finalReport;
@@ -235,7 +244,7 @@ export function PilotSpecialistReplyView({
  },[observedRoot,onObservedTurn,row]);
  if(!report&&observedRoot&&row.reportedTurns.includes(observedRoot))return null;
  const hasActivity=transcript.some(item=>item.kind!=='text');
- const proseMotion=working&&visible&&!awaitingReport;
+ const proseMotion=!groupRouting&&working&&visible&&!awaitingReport;
  const statusActive=working&&!awaitingReport&&status?.phase!=='settled';
  const statusMotion=statusActive&&visible;
  const updating=row.activity.phase==='updating';
@@ -251,7 +260,7 @@ export function PilotSpecialistReplyView({
  const inlineWait=available&&!report&&!awaitingReport&&!updating?waitingLabel:undefined;
  const activeStep=statusActive&&!writing&&!inlineWait&&!failure&&!planState&&
   currentStep?.title.trim()&&currentStep.title!=='内容已隐藏'?currentStep:undefined;
- const openingStageTitle=!report&&!failure&&!text.trim()&&!planState&&(working||hasActivity)
+ const openingStageTitle=!groupRouting&&!report&&!failure&&!text.trim()&&!planState&&(working||hasActivity)
   ?row.worker.task.title.trim():'';
  const nativeCalls=invocation?.view.cards.filter(card=>{
   const data=card.data as {stepId?:string;source?:string;taskId?:string;root_turn_id?:string;agentRunId?:string;childSessionId?:string}|undefined;
@@ -259,6 +268,8 @@ export function PilotSpecialistReplyView({
    executionCard(card)&&!nativeControlCard(card)&&!quietCoordination(card)&&!['TodoWrite','todo_write','TodoRead'].includes(card.title??'');
  })??[];
  const hasOperations=!!failure||hasActivity||pilotSpecialistHasOperations(row,statusSnapshot);
+ // The group routing tree owns transient delegate placeholders. Real text, questions, steps and failures stay in the transcript.
+ if(groupRouting&&available&&!report&&!failure&&!text&&!planState&&!showTimeline&&!inlineWait&&!hasOperations&&!activeStep)return null;
  const bodyStatus=!report&&!awaitingReport&&!inlineWait?label:undefined;
  const previouslyPublished=!!previousProse||!!previous.current?.prose&&previous.current.binding===binding;
  const showOpeningStage=!report&&!latestSegment&&!!openingStageTitle;

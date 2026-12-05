@@ -195,3 +195,14 @@ test('a dialogue conclusion replaces its acknowledgement in the original Pilot m
   status:'completed',at:at(0.5),data},...cards]}};
  assert.match(readBody(render(mixed)),/已经请大家逐一回应。/);
 });
+
+test('group routing keeps actual answers open until the group summary arrives',()=>{
+ const completed:SpecialistConversation={...round,state:'completed',members:round.members.map(member=>({...member,state:'replied'}))};
+ const first={round:completed,groupRouting:true,replies:['第一份回答','第二份回答','第三份回答']};
+ const html=renderToStaticMarkup(createElement(PilotConversationProgress,first));
+ assert.match(html,/aria-expanded="true" aria-controls="[^"]+-replies"/);
+ assert.match(html,/-replies" class="pilot-report-body">/);
+ assert.ok(html.includes('第一份回答'));
+ const withSummary=renderToStaticMarkup(createElement(PilotConversationProgress,{...first,summaryDelivered:true}));
+ assert.match(withSummary,/-replies" class="pilot-report-body" aria-hidden="true" inert=""/);
+});

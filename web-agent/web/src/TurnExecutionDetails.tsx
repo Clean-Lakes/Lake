@@ -9,8 +9,8 @@ import {quietCoordination} from './coordinationActivity';
 import {recoveredRouteFailures} from './routeDispatchPresentation';
 import type {UserMessageProcess} from './UserMessageCopy';
 export const RoutingRecoveryContext=createContext<ReadonlySet<string>>(new Set());
-export function TurnExecutionDetails({details,processNotices,onInspect,presentingReply=false,hideLive=false,hideStatus=false,delegated=false,quietGroupRouting=false,renderUser,children,specialistReplies,collaboration,conclusions,footerReportId,coordinationWorkerId,replyHeaderId,...timing}:{
- hideStatus?:boolean;hideLive?:boolean;delegated?:boolean;quietGroupRouting?:boolean;renderUser?:(process?:UserMessageProcess)=>ReactNode;
+export function TurnExecutionDetails({details,processNotices,onInspect,presentingReply=false,hideLive=false,hideStatus=false,delegated=false,quietGroupRouting=false,groupRouting,renderUser,children,specialistReplies,collaboration,conclusions,footerReportId,coordinationWorkerId,replyHeaderId,...timing}:{
+ hideStatus?:boolean;hideLive?:boolean;delegated?:boolean;quietGroupRouting?:boolean;groupRouting?:ReactNode;renderUser?:(process?:UserMessageProcess)=>ReactNode;
  children?:ReactNode;specialistReplies?:ReactNode;collaboration?:(footer:ReactNode)=>ReactNode;conclusions?:ReactNode;
  footerReportId?:string;coordinationWorkerId?:string;replyHeaderId?:string;details:ReactNode[];processNotices?:readonly {status:string;label:string}[];onInspect?:()=>void;presentingReply?:boolean;
 }&ReplyDurationProps){
@@ -67,6 +67,7 @@ export function TurnExecutionDetails({details,processNotices,onInspect,presentin
   footer:!processOnRequest&&(combinedReportId||coordinationWorkerId)?{reportId:combinedReportId,workerId:coordinationWorkerId,status:footerStatus,records:disclosure?records:undefined}:undefined,header
  }}>
   {renderUser?.(requestProcess)}
+  {groupRouting}
   {processOnRequest&&executionRecords&&<div className="reply-execution" hidden={!open}>{executionRecords}</div>}
   {children}{(!collaboration||live)&&standalone}{specialistReplies}{collaboration?.(live?undefined:standalone)}{conclusions}
  </ReplyProcessContext.Provider></RoutingRecoveryContext.Provider>;
