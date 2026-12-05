@@ -1,3 +1,4 @@
+import {visibleConversationMarkup} from './conversationMarkup';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {createElement} from 'react';
@@ -80,7 +81,7 @@ test('the report disclosure contains the execution process and duration',()=>{
  assert.match(html,/aria-expanded="false" aria-controls="([^"]+-replies)"/);
  assert.match(html,/-replies" class="pilot-report-body" aria-hidden="true" inert=""><div class="pilot-report-items"><div class="pilot-conversation-process">/);
  assert.match(html,/查看执行过程/);
- assert.match(html,/>14 秒</);
+ assert.match(html,/>用时 14 秒</);
  assert.ok(html.indexOf('查看执行过程')<html.indexOf('专员原话'));
  const standalone=renderToStaticMarkup(createElement(PilotConversationProgress,{round:{...completed,members:[completed.members[0]!]},replies:['专员原话'],process}));
  assert.match(standalone,/-replies" class="pilot-report-body">/);
@@ -158,13 +159,14 @@ test('a dialogue conclusion replaces its acknowledgement in the original Pilot m
  const snapshot={session:{id:'pilot',projectId:'project',workspaceRole:'router'},messages:[user,later,answer],resources:[],actions:[],
   ai:{session:'pilot',status:'completed',cards,cardsOffset:0}} as unknown as SessionSnapshot;
  const render=(value:SessionSnapshot)=>renderToStaticMarkup(createElement(AITranscript,{snapshot:value,assistantIdentity:{name:'Pilot',pilot:true}}));
- const readBody=(html:string)=>html.split('class="turn-execution-details')[0]!;
+ const readBody=visibleConversationMarkup;
  assert.match(readBody(render(snapshot)),/data-conversation-entry="acknowledgement".*已经请大家逐一回应。/);
  const completed={...snapshot,messages:[...snapshot.messages,summary]};
  const saved=JSON.stringify(completed),html=render(completed),body=readBody(html);
  assert.match(body,/data-conversation-entry="acknowledgement".*专员们已经报到。/);
  assert.doesNotMatch(body,/已经请大家逐一回应。/);
- assert.equal((body.match(/<strong>Pilot<\/strong>/g)??[]).length,1);
+ const originalTurn=body.split('id="conversation-turn-pilot-later"')[0]!;
+ assert.equal((originalTurn.match(/<strong>Pilot<\/strong>/g)??[]).length,1);
  assert.match(html,/turn-process-prose[^]*已经请大家逐一回应。/);
  assert.ok(html.indexOf(summary.text)<html.indexOf(later.text));
  assert.match(html,/这里是独立回答/);

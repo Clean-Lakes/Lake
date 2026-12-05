@@ -2,6 +2,11 @@ import {pilotConfigurationToolNames} from './configuration-tool-names';
 import {externalExecutionName,isExternalAgentId} from '../../web-agent/shared/external-agents';
 import {captureSpecialistActivity} from './codex-conversation';
 import {externalReplyTextUpdate,externalToolProgressUpdate} from './external-reply-events';
+import {commitSpecialistSteps,recordSpecialistReplyPhase,specialistChecklistResult} from './specialist-steps';
+import {currentSpecialistStep,specialistStepsForTurn} from '../../web-agent/shared/specialist-steps';
+import {confirmsDispatch,routingCall} from '../../web-agent/shared/route-dispatch';
+import type {CodexActivityItem} from '../../web-agent/shared/codex-activity';
+import {activityCallStatus} from '../../web-agent/shared/codex-activity';
 import {prepareSessionArchive} from "./session-archive";
 import {finalReportBoundary} from "./final-report";
 import {messageReferences, type MessageInput} from "./message-input";
@@ -55,6 +60,7 @@ connectAgentToolCatalog(builtInTools);
 import type { LakeMemory, NativeMemoryWork } from "./memory";
 import {LakeExternalAgents} from './acp/service';
 import {externalAgentIds,externalControlTools} from './acp/catalog';
+import {codexToolDetail} from './acp/codex-activity';
 import type {ExternalActor,ExternalRun,ExternalEvent,ExternalResult} from './acp/types';
 
 class ExternalWorkerFailure extends HttpError {
@@ -72,6 +78,8 @@ type Live = {
   children?: { registry: InMemoryRuntimeTaskRegistry; active: () => boolean; cancel: () => Promise<void> };
 };
 const nativeControlTools = new Set(["Agent", "Task", "TaskOutput", "TaskStop", "SendMessage"]);
+const specialistReplyControlTools = new Set([...nativeControlTools,"TodoRead","ToolSearch","LocalToolSearch","DeferredToolCall",
+  "AskUserQuestion","ask_user_question","EnterPlanMode","ExitPlanMode"]);
 const childForbiddenTools = new Set([...pilotConfigurationToolNames,...nativeControlTools, "work_begin", "work_update", "work_finish", "work_wait", "recall_task_context", "recall_memory", "route_work", "manage_specialist", "create_chat_group", "ask_user_question", "EnterPlanMode", "ExitPlanMode"]);
 function guardedRegistry(transform:(entry:ToolEntry)=>ToolEntry){
   const base=createToolRegistry(),wrapped=new WeakSet<ToolEntry>();
@@ -79,6 +87,18 @@ function guardedRegistry(transform:(entry:ToolEntry)=>ToolEntry){
     if(key==='register')return (entry:ToolEntry,options?:{silentDuplicateWarning?:boolean})=>{const guarded=wrapped.has(entry)?entry:transform(entry);wrapped.add(guarded);return target.register(guarded,{...options,silentDuplicateWarning:true});};
     const value=Reflect.get(target,key);return typeof value==='function'?value.bind(target):value;
   }});
+}
+const externalActivityIgnoredTools = new Set(["work_begin", "work_read", "work_update", "work_finish", "work_wait", "ask_user_question", "TodoWrite", "TodoRead", "todo_write", "todo_read"]);
+const externalActivityFallbacks: Record<string, string> = { command: "Bash", read: "Read", edit: "Edit", integration: "call_mcp_tool" };
+function externalToolActivityName(event: Pick<ExternalEvent, "title" | "displayKind">): string | undefined {
+  if (event.displayKind === "task") return undefined;
+  const title = event.title?.trim();
+  if (title) {
+    const normalized = title.startsWith("mcp__lake__") ? title.slice("mcp__lake__".length) : title;
+    if (externalActivityIgnoredTools.has(normalized) || externalActivityIgnoredTools.has(title)) return undefined;
+    if (/^(?:mcp__[a-z0-9_-]+__)?[A-Za-z][A-Za-z0-9_-]*$/.test(title)) return title;
+  }
+  return event.displayKind ? externalActivityFallbacks[event.displayKind] : undefined;
 }
 const childTerminal = new Set(["completed", "failed", "cancelled", "killed", "stopped", "lost"]);
 /** Tool hosting for an external Worker needs no second inference credential. */
@@ -132,8 +152,25 @@ export class LakeAgents {
   private externalEvent(sessionId:string,run:ExternalRun,event:ExternalEvent){
     const worker=this.store.get<any>('superWorkers',run.workerId);
     if(!worker||worker.generation!==run.generation||worker.taskId!==run.taskId)return;
+    const rootWorker=run.purpose==='worker'&&run.sessionId===sessionId&&!run.childSessionId&&!run.agentRunId;
+    if(rootWorker){
+      if((event.kind==='tool'||event.kind==='tool_update')&&event.callId){
+        const activityId='acp:'+run.id+':'+event.callId;
+        if(activityCallStatus(event.status)==='running'){
+          const toolName=externalToolActivityName(event);
+          if(toolName)this.toolActivity.start(sessionId,activityId,toolName,event.at||now());
+        }else this.toolActivity.finish(sessionId,activityId);
+      }else if(event.kind==='status'&&event.status!=='running')this.toolActivity.clear(sessionId);
+    }
     const view=this.store.view(sessionId);
     const rootTurnId=run.rootTurnId??view.rootTurnId;
+    if(event.kind==='steps'){
+      if(run.purpose==='worker'&&run.sessionId===sessionId&&run.rootTurnId&&run.taskId&&!run.childSessionId&&!run.agentRunId&&event.steps&&event.stepSource){
+        const progress=commitSpecialistSteps(view,{taskId:run.taskId,rootTurnId:run.rootTurnId,source:event.stepSource,steps:event.steps});
+        if(progress)this.update(sessionId,view,{specialistSteps:progress});
+      }
+      return;
+    }
     const child=run.agentRunId?view.agentRuns?.find(item=>item.id===run.agentRunId&&item.childSessionId===run.childSessionId):undefined;
     const cards=child?(child.cards??=[]):view.cards;
     let card=cards.find(item=>item.id===run.id);
@@ -149,7 +186,15 @@ export class LakeAgents {
     card.data={...(card.data??{}),external_agent:run.agent,external_runtime_kind:run.runtimeKind,external_state:run.state,external_usage:run.usage,
       external_events:run.events.filter(item=>item.kind==='tool'||item.kind==='tool_update').slice(-16),
       ...(externalToolUpdate&&{external_tool_progress:externalToolUpdate.progress})};
-    const activity=captureSpecialistActivity(run,event,card);
+    const step=currentSpecialistStep(specialistStepsForTurn(view.specialistSteps,run.taskId,run.rootTurnId));
+    const previousItems=(card.data as {codex_activity?:CodexActivityItem[]}).codex_activity;
+    const activity=captureSpecialistActivity(run,event,card,step?.id);
+    const item=activity?.codexItem,previous=previousItems?.find(entry=>entry.id===item?.id);
+    if(item?.kind==='text'&&item.text.trim()&&(previous?.kind!=='text'||previous.text.trim()!==item.text.trim()))
+      recordSpecialistReplyPhase(view,run.taskId,run.rootTurnId,'writing');
+    else if(item&&item.kind!=='text'&&item.kind!=='task'&&event.kind==='tool'&&item.status==='running'&&!previous&&
+      !specialistReplyControlTools.has(event.title??''))
+      recordSpecialistReplyPhase(view,run.taskId,run.rootTurnId,'working');
     this.update(sessionId,view,activity?{textUpdate:activity,...(externalToolUpdate&&{externalToolUpdate})}:externalToolUpdate?{externalToolUpdate}:
       externalReplyTextUpdate(run,event,{...card,content:this.redact(card.content??'')},rootTurnId));
   }
@@ -188,15 +233,18 @@ export class LakeAgents {
         guard();const run=this.store.require<ExternalRun>('acpRuns',callId.split(':',1)[0]);
         if(run.workerId!==worker.id||run.generation!==worker.generation||run.childSessionId!==child?.sessionId)throw new HttpError(409,'外部工具执行来源不匹配');
         this.externalCalls.set(callId,{externalRunId:run.id,externalSessionId:run.externalSessionId});
+        const activityId='exec:'+callId;
+        const trackActivity=purpose==='worker'&&!child&&!!externalToolActivityName({title:name});
+        if(trackActivity)this.toolActivity.start(sessionId,activityId,name,now());
         try{const result=await caller.getToolExecutor().execute({id:callId,name,input},{signal:AbortSignal.any([controller.signal,context.abortSignal,signal])});
           guard();if(!result.success)throw new HttpError(409,this.redact(result.error?.message??'工具调用未成功'));return result.output;
-        }finally{this.externalCalls.delete(callId);}
+        }finally{this.externalCalls.delete(callId);if(trackActivity)this.toolActivity.finish(sessionId,activityId);}
       },event:(run,event)=>this.externalEvent(sessionId,run,event),
       ...(purpose==='worker'&&!child&&{
         inputConsumed:(inputId:string)=>{
           this.live.get(sessionId)?.pendingTaskInputs.delete(inputId);this.host?.inputsConsumed?.(sessionId,[inputId]);
         },
-        contextChanged:()=>this.publishSessionChange(sessionId),
+        contextChanged:()=>this.publishSessionChange(sessionId,{conversationProgress:true}),
       })};
   }
   private externalTool(sessionId:string,profile:HostProfile,runtime:()=>AgentRuntime,available:string[]):ToolEntry{
@@ -222,7 +270,9 @@ export class LakeAgents {
               ? "completed"
               : "idle";
     this.store.put("sessions", sessionId, session);
-    this.publishSessionChange(sessionId,extra);
+    const phase=view.specialistReplyPhase;
+    this.publishSessionChange(sessionId,phase&&phase.rootTurnId===view.rootTurnId&&(extra.textUpdate||extra.externalToolUpdate||extra.specialistToolUpdate||extra.specialistSteps)
+      ? {...extra,specialistReplyPhase:phase}:extra);
   }
   private publishSessionChange(sessionId:string,extra:Partial<SessionEvent>={}) {
     const event=this.store.event(sessionId, "session", extra);
@@ -233,7 +283,9 @@ export class LakeAgents {
     let card = view.cards.find((card) => card.id === cardId);
     if (!card) {
       card = { id: cardId, type, title, content: "", status: "running", at: now() };
-      card.data={root_turn_id:view.rootTurnId,taskId:this.host?.currentTask?.(view.session),source_message_id:view.sourceMessageIds?.[0]};
+      const taskId=this.host?.currentTask?.(view.session);
+      const step=type==='operation'?currentSpecialistStep(specialistStepsForTurn(view.specialistSteps,taskId,view.rootTurnId)):undefined;
+      card.data={root_turn_id:view.rootTurnId,taskId,source_message_id:view.sourceMessageIds?.[0],...(step&&{stepId:step.id})};
       view.cards.push(card);
     }
     return card;
@@ -243,6 +295,7 @@ export class LakeAgents {
     const view = this.store.view(sessionId);
     const payload = event.payload as Record<string, any>;
     let extra: Partial<SessionEvent> = {};
+    let toolCard:AICard|undefined;
     switch (event.type) {
       case "turn_steer_drained":
         if(Array.isArray(payload.pendingInputIds)){
@@ -254,13 +307,14 @@ export class LakeAgents {
       case "turn_started":
         this.toolActivity.clear(sessionId);
         view.rootTurnId = String(event.turnId ?? id());
+        view.specialistReplyPhase = undefined;
         view.status = "running";
         view.turnStartedAt = now();
         break;
       case "model_complete": {
         if(payload.querySource!=='main_turn'||!event.turnId||String(event.turnId)!==view.rootTurnId)return;
         const context=contextMeasurement('input',payload.usage?.inputTokens,payload.contextWindow,payload.usage?.outputTokens);
-        if(context&&this.host?.contextMeasured?.(sessionId,{...context,measuredAt:now()}))this.publishSessionChange(sessionId);
+        if(context&&this.host?.contextMeasured?.(sessionId,{...context,measuredAt:now()}))this.publishSessionChange(sessionId,{conversationProgress:true});
         return;
       }
       case "model_streaming": {
@@ -271,6 +325,10 @@ export class LakeAgents {
         );
         const card = this.card(view, key, type);
         card.content += String(payload.delta);
+        if(type==='message'&&String(payload.delta).trim()&&this.store.session(sessionId).workspaceRole==='worker'){
+          const data=card.data as {taskId?:string;root_turn_id?:string}|undefined;
+          recordSpecialistReplyPhase(view,data?.taskId,String(event.turnId??data?.root_turn_id??''),'writing');
+        }
         extra = {
           textUpdate: {
             target: "card",
@@ -298,17 +356,23 @@ export class LakeAgents {
           String(call.name ?? call.toolName ?? "工具"),
         );
         card.data = { ...(card.data&&typeof card.data==='object'?card.data:{}), call_id: callId, arguments: call.input, ...(nativeControlTools.has(String(call.name ?? call.toolName)) ? { source: "native_subagent_control" } : {}) };
+        toolCard=card;
         break;
       }
-      case "tool_call_started":
-        this.toolActivity.start(sessionId, String(payload.toolCallId), String(payload.toolName ?? ""), now());
-        this.card(
-          view,
-          String(payload.toolCallId),
-          "operation",
-          String(payload.toolName ?? "工具"),
-        ).status = "running";
+      case "tool_call_started": {
+        const callId=String(payload.toolCallId),name=String(payload.toolName??'');
+        this.toolActivity.start(sessionId,callId,name,now());
+        const card=this.card(view,callId,'operation',name||'工具');
+        const data=card.data as {taskId?:string;root_turn_id?:string;toolStarted?:boolean}|undefined;
+        if(data?.taskId&&!data.toolStarted&&card.status==='running'&&this.store.session(sessionId).workspaceRole==='worker'){
+          const detail=name&&!specialistReplyControlTools.has(name)?codexToolDetail({type:'mcpToolCall',tool:name}):undefined;
+          if(detail&&detail.displayKind!=='task')recordSpecialistReplyPhase(view,data.taskId,String(event.turnId??data.root_turn_id??''),'working');
+          card.data={...data,toolStarted:true};
+        }
+        card.status = "running";
+        toolCard=card;
         break;
+      }
       case "tool_call_result": {
         this.toolActivity.finish(sessionId, String(payload.toolCallId));
         const card = this.card(view, String(payload.toolCallId), "operation");
@@ -318,6 +382,21 @@ export class LakeAgents {
             ? payload.result.content
             : JSON.stringify(payload.result?.content ?? payload.result ?? {});
         this.bindOperationCard(sessionId, card, String(payload.toolCallId));
+        const bound=card.data as {root_turn_id?:string;taskId?:string;arguments?:unknown}|undefined;
+        if(card.title==='route_work'&&card.status==='completed'){
+          const role=this.store.session(sessionId).workspaceRole;
+          const call=routingCall(card);
+          if((role==='router'||role==='group')&&call&&confirmsDispatch(card,call))extra.pilotRoutingResult=true;
+        }
+        if(card.title==='TodoWrite'&&card.status==='completed'&&bound?.root_turn_id&&bound.taskId&&
+          bound.taskId===this.host?.currentTask?.(sessionId)&&this.store.session(sessionId).workspaceRole==='worker'){
+          const steps=specialistChecklistResult(card.content??'',bound.arguments,value=>this.redact(value));
+          if(steps){
+            const progress=commitSpecialistSteps(view,{taskId:bound.taskId,rootTurnId:bound.root_turn_id,source:'checklist',steps});
+            if(progress)extra={...extra,specialistSteps:progress};
+          }
+        }
+        toolCard=card;
         break;
       }
       case "tool_call_error": {
@@ -326,6 +405,7 @@ export class LakeAgents {
         card.status = "failed";
         card.content = String(payload.error?.message ?? "工具调用失败");
         this.bindOperationCard(sessionId, card, String(payload.toolCallId));
+        toolCard=card;
         break;
       }
       case "subagent_stopped": {
@@ -348,6 +428,15 @@ export class LakeAgents {
     }
     this.redactView(view);
     if (extra.textUpdate) extra.textUpdate.content = this.redact(extra.textUpdate.content);
+    // Deliver the public operation in the same order as the next prose delta.
+    // Arguments and results are available through the task's audit snapshot.
+    if(toolCard?.title&&!extra.specialistSteps&&!specialistReplyControlTools.has(toolCard.title)&&this.store.session(sessionId).workspaceRole==='worker'){
+      const data=toolCard.data as {taskId?:string;root_turn_id?:string;stepId?:string}|undefined;
+      const {id,at,status}=toolCard;
+      if(data?.taskId&&data.root_turn_id&&data.root_turn_id===view.rootTurnId&&(status==='running'||status==='completed'||status==='failed')){
+        extra.specialistToolUpdate={id,title:this.redact(toolCard.title),at,status,taskId:data.taskId,rootTurnId:data.root_turn_id,stepId:data.stepId};
+      }
+    }
     this.update(sessionId, view, extra);
   }
   /** Rebuild execution-only metadata from the immutable operation records.
@@ -392,6 +481,8 @@ export class LakeAgents {
         operation_id: scoped.id, attempt_id: scoped.attemptId, operation_status: scoped.status, completed_at: scoped.completedAt,
         ...(scoped.agentRunId ? { agentRunId: scoped.agentRunId } : {}),
         ...(scoped.childSessionId ? { childSessionId: scoped.childSessionId } : {}) } : {}) };
+    if(scoped&&!(card.data as {stepId?:string}).stepId)
+      card.data={...(card.data as object),stepId:scoped.stepId};
     if (scoped?.status === "unknown") card.status = "unknown";
     else if (scoped && cancelledReadOperation(this.store, scoped)) card.status = "cancelled";
     if (run && scoped?.resourceId && !run.resourceIds.includes(scoped.resourceId)) run.resourceIds.push(scoped.resourceId);
@@ -453,14 +544,15 @@ export class LakeAgents {
     );
   }
   redactLive(text: string) {
-    // A partial credential must not be persisted while its remaining bytes are in flight.
+    // Withhold ambiguous trailing bytes without appending tentative "[REDACTED]" so
+    // live streaming preserves monotonic prefix growth while secrets remain hidden.
     let keep = 0;
     for (const key of this.keys) for (let size = 1; size < key.length && size <= text.length; size++)
       if (text.endsWith(key.slice(0, size))) keep = Math.max(keep, size);
     const header = text.lastIndexOf("-----");
     if (header >= 0 && /^-----(?:BEGIN [A-Z ]*)?$/.test(text.slice(header))) keep = Math.max(keep, text.length - header);
     for (let size = 1; size < 5; size++) if (text.endsWith("-----".slice(0, size))) keep = Math.max(keep, size);
-    return this.redact(keep ? text.slice(0, -keep) : text) + (keep ? "[REDACTED]" : "");
+    return this.redact(keep ? text.slice(0, -keep) : text);
   }
   private scrub<T>(value: T): T {
     return redactModelValue(value,text=>this.redact(text));

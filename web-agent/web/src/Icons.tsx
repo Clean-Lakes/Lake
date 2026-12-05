@@ -1,6 +1,6 @@
-import { ListChecks, LayoutGrid, LoaderCircle, Pause, Eye, EyeOff, ArrowUpRight, Pin, GripVertical, Ellipsis, Search, Layers, Folder, Shield, ShieldCheck, Plus, Paperclip, ChevronDown, Terminal, MessageCircle, MessageCirclePlus, Server, ArrowRight, ArrowUp, ArrowDown, X, Menu, RefreshCw, Check, CircleAlert, TriangleAlert, Sparkles, Clock, Lock, Link, Send, CornerDownLeft, Square, Copy, Maximize2, Settings, Trash2, Database, Container, Monitor, Network, Code, ChartNoAxesCombined, Bug, BookOpen, FileText, Box, SlidersHorizontal, PanelLeft, Pencil, ChevronLeft, ChevronRight, Plug, Image, Brain, UsersRound, Palette, Archive, File, Film, Headphones, Table2, Upload, AtSign, type LucideIcon } from "lucide-react";
+import { ListChecks, LayoutGrid, LoaderCircle, Pause, Eye, EyeOff, ArrowUpRight, Pin, GripVertical, Ellipsis, Search, Layers, Folder, Shield, ShieldCheck, Plus, Paperclip, ChevronDown, Terminal, MessageCircle, MessageCirclePlus, Server, ArrowRight, ArrowUp, ArrowDown, X, Menu, RefreshCw, Check, CircleAlert, TriangleAlert, Sparkles, Clock, Lock, Link, Send, CornerDownLeft, Square, Copy, Maximize2, Settings, Trash2, Database, Container, Monitor, Network, Code, ChartNoAxesCombined, Bug, BookOpen, FileText, Box, SlidersHorizontal, PanelLeft, Pencil, ChevronLeft, ChevronRight, Plug, Image, Brain, UsersRound, Palette, Archive, File, Film, Headphones, Table2, Upload, AtSign, ThumbsUp, ThumbsDown, Volume2, type LucideIcon } from "lucide-react";
 
-const icons = {listTasks:ListChecks,workspace:LayoutGrid,loader:LoaderCircle,pause:Pause,eye:Eye,eyeOff:EyeOff,pin:Pin,grip:GripVertical,more:Ellipsis,search:Search,layers:Layers,folder:Folder,shield:ShieldCheck,shieldOutline:Shield,plus:Plus,paperclip:Paperclip,chevron:ChevronDown,terminal:Terminal,chat:MessageCircle,chatAdd:MessageCirclePlus,server:Server,arrow:ArrowRight,outbound:ArrowUpRight,up:ArrowUp,down:ArrowDown,close:X,menu:Menu,refresh:RefreshCw,check:Check,alert:TriangleAlert,circleAlert:CircleAlert,spark:Sparkles,clock:Clock,lock:Lock,link:Link,send:Send,return:CornerDownLeft,stop:Square,copy:Copy,expand:Maximize2,settings:Settings,trash:Trash2,database:Database,docker:Container,local:Monitor,redis:Database,kubernetes:Layers,apisix:Network,prometheus:ChartNoAxesCombined,victoriametrics:Database,network:Network,code:Code,chart:ChartNoAxesCombined,bug:Bug,book:BookOpen,document:FileText,box:Box,filter:SlidersHorizontal,panel:PanelLeft,edit:Pencil,previous:ChevronLeft,next:ChevronRight,plug:Plug,image:Image,brain:Brain,users:UsersRound,palette:Palette,archive:Archive,file:File,film:Film,headphones:Headphones,table:Table2,upload:Upload,at:AtSign} satisfies Record<string,LucideIcon>;
+const icons = {listTasks:ListChecks,workspace:LayoutGrid,loader:LoaderCircle,pause:Pause,eye:Eye,eyeOff:EyeOff,pin:Pin,grip:GripVertical,more:Ellipsis,search:Search,layers:Layers,folder:Folder,shield:ShieldCheck,shieldOutline:Shield,plus:Plus,paperclip:Paperclip,chevron:ChevronDown,terminal:Terminal,chat:MessageCircle,chatAdd:MessageCirclePlus,server:Server,arrow:ArrowRight,outbound:ArrowUpRight,up:ArrowUp,down:ArrowDown,close:X,menu:Menu,refresh:RefreshCw,check:Check,alert:TriangleAlert,circleAlert:CircleAlert,spark:Sparkles,clock:Clock,lock:Lock,link:Link,send:Send,return:CornerDownLeft,stop:Square,copy:Copy,expand:Maximize2,settings:Settings,trash:Trash2,database:Database,docker:Container,local:Monitor,redis:Database,kubernetes:Layers,apisix:Network,prometheus:ChartNoAxesCombined,victoriametrics:Database,network:Network,code:Code,chart:ChartNoAxesCombined,bug:Bug,book:BookOpen,document:FileText,box:Box,filter:SlidersHorizontal,panel:PanelLeft,edit:Pencil,previous:ChevronLeft,next:ChevronRight,plug:Plug,image:Image,brain:Brain,users:UsersRound,palette:Palette,archive:Archive,file:File,film:Film,headphones:Headphones,table:Table2,upload:Upload,at:AtSign,thumbUp:ThumbsUp,thumbDown:ThumbsDown,volume:Volume2} satisfies Record<string,LucideIcon>;
 const lakeWaterline='M4 19c2-1.6 4 1.6 6 0s4 1.6 6 0 3 1 4 .3';
 
 const lakeNavigationIcons={
@@ -63,7 +63,42 @@ const lakeIcons={
  lakeQuestion:'M5 14V4h14v10h-7l-3 2v-2H5M10 7c0-2 4-2 4 0 0 1.5-2 1-2 3M12 12h.01 '+lakeWaterline,
  lakeProcess:'M6 6c2-2 4 2 6 0s4 2 6 0M6 11c2-2 4 2 6 0s4 2 6 0 '+lakeWaterline,
 } as const;
-export type GlyphName = keyof typeof icons | keyof typeof lakeIcons | keyof typeof lakeNavigationIcons | "grafana" | "reasoningLevel";
+
+const lakeOperationIcons={
+ lakeCommandRun:<>
+  <rect x="3.4" y="4.7" width="17.2" height="14.6" rx="3.2"/>
+  <path d="m7.2 8.9 3 2.8-3 2.8"/>
+  <path data-icon-part="cursor" d="M13.1 14.5h3.8"/>
+ </>,
+ lakeDocumentRead:<>
+  <path d="M14.1 3.8H7a2.4 2.4 0 0 0-2.4 2.4v11.6A2.4 2.4 0 0 0 7 20.2h10a2.4 2.4 0 0 0 2.4-2.4V9.1L14.1 3.8Zm0 0v4a1.3 1.3 0 0 0 1.3 1.3h4"/>
+  <g data-icon-part="reading-lines">
+   <path d="M8 10.5h3"/>
+   <path d="M8 13.6h8"/>
+   <path d="M8 16.7h6.2"/>
+  </g>
+ </>,
+ lakeDocumentEdit:<>
+  <g data-icon-part="pen">
+   <path d="m5.5 14.8 9.4-9.4a1.8 1.8 0 0 1 2.6 0l1 1a1.8 1.8 0 0 1 0 2.6l-9.4 9.4-4.4.8.8-4.4Z"/>
+   <path d="m13.7 6.6 3.6 3.6M5.5 14.8l3.6 3.6"/>
+  </g>
+  <path data-icon-part="ink" pathLength="1" d="M5 21c2.6-1.7 4.4 1.4 7 0s4.7.5 7 0"/>
+ </>,
+ lakeServiceCall:<>
+  <rect x="2.8" y="7.7" width="5.4" height="8.6" rx="1.6"/>
+  <rect x="15.8" y="7.7" width="5.4" height="8.6" rx="1.6"/>
+  <path d="M8.2 12c2.3-3.4 5.3 3.4 7.6 0"/>
+  <path data-icon-part="service-flow" pathLength="1" d="M6 12h2.2c2.3-3.4 5.3 3.4 7.6 0H18"/>
+  <path d="M5.5 12h.01m13 0h.01" strokeWidth="2.1"/>
+ </>,
+ lakeDesktopScan:<>
+  <rect x="3.2" y="4.5" width="17.6" height="12.8" rx="2.6"/>
+  <path d="M12 17.4v3M8.1 20.4h7.8"/>
+  <path data-icon-part="scan-line" d="M7.2 10.9h9.6"/>
+ </>,
+} as const;
+export type GlyphName = keyof typeof icons | keyof typeof lakeIcons | keyof typeof lakeNavigationIcons | keyof typeof lakeOperationIcons | "grafana" | "reasoningLevel";
 export const sessionIcons = [{id:"chat",label:"对话"},{id:"document",label:"文档"},{id:"terminal",label:"终端"},{id:"server",label:"服务器"},{id:"database",label:"数据库"},{id:"network",label:"网络"},{id:"code",label:"代码"},{id:"chart",label:"图表"},{id:"bug",label:"问题"},{id:"shield",label:"安全"},{id:"book",label:"手册"},{id:"box",label:"服务"}] as const;
 export function Glyph({name,size=18,className="",filled=false}:{name:string;size?:number;className?:string;filled?:boolean}) {
  if(name==="grafana")return <svg width={size} height={size} viewBox="0 0 24 24" className={className} data-glyph={name} aria-hidden="true">
@@ -77,6 +112,10 @@ export function Glyph({name,size=18,className="",filled=false}:{name:string;size
  const navigationIcon=lakeNavigationIcons[name as keyof typeof lakeNavigationIcons];
  if(navigationIcon)return <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke={filled?undefined:'currentColor'} strokeWidth={filled?undefined:1.55} strokeLinecap="round" strokeLinejoin="round" className={className} data-glyph={name} aria-hidden="true">
   {filled?navigationIcon.solid:navigationIcon.outline}
+ </svg>;
+ const operationIcon=lakeOperationIcons[name as keyof typeof lakeOperationIcons];
+ if(operationIcon)return <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.65" strokeLinecap="round" strokeLinejoin="round" className={className} data-glyph={name} aria-hidden="true">
+  {operationIcon}
  </svg>;
  const path=lakeIcons[name as keyof typeof lakeIcons];
  if(path)return <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={1.4} strokeLinecap="round" strokeLinejoin="round" className={className} data-glyph={name} aria-hidden="true">

@@ -3,8 +3,10 @@ import test from 'node:test';
 import {createElement} from 'react';
 import {renderToStaticMarkup} from 'react-dom/server';
 import type {AICard,AIView,ReplyTiming} from '../../shared/contracts';
-import type {InspectorSelection} from '../src/SessionInspectorContext';
-import {canonicalExecutionSelected,TurnExecutionDetails} from '../src/TurnExecutionDetails';
+import {SessionInspectorProvider} from '../src/SessionInspectorContext';
+import {ReplyProcessHeader} from '../src/ReplyFooter';
+import {ReplyIdentity} from '../src/ReplyIdentity';
+import {TurnExecutionDetails} from '../src/TurnExecutionDetails';
 
 const start='2026-11-16T03:00:00Z';
 const timing:ReplyTiming={messageId:'request',startedAt:start,finishedAt:'',status:'running'};
@@ -56,21 +58,31 @@ test('a conclusion uses one compact footer while streaming and through settlemen
  const settling=renderStatus([streaming],{status:'completed'});
  const finished=renderStatus([progress],{status:'completed'},{...timing,status:'completed',finishedAt:'2026-11-16T03:00:24Z'});
  assert.equal(settling,preview,'a completed view must wait for final timing in the same footer');
- assert.ok(preview.includes('is-preview reply-footer')&&preview.includes('>19 秒</span>'));
- assert.ok(finished.includes('is-finished reply-footer')&&finished.includes('>24 秒</span>'));
+ assert.ok(preview.includes('is-preview reply-footer')&&preview.includes('>用时 19 秒</span>'));
+ assert.ok(finished.includes('is-finished reply-footer')&&finished.includes('>用时 24 秒</span>'));
  for(const html of [preview,finished]){
   assert.doesNotMatch(html,/正在思考|status-text--active|is-revealed/);
-  assert.match(html,/<button[^>]+aria-label="查看执行过程"[^>]*>执行过程/);
+  assert.match(html,/<button[^>]+aria-label="查看执行过程"[^>]*><span class="turn-status-elapsed"/);
   assert.ok(html.includes('aria-expanded="false"')&&html.includes('已保留的执行过程'));
  }
  const afterStream=renderStatus([progress]);
  assert.ok(afterStream.includes('正在思考…')&&!afterStream.includes('is-preview'),'completed public text alone is not a final answer while the turn is running');
 });
 
-test('canonical execution disclosure belongs to the selected session, goal and tab',()=>{
- const selection:InspectorSelection={sessionId:'pilot',canonicalGoalId:'goal',tab:'execution'};
- assert.equal(canonicalExecutionSelected(selection,'pilot','goal'),true);
- for(const other of [null,undefined,{...selection,sessionId:'other-session'},{...selection,canonicalGoalId:'other-goal'},{...selection,tab:'plan' as const}]){
-  assert.equal(canonicalExecutionSelected(other,'pilot','goal'),false);
- }
+test('finished records open under the Lake author even inside the inspector provider',()=>{
+ const body=createElement('article',{},createElement(ReplyProcessHeader,{
+  id:'reply',inline:true,renderIdentity:metadata=>createElement(ReplyIdentity,{metadata}),
+ }),createElement('p',{},'回复正文'));
+ const html=renderToStaticMarkup(createElement(SessionInspectorProvider,{children:createElement(TurnExecutionDetails,{
+  timing:{...timing,status:'completed',finishedAt:'2026-11-16T03:00:24Z'},
+  replyHeaderId:'reply',details:[createElement('p',{key:'record'},'本轮执行记录')],children:body,
+ })}));
+ const controls=html.match(/aria-controls="([^"]+)"/)?.[1];
+ assert.ok(controls);
+ assert.match(html,/<strong>Lake<\/strong><div class="reply-duration [^"]+" data-inline="true"/);
+ assert.match(html,/aria-expanded="false"/);
+ const details=html.indexOf(`id="${controls}" class="turn-execution-details"`);
+ assert.ok(details>html.indexOf('用时 24 秒'));
+ assert.ok(details<html.indexOf('本轮执行记录')&&html.indexOf('本轮执行记录')<html.indexOf('回复正文'));
+ assert.doesNotMatch(html,/session-task-inspector/);
 });

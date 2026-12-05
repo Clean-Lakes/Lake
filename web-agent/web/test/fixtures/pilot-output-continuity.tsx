@@ -3,12 +3,15 @@ import './readme-workbench';
 import '../../src/assistantProse.css';
 import type {AIView, Message, SessionEvent, SessionSnapshot, SpecialistConversation, SuperWorker, SuperWorkspace} from '../../../shared/contracts';
 import {updateCodexActivity,type CodexActivityItem} from '../../../shared/codex-activity';
+import type {SpecialistReplyPhase,SpecialistSteps} from '../../../shared/specialist-steps';
 
 const router = 'demo-session-0', project = 'demo-project';
 const baseFetch = window.fetch.bind(window);
 const dialogue = new URLSearchParams(location.search).has('dialogue');
 const taskSummary = new URLSearchParams(location.search).has('task-summary');
-const replyMotion = new URLSearchParams(location.search).has('reply-motion');
+const dispatchRace = new URLSearchParams(location.search).has('dispatch-race');
+const stepsFlow = new URLSearchParams(location.search).has('steps-flow');
+const replyMotion = stepsFlow || new URLSearchParams(location.search).has('reply-motion');
 const dialogueHandoffMs = 14_010;
 const started = Date.now() - 60_000;
 const at = (offset: number) => new Date(started + offset).toISOString();
@@ -18,26 +21,31 @@ const opening = '我已安排专员核对样例';
 const conclusion = '样例记录一致，未发现遗漏。';
 const names = replyMotion ? ['发布专员'] : ['数据库专员','可观测性专员','发布专员','知识库专员','服务器运维排查专员'];
 if(dialogue)names.push('ACP 测试专员','河狸专员','巡检专员');
-type Stage = 'idle' | 'started' | 'working' | 'first-report' | 'second-report' | 'closing' | 'reports-delivered' | 'finished';
+type Stage = 'idle' | 'started' | 'working' | 'first-report' | 'second-report' | 'closing' | 'reports-delivered' | 'finished' | 'stopped';
 type Network = 'connected' | 'worker-stream-drop' | 'worker-outage' | 'workspace-outage';
 let stage: Stage = 'idle', cursor = 50;
 let network: Network = 'connected';
 const streams = new Set<FixtureStream>();
 const workerText=new Map<string,string>();
 let codexItems:CodexActivityItem[]=[];
+let taskSteps:SpecialistSteps|undefined;
+let replyPhase:SpecialistReplyPhase|undefined;
 let workerSnapshotReads=0,pilotSnapshotReads=0;
+let pilotSnapshotGate:Promise<void>|undefined,releasePilotSnapshot:(()=>void)|undefined;
+let routingResult=false,routingAcknowledgement=false;
 let summaryPreview:{seq:number;text:string}|undefined;
 
 function workers(): SuperWorker[] {
   if (dialogue || stage === 'idle' || stage === 'started') return [];
   return names.map((name, index) => {
     const id = `output-worker-${index}`;
+    const stopped = stage === 'stopped';
     const completed = stage === 'closing' || stage === 'reports-delivered' || stage === 'finished';
     return {
       id, roleId:`output-role-${index}`, roleName:name, sessionId:id,
-      assignmentState:completed ? 'parked' : 'active',
-      task:{taskId:'output-task', executionGoalId:id, projectId:project, sessionId:id, title:'核对样例记录', state:completed?'completed':'running', acceptanceState:'not_evaluated', revision:1, originRootTurnId:'output-root', deadlineAt:at(120_000)},
-      activity:completed ? undefined : {phase:index===0&&!replyMotion?'thinking':'tool',label:'正在核对记录',updatedAt:at(200),sourceMessageId:source.id,sourceSessionId:router},
+      assignmentState:stopped ? 'stopped' : completed ? 'parked' : 'active',
+      task:{taskId:'output-task', executionGoalId:id, projectId:project, sessionId:id, title:'核对样例记录', state:stopped?'cancelled':completed?'completed':'running', acceptanceState:'not_evaluated', revision:1, originRootTurnId:'output-root', deadlineAt:at(120_000)},
+      activity:stopped||completed ? undefined : {phase:index===0&&!replyMotion?'thinking':'tool',label:'正在核对记录',updatedAt:at(200),sourceMessageId:source.id,sourceSessionId:router},
       pilotReport:completed ? {messageId:`output-report-${index}`,executionSettled:stage==='finished'||taskSummary&&stage==='reports-delivered'||index===0} : undefined,
     };
   });
@@ -60,15 +68,19 @@ function dialogueRound():SpecialistConversation {
 
 function reports(): Message[] {
   return workers().flatMap((worker, index) => {
-    if (stage !== 'finished' && stage !== 'reports-delivered' && !((stage==='first-report'||stage==='closing') && index===0)) return [];
-    return [{id:`output-report-${index}`, sessionId:router, role:'assistant', text:`${worker.roleName}核对完成。`,
-      createdAt:at(800+index), replyToMessageId:source.id,
-      author:{kind:'specialist', name:worker.roleName, workerId:worker.id, roleId:worker.roleId, sessionId:worker.sessionId, taskId:worker.task.taskId, rootTurnId:`finish-root-${index}`}}];
+    const stopped=stage==='stopped';
+    if (!stopped && stage !== 'finished' && stage !== 'reports-delivered' && !((stage==='first-report'||stage==='closing') && index===0)) return [];
+    const streamed=codexItems.filter(item=>item.kind==='text').at(-1)?.text;
+    return [{id:`output-report-${index}`, sessionId:router, role:'assistant', text:stopped?'已停止这次工作。':stepsFlow&&streamed?streamed:`${worker.roleName}核对完成。`,
+      createdAt:at(stopped?7100+index:800+index), replyToMessageId:stopped?undefined:source.id,
+      ...(stepsFlow&&{specialistSteps:taskSteps,codexActivity:codexItems}),
+      author:{kind:'specialist', name:worker.roleName, workerId:worker.id, roleId:worker.roleId, sessionId:worker.sessionId, taskId:worker.task.taskId,
+        rootTurnId:stepsFlow?`stage-root-${worker.id}`:`finish-root-${index}`, ...(stepsFlow&&!stopped&&{durationMs:32100})}}];
   });
 }
 
 function snapshot(base: SessionSnapshot, worker?: SuperWorker): SessionSnapshot {
-  const ended=stage==='finished'||stage==='reports-delivered', active=stage!=='idle'&&!ended;
+  const stopped=stage==='stopped',ended=stage==='finished'||stage==='reports-delivered', active=stage!=='idle'&&!ended&&!stopped;
   const replyRunning=worker?worker.task.state==='running':active;
   const messages=worker ? [] : [history, source, ...reports()];
   if(dialogue&&stage!=='idle'){
@@ -80,8 +92,8 @@ function snapshot(base: SessionSnapshot, worker?: SuperWorker): SessionSnapshot 
     if(ended)messages.push({id:'dialogue-summary',sessionId:router,role:'assistant',createdAt:at(dialogueHandoffMs+1000),text:'七位专员确认样例正常，有一位专员未能回应。',
       conversation:{id:round.id,sourceMessageId:source.id,kind:'summary',summaryRequested:true}});
   }
-  if (ended && !worker && !dialogue) messages.push({id:'rolled-up-report',sessionId:router,role:'assistant',createdAt:at(1000),
-    jointReport:{taskId:'output-task',reportId:'joint'},text:'「核对样例记录」的 5 位专员均已提交报告。\n\n'+reports().map(report=>`${report.author?.name}：${report.text}`).join('\n\n')});
+  if (ended && !worker && !dialogue && names.length>1) messages.push({id:'rolled-up-report',sessionId:router,role:'assistant',createdAt:at(1000),
+    jointReport:{taskId:'output-task',reportId:'joint'},text:`「核对样例记录」的 ${names.length} 位专员均已提交报告。\n\n`+reports().map(report=>`${report.author?.name}：${report.text}`).join('\n\n')});
   if (taskSummary && stage==='finished' && !worker) messages.push({id:'task-conclusion',sessionId:router,role:'assistant',
     text:conclusion,createdAt:at(1100),replyToMessageId:source.id,jointReport:{taskId:'output-task',reportId:'joint',kind:'summary'}});
   const root=worker ? `stage-root-${worker.id}` : 'output-root';
@@ -90,16 +102,30 @@ function snapshot(base: SessionSnapshot, worker?: SuperWorker): SessionSnapshot 
     status:replyRunning?'running':'completed', replyStatus:replyRunning?'running':'completed',
     turnStartedAt:at(10), turnFinishedAt:replyRunning?undefined:at(1000), sourceMessageIds: worker?[]:[source.id],
     pending:undefined, pendingApprovals:[], question:undefined, agentRuns:[], cardsOffset:0,
-    cards:worker?[{id:`stage-${worker.id}`,type:'message',status:worker.task.state==='running'?'running':'completed',at:at(300),content:workerText.get(worker.sessionId)??'先核对版本 1.4。正在查看样例记录。',data:{root_turn_id:root}}]:stage==='started'?[]:[
+    cards:worker?[{id:`stage-${worker.id}`,type:'message',status:worker.task.state==='running'?'running':'completed',at:at(300),content:workerText.get(worker.sessionId)??'先核对版本 1.4。正在查看样例记录。',data:{root_turn_id:root}}]:stopped||stage==='started'||dispatchRace&&!routingAcknowledgement?[]:[
       {id:'pilot-opening',type:'message',status:ended?'completed':'running',at:at(100),content:opening,data:{root_turn_id:root,source_message_id:source.id}},
       ...(ended&&!taskSummary?[{id:'pilot-verdict',type:'message' as const,status:'completed',at:at(1100),content:conclusion,data:{root_turn_id:root,source_message_id:source.id}}]:[]),
     ], totalCards:0,
   };
   if(ai&&taskSummary&&!worker&&workers().length){
-    const assignments=workers().map(({id,roleId,sessionId})=>({workerId:id,roleId,sessionId,dispatch:{state:'queued'}}));
-    ai.cards.unshift({id:'pilot-joint-route',type:'operation',title:'route_work',status:'completed',at:at(80),
-      data:{root_turn_id:root,source_message_id:source.id,arguments:{event_id:'ops-event',part_key:'check',action:'create',role_ids:assignments.map(item=>item.roleId)}},
-      content:JSON.stringify({id:'ops-receipt',eventId:'ops-event',partKey:'check',action:'create',taskId:'output-task',assignments})});
+    const assignments=workers().map(({id,roleId,sessionId})=>({workerId:id,roleId,sessionId,
+      dispatch:{state:'queued',...(stopped&&{unresolvedOperations:true})}}));
+    const routed=!dispatchRace||routingResult;
+    const action=stopped?'followup':'create';
+    ai.cards.unshift({id:'pilot-joint-route',type:'operation',title:'route_work',status:routed?'completed':'running',at:at(80),
+      data:{root_turn_id:root,source_message_id:source.id,arguments:{event_id:'ops-event',part_key:'check',action,
+        ...(stopped&&{task_id:'output-task'}),role_ids:assignments.map(item=>item.roleId)}},
+      content:routed?JSON.stringify({id:'ops-receipt',eventId:'ops-event',partKey:'check',action,taskId:'output-task',assignments,
+        ...(stopped&&{handoff:{recorded:true}})}):''});
+    for(const {id,roleId,roleName,sessionId} of workers())messages.push({
+      id:`fixture-dispatch-${id}`,sessionId:router,role:'assistant',createdAt:at(85),text:'内部派单记录',
+      dispatch:{id:'ops-receipt',sourceMessageId:source.id,workerId:id,roleId,roleName,sessionId,
+        taskId:'output-task',instruction:'核对样例记录',action},
+    });
+    if(!dispatchRace||routingAcknowledgement){
+      ai.status='completed';ai.replyStatus='completed';ai.turnFinishedAt=at(2500);
+      for(const card of ai.cards)if(card.id==='pilot-opening')card.status='completed';
+    }
   }
   if(ai&&dialogue){
     ai.status='completed';ai.replyStatus='completed';ai.turnFinishedAt=at(dialogueHandoffMs);
@@ -110,10 +136,18 @@ function snapshot(base: SessionSnapshot, worker?: SuperWorker): SessionSnapshot 
   if(ai&&worker&&replyMotion)ai.cards=[{id:'codex-run',type:'operation',status:'running',at:at(300),data:{
     root_turn_id:root,taskId:worker.id,source:'external_agent',external_agent:'codex',external_run_id:'codex-run',codex_activity:codexItems,
   }}];
+  if(ai&&worker&&stepsFlow){
+    ai.specialistSteps=taskSteps;
+    ai.specialistReplyPhase=replyPhase;
+  }
+  if(ai&&stopped){
+    ai.status='cancelled';ai.replyStatus='cancelled';ai.turnFinishedAt=at(7010);
+  }
   if(ai)ai.totalCards=ai.cards.length;
   return {...base, cursor, messages, ai, superagent:worker?{roleId:worker.roleId, task:worker.task} as SessionSnapshot['superagent']:undefined,
     session:{...base.session,id:worker?.sessionId??router,projectId:project,title:worker?.roleName??'Pilot',workspaceRole:worker?'worker':'router',status:active?'investigating':'completed'},
-    sre:undefined, actions:[], specialists:[], replyTimings:dialogue&&ai?[{messageId:source.id,startedAt:at(10),finishedAt:at(dialogueHandoffMs),status:'completed'}]:[], terminals:[]};
+    sre:undefined, actions:[], specialists:[], replyTimings:stopped&&!worker?[{messageId:source.id,startedAt:at(10),finishedAt:at(7010),status:'cancelled'}]:
+      dialogue&&ai?[{messageId:source.id,startedAt:at(10),finishedAt:at(dialogueHandoffMs),status:'completed'}]:[], terminals:[]};
 }
 
 class FixtureStream extends EventTarget {
@@ -163,7 +197,10 @@ window.fetch=async(input,init)=>{
   if (path.endsWith('/snapshot')) {
     const id=decodeURIComponent(path.split('/')[3]??'');
     if(id!==router)workerSnapshotReads++;
-    else pilotSnapshotReads++;
+    else {
+      pilotSnapshotReads++;
+      await pilotSnapshotGate;
+    }
     if(id!==router&&network==='worker-outage')return json({error:'模拟专员快照失败'},503);
     const base: SessionSnapshot=await (await baseFetch(`/api/sessions/${router}/snapshot`)).json();
     return json(snapshot(base,workers().find(worker=>worker.sessionId===id)));
@@ -176,6 +213,22 @@ window.fetch=async(input,init)=>{
 Object.assign(window,{pilotOutputQA:{transport(){
   return {workerScopes:[...streams].filter(stream=>stream.workers.size).map(stream=>[...stream.workers]),
     workerSnapshotReads,pilotSnapshotReads,directWorkers:[...streams].filter(stream=>stream.session.startsWith('output-worker-')).length};
+},holdPilotSnapshot(hold:boolean){
+  releasePilotSnapshot?.();
+  releasePilotSnapshot=undefined;
+  pilotSnapshotGate=hold?new Promise<void>(resolve=>{releasePilotSnapshot=resolve}):undefined;
+},completePilotRoute(){
+  routingResult=true;
+  const event:SessionEvent={sessionId:router,seq:++cursor,type:'session',createdAt:at(90),pilotRoutingResult:true};
+  for(const stream of streams)stream.publish(event);
+},pilotRouteText(cardType:'thinking'|'message'){
+  const reasoning=cardType==='thinking';
+  if(!reasoning)routingAcknowledgement=true;
+  const event:SessionEvent={sessionId:router,seq:++cursor,type:'session',createdAt:at(100),textUpdate:{
+    target:'card',cardType,id:reasoning?'pilot-route-thinking':'pilot-opening',rootTurnId:'output-root',at:at(100),
+    content:reasoning?'派单回执后的内部思考':opening,
+  }};
+  for(const stream of streams)stream.publish(event);
 },summaryText(text:string){
   const seq=++cursor;
   summaryPreview={seq,text};
@@ -188,11 +241,18 @@ Object.assign(window,{pilotOutputQA:{transport(){
   workerText.set(worker.sessionId,text);
   const event={sessionId:worker.sessionId,seq:++cursor,type:'message',textUpdate:{target:'card',cardType:'message',id:`stage-${worker.id}`,rootTurnId:`stage-root-${worker.id}`,at:at(300),content:text}} as SessionEvent;
   for(const stream of streams)stream.publish(event);
-},codexItem(item:CodexActivityItem){
+},steps(steps:SpecialistSteps['steps']){
+  const worker=workers()[0];
+  if(!stepsFlow||!worker)return;
+  taskSteps={taskId:worker.id,rootTurnId:`stage-root-${worker.id}`,source:'checklist',steps};
+  const event:SessionEvent={sessionId:worker.sessionId,seq:++cursor,type:'specialist',createdAt:at(390),specialistSteps:taskSteps};
+  for(const stream of streams)stream.publish(event);
+},codexItem(item:CodexActivityItem,phase?:SpecialistReplyPhase['phase']){
   const worker=workers()[0];
   if(!replyMotion||!worker)return;
+  if(phase&&stepsFlow)replyPhase={taskId:worker.id,rootTurnId:`stage-root-${worker.id}`,phase};
   codexItems=updateCodexActivity(codexItems,item);
-  const event:SessionEvent={sessionId:worker.sessionId,seq:++cursor,type:'message',createdAt:at(400),
+  const event:SessionEvent={sessionId:worker.sessionId,seq:++cursor,type:'message',createdAt:at(400),specialistReplyPhase:replyPhase,
     textUpdate:{target:'card',cardType:'operation',id:'codex-run',rootTurnId:`stage-root-${worker.id}`,content:'',codexTaskId:worker.id,codexItem:item}};
   for(const stream of streams)stream.publish(event);
 },setNetwork(next:Network){
@@ -212,7 +272,7 @@ Object.assign(window,{pilotOutputQA:{transport(){
   stage=next;
   const seq=++cursor;
   for (const stream of streams) {
-    const live=next==='working'&&stream.session===router;
+    const live=next==='working'&&stream.session===router&&!dispatchRace;
     stream.publish({sessionId:stream.session,seq,type:live?'message':'specialist',
       ...(live&&{textUpdate:{target:'card',cardType:'message',id:'pilot-opening',rootTurnId:'output-root',at:at(100),content:opening}})} as SessionEvent);
     if(live)stream.publish({sessionId:router,seq:++cursor,type:'specialist'} as SessionEvent);

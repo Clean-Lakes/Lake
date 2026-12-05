@@ -1,6 +1,8 @@
-import type {CodexAction,CodexTaskState} from '../../../web-agent/shared/codex-activity';
+import type {CodexAction,CodexActivityTarget,CodexTaskState} from '../../../web-agent/shared/codex-activity';
+import type {SpecialistStep} from '../../../web-agent/shared/specialist-steps';
+import {createHash} from 'node:crypto';
 
-export type CodexDetail = {displayKind:CodexAction; detail:string; preview?:string; suppressOutput?:boolean; taskState?:CodexTaskState; createdTask?:boolean};
+export type CodexDetail = {displayKind:CodexAction; detail:string; displayTarget?:CodexActivityTarget; preview?:string; suppressOutput?:boolean; taskState?:CodexTaskState; createdTask?:boolean};
 const privateText=/private[ _-]?key|authorization|bearer\s|(?:password|passwd|token|secret|api[_-]?key|access[_-]?key|oauth|cookie|credential|id_rsa|id_ed25519|\.netrc)|(?:sk-|gh[pousr]_)[a-z\d_-]{10,}|:\/\/[^\s/]+:[^\s/]+@|BEGIN [A-Z ]*KEY|\.env\b|\.ssh\b|\.pem\b|\b(?:printenv|env|set -x)\b/i;
 const credentialOption=/(?:^|\s)(?:--user|--pass|--password|--token|--api-key)(?:[=\s])|\bcurl\b[^\n]*?\s-u\s|\b(?:sshpass\s+-p|redis-cli\s+-a|mysql\s+-p\S)|\bBasic\s+[A-Za-z\d+/=]{6,}/i;
 const privateCommand=(value:string)=>privateText.test(value)||credentialOption.test(value);
@@ -30,6 +32,12 @@ export function readCodexChecklist(value:unknown,field:'step'|'content'):CodexCh
     list.set(JSON.stringify([identity,ordinal]),{text:label(title,'任务'),state});
   }
   return list;
+}
+
+export function publicSpecialistChecklist(list:CodexChecklistSnapshot):SpecialistStep[]{
+  return [...list].map(([key,{text,state}])=>({
+    id:createHash('sha256').update(key).digest('hex'),title:text,status:state,
+  }));
 }
 
 export function codexChecklistChanges(previous:CodexChecklistSnapshot,list:CodexChecklistSnapshot):CodexDetail[]{
@@ -159,6 +167,8 @@ export function codexToolDetail(item:any,redact?:(text:string)=>string):CodexDet
     return {displayKind:'command',detail,...(preview&&{preview})};
   }
   const tool=name==='call_mcp_tool'?args.tool:name;
+  if((item.type==='mcpToolCall'&&item.server==='cua_repl')||(item.type==='dynamicToolCall'&&name==='mcp__cua_repl__js'))
+    return {displayKind:'integration',displayTarget:'desktop',detail:'桌面操作',suppressOutput:true};
   const detail=item.server&&item.server!=='lake'?item.server+' / '+tool:tool;
   return {displayKind:'integration',detail:label(detail,'调用工具')};
 }

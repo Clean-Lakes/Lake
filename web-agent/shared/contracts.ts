@@ -108,6 +108,7 @@ export type ExternalMessageOrigin = {
 };
 export type Message = {
   codexActivity?:import('./codex-activity').CodexActivityItem[];
+  specialistSteps?:import('./specialist-steps').SpecialistSteps;
   taskReference?: PilotTaskReference;
   /** Host-owned reply association; a later user message never owns this reply. */
   replyToMessageId?:string;
@@ -329,6 +330,8 @@ export type ExternalToolProgress = {total:number;running:number;failed:number};
 export type SessionEvent = {
 	conversationMode?: ConversationMode;
   conversationProgress?: true;
+  /** The conversation snapshot now contains the confirmed dispatch result. */
+  pilotRoutingResult?: true;
   pilotSummaryText?: {roundId:string;text:string};
   seq: number;
   sessionId: string;
@@ -336,6 +339,9 @@ export type SessionEvent = {
   createdAt: string;
   textUpdate?: {target:"card"|"agent";id:string;content:string;cardType?:string;at?:string;rootTurnId?:string;textId?:string;codexItem?:import('./codex-activity').CodexActivityItem;codexTaskId?:string;externalReply?:{id:string;content:string}};
   externalToolUpdate?: {id:string;taskId:string;rootTurnId:string;progress:ExternalToolProgress};
+  specialistToolUpdate?: {id:string;title:string;at:string;status:'running'|'completed'|'failed';taskId:string;rootTurnId:string;stepId?:string};
+  specialistSteps?:import('./specialist-steps').SpecialistSteps;
+  specialistReplyPhase?:import('./specialist-steps').SpecialistReplyPhase;
 };
 
 export type TerminalHistory = {
@@ -398,7 +404,7 @@ export type ProposedPlan = {id:string;content:string;at:string};
 export type ExternalWorkWatch={adapter:string;operationId:string;handle:string;state:string;lastObservedAt?:string};
 export type WorkAttemptView = {id:string; status:string; createdAt:string};
 export type WorkGoal={userText?:string;id:string;sessionId:string;originRootTurnId:string;title:string;status:string;revision:number;items:{id:string;title:string;status:string;reason?:string;attempts?:WorkAttemptView[];watch?:ExternalWorkWatch}[]|null;modelRounds:number;roundLimit?:number;deadlineAt:string;updatedAt:string;summary?:string};
-export type AIView = {replyTimings?:ReplyTiming[];sourceMessageIds?:string[];replyStatus?:string;workGoals?:WorkGoal[]; proposedPlan?: ProposedPlan; operationOutcomes?: AIOperationOutcome[]; todos?: AITodo[]; question?: AIQuestionRequest; session: string; status: string; cards: AICard[]; agentRuns?: AgentRun[]; rootTurnId?: string; delegatedUsage?: AIUsage; pending?: AIApproval; pendingApprovals?: AIApproval[]; usage: AIUsage; context?: AIContextUsage; profile: string; summary?: string; memoryStatus?: string; memoryAccess?: MemoryAccess[]; turns: number; cardsOffset: number; totalCards: number; startedAt?: string; turnStartedAt?: string; turnFinishedAt?: string };
+export type AIView = {replyTimings?:ReplyTiming[];sourceMessageIds?:string[];replyStatus?:string;workGoals?:WorkGoal[]; specialistSteps?:import('./specialist-steps').SpecialistSteps; specialistReplyPhase?:import('./specialist-steps').SpecialistReplyPhase; proposedPlan?: ProposedPlan; operationOutcomes?: AIOperationOutcome[]; todos?: AITodo[]; question?: AIQuestionRequest; session: string; status: string; cards: AICard[]; agentRuns?: AgentRun[]; rootTurnId?: string; delegatedUsage?: AIUsage; pending?: AIApproval; pendingApprovals?: AIApproval[]; usage: AIUsage; context?: AIContextUsage; profile: string; summary?: string; memoryStatus?: string; memoryAccess?: MemoryAccess[]; turns: number; cardsOffset: number; totalCards: number; startedAt?: string; turnStartedAt?: string; turnFinishedAt?: string };
 export type AIPreset = { id: string; title: string; content: string };
 
 export type AIImage = { id: string; mimeType: string; base64: string; sizeBytes: number; width: number; height: number; name?: string; url?: string };

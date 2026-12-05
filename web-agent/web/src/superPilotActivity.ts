@@ -34,7 +34,12 @@ function reconnecting(phase:SuperPilotActivity['phase'],workerCount:number,parti
  return {status:'idle',label:'进度暂未更新，正在重连',idleLabel:'重连中',phase,animated:false,motion:'still',workerCount,participants};
 }
 
+export function isPreparationLabel(label?:string) {
+ return label?.trim()==='准备处理';
+}
+
 function activityLabel(activity:SuperWorkerActivity) {
+ if(isPreparationLabel(activity.label))return '';
  return activity.label.trim()||fallbackLabels[activity.phase];
 }
 
@@ -53,7 +58,7 @@ export function pendingPilotWorkPresentation(snapshot:SessionSnapshot|null|undef
  const {session,cursor}=snapshot;
  if(workspace?.active&&workspace.project.projectId===session.projectId&&workspace.project.routerSessionId===session.id&&
    (workspace.cursor??-1)>=cursor)return;
- return {status:'idle' as const,label:'准备处理',idleLabel:'准备处理'};
+ return {status:'idle' as const,label:'已派发',idleLabel:''};
 }
 
 // This is a view of live host activity, never an inference from a task's last
@@ -126,9 +131,10 @@ export function superPilotActivity(workspace:SuperWorkspace|null|undefined,sessi
  if(!connected)return reconnecting(phase,workers.length,participants);
  const animated=phase==='thinking'||phase==='tool';
  const waiting=phase==='waiting_approval'||phase==='waiting_input';
- const descriptions=workers.slice(0,4).map(worker=>`${worker.roleName}：${activityLabel(worker.activity)}`);
- if(workers.length>descriptions.length)descriptions.push(`另有 ${workers.length-descriptions.length} 位专员`);
- return {status:waiting?'waiting_approval':animated?'investigating':'idle',label:descriptions.join('；'),phase,
-  idleLabel:phase==='queued'||phase==='waiting_external'?activityLabel(workers[0].activity):undefined,
+ const described=workers.map(worker=>({name:worker.roleName,detail:activityLabel(worker.activity)})).filter(worker=>worker.detail);
+ const descriptions=described.slice(0,4).map(({name,detail})=>`${name}：${detail}`);
+ if(described.length>descriptions.length)descriptions.push(`另有 ${described.length-descriptions.length} 位专员`);
+ return {status:waiting?'waiting_approval':animated?'investigating':'idle',label:descriptions.join('；')||'已派发',phase,
+  idleLabel:phase==='queued'||phase==='waiting_external'?described[0]?.detail??'':undefined,
   animated,motion:animated?'working':'still',workerCount:workers.length,participants};
 }

@@ -29,15 +29,23 @@ function AvatarCursorPart({avatar}: {avatar: LakeAvatarName}) {
     if (!node) return;
     // The avatar paths share a 64px canvas. Fit just the selected part once
     // per species so a small tail can fill the mark without repeated layout.
-    let viewBox = cursorViewBoxes.get(avatar);
-    if (!viewBox) {
-      const bounds = node.getBBox?.();
-      if (!bounds || !(bounds.width || bounds.height)) return;
-      const padding = Math.max(1.5, Math.max(bounds.width, bounds.height) * .07);
-      viewBox = `${bounds.x-padding} ${bounds.y-padding} ${bounds.width+2*padding} ${bounds.height+2*padding}`;
-      cursorViewBoxes.set(avatar, viewBox);
+    let frame: number | undefined;
+    const fitViewBox = () => {
+      let viewBox = cursorViewBoxes.get(avatar);
+      if (!viewBox) {
+        const bounds = node.getBBox?.();
+        if (!bounds || !(bounds.width || bounds.height)) return false;
+        const padding = Math.max(1.5, Math.max(bounds.width, bounds.height) * .07);
+        viewBox = `${bounds.x-padding} ${bounds.y-padding} ${bounds.width+2*padding} ${bounds.height+2*padding}`;
+        cursorViewBoxes.set(avatar, viewBox);
+      }
+      if (node.getAttribute('viewBox') !== viewBox) node.setAttribute('viewBox', viewBox);
+      return true;
+    };
+    if (!fitViewBox() && typeof requestAnimationFrame === 'function') {
+      frame = requestAnimationFrame(() => { frame = undefined; fitViewBox(); });
     }
-    if (node.getAttribute('viewBox') !== viewBox) node.setAttribute('viewBox', viewBox);
+    return () => { if (frame !== undefined && typeof cancelAnimationFrame === 'function') cancelAnimationFrame(frame); };
   }, [avatar]);
 
   return <svg ref={svg} className="specialist-cursor-artwork" data-family={family} data-part={part.name}

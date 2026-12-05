@@ -12,14 +12,11 @@ import {AITranscript} from './AIPanel';
 import {TextOnlyReplies} from './AssistantMarkdown';
 import {ConversationComposer,ConversationDock,ConversationHeader,ConversationPane,ConversationSendButton} from './ConversationView';
 import {browserGroupSnapshot,browserGroupWorkspace} from './browserGroupSnapshot';
-import {ReplyProcessSelect,SessionInspector} from './SessionInspector';
-import {SessionInspectorProvider,useSessionInspector,type InspectSpecialist} from './SessionInspectorContext';
 import {superPilotActivity} from './superPilotActivity';
 import {HeaderSweep} from './HeaderSweep';
 import {LakeIslandCompactLive,LakeIslandDrawer} from './LakeIslandDrawer';
 import {SessionStateBadge} from './SessionPresentation';
 import {sessionBadgeState} from './sessionBadgeState';
-import {SuperRoleAvatar} from './SuperRoleAvatar';
 import {WorkbenchIsland} from './WorkbenchIsland';
 import './conversationStyles';
 import './browserGroupChat.css';
@@ -48,7 +45,6 @@ const accessLost=(error:unknown)=>error instanceof ChatError&&[401,403,404].incl
 const conflict=(error:unknown)=>error instanceof ChatError&&error.status===409;
 
 function GuestChat({token,onThreadChange}:{token:string;onThreadChange:()=>void}) {
-  const inspector=useSessionInspector()!;
   const sessionKey=useId();
   const [chat,setChat]=useState<BrowserGroupChat>();
   const [turns,setTurns]=useState<BrowserGroupTurn[]>([]);
@@ -205,16 +201,6 @@ function GuestChat({token,onThreadChange}:{token:string;onThreadChange:()=>void}
     return {key:member.roleId,roleId:member.roleId,name:member.roleName,avatarId:member.avatarId,
       detail:active?.detail??'',phase:active?.phase,moving:active?.moving??false};
   });
-  const inspectSpecialist:InspectSpecialist=(author,pilot)=>{
-    if(!workerSnapshots.has(author.sessionId))return;
-    inspector.open({sessionId:author.sessionId,canonicalGoalId:author.taskId,tab:'execution',
-      ...(pilot&&{replySources:{pilot,specialist:author}})});
-  };
-  const selected=inspector.selection??inspector.lastSelection;
-  const inspected=selected?.sessionId===sessionKey?snapshot:selected&&workerSnapshots.get(selected.sessionId);
-  const inspectorView=chat&&inspected&&<SessionInspector key={inspected.session.id} snapshot={inspected} connected={connected}
-    readOnly onUpdated={()=>refreshRecent.current?.()} worker={workspace.workers.find(worker=>worker.sessionId===inspected.session.id)}
-    taskNavigation={<ReplyProcessSelect sessionId={sessionKey} onSpecialist={inspectSpecialist}/>}/>;
   const readyToSend=!!draft.trim()&&connected;
   function jumpToLatest(){
     const container=timeline.current;
@@ -225,22 +211,22 @@ function GuestChat({token,onThreadChange}:{token:string;onThreadChange:()=>void}
     <WorkbenchIsland
       sessionKey={sessionKey} activity={<HeaderSweep active={running}/>} terminal={null} terminalOpen={false} pilotTone={tone}
       conversation={controls=><ConversationHeader sessionId={sessionKey} title={title} tone={tone} controls={controls}
-        avatar={<SuperRoleAvatar pilot size={20} motion={running?'working':'idle'}/>}
+        avatar={null}
         roster={{participants:members,fixedRoster:true}}
         state={{model:null,status,normal:running
           ?<LakeIslandCompactLive active resetKey={sessionKey} label={statusLabel}/>
           :<SessionStateBadge session={snapshot.session} iconOnly/>}}/>}
       expandedPanel={chat?({close})=><LakeIslandDrawer title={title} sessionKey={sessionKey} statusLabel={statusLabel}
-        tone={tone} pilot running={running} participants={members} guest onClose={close}/>:undefined}
+        tone={tone} pilot showIcon={false} running={running} participants={members} guest onClose={close}/>:undefined}
     />
     <main className="workspace has-floating-header">
-      <ConversationPane backdrop conversationRef={timeline} inspector={inspectorView} onScroll={event=>{
+      <ConversationPane backdrop conversationRef={timeline} onScroll={event=>{
         const node=event.currentTarget;
         nearBottom.current=node.scrollHeight-node.clientHeight-node.scrollTop<64;
       }} content={chat
         ?<div className="timeline-list">
           <AITranscript snapshot={snapshot} assistantIdentity={lake} connected={connected} onFollowLatest={jumpToLatest}
-            pilotWorkspace={workspace} pilotConnected={connected} workerSnapshots={workerSnapshots} onInspectSpecialist={inspectSpecialist}
+            pilotWorkspace={workspace} pilotConnected={connected} workerSnapshots={workerSnapshots}
             history={{loadOlder:hasOlder?()=>void loadEarlier():undefined,loading:loadingOlder}}/>
         </div>
         :<div className="timeline-list"><div className="timeline-empty" role="status">
@@ -284,7 +270,7 @@ function BrowserGroupPage(){
     return()=>window.removeEventListener('hashchange',changed);
   },[]);
   return <TextOnlyReplies.Provider value={true}>
-    <SessionInspectorProvider key={`${token}:${conversationVersion}`}><GuestChat token={token} onThreadChange={onThreadChange}/></SessionInspectorProvider>
+    <GuestChat key={`${token}:${conversationVersion}`} token={token} onThreadChange={onThreadChange}/>
   </TextOnlyReplies.Provider>;
 }
 

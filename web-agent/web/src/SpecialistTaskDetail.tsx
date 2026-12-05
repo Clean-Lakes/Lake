@@ -3,10 +3,11 @@ import type {SessionSnapshot,SuperWorker} from '../../shared/contracts';
 import {ObjectReferencesProvider} from './AssistantMarkdown';
 import {Glyph} from './Icons';
 import {SpecialistTaskControls} from './SpecialistTaskControls';
-import {SpecialistTaskMetadata,SpecialistTaskSteps,type OpenSpecialistTaskSource} from './SpecialistTaskList';
+import {SpecialistTaskMetadata,type OpenSpecialistTaskSource} from './SpecialistTaskList';
+import {SpecialistTaskExecution} from './SpecialistTaskExecution';
 import {SuperTaskInspector} from './SuperTaskInspector';
 import {TaskWatchdog} from './TaskWatchdog';
-import {WorkerExecutionResults,WorkerExecutionTree} from './WorkerExecutionTree';
+import {WorkerExecutionResults} from './WorkerExecutionTree';
 import {inspectorGoal} from './sessionInspectorModel';
 import type {SpecialistTaskSources} from './specialistTaskListModel';
 import {WorkerContextDetails} from './WorkerContextUsage';
@@ -60,8 +61,7 @@ export function SpecialistTaskDetail({snapshot,worker,connected,onBack,onContinu
     {task&&goal&&<SuperTaskInspector task={task} goal={goal} worker={worker} plan hideHeading foldSteps/>}
    </div>
    <div className="specialist-task-detail-panel" role="tabpanel" id={`${id}-execution-panel`} aria-labelledby={`${id}-execution-tab`} hidden={selected!=='execution'}>
-    <SpecialistTaskSteps snapshot={snapshot} worker={worker} connected={actionable}/>
-    <WorkerExecutionTree snapshot={snapshot} worker={worker} connected={actionable} onUpdated={onUpdated}/>
+    <SpecialistTaskExecution snapshot={snapshot} worker={taskWorker} connected={actionable} onUpdated={onUpdated}/>
     {task&&goal&&!readOnly&&<SuperTaskInspector task={task} goal={goal} worker={worker} controlsOnly connected={actionable} onUpdated={onUpdated}/>}
     {goal&&watchdog&&<TaskWatchdog view={watchdog}/>}
    </div>

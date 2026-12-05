@@ -3,7 +3,7 @@ import type {SpecialistChannelInfo,SessionSnapshot} from '../../shared/contracts
 import {Glyph} from './Icons';
 import {SuperRoleAvatar} from './SuperRoleAvatar';
 import {ExecutionAgentIcon} from './ExecutionAgentIcon';
-import {filterSpecialistTasks,groupTaskSource,specialistTaskRows,specialistTaskSteps,specialistTaskTime,type SpecialistTaskFilters,type SpecialistTaskRow,type SpecialistTaskSource,type SpecialistTaskSources} from './specialistTaskListModel';
+import {filterSpecialistTasks,groupTaskSource,specialistTaskRows,specialistTaskTime,type SpecialistTaskFilters,type SpecialistTaskRow,type SpecialistTaskSource,type SpecialistTaskSources} from './specialistTaskListModel';
 import type {SuperWorker} from '../../shared/contracts';
 import {usePageVisible} from './usePageVisible';
 import {ConversationReadButton,ConversationReadMarker} from './ConversationReadMarker';
@@ -14,17 +14,6 @@ import {ChatGroupAvatars} from './ChatGroup';
 import {channelTaskPresentation} from './superAgentPresentation';
 import {WorkerContextIndicator} from './WorkerContextUsage';
 
-export function SpecialistTaskSteps({snapshot,worker,connected}:{snapshot:SessionSnapshot;worker?:SuperWorker;connected:boolean}){
- const visible=usePageVisible();
- const steps=specialistTaskSteps(snapshot);
- const working=connected&&snapshot.ai?.status==='running'&&!['completed','failed','cancelled'].includes(snapshot.superagent?.task.state??'');
- const labels:Record<string,string>={completed:'已完成',running:working?'执行中':'上次进行至此',pending:'待执行',queued:'排队中',waiting_user:'待确认',waiting_external:'等待外部结果',blocked:'未完成',unknown:'结果不确定',failed:'执行失败',cancelled:'已停止',paused:'已暂停'};
- const latest=worker?.sessionId===snapshot.session.id&&worker.task.taskId===snapshot.superagent?.task.taskId?worker.activity?.label:undefined;
- return <section className="specialist-inspector-steps" aria-label="任务步骤" data-hidden={!visible||undefined}>
-  {steps.length>0?<><p className="specialist-step-caption">任务进度 {steps.filter(step=>step.status==='completed').length} / {steps.length}</p><ol>{steps.map(step=><li key={step.id} data-state={step.status}><span className="specialist-step-mark"><Glyph name={step.status==='completed'?'check':step.status==='running'&&working?'loader':['failed','blocked','waiting_user'].includes(step.status)?'alert':'clock'} size={15}/></span><div><strong>{step.title}</strong><small>{labels[step.status]??'状态未报告'}</small></div></li>)}</ol></>:<p className="inspector-empty">尚无已记录的执行步骤，后续进展会显示在这里。</p>}
-  {latest&&<div className="specialist-task-latest"><span><ExecutionAgentIcon agent={worker?.execution?.backend.kind==='acp'?worker.execution.backend.agent:undefined} size={15}/>最新进展</span><p>{latest}</p></div>}
- </section>;
-}
 export function SpecialistTaskMetadata({snapshot,worker,details=false,connected=true,sources,onOpenSource}:{
  snapshot:SessionSnapshot;worker?:SuperWorker;details?:boolean;connected?:boolean;sources?:SpecialistTaskSources;onOpenSource?:OpenSpecialistTaskSource;
 }){

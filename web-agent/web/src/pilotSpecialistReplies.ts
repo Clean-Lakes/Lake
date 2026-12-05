@@ -1,7 +1,13 @@
-import type {AICard,Message,SessionSnapshot,SpecialistChannelEntry,SpecialistReplyAuthor,SuperWorker,SuperWorkspace} from '../../shared/contracts';
+import type {AICard,AIView,Message,SessionSnapshot,SpecialistChannelEntry,SpecialistReplyAuthor,SuperWorker,SuperWorkspace} from '../../shared/contracts';
+import {activityCallStatus,specialistActivity,type CodexAction,type CodexActivityItem} from '../../shared/codex-activity';
 import {directExternalOperationData,isExternalToolProgress} from '../../shared/external-agents';
 import {liveSpecialistReplies} from '../../shared/specialist-replies';
+import {quietCoordination} from './coordinationActivity';
 import {pilotWorkerFailure} from './superPilotActivity';
+import {compareTime} from './timeline';
+import {executionCard,nativeControlCard} from './workerExecutionModel';
+import {progressGlyph} from './activity';
+import {isTerminalCommand} from './miniBoxModel';
 
 type PilotSpecialistActivity=Omit<NonNullable<SuperWorker['activity']>,'phase'>&{phase:NonNullable<SuperWorker['activity']>['phase']|'updating'};
 export type PilotSpecialistRow={projectId:string;routerSessionId?:string;worker:SuperWorker;activity:PilotSpecialistActivity;sourceMessageId:string;sourceCreatedAt:string;author:SpecialistReplyAuthor;reportedTurns:string[];continuity?:'updating'|'terminal';observedRootTurnId?:string;finalReport?:Message};
@@ -129,7 +135,7 @@ export function pilotSpecialistPresentation(row:PilotSpecialistRow,snapshot:Sess
  return pilotSpecialistReply(row,snapshot);
 }
 
-function pilotWorkerInvocation(row:PilotSpecialistRow,snapshot:SessionSnapshot){
+export function pilotWorkerInvocation(row:PilotSpecialistRow,snapshot:SessionSnapshot){
  if(!specialistSnapshotMatches(row,snapshot)||row.activity.phase==='queued')return undefined;
  const view=snapshot.ai;
  if(!view?.turnStartedAt||!view.rootTurnId)return undefined;
@@ -139,6 +145,48 @@ function pilotWorkerInvocation(row:PilotSpecialistRow,snapshot:SessionSnapshot){
  const started=Date.parse(view.turnStartedAt),source=Date.parse(row.sourceCreatedAt);
  if(!Number.isFinite(started)||!Number.isFinite(source)||started<source)return undefined;
  return {view,rootTurnId:view.rootTurnId,turnStartedAt:view.turnStartedAt};
+}
+
+function nativeActivityKind(card:AICard):CodexAction {
+ if(card.type==='shell'||isTerminalCommand(card))return 'command';
+ if(/^(write|edit|append|delete|multi_edit)(_|$)/i.test(card.title??''))return 'edit';
+ if(['lakeFile','lakeFolder','lakeSearch'].includes(progressGlyph(card)))return 'read';
+ return 'integration';
+}
+
+/** One ordered sequence of public text and actual tools from the current root. */
+export function pilotSpecialistTimeline(view:AIView|undefined,taskId:string,root:string|undefined):CodexActivityItem[] {
+ if(!view||!root)return [];
+ const external=specialistActivity(view,taskId,root);
+ if(external.some(item=>item.kind==='text'))return external;
+ return view.cards.flatMap((card):CodexActivityItem[]=>{
+  const data=card.data as {root_turn_id?:string;taskId?:string;agentRunId?:string;childSessionId?:string;source?:string;stepId?:string}|undefined;
+  if(data?.root_turn_id!==root||data.taskId&&data.taskId!==taskId||data.agentRunId||data.childSessionId)return [];
+  if(card.type==='message'||card.type==='text')return card.content?.trim()?[{kind:'text',id:card.id,text:card.content}]:[];
+  if(data.source==='external_agent')return specialistActivity({cards:[card]},taskId,root);
+  if(external.length||!(card.type==='shell'||card.type==='operation'&&card.title)||quietCoordination(card)||nativeControlCard(card)||
+    ['ask_user_question','TodoWrite','TodoRead','todo_write','todo_read'].includes(card.title??''))return [];
+  const status=['succeeded','success'].includes(card.status)?'completed':activityCallStatus(card.status);
+  return [{kind:nativeActivityKind(card),id:card.id,text:card.title??'调用工具',status,at:card.at,stepId:data.stepId}];
+ });
+}
+
+export function continuePilotSpecialistTimeline(previous:CodexActivityItem[]|undefined,next:CodexActivityItem[]) {
+ if(!previous?.length)return next;
+ if(!next.length)return previous;
+ // Recover a missing operation at its recorded position. Retain entries omitted
+ // by a rolling snapshot beside the nearest surviving entries.
+ const present=new Set(next.map(item=>item.id));
+ const preceding=new Map<string,CodexActivityItem[]>();
+ let omitted:CodexActivityItem[]=[];
+ let lastShared:string|undefined;
+ for(const item of previous){
+  if(!present.has(item.id)){omitted.push(item);continue;}
+  if(omitted.length){preceding.set(item.id,omitted);omitted=[];}
+  lastShared=item.id;
+ }
+ if(lastShared===undefined)return [...previous,...next];
+ return next.flatMap(item=>[...(preceding.get(item.id)??[]),item,...(item.id===lastShared?omitted:[])]);
 }
 
 function pilotExternalOperation(row:PilotSpecialistRow,snapshot:SessionSnapshot,rootTurnId:string){
@@ -153,16 +201,20 @@ function pilotExternalOperation(row:PilotSpecialistRow,snapshot:SessionSnapshot,
  };
 }
 
-export function pilotSpecialistToolLabel(row:PilotSpecialistRow,snapshot?:SessionSnapshot){
- if(!snapshot)return undefined;
- const invocation=pilotWorkerInvocation(row,snapshot);
- if(!invocation||invocation.view.status!=='running')return undefined;
- const operation=pilotExternalOperation(row,snapshot,invocation.rootTurnId);
- const card=invocation.view.cards.filter(card=>card.status==='running'&&operation(card)).at(-1);
- const progress=card&&operation(card)?.external_tool_progress;
- if(!isExternalToolProgress(progress))return undefined;
- const {total,running,failed}=progress,ended=total-running;
- return ['工具调用',running>0&&`${running} 项执行中`,ended>0&&`${ended} 项已结束`,failed>0&&`${failed} 项失败`].filter(Boolean).join(' · ');
+/** A newly opened external invocation is only an envelope until it records work. */
+export function pilotSpecialistHasOperations(row:PilotSpecialistRow,snapshot?:SessionSnapshot){
+ const invocation=snapshot&&pilotWorkerInvocation(row,snapshot);
+ if(!invocation)return false;
+ const {view,rootTurnId,turnStartedAt}=invocation;
+ const taskId=row.worker.task.executionGoalId??row.worker.task.taskId;
+ return view.cards.some(card=>{
+  if(!executionCard(card)||quietCoordination(card)||compareTime(card.at,turnStartedAt)<0)return false;
+  const data=card.data as {source?:string;taskId?:string;root_turn_id?:string;agentRunId?:string;childSessionId?:string;external_tool_progress?:unknown}|undefined;
+  if(data?.taskId&&data.taskId!==taskId||data?.root_turn_id&&data.root_turn_id!==rootTurnId||data?.agentRunId||data?.childSessionId)return false;
+  const exceptional=card.status==='failed'||card.status==='unknown';
+  if(data?.source==='external_agent')return exceptional||isExternalToolProgress(data.external_tool_progress);
+  return exceptional||!nativeControlCard(card);
+ })||!!view.agentRuns?.some(run=>run.sessionId===row.worker.sessionId&&run.taskId===taskId&&run.rootTurnId===rootTurnId);
 }
 
 /** Public current-invocation prose only; thinking, tools and old replies stay private. */

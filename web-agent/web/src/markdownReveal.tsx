@@ -2,6 +2,7 @@ import {createContext,useContext,useLayoutEffect,useMemo,useRef,type ReactNode} 
 import type {ExtraProps} from 'react-markdown';
 import {isLakeAvatarName,type LakeAvatarName} from './lakeAvatarCatalog';
 import {SpecialistReplyCursor,SpecialistReplyCursorTail} from './SpecialistReplyCursor';
+import {firstGrapheme} from './textReveal';
 import {useSmoothText} from './useSmoothText';
 
 export type MarkdownRevealOptions = {active: boolean; animateInitial?: boolean; finishPending?: boolean; paceBursts?: boolean};
@@ -54,27 +55,53 @@ export function remarkRevealText(paintedThrough:number) {
   };
 }
 
-/** Attach to the last prose leaf, keeping formatted inline nodes and the reveal clock intact. */
+/** Keep the cursor on painted prose until a later leaf draws its first grapheme. */
 export function remarkSpecialistReplyCursor(avatar: LakeAvatarName) {
-  return () => (node:ProseNode) => {
-    while (textContainers.has(node.type) && !node.data?.hName) {
-      const children = node.children ?? [];
-      let index = children.length - 1;
-      while (index >= 0 && (invisibleTailNodes.has(children[index]!.type) ||
-        children[index]!.type === 'text' && !children[index]!.value?.trim())) index--;
-      const tail = children[index];
-      if (!tail) return;
-
-      if (tail.type === 'text') wrapRevealText(tail);
-      if (tail.type === 'lakeRevealText') {
-        tail.data!.hProperties!['data-cursor-avatar'] = avatar;
-        return;
+  return () => (tree:ProseNode) => {
+    let replacedAt:number|undefined;
+    let firstPending:{properties:Record<string,unknown>;firstLength:number}|undefined;
+    const cursorProperties=()=>({'data-cursor-avatar':avatar,...(replacedAt!==undefined&&{'data-cursor-replaced-at':replacedAt})});
+    // Walk back only as far as a visible anchor. Tables and fenced code keep
+    // their layout and can leave the cursor on the prose above them.
+    function anchor(node:ProseNode):boolean {
+      const children=node.children??[];
+      for(let index=children.length-1;index>=0;index--){
+        const child=children[index]!;
+        if(invisibleTailNodes.has(child.type))continue;
+        if(child.type==='text'||child.type==='lakeRevealText'){
+          const value=(child.type==='text'?child.value:child.children?.[0]?.value)??'';
+          const trimmed=value.trimStart();
+          if(!trimmed)continue;
+          if(child.type==='text')wrapRevealText(child);
+          const properties=child.data!.hProperties!;
+          const start=properties['data-reveal-start'];
+          if(typeof start!=='number'){
+            Object.assign(properties,cursorProperties());
+            return true;
+          }
+          const firstLength=value.length-trimmed.length+firstGrapheme(trimmed).length;
+          const visibleAt=start+firstLength;
+          if(replacedAt!==undefined&&visibleAt>=replacedAt)continue;
+          Object.assign(properties,cursorProperties());
+          firstPending={properties,firstLength};
+          replacedAt=visibleAt;
+        }else if(textContainers.has(child.type)&&!child.data?.hName){
+          if(anchor(child))return true;
+        }else if(inlineContainers.has(node.type)){
+          children.splice(index+1,0,{type:'lakeSpecialistCursor',data:{hName:'lake-specialist-cursor',hProperties:cursorProperties()}});
+          return true;
+        }
       }
-      if (inlineContainers.has(node.type) && !textContainers.has(tail.type)) {
-        children.splice(index + 1, 0, {type:'lakeSpecialistCursor',data:{hName:'lake-specialist-cursor',hProperties:{'data-cursor-avatar':avatar}}});
-        return;
-      }
-      node = tail;
+      return false;
+    }
+    // A new stage can start with Markdown delimiters or blocks without inline
+    // prose. Paint its first prose grapheme or append a cursor anchor reliably.
+    if(!anchor(tree)){
+      if(firstPending)firstPending.properties['data-cursor-minimum']=firstPending.firstLength;
+      else if(tree.children)tree.children.push({
+        type:'paragraph',
+        children:[{type:'lakeSpecialistCursor',data:{hName:'lake-specialist-cursor',hProperties:cursorProperties()}}],
+      });
     }
   };
 }
@@ -90,7 +117,9 @@ export function MarkdownReveal({source,active,animateInitial,finishPending,paceB
   return <VisibleOffset.Provider value={visible.length}>{prose}</VisibleOffset.Provider>;
 }
 
-function cursorAvatar(node: ExtraProps['node']) {
+function cursorAvatar(node: ExtraProps['node'],offset:number|undefined) {
+  const replacedAt=node?.properties?.['data-cursor-replaced-at'];
+  if(typeof replacedAt==='number'&&(offset===undefined||offset>=replacedAt))return undefined;
   const value = node?.properties?.['data-cursor-avatar'];
   return typeof value === 'string' && isLakeAvatarName(value) ? value : undefined;
 }
@@ -99,13 +128,14 @@ export const markdownRevealComponents = {
   'lake-reveal-text': function RevealText({node}: ExtraProps) {
     const offset = useContext(VisibleOffset);
     const start = node?.properties?.['data-reveal-start'];
+    const minimum = node?.properties?.['data-cursor-minimum'];
     const text = node?.children.map(child=>child.type==='text'?child.value:'').join('')??'';
-    const shown = offset === undefined || typeof start !== 'number' ? text : text.slice(0,Math.max(0,offset-start));
-    const avatar = cursorAvatar(node);
+    const shown = offset === undefined || typeof start !== 'number' ? text : text.slice(0,Math.max(typeof minimum==='number'?minimum:0,offset-start));
+    const avatar = cursorAvatar(node,offset);
     return avatar ? <SpecialistReplyCursorTail avatar={avatar}>{shown}</SpecialistReplyCursorTail> : shown;
   },
   'lake-specialist-cursor': function InlineCursor({node}: ExtraProps) {
-    const avatar = cursorAvatar(node);
+    const avatar = cursorAvatar(node,useContext(VisibleOffset));
     return avatar ? <SpecialistReplyCursor avatar={avatar}/> : null;
   },
 };

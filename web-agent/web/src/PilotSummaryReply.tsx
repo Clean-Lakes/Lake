@@ -1,5 +1,6 @@
-import {useEffect,useRef,useState} from 'react';
+import {useEffect,useRef,useState,type ReactNode} from 'react';
 import {AssistantMarkdown} from './AssistantMarkdown';
+import {ReplyActions} from './ReplyActions';
 import type {SubscribePilotWorkerEvents} from './PilotWorkspace';
 import type {PilotSummarySlot} from './routeDispatchPresentation';
 import {usePilotSummaryHandoff} from './usePilotSummaryHandoff';
@@ -39,7 +40,7 @@ function SummaryProse({text,working,reveal,animateInitial,finishPending,arrive}:
  return <AssistantMarkdown liveMotion={observedMotion.current?moving:undefined} pilotCursor={observedMotion.current} arrive={arrive}>{visible}</AssistantMarkdown>;
 }
 
-export function PilotSummaryReply({slot,connected,subscribe,arrive=false}:{slot:PilotSummarySlot;connected:boolean;subscribe?:SubscribePilotWorkerEvents;arrive?:boolean}){
+export function PilotSummaryReply({slot,connected,subscribe,arrive=false,showReplyActions=false}:{slot:PilotSummarySlot;connected:boolean;subscribe?:SubscribePilotWorkerEvents;arrive?:boolean;showReplyActions?:boolean}){
  const summarizing=!slot.final&&slot.round?.state==='summarizing';
  const observedSummary=useRef(summarizing);
  observedSummary.current ||= summarizing;
@@ -57,5 +58,22 @@ export function PilotSummaryReply({slot,connected,subscribe,arrive=false}:{slot:
   <SummaryProse key={summary?slot.id:'acknowledgement'} text={summary?text:acknowledgement}
    working={connected&&active} reveal={connected&&summary&&active}
    animateInitial={summary&&reveal} finishPending={connected&&summary&&!active} arrive={connected&&arrive&&!reveal}/>
+  {showReplyActions&&summary&&slot.final&&<ReplyActions sessionId={slot.final.sessionId} id={slot.final.id} text={slot.final.text} createdAt={slot.final.createdAt}/>}
  </div>;
+}
+
+export function PilotTaskConclusion({slot,connected,subscribe,arrive,renderReply}:{
+ slot:PilotSummarySlot;connected:boolean;subscribe?:SubscribePilotWorkerEvents;arrive:boolean;
+ renderReply:(body:ReactNode,working:boolean)=>ReactNode;
+}){
+ const working=connected&&!slot.final&&slot.round?.state==='summarizing';
+ const preview=useSummaryPreview(slot,working,subscribe);
+ const text=slot.final?.text??preview;
+ if(!text)return null;
+ if(slot.final?.jointReport?.kind==='notice')return renderReply(<p className="execution-detail-note" role="status">{text}</p>,false);
+ return renderReply(<div className="ai-card ai-message" data-pilot-summary={slot.id}>
+  <SummaryProse text={text} working={working} reveal={working} animateInitial={working}
+   finishPending={connected&&!working} arrive={connected&&(working||arrive)}/>
+  {slot.final&&<ReplyActions sessionId={slot.final.sessionId} id={slot.final.id} text={slot.final.text} createdAt={slot.final.createdAt}/>}
+ </div>,working);
 }

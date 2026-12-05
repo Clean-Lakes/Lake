@@ -1,4 +1,5 @@
 import {SpecialistExecutionProcess} from './CodexActivity';
+import {SpecialistStepRecords} from './SpecialistStepRecords';
 import {isNativeAgentSource} from '../../shared/runtime-compat';
 import {conversationActivity,conversationAvatarMotion,type AvatarMotion} from './superAgentPresentation';
 import {ReplyIdentity,type AssistantIdentity} from './ReplyIdentity';
@@ -8,17 +9,19 @@ import {pilotWorkerFailure} from './superPilotActivity';
 import type {SubscribePilotWorkerEvents} from './PilotWorkspace';
 import {PilotReportGroup} from './PilotReportGroup';
 import {PilotReportFoldScope} from './PilotReportFold';
-import {PilotSummaryReply} from './PilotSummaryReply';
+import {PilotSummaryReply,PilotTaskConclusion} from './PilotSummaryReply';
 import {pilotReportParticipants,pilotSpecialistCount,redundantJointReports,type PilotSpecialistParticipant} from './pilotReportGroups';
 import {hasTaskProcess,SpecialistProcessLink} from './SpecialistProcessLink';
-import type {InspectSpecialist} from './SessionInspectorContext';
+import {ReplyExecutionSource,TaskExecutionRecords} from './TaskExecutionRecords';
 import {usePilotSpecialistRows} from './usePilotSpecialistRows';
 import {PilotConversationProgress} from './PilotConversationProgress';
 import {pendingUserSupplements} from "./messageQueue";
-import {latestInspectorSelection,canonicalGoalForExecution} from './sessionInspectorModel';
+import {canonicalGoalForExecution} from './sessionInspectorModel';
 import {MiniBoxCompletionNotice} from './MiniBox';
 import {hasMultipleMiniResources,isTerminalCommand} from './miniBoxModel';
-import {UserMessageCopy} from './UserMessageCopy';
+import {UserMessageCopy,type UserMessageProcess} from './UserMessageCopy';
+import {ReplyActions} from './ReplyActions';
+import {ReplyProcessHeader} from './ReplyFooter';
 import {MemoryAccessSummary} from "./MemoryAccessSummary";
 import type {MemoryAccess} from "../../shared/contracts";
 import {PlanReference,planMarkdown} from './PlanMode';
@@ -27,14 +30,14 @@ import {workerTranscriptCards,workerConversationTurns,isDeliveredWorkerInterim} 
 import {completedTurnInterimIds,isAssistantProse,trailingTurnReplyId} from './completedTurnProse';
 import {SettledReply} from './SettledReply';
 import {pilotReplyContinuations,replyRoleBreaks} from './replyGrouping';
-import {pilotHandoffInterimIds,pilotSummarySlots,recoveredRouteFailures,type PilotSummarySlot} from './routeDispatchPresentation';
+import {isTaskConclusion,pilotDelegationPresentation,pilotHandoffInterimIds,pilotSummarySlots,recoveredRouteFailures,type PilotSummarySlot} from './routeDispatchPresentation';
 import {OperationOutcomes} from './OperationOutcomes';
 import {MessageText} from './MessageText';
 import {specialistReportMarkdown} from './assistantProse';
 import {ExternalMessageBadge} from './ExternalMessageBadge';
 import {StrategyCorrectionCard} from './StrategyCorrectionCard';
 import {MessageAttachments} from './MessageAttachments';
-import {DisclosureSummary} from './DisclosureSummary';
+import {DeferredDisclosure,DisclosureSummary} from './DisclosureSummary';
 import type {Components} from 'react-markdown';
 import {AttachmentApproval,attachmentApprovalInfo} from './AttachmentApproval';
 import {FileOperationApproval,fileApprovalInfo} from './FileOperationApproval';
@@ -104,7 +107,7 @@ const InterimReply = memo(function InterimReply({entryId, text}: {entryId: strin
 function CompactionNotice({message}:{message:string}) {
  return <div className="ai-compaction-notice" role="status"><Glyph name="alert" size={14}/><span>{displayAiError(message)}</span></div>;
 }
-export const Card = memo(function Card({ card, streaming, animateInitial = false,arrive=false,onOpenPlans,onOpenMemory }: { card: AICard; streaming?:boolean; animateInitial?:boolean;arrive?:boolean;onOpenPlans?:()=>void;onOpenMemory?:()=>void }) {
+export const Card = memo(function Card({ card, streaming, animateInitial = false,arrive=false,onOpenPlans,onOpenMemory,replySessionId,replyAt }: { card: AICard; streaming?:boolean; animateInitial?:boolean;arrive?:boolean;onOpenPlans?:()=>void;onOpenMemory?:()=>void;replySessionId?:string;replyAt?:string }) {
   const assistantText = ["text", "message"].includes(card.type);
   const isPlan=!!card.content?.trimStart().startsWith("<proposed_plan>");
   const content = card.type === "error" ? card.status === "cancelled" ? "已停止本轮" : displayAiError(card.content || "") : isPlan ? planMarkdown(card.content||"") : card.content;
@@ -122,8 +125,10 @@ export const Card = memo(function Card({ card, streaming, animateInitial = false
     reveal={streaming!==false&&card.status==="running"}
     animateInitial={animateInitial} finishPending={streaming!==false&&card.status==='completed'} arrive={arrive}>
     {visibleContent}
-  </AssistantMarkdown> : <div className="ai-markdown"><Markdown remarkPlugins={[remarkGfm]} skipHtml components={cardMarkdownComponents}>{visibleContent}</Markdown></div>}{card.status === "running" && !assistantText && <span className="ai-stream-dot"/>}</div>;
-}, (previous, next) => previous.streaming===next.streaming&&previous.arrive===next.arrive&&sameCard(previous.card, next.card)&&previous.onOpenPlans===next.onOpenPlans);
+  </AssistantMarkdown> : <div className="ai-markdown"><Markdown remarkPlugins={[remarkGfm]} skipHtml components={cardMarkdownComponents}>{visibleContent}</Markdown></div>}
+   {assistantText&&replySessionId&&<ReplyActions sessionId={replySessionId} id={card.id} text={visibleContent} createdAt={replyAt||card.at}/>}
+   {card.status === "running" && !assistantText && <span className="ai-stream-dot"/>}</div>;
+}, (previous, next) => previous.streaming===next.streaming&&previous.arrive===next.arrive&&sameCard(previous.card, next.card)&&previous.onOpenPlans===next.onOpenPlans&&previous.replySessionId===next.replySessionId&&previous.replyAt===next.replyAt);
 
 // Execution rows have their own entrance. Reply prose opens inside this stable wrapper.
 function ReplyArrival({entryId,arrive,continued=false,children}:{entryId:string;arrive:boolean;continued?:boolean;children:ReactNode}) {
@@ -133,13 +138,15 @@ function ReplyArrival({entryId,arrive,continued=false,children}:{entryId:string;
 type TranscriptMessageProps = {
  message: SessionSnapshot["messages"][number]; sessionId: string; resources?: SessionSnapshot["resources"];
  arrive?: boolean; pendingImages?: number; assistantIdentity?: AssistantIdentity;
- onSpecialist?: (author: SpecialistReplyAuthor)=>void; onInspectSpecialist?: InspectSpecialist; onInspectProcess?: ()=>void;
+ onSpecialist?: (author: SpecialistReplyAuthor)=>void; onInspectProcess?: ()=>void;
  hideIdentity?: boolean; continued?: boolean; roleBreak?: boolean;
  motion?: AvatarMotion; nameMotion?: boolean; taskLabel?: string; foldSpecialistProcess?: boolean;
+ showReplyActions?:boolean; processHeaderId?:string;
+ requestProcess?:UserMessageProcess;
 };
 export function TranscriptMessage({
- message,sessionId,resources,arrive=false,pendingImages,assistantIdentity,onSpecialist,onInspectSpecialist,onInspectProcess,
- hideIdentity=false,continued=false,roleBreak=false,motion='idle',nameMotion,taskLabel,foldSpecialistProcess=false,
+ message,sessionId,resources,arrive=false,pendingImages,assistantIdentity,onSpecialist,onInspectProcess,
+ hideIdentity=false,continued=false,roleBreak=false,motion='idle',nameMotion,taskLabel,foldSpecialistProcess=false,showReplyActions=true,processHeaderId=message.id,requestProcess,
 }:TranscriptMessageProps) {
  const [animate]=useState(()=>arrive&&message.role==='user'&&!document.hidden&&!window.matchMedia("(prefers-reduced-motion: reduce)").matches);
  // Handoffs belong to execution records, not the human-facing conversation.
@@ -179,32 +186,51 @@ export function TranscriptMessage({
   </div>;
  }
  const activity=message.role==='assistant'&&message.author?.kind==='specialist'&&
-  message.codexActivity?.some(item=>item.kind!=='text')?message.codexActivity:undefined;
+  message.codexActivity?.length?message.codexActivity:undefined;
  const replyText=message.role==='assistant'&&message.text?planMarkdown(message.text):'';
  const reportText=message.author?.kind==='specialist'&&!message.conversation?specialistReportMarkdown(replyText):replyText;
  const collapseProcess=!!activity&&foldSpecialistProcess&&!!reportText.trim();
- const process=activity&&<SpecialistExecutionProcess key="process" items={activity} report={message} collapse={collapseProcess} onInspect={onInspectProcess}/>;
+ const steps=message.author?.rootTurnId&&message.specialistSteps?.rootTurnId===message.author.rootTurnId?message.specialistSteps:undefined;
+ const renderHeader=(metadata?:ReactNode,mergedBackend=false)=>message.role==='assistant'&&<ReplyProcessHeader id={processHeaderId}
+  inline={!message.author&&!hideIdentity&&!continued} renderIdentity={timing=><>
+   <ReplyIdentity identity={assistantIdentity} author={message.author} showBackendName={!mergedBackend&&message.codexActivity?.some(item=>item.kind!=='text')} hideBackend={mergedBackend} onSpecialist={onSpecialist}
+    hidden={hideIdentity} continued={continued} motion={motion} nameMotion={nameMotion} metadata={metadata??timing}/>
+   {taskLabel&&<small className="pilot-specialist-task-label">{taskLabel}</small>}
+  </>}/>;
+ const specialistHeader=message.role==='assistant'&&message.author?.kind==='specialist'&&!hideIdentity&&!continued?renderHeader:undefined;
+ const process=activity&&<SpecialistExecutionProcess key="process" items={activity} report={message} collapse={collapseProcess} onInspect={onInspectProcess} renderHeader={specialistHeader}>
+   {steps?.steps.length?<SpecialistStepRecords progress={steps} activity={activity} reportText={message.text} chronological={collapseProcess}/>:undefined}
+ </SpecialistExecutionProcess>;
  const reply=<Fragment key="reply">
   {message.text && (message.role === 'assistant' ? <AssistantMarkdown arrive={arrive}>{reportText}</AssistantMarkdown> : <div className={message.role==='user'?'user-message-text':undefined}>{message.role === "system" ? displayAiError(message.text) : <MessageText text={message.text} mentions={message.mentions} resources={resources}/>}</div>)}
   {attachments}
  </Fragment>;
    return <div className={`ai-chat-message ai-role-${message.role}${roleBreak?' is-role-break':''}${continued?' is-reply-continuation':''}${message.images?.length?" has-message-images":""}${animate?" user-message-arrival":""}`}>
-          {message.role === "system" && <small>系统</small>}{message.role === "assistant" && <ReplyIdentity identity={assistantIdentity} author={message.author} showBackendName={message.codexActivity?.some(item=>item.kind!=='text')} onSpecialist={onSpecialist} hidden={hideIdentity} continued={continued} motion={motion} nameMotion={nameMotion}/> }{message.role === "user" && message.external && <ExternalMessageBadge origin={message.external}/>}{taskLabel&&<small className="pilot-specialist-task-label">{taskLabel}</small>}{message.role==='user'&&message.taskReference&&<div className="message-task-context"><PilotTaskReferenceChip task={message.taskReference}/></div>}
-          {collapseProcess?[reply,process]:[process,reply]}
-          {message.role==='assistant'&&!collapseProcess&&<SpecialistProcessLink author={message.author} reportId={message.id} onInspect={onInspectSpecialist}/>}
+          {message.role==='system'&&<small>系统</small>}
+          {message.role==='user'&&message.external&&<ExternalMessageBadge origin={message.external}/>}
+          {!specialistHeader&&renderHeader()}
+          {message.role==='user'&&message.taskReference&&<div className="message-task-context"><PilotTaskReferenceChip task={message.taskReference}/></div>}
+          {message.role==='assistant'&&!activity&&<SpecialistProcessLink author={message.author} reportId={message.id} reportText={message.text} progress={steps} onInspect={onInspectProcess} renderHeader={specialistHeader} chronological={foldSpecialistProcess}/>}
+          {process}{reply}
+          {message.role==='assistant'&&showReplyActions&&<ReplyActions sessionId={sessionId} id={message.id} text={reportText} createdAt={message.createdAt}/>}
           {pendingImages!==undefined&&<small className="supplement-delivery-status" role="status">补充已发送 · 等待接入{pendingImages>0?` · ${pendingImages} 张图片`:''}</small>}
-          {message.role==='user'&&!!message.text&&<UserMessageCopy text={message.text}/>}
+          {message.role==='user'&&(!!message.text||requestProcess)&&<UserMessageCopy text={message.text} process={requestProcess}/>}
         </div>;
 }
-type TranscriptProps = {connected?:boolean;history?:{loadOlder?:()=>void;loading:boolean};proseInChannel?:boolean;pilotWorkspace?:SuperWorkspace|null;pilotTaskDirectory?:Pick<PilotTaskDirectoryData,'currentTaskId'|'error'|'onContinue'>;pilotConnected?:boolean;subscribeWorkerEvents?:SubscribePilotWorkerEvents;workerSnapshots?:ReadonlyMap<string,SessionSnapshot>;presentedPilotReports?:ReadonlySet<string>;onPilotReportsPresented?:(sessionId:string,ids:readonly string[])=>void;superTask?:SuperTask;onSpecialist?:(author:SpecialistReplyAuthor)=>void;onInspectSpecialist?:InspectSpecialist;assistantIdentity?:AssistantIdentity;onOpenMemory?:()=>void;onOpenPlans?:()=>void; refresh?: () => Promise<unknown>; mode?: "conversation" | "activity" | "evidence"; snapshot: SessionSnapshot; renderAction?: (action: SessionSnapshot["actions"][number]) => ReactNode; onInspect?: () => void; onFollowLatest?: () => void; onStopTurn?: () => void; stopping?: boolean; disabled?: boolean};
+type TranscriptProps = {connected?:boolean;history?:{loadOlder?:()=>void;loading:boolean};proseInChannel?:boolean;pilotWorkspace?:SuperWorkspace|null;pilotTaskDirectory?:Pick<PilotTaskDirectoryData,'currentTaskId'|'error'|'onContinue'>;pilotConnected?:boolean;subscribeWorkerEvents?:SubscribePilotWorkerEvents;workerSnapshots?:ReadonlyMap<string,SessionSnapshot>;presentedPilotReports?:ReadonlySet<string>;onPilotReportsPresented?:(sessionId:string,ids:readonly string[])=>void;superTask?:SuperTask;onSpecialist?:(author:SpecialistReplyAuthor)=>void;assistantIdentity?:AssistantIdentity;onOpenMemory?:()=>void;onOpenPlans?:()=>void; refresh?: () => Promise<unknown>; mode?: "conversation" | "activity" | "evidence"; snapshot: SessionSnapshot; renderAction?: (action: SessionSnapshot["actions"][number]) => ReactNode; onInspect?: () => void; onFollowLatest?: () => void; onStopTurn?: () => void; stopping?: boolean; disabled?: boolean};
 export function AITranscript(props: TranscriptProps) {
   const {snapshot} = props;
   const resources = useMemo(() => (snapshot.resources ?? []).filter(resource => !resource.projectId || resource.projectId === snapshot.session.projectId), [snapshot.resources, snapshot.session.projectId]);
   return <ObjectReferencesProvider key={snapshot.session.id} resources={resources} tasks={snapshot.ai?.agentRuns}>
-    <PilotReportFoldScope><AITranscriptContent {...props}/></PilotReportFoldScope>
+    <ReplyExecutionSource.Provider value={{
+      projectId:snapshot.session.projectId,connected:props.connected??!props.disabled,
+      workspace:props.pilotWorkspace,workerSnapshots:props.workerSnapshots
+    }}>
+      <PilotReportFoldScope><AITranscriptContent {...props}/></PilotReportFoldScope>
+    </ReplyExecutionSource.Provider>
   </ObjectReferencesProvider>;
 }
-function AITranscriptContent({ history,proseInChannel=false,pilotWorkspace,pilotTaskDirectory,subscribeWorkerEvents,workerSnapshots,presentedPilotReports,onPilotReportsPresented,superTask,onSpecialist,onInspectSpecialist,assistantIdentity,onOpenMemory,snapshot, renderAction, onInspect, onFollowLatest, onStopTurn, stopping = false, disabled = false, connected = !disabled, pilotConnected = connected, mode = "conversation", refresh, onOpenPlans }: TranscriptProps) {
+function AITranscriptContent({ history,proseInChannel=false,pilotWorkspace,pilotTaskDirectory,subscribeWorkerEvents,workerSnapshots,presentedPilotReports,onPilotReportsPresented,superTask,onSpecialist,assistantIdentity,onOpenMemory,snapshot, renderAction, onInspect, onFollowLatest, onStopTurn, stopping = false, disabled = false, connected = !disabled, pilotConnected = connected, mode = "conversation", refresh, onOpenPlans }: TranscriptProps) {
   const {rows:dispatchRows,arriving:arrivingSpecialists,onObservedTurn}=usePilotSpecialistRows(
     mode==='conversation'&&assistantIdentity?.pilot?pilotWorkspace:undefined,snapshot.session.id,snapshot.messages,connected&&pilotConnected);
   const dispatchesBySource=new Map<string,PilotSpecialistParticipant[]>();
@@ -275,7 +301,6 @@ function AITranscriptContent({ history,proseInChannel=false,pilotWorkspace,pilot
   const latestUser = snapshot.messages.filter(message => message.role === "user").at(-1);
   const replyUser=snapshot.messages.find(message=>message.id===replySourceMessageId(snapshot));
   const latestUserAt = replyUser?.createdAt || "";
-  const latestInspectorTarget=latestInspectorSelection(snapshot);
   const currentTurn=replyUser?turns.find(turn=>turn.some(entry=>entry.message?.id===replyUser.id))??[]:[];
   const currentTiming=timingForTurn(currentTurn,snapshot);
   const liveConversation=['running','waiting_approval'].includes(snapshot.ai?.status||'')&&(!currentTiming||currentTiming.status==='running');
@@ -304,6 +329,7 @@ function AITranscriptContent({ history,proseInChannel=false,pilotWorkspace,pilot
     {turns.map((turn, index) => {
       const canFoldPilotProcess=mode==='conversation'&&assistantIdentity?.pilot&&!(index===0&&before>0)&&!(turn===currentTurn&&(snapshot.ai?.pending||snapshot.ai?.question));
       const handoffInterim=canFoldPilotProcess?pilotHandoffInterimIds(turn):new Set<string>();
+      const delegation=canFoldPilotProcess?pilotDelegationPresentation(turn):undefined;
       const groups=mode==='conversation'?conversationDisplayGroups(sreConversationRoles(conversationTurnEntries(turn)),turn===currentTurn&&liveConversation,snapshot.resources):transcriptGroups(turn.filter(entry=>!isFileChangeCard(entry.card)&&activityEntry(entry))).map(entries=>({progress:false,entries}));
       const processGroups=mode==='conversation'?groups.filter(group=>group.progress):[];
       const activeReply=turn===currentTurn&&(!currentTiming||currentTiming.status==='running')?turn.filter(isAssistantProse).at(-1)?.id:undefined;
@@ -315,13 +341,18 @@ function AITranscriptContent({ history,proseInChannel=false,pilotWorkspace,pilot
         ?(pilotWorkspace?.conversations??snapshot.chatGroupRounds)?.filter(round=>round.projectId===snapshot.session.projectId&&round.sessionId===snapshot.session.id&&round.sourceMessageId===turn[0]!.id)??[]:[];
       const turnConversations=turnRounds.filter(round=>round.kind!=='task-summary');
       const summarySlots=mode==='conversation'&&assistantIdentity?.pilot?pilotSummarySlots(turn,turnRounds,!!canFoldPilotProcess):[];
-      const summaryById=new Map(summarySlots.map(slot=>[slot.id,slot]));
-      const summaryByAnchor=new Map(summarySlots.flatMap(slot=>slot.acknowledgement?[[slot.acknowledgement.id,slot] as const]:[]));
+      const dialogueSummaries=summarySlots.filter(slot=>!isTaskConclusion(slot));
+      const taskSummaries=summarySlots.filter(isTaskConclusion);
+      const taskSummaryIds=new Set(taskSummaries.map(slot=>slot.id));
+      const summaryById=new Map(dialogueSummaries.map(slot=>[slot.id,slot]));
+      const summaryByAnchor=new Map(dialogueSummaries.flatMap(slot=>slot.acknowledgement?[[slot.acknowledgement.id,slot] as const]:[]));
       const presentedReply=mode==='conversation'?trailingTurnReplyId(turn):undefined;
       const presentingReply=!!presentedReply&&(!completed||['running','completed'].includes(completed));
       const interimProse=mode==='conversation'&&!(index===0&&before>0)&&!(turn===currentTurn&&(snapshot.ai?.pending||snapshot.ai?.question))
         ?completedTurnInterimIds(turn,completed==='completed',presentedReply,executionEnded):new Set<string>();
       for(const id of handoffInterim)interimProse.add(id);
+      for(const id of delegation?.acknowledgements??[])interimProse.add(id);
+      for(const slot of taskSummaries)if(slot.acknowledgement)interimProse.add(slot.acknowledgement.id);
       for(const slot of summarySlots)for(const card of slot.acknowledgements?.slice(0,-1)??[])interimProse.add(card.id);
       for(const entry of turn)if(isDeliveredWorkerInterim(entry,projected.reported))interimProse.add(entry.id);
       const fallbackDiagnostic=turn.find(isCompactionFallbackEntry);
@@ -338,11 +369,12 @@ function AITranscriptContent({ history,proseInChannel=false,pilotWorkspace,pilot
           processEntries.filter(entry=>entry.card?.status===status&&!(status==='failed'&&recoveredRouting.has(entry.id))).length;
         return count?[{status,label:`${count} ${label}`}]:[];
       });
-      const hasSpecialistProcess = mode === 'conversation' && assistantIdentity?.pilot && !!onInspectSpecialist &&
+      const hasSpecialistProcess = mode === 'conversation' && assistantIdentity?.pilot &&
         (turnDispatchRows.length > 0 || turn.some(({message}) => hasTaskProcess(message?.author)));
       const timingProps={connected,current:turn===currentTurn,timing,view:turn===currentTurn?snapshot.ai:undefined,cards:turn.flatMap(entry=>entry.card?[entry.card]:[]),latestUserAt:turn.find(entry=>entry.message?.role==='user')?.at??'',
         processLabel:hasSpecialistProcess ? 'Pilot 执行过程' : undefined};
-      const pilotTurnLive=turn===currentTurn&&turnStatus(timingProps.timing,timingProps.view,timingProps.cards,timingProps.latestUserAt,Date.now()).live;
+      const pilotTurnStatus=turn===currentTurn?turnStatus(timingProps.timing,timingProps.view,timingProps.cards,timingProps.latestUserAt,Date.now()):undefined;
+      const pilotTurnLive=!!pilotTurnStatus?.live;
       const collaborationLive=turnConversations.some(round=>['queued','running','summarizing'].includes(round.state));
       const specialistRowsSettled=turnDispatchRows.every(row=>row.finalReport&&(['completed','failed','cancelled'].includes(row.worker.task.state)||pilotWorkerFailure(row.worker))&&
         row.worker.pilotReport?.executionSettled!==false);
@@ -371,10 +403,12 @@ function AITranscriptContent({ history,proseInChannel=false,pilotWorkspace,pilot
       for(const slot of summarySlots)hiddenProse.add(slot.id);
       const continuations=mode==='conversation'&&assistantIdentity?.pilot?pilotReplyContinuations(turn,hiddenProse,hiddenProcess):new Set<string>();
       const roleBreaks=mode==='conversation'&&!hideReplyIdentity?replyRoleBreaks(turn,hiddenProse,hiddenProcess):new Set<string>();
-      const activeIdentity=activeReply&&continuations.has(activeReply)?turn.slice(0,turn.findIndex(entry=>entry.id===activeReply)).filter(entry=>isAssistantProse(entry)&&!hiddenProse.has(entry.id)&&!continuations.has(entry.id)).at(-1)?.id:activeReply;
+      const replyIdentityAnchor=(id:string)=>continuations.has(id)?turn.slice(0,turn.findIndex(entry=>entry.id===id))
+        .filter(entry=>isAssistantProse(entry)&&!hiddenProse.has(entry.id)&&!continuations.has(entry.id)).at(-1)?.id??id:id;
+      const activeIdentity=activeReply&&replyIdentityAnchor(activeReply);
       const activity=conversationActivity(snapshot.ai);
       const replyMotion=(id:string)=>id===activeIdentity?conversationAvatarMotion(activity):'idle';
-      const renderGroup=({entries:group,progress,resource}:ConversationGroup)=>{
+      const renderGroup=({entries:group,progress,resource}:ConversationGroup,settledReply=false)=>{
         const entry = group[0]!;
         if(mode==='conversation'&&entry.message?.jointReport?.kind==='notice')
           return <p key={entry.id} className="execution-detail-note" role="status">{entry.message.text}</p>;
@@ -384,7 +418,7 @@ function AITranscriptContent({ history,proseInChannel=false,pilotWorkspace,pilot
         if(proseInChannel&&mode==='conversation'&&group.every(channelBody))return null;
         if(progress)return <ReplyArrival key={entry.id} entryId={entry.id} arrive={!restoredCardIds.current.has(entry.id)&&turn.some(item=>item.message?.id===latestUser?.id)&&!(miniScope.live&&(resource?.kind==='ssh'||resource?.kind==='local')&&group.some(item=>item.card&&isTerminalCommand(item.card)))}><ThinkingTimeline cards={group.map(item=>item.card!)} live={snapshot.ai?.status==='running'&&(group.some(item=>item.card?.status==='running')||entry.id===progressingId)} continuing={entry.id===progressingId} miniScope={mode==='conversation'?miniScope:undefined} resource={resource} resourceRow onInspect={onInspect}/></ReplyArrival>;
         if(mode==='conversation'&&entry.card?.type==='thinking'&&!entry.card.content)return null;
-        if(entry.sre){const {task}=entry.sre;const stepForRun=(runId:string)=>{const attempt=task.attempts?.find(a=>a.roleRunId===runId);const plan=task.plans?.find(p=>p.id===task.runs?.find(r=>r.id===attempt?.planRunId)?.planRevisionId);return plan?.steps.find(s=>s.id===attempt?.stepId);};return <SRERoleMessage connected={!disabled} key={entry.id} task={task} entry={entry.sre.entry} thread={entry.sre.thread} snapshot={snapshot} animateInitial={!restoredText.current.has(snapshot.ai?.agentRuns?.find(r=>r.id===entry.sre!.entry.roleRunId)?.liveTextId)} onUpdated={()=>void api.snapshot(snapshot.session.id)} renderApproval={run=>snapshot.ai?<><AIPending attachments={snapshot.messages.flatMap(message=>message.files??[])} session={snapshot.session.id} runId={run.id} agentName={run.name} sreStep={stepForRun(run.id)} view={{...snapshot.ai,pending:run.pending}} refresh={()=>api.aiView(snapshot.session.id)}/>{run.question&&<AgentQuestion session={snapshot.session.id} runId={run.id} request={run.question} refresh={()=>api.aiView(snapshot.session.id)}/>}</>:null}/>;}
+        if(entry.sre){const {task}=entry.sre;const stepForRun=(runId:string)=>{const attempt=task.attempts?.find(a=>a.roleRunId===runId);const plan=task.plans?.find(p=>p.id===task.runs?.find(r=>r.id===attempt?.planRunId)?.planRevisionId);return plan?.steps.find(s=>s.id===attempt?.stepId);};return <SRERoleMessage inlineExecution={mode==='conversation'} connected={!disabled} key={entry.id} task={task} entry={entry.sre.entry} thread={entry.sre.thread} snapshot={snapshot} animateInitial={!restoredText.current.has(snapshot.ai?.agentRuns?.find(r=>r.id===entry.sre!.entry.roleRunId)?.liveTextId)} onUpdated={()=>void api.snapshot(snapshot.session.id)} renderApproval={run=>snapshot.ai?<><AIPending attachments={snapshot.messages.flatMap(message=>message.files??[])} session={snapshot.session.id} runId={run.id} agentName={run.name} sreStep={stepForRun(run.id)} view={{...snapshot.ai,pending:run.pending}} refresh={()=>api.aiView(snapshot.session.id)}/>{run.question&&<AgentQuestion session={snapshot.session.id} runId={run.id} request={run.question} refresh={()=>api.aiView(snapshot.session.id)}/>}</>:null}/>;}
         const runs = group.flatMap(item => item.agentRun ? [item.agentRun] : []);
         if (runs.length) {
           const tools = group.flatMap(item => item.card ? [item.card] : []);
@@ -392,13 +426,18 @@ function AITranscriptContent({ history,proseInChannel=false,pilotWorkspace,pilot
           return <AgentTaskList compact key={entry.id} runs={runs} resources={snapshot.resources || []} evidence={[...(snapshot.evidence || []), ...(snapshot.ai?.agentRuns || []).flatMap(run => (run.evidence || []).map(item => ({...item, specialistId:null, command:null})))]} live={live} disabled={disabled} stopping={stopping} onInspect={onInspect} onStopTurn={onStopTurn} onCancelRun={run => api.aiOperation(snapshot.session.id,"cancelAgent",{runId:run.id})} renderApproval={run => snapshot.ai && <AIPending attachments={snapshot.messages.flatMap(message=>message.files??[])} session={snapshot.session.id} runId={run.id} agentName={run.name} view={{...snapshot.ai,pending:run.pending}} refresh={() => api.aiView(snapshot.session.id)}/>}>{tools.length ? <ThinkingTimeline cards={tools} live={false} onInspect={onInspect}/> : null}</AgentTaskList>;
         }
         if (entry.card && ["thinking", "operation", "shell"].includes(entry.card.type)) return <ThinkingTimeline key={entry.id} cards={group.map(item => item.card!)} live={thinkingVisible && group.at(-1)?.id === visibleEntries.at(-1)?.id} onInspect={onInspect}/>;
-        if (entry.message) return entry.message.role==='user'?null:<TranscriptMessage key={entry.id} sessionId={snapshot.session.id} message={entry.message} arrive={entry.message.role==='assistant'&&replyArrives(entry.id)} roleBreak={!!entry.message.author&&roleBreaks.has(entry.id)} assistantIdentity={assistantIdentity} onSpecialist={onSpecialist} onInspectSpecialist={onInspectSpecialist} hideIdentity={hideReplyIdentity} continued={continuations.has(entry.id)} motion={replyMotion(entry.id)}
-          foldSpecialistProcess={foldSpecialistProcess} onInspectProcess={onInspect}/>;
+        if (entry.message) return entry.message.role==='user'?null:<TranscriptMessage key={entry.id} sessionId={snapshot.session.id} message={entry.message} arrive={entry.message.role==='assistant'&&replyArrives(entry.id)} roleBreak={!!entry.message.author&&roleBreaks.has(entry.id)} assistantIdentity={assistantIdentity} onSpecialist={onSpecialist} hideIdentity={hideReplyIdentity} continued={continuations.has(entry.id)} motion={replyMotion(entry.id)}
+          foldSpecialistProcess={foldSpecialistProcess} onInspectProcess={onInspect} showReplyActions={mode==='conversation'&&(settledReply||!!entry.message.author)} processHeaderId={entry.id}/>;
         if (entry.action) return <div key={entry.id}>{renderAction?.(entry.action)}</div>;
         const card=entry.card!;
         const freshText=connected&&turn===currentTurn&&!restoredText.current.has(card.id);
         const arrive=mode==='conversation'&&freshText&&isAssistantProse(entry)&&(completed==='running'||completed==='completed');
-        return <ReplyArrival key={entry.id} entryId={entry.id} continued={continuations.has(entry.id)} arrive={false}>{['text','message'].includes(card.type) && <ReplyIdentity identity={assistantIdentity} hidden={hideReplyIdentity} continued={continuations.has(entry.id)} motion={replyMotion(entry.id)}/>}<Card card={card} animateInitial={freshText} arrive={arrive} onOpenPlans={onOpenPlans} onOpenMemory={onOpenMemory}/></ReplyArrival>;
+        return <ReplyArrival key={entry.id} entryId={entry.id} continued={continuations.has(entry.id)} arrive={false}>
+          {['text','message'].includes(card.type)&&<ReplyProcessHeader id={entry.id} inline={!hideReplyIdentity&&!continuations.has(entry.id)}
+            renderIdentity={timing=><ReplyIdentity identity={assistantIdentity} hidden={hideReplyIdentity} continued={continuations.has(entry.id)}
+              motion={replyMotion(entry.id)} metadata={timing}/>}/>}
+          <Card card={card} animateInitial={freshText} arrive={arrive} onOpenPlans={onOpenPlans} onOpenMemory={onOpenMemory}
+          replySessionId={settledReply?snapshot.session.id:undefined} replyAt={settledReply?timing?.finishedAt:undefined}/></ReplyArrival>;
       };
       const pilotLive=miniScope.live&&turn.some(entry=>entry.sre?.task.pilot);
       // The actual post-tool reply keeps its key from its first chunk onward;
@@ -406,14 +445,23 @@ function AITranscriptContent({ history,proseInChannel=false,pilotWorkspace,pilot
       const interimGroups=groups.filter(group=>group.entries.every(entry=>interimProse.has(entry.id)));
       const detailGroups=groups.filter(group=>processGroups.includes(group)||interimGroups.includes(group));
       const canonicalGoalId=canonicalGoalForExecution(snapshot,timingProps.cards,pilotWorkspace?.workers.map(worker=>worker.task));
-      const compactLiveStatus=!!timingProps.view&&!latestInspectorTarget.taskId&&latestInspectorTarget.canonicalGoalId===canonicalGoalId;
-      const executionDetails=[...detailGroups.map(renderGroup).filter(node=>node!=null),...compactionDiagnostics];
+      const executionDetails=[...detailGroups.map(group=>renderGroup(group)).filter(node=>node!=null),...compactionDiagnostics];
       for(const {acknowledgement} of summarySlots){
         if(!acknowledgement)continue;
         executionDetails.push(<InterimReply key={acknowledgement.id} entryId={acknowledgement.id} text={acknowledgement.content??''}/>);
       }
+      if(canonicalGoalId){
+        const projectId=snapshot.session.projectId;
+        const records=<TaskExecutionRecords target={{
+          sessionId:snapshot.session.id,projectId,taskId:canonicalGoalId,
+          roleId:snapshot.superagent?.roleId??`pilot:${projectId}`,
+        }} live={pilotTurnLive}/>;
+        executionDetails.push(executionDetails.length
+          ?<DeferredDisclosure key={canonicalGoalId} className="reply-coordination-records" summary="任务步骤与原始记录">{records}</DeferredDisclosure>
+          :<Fragment key={canonicalGoalId}>{records}</Fragment>);
+      }
       const hasPilotProcess=executionDetails.length>0||notices.length>0;
-      const hideConversationStatus=turnConversations.length>0&&!turnDispatchRows.length&&!canonicalGoalId&&!pilotTurnLive&&!hasPilotProcess;
+      const hideDialogueStatus=turnConversations.length>0&&!turnDispatchRows.length&&!canonicalGoalId&&!pilotTurnLive&&!hasPilotProcess;
       const visibleGroups=groups.filter(group=>!detailGroups.includes(group)&&!(proseInChannel&&group.entries.every(channelBody)));
       const dialogueGroups=new Set<ConversationGroup>();
       const dialogueReplies=new Map<string,SessionSnapshot['messages']>();
@@ -443,12 +491,12 @@ function AITranscriptContent({ history,proseInChannel=false,pilotWorkspace,pilot
         (roleWorkers.get(worker.roleId)?.size??0)>1?[[worker.id,worker.task.title] as const]:[]));
       const fold=reports.length>1&&!singleSpecialist&&!pilotTurnLive&&!collaborationLive&&specialistRowsSettled&&
         (!onPilotReportsPresented||turnDispatchRows.every(row=>row.finalReport&&presentedPilotReports?.has(row.finalReport.id)));
-      const lastMessage=reports.at(-1)??visibleGroups.at(-1)?.entries.at(-1)?.message;
-      const footerReport=lastMessage?.role==='assistant'&&hasTaskProcess(lastMessage.author)&&onInspectSpecialist?lastMessage:undefined;
+      const lastMessage=reports.at(-1)??visibleGroups.filter(group=>!taskSummaryIds.has(group.entries[0]!.id)).at(-1)?.entries.at(-1)?.message;
+      const footerReport=lastMessage?.role==='assistant'&&snapshot.session.projectId&&hasTaskProcess(lastMessage.author)?lastMessage:undefined;
       const specialistReplies=(turnDispatchRows.length>0||savedReports.length>0)&&
         <PilotReportGroup members={participants} count={reports.length} fold={fold} connected={pilotConnected&&connected}>
-          <PilotSpecialistConversation rows={turnDispatchRows} arriving={arrivingSpecialists} onSpecialist={onSpecialist} onInspectSpecialist={onInspectSpecialist} connected={pilotConnected} subscribeWorkerEvents={subscribeWorkerEvents} workerSnapshots={workerSnapshots} onObservedTurn={onObservedTurn} onReportPresented={onPilotReportsPresented?onReportPresented:undefined} reportArrives={replyArrives} taskLabels={taskLabels} onInspectProcess={onInspect}/>
-          {savedReports.map(message=><TranscriptMessage key={message.id} message={message} sessionId={snapshot.session.id} arrive={replyArrives(message.id)} assistantIdentity={assistantIdentity} onSpecialist={onSpecialist} onInspectSpecialist={onInspectSpecialist} hideIdentity={hideReplyIdentity} taskLabel={taskLabels.get(message.author!.workerId)}
+          <PilotSpecialistConversation rows={turnDispatchRows} arriving={arrivingSpecialists} onSpecialist={onSpecialist} connected={pilotConnected} subscribeWorkerEvents={subscribeWorkerEvents} workerSnapshots={workerSnapshots} onObservedTurn={onObservedTurn} onReportPresented={onPilotReportsPresented?onReportPresented:undefined} reportArrives={replyArrives} taskLabels={taskLabels} onInspectProcess={onInspect}/>
+          {savedReports.map(message=><TranscriptMessage key={message.id} message={message} sessionId={snapshot.session.id} arrive={replyArrives(message.id)} assistantIdentity={assistantIdentity} onSpecialist={onSpecialist} hideIdentity={hideReplyIdentity} taskLabel={taskLabels.get(message.author!.workerId)}
             foldSpecialistProcess={foldSpecialistProcess} onInspectProcess={onInspect}/>)}
         </PilotReportGroup>;
       const collaboration=turnConversations.length?(footer:ReactNode)=>turnConversations.map((round,index)=>{
@@ -458,11 +506,25 @@ function AITranscriptContent({ history,proseInChannel=false,pilotWorkspace,pilot
           process={index===0?footer:undefined} onSpecialist={onSpecialist}
           summaryDelivered={summaryDelivered} replyMemberIds={summaryDelivered?new Set(messages.map(message=>message.author!.workerId)):undefined}
           replies={messages.map(message=><TranscriptMessage key={message.id} message={message} sessionId={snapshot.session.id} arrive={replyArrives(message.id)}
-            assistantIdentity={assistantIdentity} onSpecialist={onSpecialist} onInspectSpecialist={onInspectSpecialist}
+            assistantIdentity={assistantIdentity} onSpecialist={onSpecialist}
             foldSpecialistProcess={foldSpecialistProcess} onInspectProcess={onInspect}/>)}/>;
       }):undefined;
-      const replyGroups=visibleGroups.filter(group=>!dialogueGroups.has(group)&&!groupedReports.includes(group));
-      const hasPilotReplyAvatar=assistantIdentity?.pilot&&!hideReplyIdentity&&(summarySlots.length>0||replyGroups.some(({entries:[entry]})=>
+      const replyGroups=visibleGroups.filter(group=>!dialogueGroups.has(group)&&!groupedReports.includes(group)&&!taskSummaryIds.has(group.entries[0]!.id));
+      const finalEntry=replyGroups.flatMap(group=>group.entries).filter(isAssistantProse).at(-1);
+      const headerSlot=finalEntry?(summaryByAnchor.get(finalEntry.id)??summaryById.get(finalEntry.id)):dialogueSummaries.at(-1);
+      const replyHeaderId=headerSlot?.acknowledgement?.id??headerSlot?.id??finalEntry?.id;
+      const pilotRoot=timingProps.view?.rootTurnId;
+      const delegated=pilotRoot?delegation?.roots.has(pilotRoot):!pilotTurnLive&&!!delegation?.roots.size;
+      const dispatchOnly=!!delegated&&!replyHeaderId;
+      const pilotNeedsAttention=pilotTurnStatus?.waiting||
+        pilotTurnStatus?.phase==='settled'&&pilotTurnStatus.state&&pilotTurnStatus.state!=='回复结束';
+      const hideDelegationStatus=dispatchOnly&&!pilotNeedsAttention&&
+        (pilotTurnLive||turn===currentTurn&&!!snapshot.pilotWorkPending||turnDispatchRows.length>0||!!footerReport);
+      // Lake Island carries group routing even before the first tool or receipt.
+      const quietGroupRouting=snapshot.session.workspaceRole==='group'&&!!assistantIdentity?.pilot&&!!sourceUser&&!replyHeaderId&&
+        (pilotTurnStatus?.phase==='thinking'||pilotTurnStatus?.phase==='compacting'||
+         pilotTurnStatus?.phase==='settled'&&pilotTurnStatus.state==='回复结束');
+      const hasPilotReplyAvatar=assistantIdentity?.pilot&&!hideReplyIdentity&&(dialogueSummaries.length>0||replyGroups.some(({entries:[entry]})=>
         entry&&isAssistantProse(entry)&&!continuations.has(entry.id)));
       const placedSummaries=new Set<string>();
       const renderSummary=(slot:PilotSummarySlot)=>{
@@ -473,8 +535,10 @@ function AITranscriptContent({ history,proseInChannel=false,pilotWorkspace,pilot
         const arrive=slot.final?replyArrives(slot.final.id):connected&&!!slot.acknowledgement&&!restoredText.current.has(anchor);
         return <SettledReply key={slot.id} continued={continued} roleBreak={roleBreaks.has(anchor)}>
           <ReplyArrival entryId={anchor} arrive={false} continued={continued}>
-            <ReplyIdentity identity={assistantIdentity} hidden={hideReplyIdentity} continued={continued} motion={working?'working':summarizing?'still':'idle'} nameMotion={working}/>
-            <PilotSummaryReply slot={slot} connected={connected&&pilotConnected} subscribe={subscribeWorkerEvents} arrive={arrive}/>
+            <ReplyProcessHeader id={anchor} inline={!hideReplyIdentity&&!continued}
+              renderIdentity={timing=><ReplyIdentity identity={assistantIdentity} hidden={hideReplyIdentity} continued={continued}
+                motion={working?'working':summarizing?'still':'idle'} nameMotion={working} metadata={timing}/>}/>
+            <PilotSummaryReply slot={slot} connected={connected&&pilotConnected} subscribe={subscribeWorkerEvents} arrive={arrive} showReplyActions={replyHeaderId===anchor}/>
           </ReplyArrival>
         </SettledReply>;
       };
@@ -482,20 +546,33 @@ function AITranscriptContent({ history,proseInChannel=false,pilotWorkspace,pilot
         const entryId=group.entries[0]!.id;
         const slot=summaryByAnchor.get(entryId)??summaryById.get(entryId);
         if(slot)return slot.acknowledgement&&slot.acknowledgement.id!==entryId?[]:[renderSummary(slot)];
-        return [mode==='conversation'&&group.entries.every(isAssistantProse)?<SettledReply key={entryId} roleBreak={roleBreaks.has(entryId)} continued={continuations.has(entryId)}>{renderGroup(group)}</SettledReply>:renderGroup(group)];
+        const settledReply=entryId===finalEntry?.id&&(!!finalEntry.message||executionEnded||finalEntry.card?.status!=='running'&&!(turn===currentTurn&&liveConversation));
+        return [mode==='conversation'&&group.entries.every(isAssistantProse)?<SettledReply key={entryId} roleBreak={roleBreaks.has(entryId)} continued={continuations.has(entryId)}>{renderGroup(group,settledReply)}</SettledReply>:renderGroup(group)];
       });
-      for(const slot of summarySlots)if(!placedSummaries.has(slot.id))replyContent.push(renderSummary(slot));
-      const latestExecutionTurn=latestUser?turn===currentTurn:turn===turns.at(-1);
+      for(const slot of dialogueSummaries)if(!placedSummaries.has(slot.id))replyContent.push(renderSummary(slot));
+      const conclusions=taskSummaries.filter(slot=>slot.final||specialistRowsSettled).map(slot=>
+        <PilotTaskConclusion key={slot.id} slot={slot} connected={connected&&pilotConnected} subscribe={subscribeWorkerEvents}
+          arrive={!!slot.final&&replyArrives(slot.final.id)} renderReply={(body,working)=>
+            <SettledReply roleBreak={!!(specialistReplies||collaboration)}>
+              <ReplyArrival entryId={slot.id} arrive={false}>
+                <ReplyIdentity identity={assistantIdentity} hidden={hideReplyIdentity}
+                  motion={working?'working':!slot.final&&slot.round?.state==='summarizing'?'still':'idle'} nameMotion={working}/>
+                {body}
+              </ReplyArrival>
+            </SettledReply>}/>);
       return <ReplyReferenceScope key={turn[0]!.id} cards={turn.flatMap(entry => entry.card ? [entry.card] : [])}><div className="ai-turn" id={conversationTurnId(snapshot.session.id, turn[0]!.id)}>
-      {mode==='conversation'&&turn.filter(entry=>entry.message?.role==='user').map(entry=><TranscriptMessage key={entry.id} sessionId={snapshot.session.id} message={entry.message!} resources={snapshot.resources} assistantIdentity={assistantIdentity} onSpecialist={onSpecialist} hideIdentity={hideReplyIdentity} arrive={entry.message!.id===latestUser?.id&&!restoredMessageIds.current.has(entry.message!.id)}/>)}
       {mode==='activity'&&<ReplyDuration assistantIdentity={assistantIdentity} {...timingProps}/>}
       {mode==='conversation'?<TurnExecutionDetails {...timingProps}
-        sessionId={snapshot.session.id} latest={latestExecutionTurn}
-        latestTaskId={latestInspectorTarget.taskId} canonicalGoalId={canonicalGoalId} compactLiveStatus={compactLiveStatus}
-        assistantIdentity={assistantIdentity} hideIdentity={hideReplyIdentity} showThinkingAvatar={!hasPilotReplyAvatar}
-        presentingReply={presentingReply} hideStatus={hideConversationStatus} hideLive={turn.some(entry=>entry.sre?.task.pilot)}
+        delegated={dispatchOnly} quietGroupRouting={quietGroupRouting} renderUser={requestProcess=>turn.filter(entry=>entry.message?.role==='user').map(entry=><TranscriptMessage
+          key={entry.id} sessionId={snapshot.session.id} message={entry.message!} resources={snapshot.resources} assistantIdentity={assistantIdentity}
+          onSpecialist={onSpecialist} hideIdentity={hideReplyIdentity} requestProcess={requestProcess}
+          arrive={entry.id===latestUser?.id&&!restoredMessageIds.current.has(entry.id)}/>)}
+        assistantIdentity={assistantIdentity} showThinkingAvatar={!hasPilotReplyAvatar}
+        presentingReply={presentingReply} hideStatus={hideDialogueStatus||hideDelegationStatus} hideLive={turn.some(entry=>entry.sre?.task.pilot)}
         processNotices={pilotLive?undefined:notices} details={pilotLive?[]:executionDetails} onInspect={onInspect}
-        footerReportId={footerReport?.id} specialistReplies={specialistReplies} collaboration={collaboration}
+        footerReportId={footerReport?.id} coordinationWorkerId={hideDelegationStatus&&turnDispatchRows.length===1?turnDispatchRows[0]!.worker.id:undefined}
+        replyHeaderId={replyHeaderId&&replyIdentityAnchor(replyHeaderId)} specialistReplies={specialistReplies}
+        collaboration={collaboration} conclusions={conclusions}
       >{replyContent}</TurnExecutionDetails>:replyContent}
       <FileChanges live={turn===currentTurn&&(currentTiming?currentTiming.status==='running':liveConversation)} deferUntilEnd={mode==='conversation'} cards={turn.flatMap(entry => entry.card && (entry.card.type === "diff" || entry.card.type === "operation" && ["write", "edit", "multi_edit", "append", "delete"].includes(entry.card.title || "")) ? [entry.card] : [])} resources={snapshot.resources ?? []} partial={index === 0 && before > 0}/>
       <TaskProgress cards={turn.flatMap(entry => entry.card ? [entry.card] : [])} executionId={snapshot.superagent?.task.executionGoalId??snapshot.superagent?.task.taskId} legacyTurn historical={!liveConversation || (!!snapshot.superagent?.task && !hasCurrentTaskProgress(snapshot.superagent.task.state)) || turn!==(latestUser?currentTurn:turns.at(-1))}/>
@@ -539,7 +616,7 @@ export function AIPending({ session, view, refresh, runId, agentName,sreStep,att
     {p.preview?.resources ? <ImportResourceRows rows={p.preview.resources}/> : p.preview && <div className="ai-diff-columns"><pre>{p.preview.before}</pre><pre>{p.preview.after}</pre></div>}
   </OperationApproval>;
 }
-export function AIControls({ snapshot, refresh, optionsOpen, onCloseOptions, permissionsOpen, permissionAnchor, onClosePermissions }: { snapshot: SessionSnapshot; refresh: () => Promise<unknown>; optionsOpen: boolean; onCloseOptions: () => void; permissionsOpen: boolean; permissionAnchor: RefObject<HTMLButtonElement | null>; onClosePermissions: () => void }) {
+export function AIControls({ snapshot, refresh, optionsOpen, onCloseOptions, permissionsOpen, permissionAnchor, onClosePermissions, hideQuestion = false }: { snapshot: SessionSnapshot; refresh: () => Promise<unknown>; optionsOpen: boolean; onCloseOptions: () => void; permissionsOpen: boolean; permissionAnchor: RefObject<HTMLButtonElement | null>; onClosePermissions: () => void; hideQuestion?: boolean }) {
   const open = optionsOpen;
   const session = snapshot.session.id; const view = snapshot.ai!;
   const [busy, setBusy] = useState(false); const [error, setError] = useState("");
@@ -549,7 +626,7 @@ export function AIControls({ snapshot, refresh, optionsOpen, onCloseOptions, per
   useEffect(() => { let cancelled = false; setOptions({ profile: "core", runtime: "local", asset_ref: "", terminal_id: "", container_id: "", userPrompt: "", contextBudgetMode: "auto", contextWindow: 64000, maxSteps: 500, ...permissionDefaults }); void Promise.all([api.aiOptions(session), api.aiPresets()]).then(([data, list]) => { if (!cancelled) { setOptions({ profile: "core", runtime: "local", asset_ref: "", terminal_id: "", container_id: "", userPrompt: "", contextBudgetMode: "auto", contextWindow: 64000, maxSteps: 500, ...permissionDefaults, ...data }); setPresets(list); } }).catch(error => { if (!cancelled) setError(readableError(error)); }); return () => { cancelled = true; }; }, [session]);
   const work = async (fn: () => Promise<unknown>) => { setBusy(true); setError(""); try { await fn(); await refresh(); } catch (error) { setError(readableError(error)); } finally { setBusy(false); } };
   const selectTarget = (id: string) => { const resource = snapshot.resources.find(r => r.id === id); setOptions({ ...options, asset_ref: id, terminal_id: "", runtime: resource?.kind === "ssh" ? "ssh" : resource?.kind === "docker" ? "container" : "local" }); };
-  return <>{error && <p className="form-error" role="alert">{error}</p>}<PermissionSettings open={permissionsOpen && snapshot.session.workspaceRole!=="role" && snapshot.session.workspaceRole!=="worker"} anchor={permissionAnchor} options={options} error={error} disabled={running} saving={busy} onClose={onClosePermissions} onChange={(key, value) => void work(async () => { const saved = await api.aiOperation<Record<string, unknown>>(session, "configure", {[key]: value}); setOptions(current => ({...current, ...saved})); })}/> {open && <div className="modal-scrim"><section className="ai-options modal" role="dialog" aria-modal="true" aria-label="会话配置"><div className="modal-header"><h2>会话配置</h2><button type="button" onClick={onCloseOptions} aria-label="关闭会话配置">关闭</button></div><ResourceMemory snapshot={snapshot} disabled={busy || running}/><AdoptTerminalPicker snapshot={snapshot} refresh={refresh} disabled={busy || running}/><label>场景<AppSelect value={String(options.profile)} onChange={event => setOptions({ ...options, profile: event.target.value })}><option value="core">通用运维</option><option value="terminal2">当前终端</option><option value="db-query-editor">数据库查询</option></AppSelect></label><label>Shell / 文件目标<AppSelect value={String(options.asset_ref || "")} onChange={event => selectTarget(event.target.value)}><option value="">运行服务的本机</option>{snapshot.resources.filter(r => ["local", "ssh", "docker"].includes(r.kind)).map(resource => <option key={resource.id} value={resource.id}>{resource.name}</option>)}</AppSelect></label>{options.runtime === "container" && <label>容器名称或 ID<input value={String(options.container_id || "")} onChange={event => setOptions({ ...options, container_id: event.target.value })}/></label>}<label>当前终端<AppSelect value={String(options.terminal_id || "")} onChange={event => { const t = snapshot.terminals.find(t => t.id === event.target.value); const r = snapshot.resources.find(r => r.id === t?.resourceId); setOptions({ ...options, terminal_id: event.target.value, ...(r ? { asset_ref: r.id, runtime: r.kind === "ssh" ? "ssh" : "local" } : {}) }); }}><option value="">未选择</option>{snapshot.terminals.filter(t => t.status !== "disconnected").map((t: TerminalSession) => <option value={t.id} key={t.id}>{snapshot.resources.find(r => r.id === t.resourceId)?.name} · 终端 {t.id.slice(0, 8)} · {t.holder === "agent" ? "Agent 持有" : "用户持有"}</option>)}</AppSelect></label><label>提示词预设<AppSelect defaultValue="" onChange={event => { setSelectedPreset(event.target.value); const p = presets.find(p => p.id === event.target.value); if (p) { setOptions({ ...options, userPrompt: p.content }); setPresetTitle(p.title); } }}><option value="">自定义</option>{presets.map(p => <option key={p.id} value={p.id}>{p.title}</option>)}</AppSelect></label><label>附加任务提示词<textarea rows={4} value={String(options.userPrompt || "")} onChange={event => setOptions({ ...options, userPrompt: event.target.value })}/></label><label>预设名称<input value={presetTitle} onChange={event => setPresetTitle(event.target.value)}/></label><label>上下文预算<AppSelect value={String(options.contextBudgetMode || "auto")} onChange={event => setOptions({ ...options, contextBudgetMode: event.target.value })}><option value="auto">自动 · 跟随模型容量</option><option value="manual">手动设置</option></AppSelect></label><div className="ai-option-row"><label>{options.contextBudgetMode === "manual" ? "手动预算（tokens）" : "自动预算（tokens）"}<input type="number" min={2048} max={2000000} disabled={options.contextBudgetMode !== "manual"} value={Number(options.contextWindow)} onChange={event => setOptions({ ...options, contextWindow: Number(event.target.value) })}/></label>{options.agentRuntime!=='typescript'&&<label>工具循环上限<input type="number" min={1} max={500} value={Number(options.maxSteps)} onChange={event => setOptions({ ...options, maxSteps: Number(event.target.value) })}/></label>}</div><div className="ai-option-buttons"><button disabled={busy || running} onClick={() => void work(() => api.aiOperation(session, "configure", options))}>保存会话配置</button><button disabled={busy || !presetTitle || !options.userPrompt} onClick={() => void work(async () => { await api.saveAIPreset({ title: presetTitle, content: String(options.userPrompt) }); setPresets(await api.aiPresets()); })}>保存为预设</button><button disabled={busy || !selectedPreset} onClick={() => void work(async () => { await api.deleteAIPreset(selectedPreset); setSelectedPreset(""); setPresets(await api.aiPresets()); })}>删除所选预设</button><button disabled={busy || running || !view.turns} onClick={() => void work(async () => { await api.aiOperation(session, "extractPreset"); setPresets(await api.aiPresets()); })}>从会话提取预设</button><button disabled={busy || running} onClick={() => void work(() => api.aiOperation(session, "compact"))}>压缩上下文</button><button disabled={busy || running || !view.turns} onClick={() => void work(() => api.aiOperation(session, "rollback"))}>回退一轮模型历史</button><button disabled={busy || running} onClick={() => void work(() => api.aiOperation(session, "undoFile"))}>恢复最近文件变更</button><button disabled={busy || running} onClick={() => void work(() => api.aiOperation(session, "clear"))}>清空模型上下文</button></div><p>自动预算使用已知模型容量的 90%，另预留单次输出；容量未知时使用 64K。压缩只整理模型上下文，历史消息和原始操作记录保留。</p><p>回退历史不会撤销已执行命令。恢复文件前会检查内容是否被其他操作修改。</p></section></div>}{view.question && <AgentQuestion session={session} request={view.question} refresh={refresh}/>} {view.pending && <AIPending attachments={snapshot.messages.flatMap(message=>message.files??[])} session={session} view={view} refresh={refresh}/>}</>;
+  return <>{error && <p className="form-error" role="alert">{error}</p>}<PermissionSettings open={permissionsOpen && snapshot.session.workspaceRole!=="role" && snapshot.session.workspaceRole!=="worker"} anchor={permissionAnchor} options={options} error={error} disabled={running} saving={busy} onClose={onClosePermissions} onChange={(key, value) => void work(async () => { const saved = await api.aiOperation<Record<string, unknown>>(session, "configure", {[key]: value}); setOptions(current => ({...current, ...saved})); })}/> {open && <div className="modal-scrim"><section className="ai-options modal" role="dialog" aria-modal="true" aria-label="会话配置"><div className="modal-header"><h2>会话配置</h2><button type="button" onClick={onCloseOptions} aria-label="关闭会话配置">关闭</button></div><ResourceMemory snapshot={snapshot} disabled={busy || running}/><AdoptTerminalPicker snapshot={snapshot} refresh={refresh} disabled={busy || running}/><label>场景<AppSelect value={String(options.profile)} onChange={event => setOptions({ ...options, profile: event.target.value })}><option value="core">通用运维</option><option value="terminal2">当前终端</option><option value="db-query-editor">数据库查询</option></AppSelect></label><label>Shell / 文件目标<AppSelect value={String(options.asset_ref || "")} onChange={event => selectTarget(event.target.value)}><option value="">运行服务的本机</option>{snapshot.resources.filter(r => ["local", "ssh", "docker"].includes(r.kind)).map(resource => <option key={resource.id} value={resource.id}>{resource.name}</option>)}</AppSelect></label>{options.runtime === "container" && <label>容器名称或 ID<input value={String(options.container_id || "")} onChange={event => setOptions({ ...options, container_id: event.target.value })}/></label>}<label>当前终端<AppSelect value={String(options.terminal_id || "")} onChange={event => { const t = snapshot.terminals.find(t => t.id === event.target.value); const r = snapshot.resources.find(r => r.id === t?.resourceId); setOptions({ ...options, terminal_id: event.target.value, ...(r ? { asset_ref: r.id, runtime: r.kind === "ssh" ? "ssh" : "local" } : {}) }); }}><option value="">未选择</option>{snapshot.terminals.filter(t => t.status !== "disconnected").map((t: TerminalSession) => <option value={t.id} key={t.id}>{snapshot.resources.find(r => r.id === t.resourceId)?.name} · 终端 {t.id.slice(0, 8)} · {t.holder === "agent" ? "Agent 持有" : "用户持有"}</option>)}</AppSelect></label><label>提示词预设<AppSelect defaultValue="" onChange={event => { setSelectedPreset(event.target.value); const p = presets.find(p => p.id === event.target.value); if (p) { setOptions({ ...options, userPrompt: p.content }); setPresetTitle(p.title); } }}><option value="">自定义</option>{presets.map(p => <option key={p.id} value={p.id}>{p.title}</option>)}</AppSelect></label><label>附加任务提示词<textarea rows={4} value={String(options.userPrompt || "")} onChange={event => setOptions({ ...options, userPrompt: event.target.value })}/></label><label>预设名称<input value={presetTitle} onChange={event => setPresetTitle(event.target.value)}/></label><label>上下文预算<AppSelect value={String(options.contextBudgetMode || "auto")} onChange={event => setOptions({ ...options, contextBudgetMode: event.target.value })}><option value="auto">自动 · 跟随模型容量</option><option value="manual">手动设置</option></AppSelect></label><div className="ai-option-row"><label>{options.contextBudgetMode === "manual" ? "手动预算（tokens）" : "自动预算（tokens）"}<input type="number" min={2048} max={2000000} disabled={options.contextBudgetMode !== "manual"} value={Number(options.contextWindow)} onChange={event => setOptions({ ...options, contextWindow: Number(event.target.value) })}/></label>{options.agentRuntime!=='typescript'&&<label>工具循环上限<input type="number" min={1} max={500} value={Number(options.maxSteps)} onChange={event => setOptions({ ...options, maxSteps: Number(event.target.value) })}/></label>}</div><div className="ai-option-buttons"><button disabled={busy || running} onClick={() => void work(() => api.aiOperation(session, "configure", options))}>保存会话配置</button><button disabled={busy || !presetTitle || !options.userPrompt} onClick={() => void work(async () => { await api.saveAIPreset({ title: presetTitle, content: String(options.userPrompt) }); setPresets(await api.aiPresets()); })}>保存为预设</button><button disabled={busy || !selectedPreset} onClick={() => void work(async () => { await api.deleteAIPreset(selectedPreset); setSelectedPreset(""); setPresets(await api.aiPresets()); })}>删除所选预设</button><button disabled={busy || running || !view.turns} onClick={() => void work(async () => { await api.aiOperation(session, "extractPreset"); setPresets(await api.aiPresets()); })}>从会话提取预设</button><button disabled={busy || running} onClick={() => void work(() => api.aiOperation(session, "compact"))}>压缩上下文</button><button disabled={busy || running || !view.turns} onClick={() => void work(() => api.aiOperation(session, "rollback"))}>回退一轮模型历史</button><button disabled={busy || running} onClick={() => void work(() => api.aiOperation(session, "undoFile"))}>恢复最近文件变更</button><button disabled={busy || running} onClick={() => void work(() => api.aiOperation(session, "clear"))}>清空模型上下文</button></div><p>自动预算使用已知模型容量的 90%，另预留单次输出；容量未知时使用 64K。压缩只整理模型上下文，历史消息和原始操作记录保留。</p><p>回退历史不会撤销已执行命令。恢复文件前会检查内容是否被其他操作修改。</p></section></div>}{!hideQuestion && view.question && <AgentQuestion session={session} request={view.question} refresh={refresh}/>} {view.pending && <AIPending attachments={snapshot.messages.flatMap(message=>message.files??[])} session={session} view={view} refresh={refresh}/>}</>;
 }
 
 export function ContextReferencePicker({ snapshot, onAdd }: { snapshot: SessionSnapshot; onAdd: (reference: Record<string, unknown>) => void }) {

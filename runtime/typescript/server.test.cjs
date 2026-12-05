@@ -10,6 +10,7 @@ process.env.LAKE_TS_IMPORT_ONLY = "1";
 const { startLakeServer, previewLegacyMigration, rollbackMigration, sessionArchiveName, legacySessionArchiveName } = require("../../bin/lake-runtime/server.cjs");
 
 function isIndependentWorkerRequest(request){return request.tools?.some(tool=>tool.function?.name==='work_finish')&&!request.tools?.some(tool=>tool.function?.name==='route_work');}
+function isTaskSummaryRequest(request){return request.messages.some(message=>message.role==='system'&&JSON.stringify(message.content).includes("Give the task's outcome"));}
 
 test('the packaged TypeScript version matches the native updater contract without starting a Home',()=>{
  const version=require('node:fs').readFileSync(join(__dirname,'../../VERSION'),'utf8').trim();
@@ -1043,6 +1044,22 @@ function fullAgentReply(request,mode,home){
 }
 
 function superReply(request, mode, home) {
+  const content = (message) => typeof message.content === "string" ? message.content : (message.content ?? []).map((part) => part.text ?? "").join("");
+  if(isTaskSummaryRequest(request)){
+    assert.equal((request.tools??[]).length,0);
+    const {reports}=JSON.parse(content(request.messages.findLast(message=>message.role==='user')));
+    if(mode==='super-single-conclusion'){
+      assert.equal(reports.length,1);
+      assert.match(reports[0].reply,/本次实际文件清单/);
+      return {content:'本次已核对工作区文件清单，具体结果见专员报告。'};
+    }
+    if(mode==='super-joint-contribution'){
+      assert.match(reports[0].reply,/已检查甲目录/);
+      assert.match(reports[1].reply,/已复核乙目录/);
+      return {content:'甲、乙两个目录均已完成本次核对。'};
+    }
+    return {content:reports.map(report=>report.reply).join('\n')};
+  }
   if (mode.startsWith("super-memory-recheck")) {
     if (request.tools.some(tool=>tool.function.name==="route_work")) return hostRetryReply(request,mode.endsWith("predecessor")?"predecessor":"followup",true);
     const plain=m=>typeof m.content==="string"?m.content:(m.content??[]).map(p=>p.text??"").join("");
@@ -1064,7 +1081,6 @@ function superReply(request, mode, home) {
     return hostRetryReply(request, mode.endsWith("predecessor") ? "predecessor" : "followup");
   let names = request.messages.flatMap((message) => (message.tool_calls ?? []).map((call) => call.function.name));
   const exposes = (name) => request.tools?.some((tool) => tool.function?.name === name);
-  const content = (message) => typeof message.content === "string" ? message.content : (message.content ?? []).map((part) => part.text ?? "").join("");
   const call = (name, input, id = name) => ({ tool_calls: [{ index: 0, id, type: "function", function: { name, arguments: JSON.stringify(input) } }] });
   const finish = (summary, id) => {
     const schema = request.tools.find((tool) => tool.function.name === "work_finish")?.function.parameters;
@@ -1083,13 +1099,6 @@ function superReply(request, mode, home) {
     return {content:'已派发给巡检专员。'};
   }
   if (mode === "super-joint-contribution") {
-    if(request.messages.some(message=>message.role==='system'&&content(message).includes('giving the outcome of a joint task'))){
-      assert.equal((request.tools??[]).length,0);
-      const input=request.messages.filter(message=>message.role==='user').map(content).join('\n');
-      assert.match(input,/已检查甲目录/);
-      assert.match(input,/已复核乙目录/);
-      return {content:'甲、乙两个目录均已完成本次核对。'};
-    }
     if (router) {
       const start = request.messages.findLastIndex(m => m.role === "user" && content(m).startsWith("[LAKE ADMITTED HUMAN EVENTS"));
       const event = JSON.parse(content(request.messages[start]).split("\n")[1])[0];
@@ -1730,7 +1739,8 @@ async function startSubagentTask(t, mode, memory = false, legacyMaxSteps = 24, p
 
 async function settledSubagentTask(f) {
   return until(() => f.api(`/api/projects/${f.project.id}/superagent`), (value) =>
-    value.workers.length === 1 && value.workers[0].assignmentState === "parked");
+    value.workers.length === 1 && value.workers[0].assignmentState === "parked" &&
+    !value.conversations?.some(round=>round.kind==='task-summary'&&['queued','summarizing'].includes(round.state)));
 }
 
 function assertNativeRun(run, worker, goal) {
@@ -1743,7 +1753,7 @@ function assertNativeRun(run, worker, goal) {
 }
 
 function childRequests(f) {
-  return f.requests.filter((request) => !request.tools?.some((tool) => ["route_work", "work_finish"].includes(tool.function?.name)));
+  return f.requests.filter((request) => !isTaskSummaryRequest(request)&&!request.tools?.some((tool) => ["route_work", "work_finish"].includes(tool.function?.name)));
 }
 
 function executionRecordBytes(f) {
@@ -2821,6 +2831,27 @@ test("an agent report ends execution without certifying prose or invented eviden
   assert.equal(f.app.store.list("superDeliveries").length,1);
 });
 
+test("one delegated task delivers the specialist report directly without a redundant Lake summary", async t=>{
+ const f=await fixture(t,'super-single-conclusion');
+ const path='/api/projects/'+f.project.id+'/superagent';
+ const {routerSessionId:pilot}=await f.api(path,'POST',{});
+ const session='/api/sessions/'+pilot;
+ await f.api(session+'/messages','POST',{text:'请专员检查当前项目文件。'},202);
+ await until(()=>f.api(path),state=>state.workers.length===1&&state.workers[0].assignmentState==='parked');
+ const done=await until(()=>f.api(session+'/snapshot'),snapshot=>snapshot.messages.some(message=>message.author?.kind==='specialist'));
+ const report=done.messages.find(message=>message.author?.kind==='specialist');
+ const user=done.messages.find(message=>message.role==='user');
+ assert.ok(report&&user);
+ assert.equal(report.replyToMessageId,user.id);
+ assert.equal(done.messages.some(message=>message.jointReport?.kind==='summary'),false);
+ assert.equal(f.app.store.list('superConversations').some(round=>round.kind==='task-summary'),false);
+ assert.equal(f.requests.some(isTaskSummaryRequest),false);
+ await f.restart();
+ const restored=await f.api(session+'/snapshot');
+ assert.equal(restored.messages.some(message=>message.jointReport?.kind==='summary'),false);
+ assert.equal(restored.messages.some(message=>message.id===report.id),true);
+});
+
 test("an incomplete Worker reports its current explanation once without claiming task acceptance", async (t) => {
   const f = await fixture(t, "super-incomplete-report"), project = await f.api(`/api/projects/${f.project.id}/superagent`, "POST", {});
   await f.api(`/api/sessions/${project.routerSessionId}/messages`, "POST", { text: "检查服务器的使用情况。" }, 202);
@@ -3747,7 +3778,7 @@ for (const entrance of ['followup','predecessor']) {
   assert.equal(f.app.store.list('superTaskPredecessors').length,0);
   const plain=m=>typeof m.content==='string'?m.content:(m.content??[]).map(p=>p.text??'').join('');
   const requests=f.requests.slice(offset);
-  const raw=requests.find(r=>r.tools.some(tool=>tool.function.name==='route_work')).messages
+  const raw=requests.find(r=>r.tools?.some(tool=>tool.function.name==='route_work')).messages
     .map(plain).findLast(text=>text.startsWith('[LAKE ADMITTED HUMAN EVENTS'));
   const context=JSON.parse(raw.split('[CURRENT CONVERSATION WORKING SET]\n')[1]);
   assert.equal(context.focus[0].task.id,taskId);
@@ -4149,7 +4180,7 @@ test('Pilot saves a random role model and real native Worker requests keep it af
   const state=await until(()=>f.api(`/api/projects/${f.project.id}/superagent`),s=>s.workers.length===attempt&&s.workers.every(w=>w.task.state==='completed'));
   await f.app.agents.wait(project.routerSessionId);
   const requests=f.requests.slice(before).filter(isIndependentWorkerRequest);assert.ok(requests.length);assert.ok(requests.every(request=>request.model===actualModel.name));
-  assert.ok(f.requests.slice(before).filter(request=>request.tools.some(tool=>tool.function.name==='route_work')).every(request=>request.model===other.name));
+  assert.ok(f.requests.slice(before).filter(request=>request.tools?.some(tool=>tool.function.name==='route_work')).every(request=>request.model===other.name));
   assert.equal(JSON.stringify(f.app.store.require('superRoles',role.id).execution),saved);
   assert.ok(state.workers.every(worker=>JSON.stringify(worker.execution.backend)===saved));
   assert.deepEqual(f.app.store.modelSelection(),{providerId:provider.id,modelId:other.id});
@@ -4177,12 +4208,12 @@ test('default resource delegation creates a missing specialist and reuses its st
  for(const row of done.workers){assert.notEqual(row.sessionId,project.routerSessionId);assert.equal(row.task.acceptanceState,"not_evaluated");assert.equal(row.task.reportedOutcome,"completed");}
  assert.equal(f.app.store.list('superAcceptance').length,0);
  assert.ok(f.app.store.list('superWorkers').every(w=>!w.inline));
- const routerRequests=f.requests.filter(r=>r.tools.some(t=>t.function.name==='route_work'));
+ const routerRequests=f.requests.filter(r=>r.tools?.some(t=>t.function.name==='route_work'));
  const contexts=routerRequests.map(r=>r.messages.findLast(m=>typeof m.content==='string'&&m.content.startsWith('[LAKE ADMITTED HUMAN EVENTS'))?.content)
    .filter(Boolean).map(raw=>JSON.parse(raw.split('[CURRENT CONVERSATION WORKING SET]\n')[1]));
  assert.ok(contexts.some(c=>!c.specialists.items.length));assert.ok(contexts.some(c=>c.specialists.items.length===1));
  assert.ok(contexts.every(c=>c.coordinationPolicy.resourceWork==='delegate_by_default'));
- assert.ok(f.requests.every(r=>!r.tools.some(t=>['work_begin','work_update'].includes(t.function.name))));
+ assert.ok(f.requests.every(r=>!r.tools?.some(t=>['work_begin','work_update'].includes(t.function.name))));
  assert.equal(f.app.store.list('superOperations').filter(o=>o.tool==='Bash'&&o.status==='succeeded').length,2);
 });
 test('Pilot executes native Bash on the current local resource with an empty automatic catalog snapshot', {skip:process.platform!=='darwin'},async t=>{
@@ -4923,6 +4954,36 @@ for(const legacy of [false,true])test(`direct ACP Worker ${legacy?'legacy cumula
  assert.equal(page.entries.find(entry=>entry.reply?.state==='settled').message.text,report,'work_finish remains the frozen task report authority');
 });
 
+test('external ACP Worker live tool events update island workerActivity through LakeAgents',{timeout:30000},async t=>{
+ const {f,path,project,channel,body}=await specialistAssignmentFixture(t,{},'super-acp-public-text-finish-gate');
+ await f.enableCodexFixture();
+ await f.api(path+'/external-agents/codex','PUT',{enabled:true,expectedRevision:0});
+ await f.api(path+'/external-agents/codex/probe','POST',{});
+ const receipt=await f.api(`/api/sessions/${channel.sessionId}/messages`,'POST',body,202);
+ const readWorker=async()=>(await f.api(path+'/superagent')).workers.find(item=>item.sessionId===receipt.assignment.sessionId);
+ await until(readWorker,worker=>worker?.task.state==='completed');
+ const run=f.app.store.list('acpRuns')[0],routerCursor=f.app.store.cursor(project.routerSessionId);
+ // Drive an in-flight tool start/finish directly against the live bundled LakeAgents.
+ const liveWorker=f.app.store.require('superWorkers',receipt.assignment.workerId),goal=f.app.store.require('superGoals',liveWorker.taskId);
+ f.app.store.put('superGoals',goal.id,{...goal,status:'running'});
+ const emit=(ev)=>{run.events.push(ev);f.app.agents.externalEvent(liveWorker.sessionId,run,ev);};
+ emit({sequence:901,kind:'tool',callId:'live-host',title:'TodoWrite',status:'running',at:new Date().toISOString(),toolSource:'lake-bridge'});
+ assert.equal((await readWorker()).activity?.label,'正在分析');
+ emit({sequence:902,kind:'tool',callId:'live-inspect',title:'inspect_host',displayKind:'integration',status:'running',at:new Date().toISOString(),toolSource:'lake-bridge'});
+ let current=(await readWorker()).activity;
+ assert.equal(current?.phase,'tool');assert.equal(current?.toolName,'inspect_host');assert.equal(current?.label,'正在读取服务器指标');
+ assert.ok(f.app.store.events(project.routerSessionId,routerCursor).some(ev=>ev.type==='specialist'));
+ emit({sequence:903,kind:'tool_update',callId:'live-inspect',title:'inspect_host',displayKind:'integration',status:'completed',at:new Date().toISOString(),toolSource:'lake-bridge'});
+ emit({sequence:904,kind:'tool',callId:'live-bash',title:'Bash',displayKind:'command',status:'running',at:new Date().toISOString(),toolSource:'lake-bridge'});
+ current=(await readWorker()).activity;
+ assert.equal(current?.phase,'tool');assert.equal(current?.toolName,'Bash');assert.equal(current?.label,'正在执行命令');
+ emit({sequence:905,kind:'tool_update',callId:'live-bash',title:'Bash',displayKind:'command',status:'completed',at:new Date().toISOString(),toolSource:'lake-bridge'});
+ assert.equal((await readWorker()).activity?.label,'正在分析');
+ f.app.store.put('superGoals',goal.id,goal);
+ await writeFile(join(f.home,'release-specialist-finish'),'');
+ await f.app.agents.wait(receipt.assignment.sessionId);
+});
+
 test('Pilot report handoff spans work_finish, Codex settlement and durable chat delivery',{timeout:30000},async t=>{
  const {f,path,project,channel,body}=await specialistAssignmentFixture(t,{},'super-acp-public-text-finish-gate');
  await f.enableCodexFixture();
@@ -5212,4 +5273,31 @@ for(const automatic of [true,false])test(`Pilot explicitly tests and binds a sav
  const binding=(await f.api(`/api/projects/${f.project.id}/security/mcp-bindings`)).bindings.find(b=>b.ServerID===server.id);assert.equal(binding.Enabled,true);assert.deepEqual(binding.ToolNames,['count_documents']);
  assert.ok(!JSON.stringify(f.requests).includes('synthetic-mcp-token'));assert.equal(f.app.store.list('superGoals').length,0);assert.equal(f.app.store.list('superOperations').length,0);
  const records=f.app.store.list('pilotConfigMutations');await f.restart();assert.deepEqual(f.app.store.list('pilotConfigMutations'),records);assert.equal(mcp.requests.filter(r=>r.rpc.method==='initialize').length,1,'restart does not reconnect automatically');
+});
+
+
+test('redactLive withholds ambiguous trailing secret/PEM prefixes without flashing [REDACTED] mid-stream', async t => {
+ const f = await fixture(t);
+ f.app.agents.registerSecret('sk-test-secret-9999');
+ const streamChecks = [
+  ['2026', '2026'],
+  ['2026-', '2026'],
+  ['2026-12-04', '2026-12-04'],
+  ['2026-12-04 ok', '2026-12-04 ok'],
+  ['2026-12-04 ok s', '2026-12-04 ok '],
+  ['2026-12-04 ok status', '2026-12-04 ok statu'],
+  ['2026-12-04 ok status good', '2026-12-04 ok status good'],
+ ];
+ let prev = '';
+ for (const [chunk, expected] of streamChecks) {
+  const actual = f.app.agents.redactLive(chunk);
+  assert.equal(actual, expected);
+  assert.equal(actual.includes('[REDACTED]'), false);
+  assert.equal(actual.startsWith(prev), true);
+  prev = actual;
+ }
+ assert.equal(f.app.agents.redactLive('leak=sk-test-sec'), 'leak=');
+ assert.equal(f.app.agents.redactLive('leak=sk-test-secret-9999 done'), 'leak=[REDACTED] done');
+ assert.equal(f.app.agents.redactLive('key=-----BEGIN RSA '), 'key=');
+ assert.equal(f.app.agents.redactLive('key=-----BEGIN PRIVATE KEY-----\nabc'), 'key=[PRIVATE KEY REDACTED]');
 });

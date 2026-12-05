@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import {createElement} from 'react';
+import {Children,createElement,isValidElement} from 'react';
 import {renderToStaticMarkup} from 'react-dom/server';
 import type {AICard,AIView,ReplyTiming,SessionSnapshot,SpecialistChannelInfo,SuperWorker,SuperWorkspace} from '../../shared/contracts';
 import {ReplyDuration,type ReplyDurationProps} from '../src/ReplyDuration';
@@ -112,22 +112,36 @@ function specialistRow(){
  row.author.avatarId='owl';return row;
 }
 
-test('Pilot shows animal-specific thinking text under its original identity, then public output replaces only that text',t=>{
+test('Pilot begins with the specialist task title and displays public prose in the same slot',t=>{
  t.mock.method(Date,'now',()=>now);
  const row=specialistRow();
  const snapshot={session:{id:'worker',projectId:'project'},superagent:{roleId:row.worker.roleId,task:row.worker.task},cursor:1,ai:view({rootTurnId:'root'})} as SessionSnapshot;
  const html=(available=true)=>renderToStaticMarkup(createElement(PilotSpecialistReplyView,{row,snapshot,available}));
  const thinking=html();
- assert.match(thinking.replace(/<[^>]*>/g,''),/正在歪头推敲中/);
+ assert.match(thinking,/pilot-specialist-opening-stage/);
+ assert.ok(thinking.replace(/<[^>]*>/g,'').includes('核对当前状态'));
+ assert.match(thinking,/class="specialist-reply-cursor"/);
  assert.match(thinking,/data-live-motion="active"/);
- assert.equal((thinking.match(/data-live-glow="active"/g)??[]).length,2,'only the original name and thinking text opt in to the soft glow');
- assert.equal((thinking.match(/role="status"/g)??[]).length,1);
- assert.doesNotMatch(thinking,/animal-thinking-bubble|animal-thinking-character|turn-activity-mark|status-text--active/);
- assert.match(renderToStaticMarkup(createElement(PilotSpecialistReplyView,{row})).replace(/<[^>]*>/g,''),/正在歪头推敲中/,'the exact dispatched worker has feedback before the first model packet');
- for(const phase of ['queued','tool','waiting_approval','waiting_input','waiting_external'] as const){row.activity.phase=phase;assert.match(html(),/reply-process-status/,phase);assert.doesNotMatch(html(),/animal-thinking-bubble|pilot-specialist-thinking-label/,phase);}
- row.activity.phase='thinking';assert.doesNotMatch(html(false),/animal-thinking-bubble|pilot-specialist-thinking-label|data-live-glow="active"/);assert.match(html(false),/正在重连/);
+ assert.equal((thinking.match(/data-live-glow="active"/g)??[]).length,1,'only the original name opts in to the soft glow');
+ assert.doesNotMatch(thinking,/role="status"|正在歪头推敲中|正在分析|animal-thinking-bubble|animal-thinking-character|turn-activity-mark|status-text--active/);
+ const first=renderToStaticMarkup(createElement(PilotSpecialistReplyView,{row}));
+ assert.match(first,/pilot-specialist-opening-stage/);
+ assert.ok(first.replace(/<[^>]*>/g,'').includes('核对当前状态'),'the dispatched task is visible before the first model packet');
+ assert.match(first,/class="specialist-reply-cursor"/);
+ assert.doesNotMatch(first,/reply-process-status|正在分析/);
+ row.activity.phase='tool';
+ assert.doesNotMatch(html(),/reply-process-status|正在分析/);
+ for(const [phase,label] of [['queued','等待开始'],['waiting_approval','等待确认'],['waiting_input','等待你补充信息'],['waiting_external','等待外部结果']] as const){
+  row.activity={...row.activity,phase,label};
+  const waiting=html();
+  assert.match(waiting,new RegExp(label),phase);
+  assert.match(waiting,/role="status"/,phase);
+  assert.doesNotMatch(waiting,/animal-thinking-bubble|pilot-specialist-thinking-label/,phase);
+ }
+ row.activity={...row.activity,phase:'thinking',label:'正在分析'};
+ assert.doesNotMatch(html(false),/animal-thinking-bubble|pilot-specialist-thinking-label|data-live-glow="active"/);assert.match(html(false),/正在重连/);
  snapshot.ai!.cards=[{id:'compact',type:'compaction',status:'running',at}];
- assert.doesNotMatch(html(),/animal-thinking-bubble|pilot-specialist-thinking-label/);assert.match(html(),/正在压缩上下文/);
+ assert.doesNotMatch(html(),/animal-thinking-bubble|pilot-specialist-thinking-label|reply-process-status|正在压缩上下文/);
  snapshot.ai!.cards=[{id:'reply',type:'message',status:'running',content:'这是本次检查结果。',at,data:{root_turn_id:'root'}}];
  assert.match(html().replace(/<[^>]*>/g,''),/这是本次检查结果(?!。)/);assert.doesNotMatch(html(),/animal-thinking-bubble|pilot-specialist-thinking-label|turn-activity-mark|正在生成回复/);
  assert.match(html(),/class="specialist-reply-cursor"/);
@@ -136,22 +150,25 @@ test('Pilot shows animal-specific thinking text under its original identity, the
  assert.equal(identity(html()),identity(thinking),'the identity keeps its author and motion when the prose appears');
 });
 
-test('Pilot thinking copy follows the exact original avatar for explicit IDs, project roles and duplicate names',()=>{
+test('Pilot preserves the exact avatar and task title for explicit IDs and duplicate role names',()=>{
  const channels=[channel('role-a','turtle'),channel('role-b','owl')];
  const renderThinking=(roleId:string,avatarId?:'otter',visible=true)=>{
   const row=specialistRow();row.author={...row.author,roleId,avatarId};
   return renderToStaticMarkup(createElement(SpecialistAvatarProvider,{channels,children:createElement(PilotSpecialistReplyView,{row,visible,onSpecialist(){}})}));
  };
- for(const [roleId,avatarId,animal,label] of [['role-a',undefined,'turtle','正在慢慢推演中'],['role-b',undefined,'owl','正在歪头推敲中'],['role-a','otter','otter','正在搓爪琢磨中']] as const){
+ for(const [roleId,avatarId,animal] of [['role-a',undefined,'turtle'],['role-b',undefined,'owl'],['role-a','otter','otter']] as const){
   const html=renderThinking(roleId,avatarId);
-  assert.ok(html.replace(/<[^>]*>/g,'').includes(label));assert.ok(html.includes(`data-avatar="${animal}"`));
+  assert.ok(html.includes(`data-avatar="${animal}"`));
+  assert.match(html,/pilot-specialist-opening-stage/);
+  assert.ok(html.replace(/<[^>]*>/g,'').includes('核对当前状态'));
+  assert.match(html,/class="specialist-reply-cursor"/);
   assert.equal((html.match(/class="response-avatar"/g)??[]).length,1);
-  assert.equal((html.match(/role="status"/g)??[]).length,1);
+  assert.doesNotMatch(html,/role="status"|pilot-specialist-thinking-label/);
   assert.match(html,/<button type="button" class="response-author"/);
   assert.doesNotMatch(html,/animal-thinking-bubble|animal-thinking-character|turn-activity-mark|status-text--active/);
  }
  const hidden=renderThinking('role-a','otter',false);
- assert.match(hidden,/data-live-motion="still"/);assert.doesNotMatch(hidden,/data-live-(?:motion|glow)="active"/);assert.match(hidden.replace(/<[^>]*>/g,''),/正在搓爪琢磨中/,'hidden pages pause both effects without deleting the real state');
+ assert.match(hidden,/data-live-motion="still"/);assert.doesNotMatch(hidden,/data-live-(?:motion|glow)="active"|class="specialist-reply-cursor"/);assert.match(hidden,/核对当前状态/);
 });
 
 test('Pilot public prose keeps its original specialist entry and execution logo outside any bubble',()=>{
@@ -183,7 +200,8 @@ test('Pilot public prose keeps its original specialist entry and execution logo 
 test('the original identity retains its native button and exact specialist navigation target',()=>{
  const row=specialistRow();let selected:typeof row.author|undefined;
  const identity=ReplyIdentity({identity:{name:'Pilot',pilot:true},author:row.author,onSpecialist:author=>{selected=author;}})!;
- const button=identity.props.children;
+ const [button]=Children.toArray(identity.props.children);
+ assert.ok(isValidElement<{type:string;disabled?:boolean;tabIndex?:number;onClick:()=>void}>(button));
  assert.equal(button.type,'button');assert.equal(button.props.type,'button');
  assert.equal(button.props.disabled,undefined);assert.equal(button.props.tabIndex,undefined,'native keyboard activation stays enabled');
  button.props.onClick();

@@ -5,8 +5,9 @@ import { isExternalAgentId, isExternalToolProgress } from "../../web-agent/share
 export function browserToolActivity(items: readonly CodexActivityItem[], redact: (text: string) => string): CodexActivityItem[] {
   return items.map(item => {
     if (item.kind === "text") return { id: item.id, kind: item.kind, text: redact(item.text) };
-    const { id, kind, status, at, endedAt, createdTask, taskState } = item;
+    const { id, kind, status, at, endedAt, createdTask, taskState, displayTarget } = item;
     return { id, kind, status, at, endedAt, createdTask, taskState,
+      ...(displayTarget === "desktop" && { displayTarget }),
       text: item.kind === "command" ? "执行命令" : redact(item.text).slice(0, 240) };
   });
 }

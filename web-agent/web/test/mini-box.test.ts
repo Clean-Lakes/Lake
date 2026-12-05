@@ -6,7 +6,7 @@ import type {TerminalEntry,TerminalHistory} from '../../shared/contracts';
 import {miniHostCommands,hasMultipleMiniResources,miniCanStop,miniControlActive,miniEntries,miniTarget,type MiniBoxScope} from '../src/miniBoxModel';
 import {MiniBoxCompletionNotice} from '../src/MiniBox';
 import {ThinkingTimeline} from '../src/ThinkingTimeline';
-import {ExecutionDetailsOpen} from '../src/TurnExecutionDetails';
+import {ExecutionDetailsOpen} from '../src/InlineExecutionRecords';
 import {miniRecordedEntry,miniReadableOutput,miniPreview,miniPreviewRows} from '../src/miniBoxPreview';
 
 const at='2026-10-24T10:00:00Z';

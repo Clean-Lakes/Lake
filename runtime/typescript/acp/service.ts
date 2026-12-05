@@ -7,7 +7,7 @@ import { LakeStore,HttpError,id,now } from '../store';
 import { digest } from '../tasks';
 import {TaskDeadlineReached,watchTaskDeadline} from '../task-deadline';
 import type {AgentActivity,AgentConnection,AgentLaunch,ObserveAgentModel,ScopedHttpMcp,ScopedStdioMcp} from './client';
-import {codexChecklistChanges,codexToolDetail,commandLimit,outputLine,readCodexChecklist,type CodexDetail} from './codex-activity';
+import {codexChecklistChanges,codexToolDetail,commandLimit,outputLine,publicSpecialistChecklist,readCodexChecklist,type CodexDetail} from './codex-activity';
 import {CodexAppServer} from './codex-app-server';
 import {ClaudeCode,claudeLocalAccount,discoverClaudeModels} from './claude-code';
 import {Antigravity,antigravityLoginRequired} from './antigravity';
@@ -518,7 +518,8 @@ export class LakeExternalAgents {
         const limit=prose?32768:key==='detail'&&value.displayKind==='command'?commandLimit:512;
         return [key,this.redact(item,prose).slice(0,limit)];
       }));
-      const entry:ExternalEvent={...value,...clean,sequence:run.events.length+1,at:now()};eventBytes+=Buffer.byteLength(JSON.stringify(entry));
+      const steps=value.steps?.map(step=>({...step,title:this.redact(step.title).slice(0,240)}));
+      const entry:ExternalEvent={...value,...clean,...(steps&&{steps}),sequence:run.events.length+1,at:now()};eventBytes+=Buffer.byteLength(JSON.stringify(entry));
       if(eventBytes<=16*1024*1024&&run.events.length<2048)run.events.push(entry);
       else if(!controller.signal.aborted)controller.abort(new Error('外部 Agent 过程输出达到本次上限'));
       persist();actor.event(run,entry);
@@ -526,11 +527,12 @@ export class LakeExternalAgents {
     const tools=actor.tools.filter(tool=>(!externalControlTools.has(tool.metadata.name)||actor.purpose==='worker'&&['Agent','Task','TaskOutput','TaskStop','SendMessage'].includes(tool.metadata.name))&&
       (actor.purpose==='worker'||!['work_begin','work_update','work_finish','work_wait','ask_user_question','recall_memory','recall_task_context'].includes(tool.metadata.name)));
     const activePrompt=()=>{guard();if(run.state!=='running'||!['dispatching','sent'].includes(run.dispatchPhase))throw new HttpError(409,'当前没有可执行工具的外部 prompt');};
-    const bridgeActivity=agentId!=='codex'&&run.purpose==='worker'&&!!run.rootTurnId&&!run.childSessionId&&!run.agentRunId;
+    const rootWorker=run.purpose==='worker'&&!!run.rootTurnId&&!run.childSessionId&&!run.agentRunId;
+    const bridgeActivity=agentId!=='codex'&&rootWorker;
     const invoke=async(name:string,input:unknown,callId:string)=>{
       activePrompt();
       if(!tools.some(tool=>tool.metadata.name===name))throw new HttpError(403,'外部执行不能调用此工具');
-      const checklistWrite=bridgeActivity&&name==='TodoWrite';
+      const checklistWrite=rootWorker&&name==='TodoWrite';
       const detail=bridgeActivity&&!checklistWrite?codexToolDetail({type:'mcpToolCall',server:'lake',tool:name,arguments:input},this.redact):undefined;
       const recorded=bridgeActivity&&(detail||checklistWrite||name==='work_finish');
       const tool={callId,title:name,toolSource:'lake-bridge' as const,...detail};
@@ -552,6 +554,7 @@ export class LakeExternalAgents {
           const saved=result as {oldTodos?:unknown;todos?:unknown}|undefined;
           const before=readCodexChecklist(saved?.oldTodos,'content');
           const after=readCodexChecklist(saved?.todos,'content');
+          if(after)event({kind:'steps',stepSource:'checklist',steps:publicSpecialistChecklist(after)});
           if(before&&after)changes=codexChecklistChanges(before,after);
         }
         if(detail?.displayKind==='command'&&!detail.suppressOutput){
@@ -600,6 +603,9 @@ export class LakeExternalAgents {
             displayKind:update.displayKind,detail:this.redact(update.detail??'').slice(0,update.displayKind==='command'?commandLimit:512),preview:this.redact(update.preview,true).slice(0,200),sequence:run.events.length,at:now()});
         }
         else if(update.kind==='text')event({kind:'text',...(profile.id==='codex'?text.snapshot(update.text,update.messageId,update.messageText):text.replace(update.messageId,update.messageText))});
+        else if(update.kind==='steps'){
+          if(rootWorker)event({kind:'steps',stepSource:update.source,steps:update.steps});
+        }
         else if(actor.purpose==='worker'&&!actor.childSessionId&&!actor.agentRunId)event(update);
         else event({kind:update.kind,callId:update.callId,title:update.title,status:update.status});
       };

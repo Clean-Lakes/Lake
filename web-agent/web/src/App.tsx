@@ -22,11 +22,12 @@ import {useMenuMotion} from './useMenuMotion';
 import {WorkbenchIsland,useWideWorkbench,type WorkbenchIslandHeaderControls} from './WorkbenchIsland';
 import {ConversationComposer,ConversationDock,ConversationHeader,ConversationPane,ConversationSendButton} from './ConversationView';
 import {LakeIslandCompactLive,LakeIslandDrawer} from './LakeIslandDrawer';
+import {deriveLakeIslandPresentation,resolveIslandQuestionTarget} from './lakeIslandStage';
 import {useInspectorWindow} from './inspectorWindow';
-import {inspectorExitMs,retainConversation,SessionInspectorProvider,useSessionInspector,type PilotProcessTarget,type ReplyProcessSources} from './SessionInspectorContext';
-import {ReplyProcessSelect,SessionInspector} from './SessionInspector';
+import {inspectorExitMs,retainConversation,SessionInspectorProvider,useSessionInspector} from './SessionInspectorContext';
+import {SessionInspector} from './SessionInspector';
 import {inspectorWorker,latestInspectorSelection} from './sessionInspectorModel';
-import {applySpecialistInspectionText,InspectionRequestGuard,matchesSpecialistInspection,selectedRoleInspection,snapshotInspectionTarget,specialistInspectionWorker,watchSpecialistExecution,workerInspectionTarget,type SpecialistInspectionTarget} from './specialistInspection';
+import {applySpecialistInspectionText,InspectionRequestGuard,matchesSpecialistInspection,selectedRoleInspection,snapshotInspectionTarget,watchSpecialistExecution,workerInspectionTarget,type SpecialistInspectionTarget} from './specialistInspection';
 import {ServiceResourceFields} from "./ServiceResourceFields";
 import {ServiceConfigEdit} from "./ServiceConfigEdit";
 import {GrafanaResourceWebhook} from "./GrafanaEventSource";
@@ -87,7 +88,7 @@ import {useComposerFileDrop} from './useComposerFileDrop';
 import {JumpServerSettings, JumpServerAccounts} from "./JumpServerSettings";
 import { ResourceImport } from "./ResourceImport";
 import { SSHResourceFields, emptySSH } from "./SSHResourceFields";
-import type { PilotTaskReference,SSHConnectionInput,SuperWorker,SpecialistChannelInfo,SpecialistChannelPage,SpecialistReplyAuthor } from "../../shared/contracts";
+import type { PilotTaskReference,SSHConnectionInput,SuperWorker,SpecialistChannelInfo,SpecialistChannelPage } from "../../shared/contracts";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type FormEvent } from "react";
 import type {
   Action,
@@ -124,7 +125,7 @@ import { reusableResourceTerminal, onlineTerminalOptions, panelTerminalSessions,
 import { ResourceTree } from "./ResourceTree";
 import { WorkspaceSearch } from "./WorkspaceSearch";
 import { ResourceTerminalMenu } from "./ResourceTerminalMenu";
-import { defaultWorkspaceSession, initialSidebarProject, initialWorkspaceSelection, isUserWorkspaceSession } from "./sidebarState";
+import { defaultGroupOrWorkspaceSession, defaultWorkspaceSession, initialSidebarProject, initialWorkspaceSelection, isUserWorkspaceSession } from "./sidebarState";
 import {savedWorkspaceProject,saveWorkspaceProject} from './workspaceProjectPreference';
 import {SessionNavigation} from "./SessionNavigation";
 import {sortSessionNavigation} from "./sessionNavigationModel";
@@ -181,6 +182,13 @@ function timelineItems(snapshot: SessionSnapshot): TimelineItem[] {
   ].sort((a, b) => a.at.localeCompare(b.at) || a.id.localeCompare(b.id));
 }
 
+type ConversationSnapshot = SessionSnapshot & {serverSnapshotCursor?: number};
+
+function hydrateConversation(previous: ConversationSnapshot | null, next: SessionSnapshot): ConversationSnapshot {
+  const hydrated: ConversationSnapshot = {...next, serverSnapshotCursor: next.cursor};
+  return acceptSnapshot(previous, hydrated);
+}
+
 function AppContent() {
   const inspector=useSessionInspector()!;
   const wideWorkbench=useWideWorkbench();
@@ -210,7 +218,7 @@ function AppContent() {
   }
   const settingsNavigation=useRef<SettingsNavigationHandle>(null);
   const [workspaceUpdateUnread,setWorkspaceUpdateUnread]=useState(false);
-  const [snapshot, setSnapshot] = useState<SessionSnapshot | null>(null);
+  const [snapshot, setSnapshot] = useState<ConversationSnapshot | null>(null);
   const liveSnapshot=useRef(snapshot);liveSnapshot.current=snapshot;
   const [sessionError, setSessionError] = useState("");
   const [sessionReload, setSessionReload] = useState(0);
@@ -223,7 +231,7 @@ function AppContent() {
   // Child layout effects run before the parent's passive session-ref update.
   // Bind readiness to the rendered route so revisiting a cached channel can reveal.
   const updateRoleContentReady=useCallback((id:string,ready:boolean)=>{if(route.sessionId===id)setRoleContentReady(ready?id:null);},[route.sessionId]);
-  const snapshotCache = useRef(new Map<string, SessionSnapshot>());
+  const snapshotCache = useRef(new Map<string, ConversationSnapshot>());
   const sidebarPilotButton = useRef<HTMLButtonElement|null>(null);
   useLayoutEffect(() => {
     if (!snapshot) return;
@@ -596,6 +604,38 @@ function AppContent() {
     window.addEventListener('lake-open-updates',openUpdates);
     return ()=>window.removeEventListener('lake-open-updates',openUpdates);
   },[openWorkbenchPage]);
+  const projectShortcutRef=useRef({
+    disabled:false,
+    overlayOpen:false,
+    open:()=>{},
+    close:()=>{},
+  });
+  projectShortcutRef.current={
+    disabled:authRequired||booting||!catalog||firstRun,
+    overlayOpen:Boolean(memoryProject||bulkConfirmation||navigationDelete||dialog),
+    open:()=>openWorkbenchPage('workspace'),
+    close:closeWorkbenchConsole,
+  };
+  useEffect(()=>{
+    const shortcut=(event:KeyboardEvent)=>{
+      if(event.altKey||event.shiftKey||event.isComposing||event.repeat)return;
+      const command=/Mac/.test(navigator.platform)?event.metaKey&&!event.ctrlKey:event.ctrlKey&&!event.metaKey;
+      if(!command||event.key.toLowerCase()!=='p')return;
+      const current=projectShortcutRef.current;
+      if(current.disabled)return;
+      if(routeRef.current.view==='workspace'){
+        if(current.overlayOpen)return;
+        event.preventDefault();
+        current.close();
+        return;
+      }
+      if(document.querySelector('dialog[open],[role="dialog"]:not(dialog),.modal-scrim'))return;
+      event.preventDefault();
+      current.open();
+    };
+    window.addEventListener('keydown',shortcut);
+    return ()=>window.removeEventListener('keydown',shortcut);
+  },[]);
   const isPlansPage=(route.view==='plans'||route.returnView==='plans')&&!route.resourceId&&!!route.sessionId&&!!catalog?.sessions.some(session=>session.id===route.sessionId&&(isUserWorkspaceSession(session)||session.workspaceRole==='group'));
   const openSessionPlans=useCallback((targetSession:string)=>{
     const box=conversationRef.current;
@@ -626,6 +666,7 @@ function AppContent() {
     let textFrame:number|null=null;
     let textEvents:SessionEvent[]=[];
     let requestedReplyRoot:string|undefined;
+    let pilotRoutingCursor=0;
     let terminalRefreshTimer: ReturnType<typeof setTimeout> | null = null;
     let pollTimer: ReturnType<typeof setInterval> | null = null;
     const requests = new AbortController();
@@ -649,7 +690,7 @@ function AppContent() {
       try {
         const fresh = await fetchSnapshot();
         if (disposed || activeSession.current !== sessionId) return;
-        setSnapshot(current=>acceptSnapshot(current,fresh));
+        setSnapshot(current=>hydrateConversation(current,fresh));
         streamCursor.current = Math.max(streamCursor.current, fresh.cursor);
         setCatalog(current => current ? {
           ...current,
@@ -682,13 +723,19 @@ function AppContent() {
         streamCursor.current = event.seq;
         // The workspace stream owns the queue/attendance view. Only an actual
         // reply should invalidate the Pilot transcript.
-        const role=liveSnapshot.current?.session.workspaceRole;
-        if (event.type === "specialist" && event.conversationProgress && (role==='router'||role==='group')) return;
+        const current=liveSnapshot.current;
+        const role=current?.session.workspaceRole;
+        if(event.type==='specialist'&&event.conversationProgress&&(role==='router'||role==='group'))return;
+        if(event.pilotRoutingResult)pilotRoutingCursor=event.seq;
         if(event.conversationMode==='plan'||event.conversationMode==='default'){
           setSnapshot(current=>applyConversationMode(current,sessionId,{mode:event.conversationMode!,cursor:event.seq}));
           return;
         }
-        if(event.textUpdate&&applyLiveText(liveSnapshot.current,event)){
+        const text=event.textUpdate;
+        // A routing result can change which prose belongs in the transcript.
+        // Only a full snapshot carries the receipt, even if local deltas advance the cursor.
+        const awaitingRoutingResult=(current?.serverSnapshotCursor??0)<pilotRoutingCursor;
+        if(text&&!awaitingRoutingResult&&applyLiveText(current,event)){
           textEvents.push(event);
           if(textFrame===null)textFrame=requestAnimationFrame(()=>{
             textFrame=null;
@@ -698,7 +745,6 @@ function AppContent() {
           });
           return;
         }
-        const text=event.textUpdate;
         if(text?.target==='card'&&text.cardType==='message'&&text.rootTurnId&&text.rootTurnId!==requestedReplyRoot&&
           text.rootTurnId!==liveSnapshot.current?.ai?.rootTurnId&&typeof text.content==='string'&&text.content.trim()){
           // A fast first packet can arrive before the snapshot for its new root.
@@ -715,10 +761,11 @@ function AppContent() {
         }, 32);
         // Bound snapshot traffic without postponing every update until a
         // continuous token stream finally goes quiet.
+        const delay = event.type === "message" ? 16 : event.type === "terminal" ? 250 : 180;
         if (!refreshTimer) refreshTimer = setTimeout(() => {
           refreshTimer = null;
           void refresh();
-        }, event.type === "terminal" ? 250 : 180);
+        }, delay);
       } catch { /* Keep the current snapshot if an unrelated SSE frame arrives. */ }
     };
     const stopPolling = () => { if (pollTimer) clearInterval(pollTimer); pollTimer = null; };
@@ -770,7 +817,7 @@ function AppContent() {
       try {
         const first = await fetchSnapshot();
         if (disposed || activeSession.current !== sessionId) return;
-        setSnapshot(current=>acceptSnapshot(current,first));
+        setSnapshot(current=>hydrateConversation(current,first));
         setSessionError("");
         streamCursor.current = first.cursor;
         setCatalog(current => current ? { ...current, sessions: current.sessions.map(session => session.id === first.session.id ? first.session : session) } : current);
@@ -905,7 +952,7 @@ function AppContent() {
   const currentSessionPresentation = selectedSession ? workGoalPresentation(activeSnapshot)??sreSessionPresentation(selectedSession,activeSnapshot?.sre?.tasks,activeSnapshot?.ai?.turnStartedAt) : {};
   const currentSessionStatus = currentSessionPresentation.status ?? selectedSession?.status;
   const selectedResource = catalog?.resources.find(item => item.id === route.resourceId);
-  useEffect(()=>{inspector.reset();},[sessionId,route.resourceId,isPlansPage]);
+  useEffect(()=>{inspector.reset();},[sessionId,route.resourceId,isPlansPage,conversationMode]);
   const [pilotReports,setPilotReports]=useState<{sessionId:string;ids:ReadonlySet<string>}|null>(null);
   const onPilotReportsPresented=useCallback((id:string,ids:readonly string[])=>{
     if(id!==sessionId)return;
@@ -940,26 +987,21 @@ function AppContent() {
     }
   },[inspector.selection,roleInspection?.session.id,roleInspection?.superagent?.task.taskId]);
   const inspectedSnapshot=roleInspection??activeSnapshot;
-  const inspectRoleTask=async(target:string,selectedWorker?:SuperWorker,requestedTab?:'plan'|'execution',replySources?:ReplyProcessSources)=>{
+  const inspectRoleTask=async(target:string,selectedWorker?:SuperWorker,requestedTab?:'plan'|'execution')=>{
     const expected=selectedWorker??roleWorkers.find(worker=>worker.sessionId===target);
     if(!expected||expected.sessionId!==target)return;
     const identity=workerInspectionTarget(expected,activeSnapshot?.session.projectId??'');
     if(!identity){handleFailure(new Error('任务不属于当前项目或执行身份已变化'));return;}
     const tab=requestedTab??(expected.task.summary&&!['running','queued','waiting_external','waiting_user'].includes(expected.task.state)?'plan':'execution');
-    if(roleInspection?.session.id===target&&roleInspection.superagent?.task.taskId===expected.task.taskId&&inspector.selection?.sessionId===target&&inspector.selection.tab===tab&&inspector.selection.replySources?.pilot.turnId===replySources?.pilot.turnId)return;
+    if(roleInspection?.session.id===target&&roleInspection.superagent?.task.taskId===expected.task.taskId&&inspector.selection?.sessionId===target&&inspector.selection.tab===tab)return;
     const request=roleInspectionRequest.current.begin(),selection=inspectionSelection.current;
     pendingRoleInspection.current={selection,current:request.current};
     try{const next=await api.snapshot(target,request.signal,expected.task.taskId);if(!request.current()||inspectionSelection.current!==selection)return;
       if(!matchesSpecialistInspection(next,identity))throw new Error('任务不属于当前项目或执行身份已变化');
       pendingRoleInspection.current=undefined;
-      setRoleInspection(next);inspector.open({...latestInspectorSelection(next,tab),followLatest:false,replySources});
+      setRoleInspection(next);inspector.open({...latestInspectorSelection(next,tab),followLatest:false});
     }catch(error){if(request.current()&&inspectionSelection.current===selection)handleFailure(error);}
     finally{if(pendingRoleInspection.current?.current===request.current)pendingRoleInspection.current=undefined;}
-  };
-  const inspectSpecialist=(author:SpecialistReplyAuthor,pilot?:PilotProcessTarget)=>{
-    const worker=specialistInspectionWorker(author,pilotWorkspace.workspace,activeSnapshot?.session.projectId??'');
-    if(!worker){handleFailure(new Error('未找到这次专员任务，或任务身份已变化，请刷新后重试'));return;}
-    void inspectRoleTask(author.sessionId,worker,'execution',pilot?{pilot,specialist:author}:undefined);
   };
   const refreshRoleInspection=useCallback(async(signal?:AbortSignal,target?:SpecialistInspectionTarget)=>{
     const opened=roleInspectionView.current;
@@ -1003,7 +1045,7 @@ function AppContent() {
     });
     return()=>{unsubscribe();if(frame!==undefined)cancelAnimationFrame(frame);};
   },[sessionId,roleInspection?.session.id,roleInspection?.superagent?.task.taskId,inspector.selection?.sessionId,inspector.selection?.canonicalGoalId,refreshRoleInspection]);
-  const inspectorOpen=!!inspectedSnapshot&&inspector.selection?.sessionId===inspectedSnapshot.session.id&&!selectedResource&&!isPlansPage;
+  const inspectorOpen=conversationMode!=='conversation'&&!!inspectedSnapshot&&inspector.selection?.sessionId===inspectedSnapshot.session.id&&!selectedResource&&!isPlansPage;
   const selectedProjectId = selectedResource?.projectId ?? selectedSession?.projectId;
   useEffect(() => {
     if (selectedProjectId) setSidebarProjectId(selectedProjectId);
@@ -1120,7 +1162,7 @@ function AppContent() {
   // Completion can add final text; continue the existing smooth follow without
   // jumping or opting a reader of earlier messages back into following.
   useLayoutEffect(() => { conversationFollower.current?.follower.request(); },
-    [activeSnapshot?.replyTimings?.at(-1)?.finishedAt,activeSnapshot?.ai?.turnFinishedAt]);
+    [activeSnapshot?.replyTimings?.at(-1)?.finishedAt,activeSnapshot?.ai?.turnFinishedAt,activeSnapshot?.messages.at(-1)?.id]);
 
   const refreshCatalog = useCallback(async (signal?: AbortSignal) => {
     const data = await api.catalog(signal);
@@ -1161,7 +1203,7 @@ function AppContent() {
   const headerHasInspector = !selectedResource && !isPlansPage && !(selectedSuperPilot && conversationMode === "conversation");
   const headerPilot = headerHasInspector ? pilotIslandModel(activeSnapshot) : null;
   const headerPilotMode: 'auto'|'manual'|undefined = headerHasInspector&&activeSnapshot?.sre?.pilot?.enabled&&(!activeSnapshot.ai?.profile||activeSnapshot.ai.profile==='core')?(activeSnapshot.sre.pilot.autoAdvance?'auto':'manual'):undefined;
-  const inspectorAvailable=!isSpecialistExecution&&(activeSnapshot?.session.workspaceRole==='role'?roleWorkers.length>0:!!(activeSnapshot?.ai??inspectedSnapshot?.ai))&&headerHasInspector;
+  const inspectorAvailable=conversationMode!=='conversation'&&!isSpecialistExecution&&(activeSnapshot?.session.workspaceRole==='role'?roleWorkers.length>0:!!(activeSnapshot?.ai??inspectedSnapshot?.ai))&&headerHasInspector;
   const reopenInspector=()=>{
     if(activeSnapshot?.session.workspaceRole==='role'){
       const worker=preferredChannelTask(roleWorkers);if(worker)openSpecialistTask(worker);
@@ -1235,7 +1277,7 @@ function AppContent() {
     if(selected.canonicalGoalId===roleInspection?.superagent?.task.taskId)return;
     if(selected.canonicalGoalId===activeSnapshot?.superagent?.task.taskId){if(roleInspection){roleInspectionRequest.current.cancel();setRoleInspection(null);}return;}
     const target=selectedRoleInspection(selected,pilotWorkspace.workspace?.workers??[]);
-    if(target)void inspectRoleTask(sessionId,target.worker,target.tab,selected.replySources);
+    if(target)void inspectRoleTask(sessionId,target.worker,target.tab);
   },[sessionId,inspector.selection,pilotWorkspace.workspace?.workers,activeSnapshot?.superagent?.task.taskId]);
   const pilotWorkActive=bootstrap?.backendRuntime==='typescript'&&!!superPilotActivity(pilotConversation,selectedSession,sessionConnected);
   const codexAssignment=specialistModel.assignment();
@@ -1271,16 +1313,18 @@ function AppContent() {
   const openedPilotProjects=useRef(new Set<string>());
   useEffect(()=>{
     const domain=pilotWorkspace.workspace?.active?pilotWorkspace.workspace.project:null;
+    const firstGroupId=bootstrap?.backendRuntime==='typescript'?pilotWorkspace.workspace?.chatGroups?.[0]?.sessionId:undefined;
     if(isWorkspacePage||!domain||openedPilotProjects.current.has(domain.projectId))return;
     openedPilotProjects.current.add(domain.projectId);
     void refreshCatalog().then(data=>{
       const current=data.sessions.find(session=>session.id===activeSession.current);
-      const continuous=current?.projectId===domain.projectId&&(['router','role','worker','group'].includes(current.workspaceRole??'')||
+      const continuous=current?.projectId===domain.projectId&&(['role','worker','group'].includes(current.workspaceRole??'')||
+        (current.workspaceRole==='router'&&!firstGroupId)||
         current.workspaceRole==='legacy'&&pilotWorkspace.workspace?.workers.some(worker=>worker.sessionId===current.id));
       if(isWorkspacePageView(routeRef.current.view)){openedPilotProjects.current.delete(domain.projectId);return;}
-      if(!routeRef.current.resourceId&&!continuous)navigate({sessionId:domain.routerSessionId,resourceId:null});
+      if(!routeRef.current.resourceId&&!continuous)navigate({sessionId:firstGroupId??domain.routerSessionId,resourceId:null});
     }).catch(handleFailure);
-  },[pilotWorkspace.workspace?.project.routerSessionId,pilotWorkspace.workspace?.active,isWorkspacePage,refreshCatalog,navigate]);
+  },[pilotWorkspace.workspace?.project.routerSessionId,pilotWorkspace.workspace?.active,pilotWorkspace.workspace?.chatGroups?.[0]?.sessionId,bootstrap?.backendRuntime,isWorkspacePage,refreshCatalog,navigate]);
   async function moveSessionNavigation(session:WorkSession,pinned:boolean,beforeId:string|null) {
     if(sessionNavigationSaving.current) throw new Error("正在保存会话顺序，请稍后重试");
     sessionNavigationSaving.current=true;setSessionNavigationBusy(true);
@@ -1314,7 +1358,7 @@ function AppContent() {
     if (!activeSession.current) return;
     const fresh = await api.snapshot(activeSession.current);
     if (activeSession.current !== fresh.session.id) return;
-    setSnapshot(current=>acceptSnapshot(current,fresh));
+    setSnapshot(current=>hydrateConversation(current,fresh));
     streamCursor.current = Math.max(streamCursor.current, fresh.cursor);
     setCatalog(current => current ? { ...current, sessions: current.sessions.some(session => session.id === fresh.session.id)
       ? current.sessions.map(session => session.id === fresh.session.id ? fresh.session : session)
@@ -2013,7 +2057,15 @@ function AppContent() {
   });
   const openIslandApproval=(workerId:string)=>{
     const worker=pilotConversation?.workers.find(row=>row.id===workerId&&row.activity?.phase==='waiting_approval');
-    if(worker&&pilotConversation?.project.routerSessionId===sessionId)void inspectRoleTask(worker.sessionId,worker,'execution');
+    if(!worker||pilotConversation?.project.routerSessionId!==sessionId)return;
+    const buttons=conversationRef.current?.querySelectorAll<HTMLButtonElement>('[data-specialist-process][data-specialist-session]');
+    const trigger=[...buttons??[]].filter(button=>button.dataset.specialistSession===worker.sessionId&&
+      button.dataset.specialistProcess===worker.task.taskId&&!button.closest('[inert],[aria-hidden="true"]')).at(-1);
+    if(!trigger){openSpecialistTask(worker);return;}
+    inspectConversation();
+    trigger.focus({preventScroll:true});
+    if(trigger.getAttribute('aria-expanded')!=='true')trigger.click();
+    trigger.scrollIntoView({block:'nearest'});
   };
   const pilotParticipants=sessionHeader&&selectedSuperPilot?(groupParticipants??pilotHeaderActivity?.participants??[]):undefined;
   const islandChannels=selectedSuperPilot&&pilotWorkspace.workspace?.project.projectId===selectedSession?.projectId
@@ -2033,9 +2085,6 @@ function AppContent() {
   const avatarActivity=activeSnapshot?{sessionId:activeSnapshot.session.id,state:selectedSuperChannel&&roleReplyActivity?.sessionId===activeSnapshot.session.id?roleReplyActivity.state:conversationActivity(activeSnapshot.ai,selectedSession?.status)}:undefined;
   const superHeaderIdentity=sessionHeader&&(selectedRoleName||selectedSuperPilot);
   const headerTitle=sessionHeader&&selectedSuperPilot&&!isChatGroup?pilotIdentity.name:selectedResource?.name??selectedChatGroup?.title??selectedSession?.title??'概览';
-  const processNavigation=<ReplyProcessSelect sessionId={activeSnapshot?.session.id} onSpecialist={inspectSpecialist} onPilot={()=>{
-    roleInspectionRequest.current.cancel();pendingRoleInspection.current=undefined;setRoleInspection(null);
-  }}/>;
   const inspectedWorker=isSpecialistTasks?roleWorkers.find(worker=>worker.sessionId===inspectedSnapshot?.session.id):inspectorWorker(pilotWorkspace.workspace?.workers??[],inspectedSnapshot);
   const latestRoleReply=roleTasks?.sessionId===sessionId?roleTasks.page.entries.filter(entry=>entry.message?.role==='assistant'&&!entry.message.dispatch).at(-1):undefined;
   const roleResultRead=!!latestRoleReply&&latestRoleReply.sourceSessionId===inspectedSnapshot?.session.id&&latestRoleReply?.taskId===inspectedSnapshot?.superagent?.task.taskId&&!!inspectedSnapshot?.superagent?.task.summary&&latestRoleReply.message?.text.trim()===inspectedSnapshot.superagent.task.summary.trim();
@@ -2091,12 +2140,36 @@ function AppContent() {
   const detachedConversation=sessionHeader&&!compactNavigation;
   const sharedIsland=detachedConversation&&wideWorkbench;
   const dockedConversation=detachedConversation&&!terminalVisible;
+  const hasProjectSpecialists=!!((selectedChatGroup?.members?.length??0)>0||(pilotWorkspace.workspace?.channels?.length??0)>0);
+  const fallbackAvatarMotion=pilotHeaderActivity?.motion??conversationAvatarMotion(avatarActivity?.state??'idle',activeSnapshot?.superagent?.task?.state??selectedSuperWorker?.task.state);
+  const activeIslandQuestion=resolveIslandQuestionTarget({
+    selectedSuperPilot:!!selectedSuperPilot,
+    specialistQuestions:pilotConversation?.questions,
+    sessionId:activeSnapshot?.session.id,
+    sessionQuestion:activeSnapshot?.ai?.question,
+  });
+  const lakeIsland=deriveLakeIslandPresentation({
+    selectedSuperPilot:!!selectedSuperPilot,
+    pilotHeaderActivity,
+    avatarState:avatarActivity?.state,
+    fallbackMotion:fallbackAvatarMotion,
+    sessionStatus:superHeaderPresentation?.status??selectedSession?.status,
+    participants:pilotParticipants??[],
+    hasSpecialists:hasProjectSpecialists,
+    hasPendingQuestion:!!activeIslandQuestion,
+    questionAuthorName:activeIslandQuestion?.author?.name,
+  });
+  const activeCompactStage=lakeIsland.stage!=='idle'?lakeIsland.stage:undefined;
   const islandRunning=!!(sessionHeader&&(pilotHeaderActivity?.animated??(avatarActivity?.state==='running')));
-  const headerSweep=sessionHeader&&<HeaderSweep key={`sweep-${selectedSession.id}`} active={pilotHeaderActivity?.animated??(avatarActivity?.state==='running')}/>;
+  const islandSweepActive=selectedSuperPilot
+    ?(lakeIsland.stage==='intake'||lakeIsland.stage==='working'||lakeIsland.stage==='summarizing')
+    :(pilotHeaderActivity?.animated??(avatarActivity?.state==='running'));
+  const headerSweep=sessionHeader&&<HeaderSweep key={`sweep-${selectedSession.id}`} active={islandSweepActive}/>;
+  const lakeIslandStageTone=lakeIsland.stage==='waiting'?'attention':lakeIsland.stage==='idle'?undefined:'active';
   const pilotTone=sessionHeader&&selectedSuperPilot&&!headerPilot&&!headerPilotMode?
-    sessionBadgeState(superHeaderPresentation?.status??selectedSession.status,superHeaderPresentation?.label).tone:undefined;
-  const islandCompactNormal=detachedConversation&&selectedSuperPilot&&islandRunning&&!headerPilot&&!headerPilotMode
-    ?<LakeIslandCompactLive active={islandRunning} resetKey={selectedSession?.id} label={superHeaderPresentation?.label??'处理中'}/>
+    (lakeIslandStageTone??sessionBadgeState(superHeaderPresentation?.status??selectedSession.status,superHeaderPresentation?.label).tone):undefined;
+  const islandCompactNormal=detachedConversation&&selectedSuperPilot&&activeCompactStage&&!headerPilot&&!headerPilotMode
+    ?<LakeIslandCompactLive active={activeCompactStage==='intake'||activeCompactStage==='working'||activeCompactStage==='summarizing'} resetKey={selectedSession?.id} label={superHeaderPresentation?.label??lakeIsland.compactSummary??'处理中'} stage={activeCompactStage} summary={lakeIsland.compactSummary}/>
     :(selectedSession?<SessionStateBadge session={selectedSession} {...superHeaderPresentation} iconOnly={selectedSuperPilot}/>:null);
   const mobileNavigation=<button className="icon-button mobile-only" aria-label="打开项目导航" onClick={()=>setMobileMenu(true)}><Glyph name="menu" size={21}/></button>;
   const workspaceHeading=(controls?:WorkbenchIslandHeaderControls)=>selectedResource?.kind==='grafana'
@@ -2105,19 +2178,29 @@ function AppContent() {
       <button type="button" className="crumb-project grafana-project-crumb" title="返回工作台"
         onClick={()=>navigate({sessionId,resourceId:null})}>{projectList.find(project=>project.id===selectedResource.projectId)?.name??"项目"}</button>
     </div></header>
-    :<ConversationHeader controls={controls} sessionId={sessionId??undefined} tone={pilotTone} navigation={mobileNavigation}
+    :<ConversationHeader controls={controls} sessionId={sessionId??undefined} tone={pilotTone} stage={activeCompactStage} navigation={mobileNavigation}
       glass={sessionHeader&&!detachedConversation} activity={!detachedConversation&&headerSweep}
       title={superHeaderIdentity&&!selectedSuperPilot?selectedRoleName:headerTitle} titleHint={headerTitle}
       projectCrumb={!sessionHeader&&<><Glyph name="panel" size={17}/><span className="crumb-project">{projectList.find(project=>project.id===(selectedResource?.projectId??selectedSession?.projectId))?.name??"项目"}</span><span className="crumb-slash">/</span></>}
-      avatar={superHeaderIdentity
-        ?<SuperRoleAvatar name={selectedRoleName} roleId={selectedRoleId} pilot={!!selectedSuperPilot} size={20} motion={pilotHeaderActivity?.motion??conversationAvatarMotion(avatarActivity?.state??'idle',activeSnapshot?.superagent?.task?.state??selectedSuperWorker?.task.state)}/>
+      avatar={isChatGroup?null:superHeaderIdentity
+        ?<SuperRoleAvatar name={selectedRoleName} roleId={selectedRoleId} pilot={!!selectedSuperPilot} size={20} motion={selectedSuperPilot?lakeIsland.dropletMotion:fallbackAvatarMotion}/>
         :<Glyph name={selectedResource?selectedResource.kind==='ssh'?'server':selectedResource.kind:selectedSession?selectedSession.icon??'chat':'document'} size={15}/>}
       identityDetail={superHeaderIdentity&&!selectedSuperPilot&&<AgentBackendLogo backend={selectedAgentBackend}/>}
-      roster={pilotParticipants?{participants:pilotParticipants,visible:showPilotParticipants,fixedRoster:isChatGroup}:undefined}
+      roster={pilotParticipants?{participants:pilotParticipants,visible:showPilotParticipants,fixedRoster:isChatGroup,rosterMode:lakeIsland.rosterMode}:undefined}
       state={sessionHeader?{model:headerPilot,mode:headerPilotMode,status:headerPilot?.status==='paused'?'idle':currentSessionStatus,normal:islandCompactNormal,
-        details:!(detachedConversation&&selectedSuperPilot&&islandRunning)?{available:!!inspectorAvailable,open:inspectorOpen,toggle:()=>inspectorOpen?inspector.close():reopenInspector()}:undefined,
+        details:!(detachedConversation&&selectedSuperPilot&&(islandRunning||!!activeCompactStage))?{available:!!inspectorAvailable,open:inspectorOpen,toggle:()=>inspectorOpen?inspector.close():reopenInspector()}:undefined,
+        inlineExecution:conversationMode==='conversation',
         onInspect:targetId=>{
           if(!activeSnapshot||!headerPilot)return;
+          if(conversationMode==='conversation'){
+            const entry=document.getElementById(targetId);
+            if(entry&&conversationRef.current?.contains(entry)){
+              inspectConversation();
+              entry.focus({preventScroll:true});
+              entry.scrollIntoView({block:'nearest'});
+            }else if(targetId===`sre-plan-${headerPilot.taskId}`)openSessionPlans(activeSnapshot.session.id);
+            return;
+          }
           const task=activeSnapshot.sre?.tasks.find(t=>t.id===headerPilot.taskId);
           const entry=task?.messages?.find(m=>`sre-message-${m.id}`===targetId);
           inspector.open(entry?{sessionId:activeSnapshot.session.id,taskId:headerPilot.taskId,task,attemptId:entry.attemptId,tab:'execution'}:latestInspectorSelection(activeSnapshot,'plan'));
@@ -2177,7 +2260,7 @@ function AppContent() {
       return;
     }
     afterSettings(() => {
-      const sessionId = defaultWorkspaceSession(catalog.sessions, projectId)?.id ?? null;
+      const sessionId = defaultGroupOrWorkspaceSession(catalog.sessions, projectId, groupsEnabled)?.id ?? null;
       setSidebarProjectId(projectId);
       setBulkMode(false);
       setBulkSelected([]);
@@ -2192,14 +2275,13 @@ function AppContent() {
   const closeNavigation = <button type="button" className="icon-button mobile-only" title="关闭导航" aria-label="关闭导航" onClick={() => setMobileMenu(false)}><Glyph name="close"/></button>;
   const inspectorConnected=sessionConnected&&!modeSaving.has(inspectedSnapshot?.session.id??'');
   const inspectorShowsWorkerControls=isSpecialistTasks||!!roleInspection&&selectedSuperPilot&&roleInspection.superagent?.pilotSessionId===sessionId;
-  const inspectorView=inspectedSnapshot&&activeSnapshot&&<SessionInspector key={inspectedSnapshot.session.id}
+  const inspectorView=conversationMode!=='conversation'&&inspectedSnapshot&&activeSnapshot&&<SessionInspector key={inspectedSnapshot.session.id}
     snapshot={inspectedSnapshot} waitingForWindow={inspectorWaitingForWindow} nativePresence={inspectorNativePresence} taskPage={isSpecialistTasks||isSpecialistExecution}
     worker={inspectedWorker}
     taskMetadata={isSpecialistTasks||isSpecialistExecution?<SpecialistTaskMetadata snapshot={inspectedSnapshot} worker={inspectedWorker}/>:undefined}
     taskControls={inspectorShowsWorkerControls?<SpecialistTaskControls snapshot={inspectedSnapshot}
       connected={inspectorConnected&&!isLegacyHistory} onUpdated={roleInspection?refreshRoleInspection:undefined}/>:undefined}
     resultsFooter={sessionId&&isSpecialistTasks&&roleResultRead?<ConversationReadMarker session={sessionId} state={roleTasks?.page.channel.messageRead} enabled={sessionConnected}/>:undefined}
-    taskNavigation={processNavigation}
     readOnly={isLegacyHistory} connected={inspectorConnected}
     onUpdated={()=>{if(roleInspection)void refreshRoleInspection();else void refreshCurrent();}}/>;
 
@@ -2321,7 +2403,6 @@ function AppContent() {
     <aside className={`sidebar workspace-navigation ${mobileMenu ? "sidebar-open" : ""} ${bulkMode && !isWorkspacePage ? "is-bulk-selecting" : ""}`} aria-label="项目导航" inert={compactNavigation && !mobileMenu} aria-hidden={compactNavigation && !mobileMenu}>
       <SidebarWorkspaceNavigation projectId={sidebarProject?.id}
        contentId="lake-project-navigation"
-       projectPicker={sidebarProject ? {projects:projectList,value:sidebarProject.id,onChange:switchProject} : undefined}
        headerActions={<>{navigationSearchTrigger}{closeNavigation}</>}
        header={<>
         {bulkMode && <div className="bulk-navigation-toolbar"><button type="button" onClick={()=>{setBulkMode(false);setBulkSelected([]);}}>完成</button><span>已选 {bulkSelected.length} 项</span><button type="button" disabled={!bulkSelected.length || !!pendingOperation} onClick={() => setBulkSelected([])}>清空</button><button type="button" className="danger-text" disabled={!bulkSelected.length || !!pendingOperation} onClick={() => setBulkConfirmation(orderBulkDeletion(bulkSelected, catalog))}>删除所选</button></div>}
@@ -2332,20 +2413,21 @@ function AppContent() {
        onSelectPanel={(panel,select)=>afterSettings(()=>{
         select();
         if(panel==='resources'||!route.resourceId)return;
-        commitNavigation({sessionId:sessionId??defaultWorkspaceSession(catalog.sessions,sidebarProject?.id??null)?.id??null,resourceId:null});
+        commitNavigation({sessionId:sessionId??defaultGroupOrWorkspaceSession(catalog.sessions,sidebarProject?.id??null,groupsEnabled)?.id??null,resourceId:null});
        })}
        resourceCount={catalog.resources.filter(resource=>resource.projectId===sidebarProject?.id).length}
        attention={pilotWorkspace.workspace?.channels?.some(channel=>channel.needsConfirmation===true||hasUnreadMessages(channel.messageRead))}
        specialistRail={groupsEnabled&&sidebarProject?<PilotWorkspace key={sidebarProject.id} {...pilotNavigation} presentation="rail"
         createSpecialist={{projectId:sidebarProject.id,onCreated:pilotWorkspace.saveRole}}/>:undefined}
        specialists={<>
-        {sidebarProject&&<PilotWorkspace {...pilotNavigation} presentation={groupsEnabled?'entry':'list'}/>}
+        {sidebarProject&&!groupsEnabled&&<PilotWorkspace {...pilotNavigation} presentation="list"/>}
         {groupsEnabled&&sidebarProject&&<ChatGroupNavigation key={sidebarProject.id} groups={pilotWorkspace.workspace?.chatGroups??[]}
          selectedId={sessionSelected?sessionId:null} workspace={pilotWorkspace.workspace} sessions={catalog.sessions}
          activity={avatarActivity} connected={connected} onOpen={id=>navigate({sessionId:id,resourceId:null})}
          onUpdated={pilotWorkspace.updateGroup}
          createGroup={{projectId:sidebarProject.id,channels:pilotWorkspace.workspace?.channels??[],
           disabled:!connected||!pilotWorkspace.workspace?.active,onCreated:openCreatedChatGroup}}/>}
+        {groupsEnabled&&sidebarProject&&pilotWorkspace.error&&<p className="pilot-workspace-error" role="status">{pilotWorkspace.error}</p>}
         {sidebarProject&&pilotWorkspace.workspace?.active===false&&<div className="nav-heading sidebar-session-heading" hidden={bulkMode}>
           <button type="button" className="nav-section-toggle" aria-label={`${sidebarSessionsExpanded?"折叠":"展开"}${sidebarProject.name}的会话`} aria-expanded={sidebarSessionsExpanded} aria-controls={navigationProjects.length?`project-sessions-${sidebarProject.id}`:undefined} disabled={!navigationProjects.length} onClick={()=>setClosedSessionGroups(items=>sidebarSessionsExpanded?[...items,sidebarProject.id]:items.filter(id=>id!==sidebarProject.id))}><Glyph name="chevron" size={13} className={sidebarSessionsExpanded?"chevron-open":""}/><span>会话</span></button>
           <button type="button" ref={newSessionButton} className="sidebar-new-session" hidden={bulkMode} disabled={!connected||!!pendingOperation} aria-label="新对话" aria-keyshortcuts="Meta+N Control+N" title={`新对话（${/Mac/.test(navigator.platform)?'⌘ N':'Ctrl N'}）`} onClick={()=>{setClosedSessionGroups(items=>items.filter(id=>id!==sidebarProject.id));openSessionDialog(sidebarProject.id);}}><Glyph name="edit" size={14}/></button>
@@ -2412,13 +2494,16 @@ function AppContent() {
 
     {detachedConversation&&<WorkbenchIsland activity={headerSweep} conversation={workspaceHeading} terminal={sharedIsland?terminalHeading:null}
       terminalOpen={sharedIsland&&terminalOpen} pilotTone={pilotTone} sessionKey={selectedSession?.id}
+      autoExpandKey={activeIslandQuestion?.key}
       expandedPanel={selectedSession?({close})=><LakeIslandDrawer
         title={(superHeaderIdentity&&!selectedSuperPilot?selectedRoleName:headerTitle)??selectedSession.title}
         sessionKey={selectedSession.id}
         projectName={projectList.find(project=>project.id===selectedSession.projectId)?.name}
         statusLabel={superHeaderPresentation?.label??sessionLabels[selectedSession.status]}
         tone={pilotTone}
+        stage={selectedSuperPilot?lakeIsland.stage:undefined}
         pilot={!!selectedSuperPilot}
+        showIcon={!isChatGroup}
         running={pilotHeaderActivity?.animated??(avatarActivity?.state==='running')}
         waiting={(superHeaderPresentation?.status??selectedSession.status)==='waiting_approval'}
         participants={pilotParticipants??[]}
@@ -2429,6 +2514,10 @@ function AppContent() {
         inspectorOpen={inspectorOpen}
         stoppable={executionStoppable}
         stopping={stoppingTurn}
+        question={activeIslandQuestion}
+        questionCount={activeIslandQuestion?.isSpecialist?pilotConversation?.questions?.length:1}
+        questionConnected={activeIslandQuestion?.isSpecialist?pilotWorkspaceConnected:sessionConnected}
+        onAnswerQuestion={activeIslandQuestion?.isSpecialist?pilotWorkspace.refresh:refreshCurrent}
         onToggleInspector={()=>inspectorOpen?inspector.close():reopenInspector()}
         onStop={()=>void stopCurrentTurn()}
         onOpenSpecialist={roleId=>{const channel=pilotWorkspace.workspace?.channels?.find(row=>row.roleId===roleId);if(channel)openSpecialistTaskList(channel);}}
@@ -2459,12 +2548,12 @@ function AppContent() {
              onContinue={isLegacyHistory?undefined:()=>void openProjectPilot(selectedSession.projectId,activeSnapshot.superagent?.task,activeSnapshot.superagent?.pilotSessionId)} onUpdated={()=>void refreshCurrent()}
              resultsFooter={detailChannelRead&&detailResultRead?<ConversationReadMarker session={detailChannelRead.channel.sessionId} state={detailChannelRead.channel.messageRead} enabled={sessionConnected}/>:undefined}/> : (hasConversationItems||pilotTaskContinuation) ? <div className="timeline-list">
             {!hasConversationItems&&emptyConversation}
-            {useConversationTranscript ? <AITranscript key={sessionId} pilotWorkspace={selectedSuperPilot?pilotConversation:undefined} pilotConnected={pilotActivityConnected} pilotTaskDirectory={pilotTaskContinuation?{currentTaskId:pilotTaskReference?.taskId,error:pilotWorkspace.error,onContinue:selectPilotTask}:undefined} subscribeWorkerEvents={pilotWorkspace.subscribeWorkerEvents} presentedPilotReports={presentedReports} onPilotReportsPresented={selectedSuperPilot?onPilotReportsPresented:undefined} connected={!isLegacyHistory&&sessionConnected} superTask={selectedSuperWorker?.task} onInspectSpecialist={inspectSpecialist} onSpecialist={author=>{const worker=pilotWorkspace.workspace?.workers.find(row=>row.id===author.workerId);const channel=pilotWorkspace.workspace?.channels?.find(row=>row.roleId===worker?.roleId);void api.superWorkspace(selectedSession.projectId).then(()=>refreshCatalog()).then(()=>navigate({sessionId:author.channelSessionId??channel?.sessionId??author.sessionId,resourceId:null})).catch(handleFailure);}} assistantIdentity={selectedSuperWorker?{name:selectedSuperWorker.roleName,roleId:selectedSuperWorker.roleId}:selectedSuperPilot?pilotIdentity:undefined} refresh={refreshCurrent} snapshot={activeSnapshot} mode={conversationMode} onOpenPlans={openPlans} onInspect={inspectConversation} onFollowLatest={jumpToLatest} onStopTurn={() => void stopCurrentTurn()} stopping={stoppingTurn} disabled={isLegacyHistory||!sessionConnected || modeSaving.has(sessionId)} renderAction={action => <TimelineNode entry={{ kind: "action", at: action.createdAt, id: action.id, item: action }} resourceMap={resourceMap} sessionTitle={selectedSession.title} disabled={isLegacyHistory||!sessionConnected || !!pendingOperation} pendingOperation={pendingOperation} terminals={conversationTerminals} onDecision={decide} onHandoff={handoffAction} persistentMode={persistentMode} onResource={resourceId => navigate({ sessionId, resourceId })}/>} /> : itemList.map(entry => <TimelineNode key={`${entry.kind}:${entry.id}`} entry={entry} resourceMap={resourceMap} sessionTitle={selectedSession.title} disabled={!sessionConnected || messageBlocked || !!pendingOperation} pendingOperation={pendingOperation} terminals={conversationTerminals} onDecision={decide} onHandoff={handoffAction} persistentMode={persistentMode} onResource={resourceId => navigate({ sessionId, resourceId })} />)}
-            {selectedSession.status === "investigating" && !activeSnapshot.ai && <div className="timeline-item item-thinking" role="status" aria-live="polite"><span className="timeline-point"><Glyph name="spark" size={15}/></span><div className="timeline-content"><div className="thinking-line"><span className="thinking-dots" aria-hidden="true"><i/><i/><i/></span><span>正在处理…</span></div></div></div>}
+            {useConversationTranscript ? <AITranscript key={sessionId} pilotWorkspace={selectedSuperPilot?pilotConversation:undefined} pilotConnected={pilotActivityConnected} pilotTaskDirectory={pilotTaskContinuation?{currentTaskId:pilotTaskReference?.taskId,error:pilotWorkspace.error,onContinue:selectPilotTask}:undefined} subscribeWorkerEvents={pilotWorkspace.subscribeWorkerEvents} presentedPilotReports={presentedReports} onPilotReportsPresented={selectedSuperPilot?onPilotReportsPresented:undefined} connected={!isLegacyHistory&&sessionConnected} superTask={selectedSuperWorker?.task} onSpecialist={author=>{const worker=pilotWorkspace.workspace?.workers.find(row=>row.id===author.workerId);const channel=pilotWorkspace.workspace?.channels?.find(row=>row.roleId===worker?.roleId);void api.superWorkspace(selectedSession.projectId).then(()=>refreshCatalog()).then(()=>navigate({sessionId:author.channelSessionId??channel?.sessionId??author.sessionId,resourceId:null})).catch(handleFailure);}} assistantIdentity={selectedSuperWorker?{name:selectedSuperWorker.roleName,roleId:selectedSuperWorker.roleId}:selectedSuperPilot?pilotIdentity:undefined} refresh={refreshCurrent} snapshot={activeSnapshot} mode={conversationMode} onOpenPlans={openPlans} onInspect={inspectConversation} onFollowLatest={jumpToLatest} onStopTurn={() => void stopCurrentTurn()} stopping={stoppingTurn} disabled={isLegacyHistory||!sessionConnected || modeSaving.has(sessionId)} renderAction={action => <TimelineNode entry={{ kind: "action", at: action.createdAt, id: action.id, item: action }} resourceMap={resourceMap} sessionTitle={selectedSession.title} disabled={isLegacyHistory||!sessionConnected || !!pendingOperation} pendingOperation={pendingOperation} terminals={conversationTerminals} onDecision={decide} onHandoff={handoffAction} persistentMode={persistentMode} onResource={resourceId => navigate({ sessionId, resourceId })}/>} /> : itemList.map(entry => <TimelineNode key={`${entry.kind}:${entry.id}`} entry={entry} resourceMap={resourceMap} sessionTitle={selectedSession.title} disabled={!sessionConnected || messageBlocked || !!pendingOperation} pendingOperation={pendingOperation} terminals={conversationTerminals} onDecision={decide} onHandoff={handoffAction} persistentMode={persistentMode} onResource={resourceId => navigate({ sessionId, resourceId })} />)}
+            {!isChatGroup && selectedSession.status === "investigating" && !activeSnapshot.ai && <div className="timeline-item item-thinking" role="status" aria-live="polite"><span className="timeline-point"><Glyph name="spark" size={15}/></span><div className="timeline-content"><div className="thinking-line"><span className="thinking-dots" aria-hidden="true"><i/><i/><i/></span><span>正在处理…</span></div></div></div>}
           </div> : emptyConversation}
           {isPilotConversation&&activeSnapshot&&<ConversationReadMarker session={activeSnapshot.session.id} state={activeSnapshot.messageRead} enabled={sessionConnected&&!historyPending}/>}
         </>}
-        dock={isLegacyHistory?<div className="pilot-history-notice"><span>历史记录只读，原操作与证据保留。</span><button type="button" className="button secondary" onClick={()=>void openProjectPilot(selectedSession.projectId)}>前往 Pilot 继续沟通<Glyph name="arrow" size={14}/></button></div>:!canCompose?null:<ConversationDock conversation={conversationRef} latestKey={`${sessionId}:${conversationMode}`} onLatest={isSpecialistTasks?undefined:jumpToLatest}>{activeSnapshot?.ai && <div className="composer-session-controls">{selectedSuperPilot&&<PilotSpecialistQuestions questions={pilotConversation?.questions} connected={pilotWorkspaceConnected} onAnswered={pilotWorkspace.refresh}/>}<AIControls snapshot={activeSnapshot} refresh={refreshCurrent} optionsOpen={agentOptionsOpen} onCloseOptions={() => setAgentOptionsOpen(false)} permissionsOpen={permissionsOpen&&activeSnapshot.session.workspaceRole!=="role"&&activeSnapshot.session.workspaceRole!=="worker"} permissionAnchor={permissionButtonRef} onClosePermissions={() => setPermissionsOpen(false)}/></div>}<PendingMessages key={sessionId} supplementRootTurnId={conversationMode==='conversation'?activeSnapshot?.ai?.rootTurnId:undefined} sessionId={sessionId} queue={activeSnapshot?.messageQueue ?? {paused:false,revision:0,lastError:"",items:[]}} disabled={!sessionConnected} active={turnActive} sendShortcut={sendShortcut} resourceIds={mentionedResourceIds} onUpdated={messageQueue => setSnapshot(current => current?.session.id===sessionId && messageQueue.revision>=(current.messageQueue?.revision ?? 0) ? {...current,messageQueue} : current)}/>{activeSnapshot?.conversationMode==='plan'&&<p className="plan-mode-hint" role="status">Plan 模式 · 只读调查与制定方案，确认计划后再执行。{activeSnapshot.sre?.enabled?'SRE 协作将在退出 Plan 模式后恢复。':''}</p>}<ConversationComposer onSubmit={sendMessage} sessionId={sessionId} dragging={attachmentDragOver}
+        dock={isLegacyHistory?<div className="pilot-history-notice"><span>历史记录只读，原操作与证据保留。</span><button type="button" className="button secondary" onClick={()=>void openProjectPilot(selectedSession.projectId)}>前往 Pilot 继续沟通<Glyph name="arrow" size={14}/></button></div>:!canCompose?null:<ConversationDock conversation={conversationRef} latestKey={`${sessionId}:${conversationMode}`} onLatest={isSpecialistTasks?undefined:jumpToLatest}>{activeSnapshot?.ai && <div className="composer-session-controls">{selectedSuperPilot&&(!detachedConversation||!activeIslandQuestion?.isSpecialist)&&<PilotSpecialistQuestions questions={pilotConversation?.questions} connected={pilotWorkspaceConnected} onAnswered={pilotWorkspace.refresh}/>}<AIControls snapshot={activeSnapshot} refresh={refreshCurrent} hideQuestion={detachedConversation&&!!activeIslandQuestion&&!activeIslandQuestion.isSpecialist} optionsOpen={agentOptionsOpen} onCloseOptions={() => setAgentOptionsOpen(false)} permissionsOpen={permissionsOpen&&activeSnapshot.session.workspaceRole!=="role"&&activeSnapshot.session.workspaceRole!=="worker"} permissionAnchor={permissionButtonRef} onClosePermissions={() => setPermissionsOpen(false)}/></div>}<PendingMessages key={sessionId} supplementRootTurnId={conversationMode==='conversation'?activeSnapshot?.ai?.rootTurnId:undefined} sessionId={sessionId} queue={activeSnapshot?.messageQueue ?? {paused:false,revision:0,lastError:"",items:[]}} disabled={!sessionConnected} active={turnActive} sendShortcut={sendShortcut} resourceIds={mentionedResourceIds} onUpdated={messageQueue => setSnapshot(current => current?.session.id===sessionId && messageQueue.revision>=(current.messageQueue?.revision ?? 0) ? {...current,messageQueue} : current)}/>{activeSnapshot?.conversationMode==='plan'&&<p className="plan-mode-hint" role="status">Plan 模式 · 只读调查与制定方案，确认计划后再执行。{activeSnapshot.sre?.enabled?'SRE 协作将在退出 Plan 模式后恢复。':''}</p>}<ConversationComposer onSubmit={sendMessage} sessionId={sessionId} dragging={attachmentDragOver}
           pinnedOpen={composerPinnedOpen} modelBrand={composerPreviewBrand} running={executionStoppable}
           beforeSurface={groupStartMembers.length>0&&<ChatGroupStart key={sessionId} members={groupStartMembers} disabled={!canMentionFromGroupStart} inert={!!mention} onMention={mentionGroupMember}/>}
           beforeInput={<>

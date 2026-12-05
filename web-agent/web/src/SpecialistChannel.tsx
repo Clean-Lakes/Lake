@@ -17,6 +17,7 @@ import {specialistTaskRows,type SpecialistTaskFilters,type SpecialistTaskSources
 import {SpecialistReplyCursorTail,specialistInterimText} from './SpecialistReplyCursor';
 import {useReplyWaitingMotion} from './replyWaitingMotion';
 import {useSpecialistAppearance} from './SuperRoleAvatar';
+import {isPreparationLabel} from './superPilotActivity';
 export {mergeChannelEntries} from './specialistChannelProjection';
 export {SpecialistTaskControls} from './SpecialistTaskControls';
 
@@ -35,10 +36,13 @@ export function SpecialistLiveReply({text,worker,snapshot,turnId,connected=true}
  const roleId=worker?.roleId??snapshot?.superagent?.roleId;
  const {icon}=useSpecialistAppearance({roleId,name:worker?.roleName});
  const activity=worker?.activity;
- const waiting=conversationActivity(snapshot?.ai)==='waiting'||!!activity&&['waiting_approval','waiting_input','waiting_external','queued'].includes(activity.phase);
- const moving=connected&&!waiting&&conversationActivity(snapshot?.ai)==='running';
+ const current=conversationActivity(snapshot?.ai);
+ const waiting=current==='waiting'||!!activity&&['waiting_approval','waiting_input','waiting_external','queued'].includes(activity.phase);
+ const moving=connected&&!waiting&&current==='running';
  const interim=specialistInterimText(text?.trim()??'');
- const label=!connected?'进度暂未更新，正在重连':waiting?activity?.label??'等待确认后继续':interim||activity?.label||'正在思考…';
+ const preparing=isPreparationLabel(activity?.label);
+ const label=!connected?'进度暂未更新，正在重连':preparing?(current==='waiting'?'等待确认后继续':interim)
+  :waiting?activity?.label??'等待确认后继续':interim||activity?.label||'正在思考…';
  const shown=useSmoothText(label,moving);
  const task=snapshot?.superagent?.task;
  const bound=worker&&task&&snapshot.session.id===worker.sessionId&&task.taskId===worker.task.taskId&&snapshot.superagent?.roleId===worker.roleId&&turnId===snapshot.ai?.rootTurnId;
@@ -48,7 +52,8 @@ export function SpecialistLiveReply({text,worker,snapshot,turnId,connected=true}
  const showCursor=hasProse&&!!(roleId||worker?.roleName);
  const prose=useRef<HTMLSpanElement>(null);
  useReplyWaitingMotion(prose,interim,showCursor&&!showsTranscript);
- if(showsTranscript)return <><CodexActivity items={items} live={moving&&visible} cursorAvatar={moving?icon:undefined}/>{(!connected||waiting)&&<small>{label}</small>}</>;
+ if(showsTranscript)return <><CodexActivity items={items} live={moving&&visible} stageTextFirst stageSummary cursorAvatar={moving?icon:undefined}/>{label&&(!connected||waiting)&&<small>{label}</small>}</>;
+ if(!label)return null;
  return <div className={`specialist-live-reply${moving?' is-running':''}`} role="status" aria-live="polite" aria-atomic="true" data-phase={!connected?'disconnected':waiting?'waiting':moving?'running':'idle'}>
   <SpecialistReplyTransition revision="progress" text={label} enabled={moving&&visible}>
    {hasProse?<span ref={prose} className="status-text specialist-interim-prose">{showCursor?<SpecialistReplyCursorTail avatar={icon}>{shown}</SpecialistReplyCursorTail>:shown}</span>:<StatusText active={moving&&visible}>{shown}</StatusText>}
@@ -111,11 +116,12 @@ export function SpecialistChannelEntries({entries,resources,workers=[],activeSou
    <div className="specialist-reply-content" data-reply-state={entry.reply?.state}>
    {entry.reply&&<SpecialistReplyMeta entry={entry} worker={bySession.get(entry.sourceSessionId)} latest={current.keys.has(entry.id)}/>}
    <SpecialistReplyTransition revision={`${entry.reply?.turnId??entry.id}:${entry.reply?.state??''}`} text={entry.reply?.state==='working'?'':entry.message?.text??entry.card?.content} enabled={connected&&!['failed','cancelled','blocked','paused','waiting_user','waiting_external'].includes(bySession.get(entry.sourceSessionId)?.task.state??'')}>
-    {entry.reply?.state==='working'&&projected.card?.type!=='plan_reference'?<SpecialistLiveReply turnId={entry.reply?.turnId} text={entry.card?.content} worker={bySession.get(entry.sourceSessionId)} snapshot={active} connected={connected}/>:projected.message?<TranscriptMessage message={projected.message} sessionId={entry.sourceSessionId} resources={resources} hideIdentity/>:projected.card?<Card card={projected.card} streaming={activeSources?projected.card.status==='running'&&activeSources.has(entry.sourceSessionId):undefined}/>:null}
+    {entry.reply?.state==='working'&&projected.card?.type!=='plan_reference'?<SpecialistLiveReply turnId={entry.reply?.turnId} text={entry.card?.content} worker={bySession.get(entry.sourceSessionId)} snapshot={active} connected={connected}/>:projected.message?<TranscriptMessage message={projected.message} sessionId={entry.sourceSessionId} resources={resources} hideIdentity/>:projected.card?<Card card={projected.card} streaming={activeSources?projected.card.status==='running'&&activeSources.has(entry.sourceSessionId):undefined}
+     replySessionId={entry.reply?.state==='settled'||projected.card.status==='completed'?entry.sourceSessionId:undefined}/>:null}
    </SpecialistReplyTransition>
    {history.length>0&&<details className="specialist-reply-history"><summary>之前的 {history.length} 次执行</summary><div>{history.map(previous=>{
     const saved=conversationPlanEntry({id:previous.card?.id??previous.message?.id??previous.id,at:previous.createdAt,card:previous.card,message:previous.message},{planMode:false,live:false});
-    return <section key={previous.id} data-reply-history={previous.id}><SpecialistReplyMeta entry={previous} worker={bySession.get(previous.sourceSessionId)} previous/>{saved.message?<TranscriptMessage message={saved.message} sessionId={previous.sourceSessionId} resources={resources} hideIdentity/>:saved.card?<Card card={saved.card} streaming={false}/>:null}</section>;
+    return <section key={previous.id} data-reply-history={previous.id}><SpecialistReplyMeta entry={previous} worker={bySession.get(previous.sourceSessionId)} previous/>{saved.message?<TranscriptMessage message={saved.message} sessionId={previous.sourceSessionId} resources={resources} hideIdentity/>:saved.card?<Card card={saved.card} streaming={false} replySessionId={previous.sourceSessionId}/>:null}</section>;
    })}</div></details>}
    </div>
   </div>;

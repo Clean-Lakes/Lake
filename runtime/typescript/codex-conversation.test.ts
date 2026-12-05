@@ -6,13 +6,43 @@ import {codexToolDetail,CodexOutputBuffer,publicCommand} from './acp/codex-activ
 import {externalMessageId} from './acp/public-text';
 import {captureSpecialistActivity,specialistClosingMessages,legacyCommandBodies} from './codex-conversation';
 import {specialistActivity} from '../../web-agent/shared/codex-activity';
-import type {AICard} from '../../web-agent/shared/contracts';
+import type {AICard,AIView} from '../../web-agent/shared/contracts';
 import type {ExternalRun,ExternalEvent} from './acp/types';
+import {commitSpecialistSteps,recordSpecialistReplyPhase,specialistChecklistResult} from './specialist-steps';
 
 const at='2026-11-25T01:00:00Z';
 const run={id:'run',purpose:'worker',agent:'codex',taskId:'task',rootTurnId:'root'} as ExternalRun;
 const operation=():AICard=>({id:'run',type:'operation',at,status:'running',content:'',data:{
  source:'external_agent',external_run_id:'run',external_agent:'codex',root_turn_id:'root',taskId:'task'}});
+test('saved steps are stable through progress updates and receipts stay with the step where they started',()=>{
+ const todo={content:'核对今天的样例记录',status:'in_progress'};
+ const steps=specialistChecklistResult(JSON.stringify({todos:[todo]}),undefined,value=>value)!;
+ const plan={taskId:'task',rootTurnId:'root',source:'checklist' as const,steps};
+ const view={rootTurnId:'root'} as AIView;
+ assert.equal(commitSpecialistSteps(view,{...plan,rootTurnId:'old'}),undefined);
+ assert.equal(commitSpecialistSteps(view,plan),plan);
+ assert.equal(view.specialistReplyPhase?.phase,'working');
+ recordSpecialistReplyPhase(view,'task','root','writing');
+ assert.equal(commitSpecialistSteps(view,{...plan,steps:structuredClone(steps)}),undefined);
+ assert.equal(commitSpecialistSteps(view,{...plan,source:'plan',steps:[]}),undefined);
+ const pending={id:'next-step',title:'核对样例结果',status:'pending' as const};
+ assert.ok(commitSpecialistSteps(view,{...plan,steps:[...steps,pending]}));
+ assert.equal(view.specialistReplyPhase?.phase,'writing','updating the same checklist does not bring back the step');
+ recordSpecialistReplyPhase(view,'task','old','working');
+ assert.equal(view.specialistReplyPhase?.phase,'writing');
+ const file=operation();
+ const receipt:ExternalEvent={kind:'tool',callId:'first',status:'running',displayKind:'read',detail:'today.json',sequence:1,at};
+ captureSpecialistActivity(run,receipt,file,steps[0]!.id);
+ const complete=specialistChecklistResult(JSON.stringify({todos:[{...todo,status:'completed'}]}),undefined,value=>value)!;
+ assert.equal(complete[0]!.id,steps[0]!.id);
+ assert.equal(complete[0]!.status,'completed');
+ assert.equal(commitSpecialistSteps(view,{...plan,steps:complete})?.steps,complete);
+ const finished=captureSpecialistActivity(run,{...receipt,kind:'tool_update',status:'completed',sequence:2},file,'next-step')?.codexItem;
+ assert.ok(finished&&finished.kind!=='text');
+ assert.equal(finished.stepId,steps[0]!.id);
+ assert.ok(commitSpecialistSteps(view,{...plan,steps:[...complete,{...pending,status:'in_progress'}]}));
+ assert.equal(view.specialistReplyPhase?.phase,'working','a distinct step can resume after a public update');
+});
 test('only messages first spoken after a successful work_finish belong to the report handoff',()=>{
  const text=(publicTextId:string):ExternalEvent=>({kind:'text',publicTextId,sequence:1,at});
  const finish:ExternalEvent={kind:'tool_update',title:'work_finish',status:'completed',sequence:2,at};
@@ -67,6 +97,18 @@ test('only root workers contribute, file contents and sensitive commands stay ou
  assert.equal(lines.append('-----BEGIN RSA PRIV'),undefined);
  assert.equal(lines.append('ATE KEY-----\nkey bytes\n'),'敏感输出已隐藏');
  assert.equal(lines.append('-----END RSA PRIVATE KEY-----\nsafe\n'),'safe');
+});
+test('desktop operation identity is retained across updates without publishing tool arguments',()=>{
+ const detail=codexToolDetail({type:'mcpToolCall',server:'cua_repl',tool:'js',arguments:{code:'fixture window input'}});
+ assert.deepEqual(detail,{displayKind:'integration',displayTarget:'desktop',detail:'桌面操作',suppressOutput:true});
+ assert.equal(codexToolDetail({type:'mcpToolCall',server:'other',tool:'js',arguments:{code:'cua_repl'}})?.displayTarget,undefined);
+ const card=operation();
+ const start:ExternalEvent={kind:'tool',callId:'window',status:'running',sequence:1,at,...detail};
+ captureSpecialistActivity(run,start,card);
+ captureSpecialistActivity(run,{kind:'tool_update',callId:'window',displayKind:'integration',status:'completed',sequence:2,at},card);
+ const items=specialistActivity({cards:[card]},'task','root');
+ assert.equal(items.length,1);
+ assert.deepEqual(items[0],{id:'["run","window"]',kind:'integration',displayTarget:'desktop',text:'桌面操作',status:'completed',at,endedAt:at,output:undefined});
 });
 test('successful checklist snapshots record additions and explicit completions once, in the original turn',async t=>{
  const card=operation();

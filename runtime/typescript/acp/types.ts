@@ -67,13 +67,16 @@ export type ExternalRun = {
   context?:WorkerContextUsage;
 };
 export type ExternalEvent = {
-  sequence: number; kind: 'text' | 'tool' | 'tool_update' | 'status'; text?: string;
+  sequence: number; kind: 'text' | 'tool' | 'tool_update' | 'status' | 'steps'; text?: string;
   /** Read-only current ACP message projection; text remains the full run audit. */
   publicText?: string; publicTextId?: string;
+  steps?:import('../../../web-agent/shared/specialist-steps').SpecialistStep[];
+  stepSource?:'plan'|'checklist';
   callId?: string; title?: string; status?: string; at: string;
   toolSource?:'lake-bridge'|'agent-plan';
   completionDeferred?:true;
   displayKind?:import('../../../web-agent/shared/codex-activity').CodexAction; detail?:string; preview?:string;
+  displayTarget?:import('../../../web-agent/shared/codex-activity').CodexActivityTarget;
   taskState?:import('../../../web-agent/shared/codex-activity').CodexTaskState; createdTask?:boolean;
 };
 /** Constructed by Lake's current task or conversation host. Never deserialized from tool arguments. */

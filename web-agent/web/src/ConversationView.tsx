@@ -10,13 +10,14 @@ import type {WorkbenchIslandHeaderControls} from './WorkbenchIsland';
 type ConversationHeaderProps = {
   title?: string;
   titleHint?: string;
-  avatar: ReactNode;
+  avatar?: ReactNode;
   identityDetail?: ReactNode;
   projectCrumb?: ReactNode;
   navigation?: ReactNode;
   activity?: ReactNode;
   glass?: boolean;
   tone?: string;
+  stage?: string;
   sessionId?: string;
   state?: ComponentProps<typeof PilotHeaderState>;
   roster?: Omit<ComponentProps<typeof PilotActiveSpecialists>, 'popover'>;
@@ -24,13 +25,13 @@ type ConversationHeaderProps = {
 };
 
 export function ConversationHeader({
-  title, titleHint=title, avatar, identityDetail, projectCrumb, navigation, activity, glass, tone,
+  title, titleHint=title, avatar, identityDetail, projectCrumb, navigation, activity, glass, tone, stage,
   sessionId, state, roster, controls,
 }: ConversationHeaderProps) {
   const showRoster=roster?.visible!==false&&!!roster?.participants.length;
   const hasPilot=!!(state?.model||state?.mode);
   return <header className={`workspace-header${hasPilot?' has-pilot-island':''}${state?.mode&&!state.model?' has-pilot-mode':''}`}
-    data-pilot-island-tone={tone} inert={controls?.expanded}>
+    data-pilot-island-tone={tone} data-lake-island-stage={stage} inert={controls?.expanded}>
     {glass&&<span className="workspace-header-glass" aria-hidden="true"/>}
     {activity}
     {navigation}

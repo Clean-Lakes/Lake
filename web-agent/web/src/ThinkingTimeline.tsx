@@ -1,7 +1,8 @@
 import type {ProgressResource} from './conversation-progress-model';
 import {MiniBox} from './MiniBox';
 import {isTerminalCommand,type MiniBoxScope} from './miniBoxModel';
-import {ExecutionDetailsOpen,RoutingRecoveryContext} from './TurnExecutionDetails';
+import {ExecutionDetailsOpen} from './InlineExecutionRecords';
+import {RoutingRecoveryContext} from './TurnExecutionDetails';
 import {ExecutionIcon} from './ExecutionIcon';
 import {executionCardTitle} from '../../shared/external-agents';
 import {DisclosureSummary} from './DisclosureSummary';

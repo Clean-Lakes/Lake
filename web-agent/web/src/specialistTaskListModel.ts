@@ -47,6 +47,9 @@ export function specialistTaskMembers(worker:SuperWorker,moving:boolean,collabor
 export function specialistTaskSteps(snapshot:SessionSnapshot){
  const task=snapshot.superagent?.task;
  if(!task||task.sessionId!==snapshot.session.id)return [];
+ const saved=snapshot.ai?.specialistSteps;
+ if(saved?.taskId===(task.executionGoalId??task.taskId)&&saved.steps.length)
+  return saved.steps.map(step=>({...step,status:step.status==='in_progress'?'running':step.status}));
  const todos=turnTodos(snapshot.ai?.cards??[],task.executionGoalId??task.taskId);
  return todos.length?todos.map((todo,index)=>({id:`todo-${index}`,title:todo.content,status:todo.status==='in_progress'?'running':todo.status})):(snapshot.superagent?.goal?.items??[]);
 }

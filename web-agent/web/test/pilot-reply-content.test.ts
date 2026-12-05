@@ -1,3 +1,4 @@
+import {ReplyExecutionSource} from '../src/TaskExecutionRecords';
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import {createElement} from 'react';
@@ -26,20 +27,19 @@ function transitionHarness(){
  return {transition,calls,visual,committed,presented,clips,finish};
 }
 
-test('the final report is ready for the island only after its replacement has been revealed',()=>{
- const h=transitionHarness(),progress=content('进度文字'),report=content('正式报告',{id:'report-id'});
- h.transition.update(progress,true);
- h.transition.update(report,true);
- assert.deepEqual(h.presented,[progress]);
- h.finish(); // retiring progress can commit the report but cannot mark it visible yet
- h.transition.update(report,true);
- assert.deepEqual(h.presented,[progress]);
- h.finish();
- assert.deepEqual(h.presented,[progress,report]);
- const reduced=transitionHarness();
- reduced.transition.update(progress,true);
- reduced.transition.update(report,false);
- assert.equal(reduced.presented.at(-1),report);
+test('the formal report adopts the streamed conclusion with no new exit or entry, even with a final correction',()=>{
+ const streamed=content('样例记录已核对。',{live:true,arrive:true});
+ for(const text of [streamed.text,'样例记录已核对，共两份。']){
+  const h=transitionHarness();
+  h.transition.update(streamed,true);
+  h.finish();
+  const animationCount=h.calls.length;
+  const report=content(text,{id:'report-id',settled:true});
+  h.transition.update(report,true);
+  assert.equal(h.committed.at(-1),report);
+  assert.equal(h.presented.at(-1),report);
+  assert.equal(h.calls.length,animationCount);
+ }
 });
 
 test('new reply identities can transition while edits within a paragraph or status stay in place',()=>{
@@ -78,17 +78,6 @@ test('the first live prose replaces a retiring status immediately',()=>{
  assert.equal(h.committed.at(-1),first);
  assert.equal(h.clips().length,1);
  assert.equal(h.clips()[0]!.animation.cancelled,1);
-});
-
-test('live tool counts paint immediately throughout a burst',()=>{
- const h=transitionHarness();
- h.transition.update(thinking,true);
- for(let ended=0;ended<10;ended++){
-  const status=content(`工具调用 · ${ended} 项已结束`,{kind:'status',id:'',live:true,liveToolProgress:true});
-  h.transition.update(status,true);
-  assert.equal(h.committed.at(-1),status);
- }
- assert.equal(h.clips().length,0);
 });
 
 test('new live prose opens vertically without delaying the first commit or restarting on a prefix',()=>{
@@ -214,7 +203,7 @@ test('a previously delivered exact root does not flash a thinking row before its
  assert.match(html.replace(/<[^>]*>/g,''),/本次真实公开回复/,'the verified current SDK root takes precedence over the cached delivered root');
  assert.equal((html.match(/pilot-specialist-reply-content/g)??[]).length,1);
  assert.equal(renderReply({...row,reportedTurns:[...row.reportedTurns,'current-sdk-root']},snapshot),'');
- assert.match(renderReply({...row,observedRootTurnId:undefined}),/pilot-specialist-thinking-label/,'a report from an unobserved root cannot retire a fresh binding');
+ assert.match(renderReply({...row,observedRootTurnId:undefined}),/pilot-specialist-opening-stage/,'a report from an unobserved root cannot retire a fresh binding');
 });
 
 test('only a terminal slot with an observed and delivered exact root stops its live subscription',()=>{
@@ -251,23 +240,27 @@ test('a retained slot cannot borrow public prose or waiting state from an unrela
  assert.doesNotMatch(html,/data-live-motion="active"|data-live-glow="active"/);
 });
 
-test('a specialist with visible prose exposes the current human wait beside its process link',()=>{
+test('a specialist uses the current human wait as its own disclosure',()=>{
  const row=replyRow();
  for(const [status,label] of [['waiting_approval','等待确认'],['waiting_input','等待你补充信息']] as const){
   const snapshot=replySnapshot(row);
   snapshot.ai!.status=status;
-  const render=(available=true)=>renderToStaticMarkup(createElement(PilotSpecialistReplyView,{row,snapshot,available,onInspectSpecialist:()=>{}}));
+  const render=(available=true)=>renderToStaticMarkup(createElement(ReplyExecutionSource.Provider,{value:{projectId:row.projectId,connected:true}},createElement(PilotSpecialistReplyView,{row,snapshot,available})));
   const waiting=render();
   assert.match(waiting,/本次真实公开回复/);
-  assert.match(waiting,new RegExp('data-specialist-process="task"[^]*?</button><span role="status">'+label+'</span>'));
+  const action=new RegExp(`data-specialist-process="task"[^>]*aria-label="${label}"`);
+  assert.match(waiting,action);
+  assert.doesNotMatch(waiting,/执行过程/);
   assert.doesNotMatch(waiting,/data-live-motion="active"/);
   assert.doesNotMatch(render(false),new RegExp(label));
   snapshot.ai!.cards=[];
-  assert.doesNotMatch(render(),/<\/button><span role="status">/,'the status already occupies the body when no prose has arrived');
+  const beforeProse=render();
+  assert.match(beforeProse,action);
+  assert.equal(beforeProse.replace(/<[^>]*>/g,'').match(new RegExp(label,'g'))?.length,1);
  }
 });
 
-test('the current Codex tool counts belong in the reply body until public prose arrives',()=>{
+test('a count-only Codex update leaves the opening title and public prose without a generic entry',()=>{
  const row=replyRow(),execution={
   backend:{kind:'acp',agent:'codex'},source:'specialist_default',assignedAt:at,totalRuns:1,
   runs:[{id:'run',agent:'codex',state:'running',dispatchPhase:'sent',scope:'worker',createdAt:at,updatedAt:at,usage:null}],
@@ -279,20 +272,20 @@ test('the current Codex tool counts belong in the reply body until public prose 
   external_tool_progress:{total:4,running:2,failed:1},external_events:[{title:'PRIVATE_TOOL_TITLE'}]};
  const run={id:'run',type:'operation',status:'running',at,content:'',data};
  snapshot.ai!.cards.push(run);
- const render=()=>renderToStaticMarkup(createElement(PilotSpecialistReplyView,{row,snapshot,onInspectSpecialist:()=>{}}));
- const progress='工具调用 · 2 项执行中 · 2 项已结束 · 1 项失败';
- assert.ok(render().includes(progress));
+ const render=()=>renderToStaticMarkup(createElement(ReplyExecutionSource.Provider,{value:{projectId:row.projectId,connected:true}},createElement(PilotSpecialistReplyView,{row,snapshot})));
+ const started=render();
+ assert.match(started,/pilot-specialist-opening-stage/);
+ assert.doesNotMatch(started,/data-specialist-process|reply-process-status|正在执行工具|工具调用|PRIVATE_TOOL_TITLE/);
  snapshot.ai!.cards[0]={...run,content:'PRIVATE_AUDIT',data:{...data,external_reply:{id:'public',content:'现在继续检查。'}}};
  const prose=render();
  assert.match(prose.replace(/<[^>]*>/g,''),/现在继续检查/);
- assert.match(prose,/data-specialist-process="task"/);
- assert.doesNotMatch(prose,/工具调用|PRIVATE_TOOL_TITLE|PRIVATE_AUDIT/);
+ assert.doesNotMatch(prose,/data-specialist-process|工具调用|PRIVATE_TOOL_TITLE|PRIVATE_AUDIT/);
  snapshot.ai!.status='waiting_approval';
- assert.match(render(),/<\/button><span role="status">等待确认<\/span>/);
- assert.ok(!render().includes(progress));
+ assert.match(render(),/data-specialist-process="task"[^>]*aria-label="等待确认"/);
+ assert.doesNotMatch(render(),/工具调用/);
  snapshot.ai!.status='running';
  snapshot.ai!.cards[0]={...run,data:{...data,root_turn_id:'previous-root'}};
- assert.ok(!render().includes(progress));
+ assert.doesNotMatch(render(),/data-specialist-process|reply-process-status|工具调用/);
 });
 
 
@@ -324,4 +317,14 @@ test('an adopted report keeps attachments and plan projection while stopping wor
  const plan={...row,finalReport:{...row.finalReport!,text:'<proposed_plan>\nPRIVATE_PLAN_BODY\n</proposed_plan>'}};
  const planned=renderReply(plan,replySnapshot(plan));
  assert.match(planned,/plan-reference/);assert.doesNotMatch(planned,/PRIVATE_PLAN_BODY/);
+});
+
+test('leaving the live process timeline triggers animated replacement for both streaming and directly settled reports',()=>{
+ const process=content('阶段进展',{id:'root-1',live:true,timeline:true});
+ const streamingConclusion=content('最终结论开始输出',{id:'conclusion-1',live:true,timeline:false});
+ assert.equal(changesPilotReplyContent(process,streamingConclusion),true);
+ const settledFromStream=content('最终结论开始输出。',{id:'report-1',settled:true,timeline:false});
+ assert.equal(changesPilotReplyContent(streamingConclusion,settledFromStream),false);
+ const settledDirectFromProcess=content('完整正式结果。',{id:'report-2',settled:true,timeline:false});
+ assert.equal(changesPilotReplyContent(process,settledDirectFromProcess),true);
 });

@@ -133,7 +133,7 @@ function ChatGroupMemberPicker({channels,selected,setSelected,disabled,firstMemb
 }) {
   const selectedCount=channels.filter(channel=>selected.has(channel.roleId)).length;
   return <fieldset className="chat-group-member-picker" disabled={disabled}>
-    <legend>选择至少两位专员</legend>
+    <legend>选择至少一位专员</legend>
     {channels.length ? <div className="chat-group-member-list">
       {channels.map((channel,index)=><label key={channel.roleId}>
         <input ref={index===0?firstMember:undefined} type="checkbox" checked={selected.has(channel.roleId)}
@@ -173,7 +173,7 @@ function EditChatGroup({group,section,channels,disabled,returnFocus,onUpdated,on
   const currentIds=group.members.map(member=>member.roleId);
   const roleIds=[...new Set([...currentIds,...available])].filter(id=>available.has(id)&&selected.has(id));
   const ready=!disabled&&!busy&&(memberEditor
-    ? roleIds.length>=2&&roleIds.length<=64&&(roleIds.length!==currentIds.length||roleIds.some((id,index)=>id!==currentIds[index]))
+    ? roleIds.length>=1&&roleIds.length<=64&&(roleIds.length!==currentIds.length||roleIds.some((id,index)=>id!==currentIds[index]))
     : !!title.trim()&&(title.trim()!==group.title||description.trim()!==(group.description??'')));
 
   async function save(event:FormEvent,closeDialog:(force?:boolean)=>void){
@@ -238,7 +238,7 @@ export function CreateChatGroup({projectId,channels,disabled,returnFocus,onCreat
   const [busy,setBusy]=useState(false);
   const [error,setError]=useState('');
   const roleIds=channels.flatMap(channel=>selected.has(channel.roleId)?[channel.roleId]:[]);
-  const ready=!disabled&&!busy&&title.trim()&&roleIds.length>=2&&roleIds.length<=64;
+  const ready=!disabled&&!busy&&title.trim()&&roleIds.length>=1&&roleIds.length<=64;
 
   async function create(event:FormEvent,closeDialog:(force?:boolean)=>void) {
     event.preventDefault();

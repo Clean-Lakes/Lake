@@ -1,3 +1,4 @@
+import {ReplyExecutionSource} from '../src/TaskExecutionRecords';
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import {createElement,type ComponentProps} from 'react';
@@ -29,21 +30,22 @@ function progress(phase:'thinking'|'tool'='thinking'){
   ],cardsOffset:0}} as SessionSnapshot;
  return {row,snapshot};
 }
-const render=(props:ComponentProps<typeof PilotSpecialistReplyView>)=>renderToStaticMarkup(createElement(PilotSpecialistReplyView,{onInspectSpecialist(){},...props}));
+const render=(props:ComponentProps<typeof PilotSpecialistReplyView>)=>renderToStaticMarkup(createElement(ReplyExecutionSource.Provider,{value:{projectId:props.row.projectId,connected:true}},createElement(PilotSpecialistReplyView,props)));
+const renderProcess=(props:ComponentProps<typeof SpecialistProcessLink>)=>renderToStaticMarkup(createElement(ReplyExecutionSource.Provider,{value:{projectId:'project',connected:true}},createElement(SpecialistProcessLink,props)));
 
-test('the specialist name and process link stay animated while public prose arrives',()=>{
+test('public prose keeps its author motion while waiting for a named stage',()=>{
  for(const phase of ['thinking','tool'] as const){
   const props=progress(phase),html=render(props);
   assertQuietProse(html);
   assert.match(html,/reply-author-name-motion" data-live-motion="active" data-live-glow="active"/,phase);
-  assert.match(processLink(html),/data-live-motion="active" data-live-glow="active"/,phase);
+  assert.equal(processLink(html),'',phase);
   assert.doesNotMatch(html,/PRIVATE_TOOL_DETAIL/,'only the public progress text is exposed');
-  assert.equal(render({...props,snapshot:{...props.snapshot,cursor:2}}),html,'unchanged snapshots retain the same body and process entry');
+  assert.equal(render({...props,snapshot:{...props.snapshot,cursor:2}}),html,'unchanged snapshots retain the same body');
   props.snapshot.ai!.cards[0]!.status='running';
   const streaming=render(props);
   assertQuietProse(streaming);
   assert.match(streaming,/reply-author-name-motion" data-live-motion="active" data-live-glow="active"/);
-  assert.match(processLink(streaming),/data-live-motion="active" data-live-glow="active"/);
+  assert.equal(processLink(streaming),'');
  }
 });
 
@@ -57,12 +59,13 @@ test('a worker completion snapshot arriving before the workspace keeps its ident
  assertQuietProse(html);
  assert.match(html,/<span class="response-avatar"[^>]*>[\s\S]*?data-motion="working"/);
  assert.match(html,/reply-author-name-motion" data-live-motion="still" data-live-glow="still"/);
- assert.match(processLink(html),/data-live-motion="still" data-live-glow="still"/);
+ assert.equal(processLink(html),'');
  assert.doesNotMatch(html,/class="specialist-reply-cursor"/);
 });
 
-test('the process entry stops for a real wait, terminal state, disconnection, or hidden surface without removing prose',()=>{
- for(const status of ['waiting_approval','waiting_input','waiting_external','queued','completed','failed','cancelled','interrupted','paused'] as const){
+test('real waits keep a static disclosure and interrupted states preserve public prose',()=>{
+ for(const [status,wait] of [['waiting_approval','等待确认'],['waiting_input','等待你补充信息'],['waiting_external','等待外部结果'],
+  ['queued',''],['completed',''],['failed',''],['cancelled',''],['interrupted',''],['paused','']] as const){
   const props=progress('tool');props.snapshot.ai!.status=status;
   // A stale running reply projection must not override the authoritative wait.
   if(status==='completed'){
@@ -75,26 +78,34 @@ test('the process entry stops for a real wait, terminal state, disconnection, or
   }
   const html=render(props);
   assertQuietProse(html);
-  assert.match(processLink(html),/data-live-motion="still" data-live-glow="still"/,status);
+  const button=processLink(html);
+  if(wait){
+   assert.match(button,new RegExp(`aria-label="${wait}"`),status);
+   assert.match(button,/data-live-motion="still" data-live-glow="still"/,status);
+  }else assert.equal(button,'',status);
   assert.doesNotMatch(html,/data-live-(?:motion|glow)="active"/,status);
  }
  for(const override of [{available:false},{visible:false}]){
   const html=render({...progress('tool'),...override});
   assertQuietProse(html);
-  assert.match(processLink(html),/data-live-motion="still" data-live-glow="still"/);
+  assert.equal(processLink(html),'');
   assert.doesNotMatch(html,/data-live-(?:motion|glow)="active"/);
  }
 });
 
-test('ACP segmented public prose keeps the animated process entry bound to its task',()=>{
+test('ACP segmented public prose keeps the actual step bound to its task',()=>{
  const props=progress('tool');
  const execution={backend:{kind:'acp' as const,agent:'codex'},source:'task_assignment' as const,assignedAt:at,runs:[{id:'acp-run',agent:'codex',scope:'worker' as const,state:'running' as const,dispatchPhase:'sent' as const,createdAt:at,updatedAt:at,usage:null}],totalRuns:1};
  props.row.worker.execution=execution;props.row.author.execution=execution.backend;props.snapshot.superagent!.execution=execution;
- props.snapshot.ai!.cards=[{id:'acp-run',type:'operation',status:'running',at,content:'PRIVATE_CUMULATIVE_AUDIT',data:{root_turn_id:'current-root',taskId:'task',source:'external_agent',external_run_id:'acp-run',external_reply:{id:'segment',content:prose}}}];
+ props.snapshot.ai!.specialistSteps={taskId:'task',rootTurnId:'current-root',source:'checklist',
+  steps:[{id:'verify',title:'核对今天的样例结果',status:'in_progress'}]};
+ props.snapshot.ai!.cards=[{id:'acp-run',type:'operation',status:'running',at,content:'PRIVATE_CUMULATIVE_AUDIT',data:{root_turn_id:'current-root',taskId:'task',source:'external_agent',external_agent:'codex',external_run_id:'acp-run',external_reply:{id:'segment',content:prose},
+  codex_activity:[{kind:'read',id:'call',text:'fixture.json',status:'running',stepId:'verify',at}]}}];
  const html=render(props);
  assertQuietProse(html);assert.doesNotMatch(html,/PRIVATE_CUMULATIVE_AUDIT/);
  assert.match(processLink(html),/data-specialist-process="task"/);
- assert.match(processLink(html),/data-live-motion="active" data-live-glow="active"/);
+ assert.match(processLink(html),/data-glyph="lakeDocumentRead" data-active="true"[\s\S]*正在核对今天的样例结果/);
+ assert.doesNotMatch(processLink(html),/fixture\.json|运行命令|操作失败/);
 });
 
 test('adopted final reports stop the process light even when a live snapshot arrives late',()=>{
@@ -106,10 +117,13 @@ test('adopted final reports stop the process light even when a live snapshot arr
  assert.doesNotMatch(html,/data-live-(?:motion|glow)="active"/);
 });
 
-test('the process link preserves native keyboard activation and exact task navigation; cold history defaults to still',()=>{
+test('the process link preserves native keyboard activation and the exact inline task; cold history defaults to still',()=>{
  const {row}=progress();
- const html=renderToStaticMarkup(createElement(SpecialistProcessLink,{author:row.author,onInspect(){}}));
- assert.match(processLink(html),/<button type="button"[^>]*data-specialist-process="task"[^>]*aria-controls="session-task-inspector"/);
+ const html=renderProcess({author:row.author});
+ const button=processLink(html);
+ assert.match(button,/<button type="button"[^>]*data-specialist-process="task"[^>]*data-specialist-session="worker-session"/);
+ const controls=button.match(/aria-controls="([^"]+)"/)?.[1];
+ assert.ok(controls&&html.includes(`id="${controls}" class="turn-execution-details"`));
  assert.doesNotMatch(processLink(html),/tabindex=/i);
  assert.match(processLink(html),/data-live-motion="still" data-live-glow="still"/);
  assert.equal((html.replace(/<[^>]*>/g,'').match(/执行过程/g)??[]).length,1);
@@ -119,11 +133,11 @@ test('the process link preserves native keyboard activation and exact task navig
 test('a settled specialist footer uses its own recorded elapsed time',()=>{
  const {row}=progress();
  const author={...row.author,durationMs:900003};
- const html=renderToStaticMarkup(createElement(SpecialistProcessLink,{author,onInspect(){}}));
- assert.match(html,/<\/button><span class="turn-status-elapsed"[^>]*>15 分钟 0 秒<\/span>/);
+ const html=renderProcess({author});
+ assert.match(html,/<button[^>]*><span class="turn-status-elapsed"[^>]*>用时 15 分钟 0 秒<\/span>/);
  assert.match(processLink(html),/data-specialist-process="task"/);
  const channel=renderToStaticMarkup(createElement(SpecialistProcessLink,{author}));
  assert.match(channel,/用时 15\s*分钟 0\s*秒/);
  assert.doesNotMatch(channel,/<button/);
- assert.doesNotMatch(renderToStaticMarkup(createElement(SpecialistProcessLink,{author:row.author,onInspect(){}})),/用时/);
+ assert.doesNotMatch(renderProcess({author:row.author}),/用时/);
 });

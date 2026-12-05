@@ -90,12 +90,20 @@ for (const specialist of [false, true]) test(`${specialist ? 'specialist' : 'Pil
     return send(sessionId, ...args);
   };
   await api(messageRoute, 'POST', {text: '验证本地首包。', ignoreProjectMemory: true});
+  let routingResult;
   if (specialist) {
     await until(() => routingHeld, Boolean, 'Pilot did not receive the routing receipt');
     const workspace = await api(`/api/projects/${project.id}/superagent`);
     const row = workspace.workers.find(worker => worker.roleId === role.id);
     assert.equal(row.activity?.phase, 'queued'); assert.equal(row.activity?.label, '准备处理');
     assert.equal(row.activity?.sourceSessionId, router); assert.equal(workerRequest, false);
+    routingResult = app.store.events(router, 0).find(event => event.pilotRoutingResult);
+    assert.ok(routingResult, 'the confirmed dispatch invalidates the snapshot while the routing reply is still held');
+    const snapshot = await api(`/api/sessions/${router}/snapshot`);
+    const dispatch = snapshot.ai.cards.find(card => card.title === 'route_work');
+    assert.equal(dispatch?.status, 'completed');
+    assert.ok(snapshot.messages.some(message => message.dispatch?.id === JSON.parse(dispatch.content).id));
+    assert.ok(snapshot.cursor >= routingResult.seq);
     releaseRoute();
   }
   await until(() => held, Boolean, 'provider never received the invocation');
@@ -103,6 +111,8 @@ for (const specialist of [false, true]) test(`${specialist ? 'specialist' : 'Pil
   let sessionId = router;
   if (specialist) {
     assert.ok(workerRequest);
+    const acknowledgement = app.store.events(router, 0).find(event => event.textUpdate?.content === '已安排。');
+    assert.ok(acknowledgement?.seq > routingResult.seq, 'the result event precedes the first routing reply packet');
     sessionId = app.store.list('superWorkers').find(worker => !worker.inline).sessionId;
   }
   const view = await until(() => api(`/api/sessions/${sessionId}/ai`), value => value.cards.some(card => card.type === 'message' && card.content.includes('收到。')),

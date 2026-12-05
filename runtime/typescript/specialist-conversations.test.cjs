@@ -41,6 +41,8 @@ async function fixture(t,{count=6,failRole,hold=false,acp=false,acpScenario='con
   }else if(system.includes('summarizing a shared conversation')){
    const data=JSON.parse(input),missing=data.members.filter(member=>member.state!=='replied').map(member=>member.name);
    delta={content:`${data.replied} / ${data.total} 位干员已回应。${missing.length?'未回应：'+missing.join('、')+'。':'全部到齐。'}`};
+  }else if(system.includes("Give the task's outcome")){
+   delta={content:'已汇总本轮样例结果。'};
   }else if(pilotReply)delta=await pilotReply(pilotTurn(request),gate);
   else if(request.messages.some(message=>message.role==='tool'))delta={content:'已召集全部干员，请各自回应。'};
   else{
@@ -359,7 +361,9 @@ test('groups save a fixed roster and use separate continuous Pilot conversations
  const group=await f.api(f.path+'/groups','POST',input,201);
  assert.deepEqual(await f.api(f.path+'/groups','POST',input,201),group);
  await f.api(f.path+'/groups','POST',{...input,title:'不同的群名'},409);
- await f.api(f.path+'/groups','POST',{...input,requestId:'single',roleIds:roleIds.slice(0,1)},400);
+ await f.api(f.path+'/groups','POST',{...input,requestId:'empty',roleIds:[]},400);
+ const single=await f.api(f.path+'/groups','POST',{...input,title:'个人工作群',requestId:'single',roleIds:roleIds.slice(0,1)},201);
+ assert.deepEqual(single.members.map(member=>member.roleId),roleIds.slice(0,1));
  const other=await f.api(f.path+'/groups','POST',{title:'发布协调群',roleIds:f.roles.slice(1).map(role=>role.id),requestId:'group-b'},201);
  const foreign=await f.api('/api/projects','POST',{name:'another project'});
  const foreignPath=`/api/projects/${foreign.id}/superagent/groups`;
@@ -420,7 +424,7 @@ test('editing group members and basic information preserves committed replies an
  const newMembers={expectedRevision:1,roleIds:['role-0','role-2']};
  await f.api(`/api/projects/${foreign.id}/superagent/groups/${group.sessionId}`,'PATCH',{expectedRevision:1,title:'其他项目覆盖'},404);
  await f.api(path,'PATCH',{expectedRevision:1,title:'整次保存应回滚',roleIds:['role-0','foreign-role']},404);
- await f.api(path,'PATCH',{expectedRevision:1,roleIds:['role-0']},400);
+ await f.api(path,'PATCH',{expectedRevision:1,roleIds:[]},400);
  await f.api(path,'PATCH',{expectedRevision:1,roleIds:['role-0','role-0']},400);
  assert.equal((await f.api(sessionPath)).title,group.title);
  const edited=await f.api(path,'PATCH',newMembers);
@@ -431,11 +435,16 @@ test('editing group members and basic information preserves committed replies an
  const information=await f.api(path,'PATCH',{expectedRevision:2,title:'周末值班群',description:'例行工作交接'});
  assert.equal(information.revision,3);
  assert.equal(information.description,'例行工作交接');
- assert.equal(information.sessionId,group.sessionId);
+ const narrowed=await f.api(path,'PATCH',{expectedRevision:3,roleIds:['role-0']},200);
+ assert.equal(narrowed.revision,4);
+ assert.deepEqual(narrowed.members.map(member=>member.roleId),['role-0']);
+ const restoredGroup=await f.api(path,'PATCH',{expectedRevision:4,roleIds:['role-0','role-2']},200);
+ assert.equal(restoredGroup.revision,5);
+ assert.equal(restoredGroup.sessionId,group.sessionId);
  assert.equal((await f.api(sessionPath+'/snapshot')).session.title,'周末值班群');
  assert.equal((await f.api('/api/catalog')).sessions.find(row=>row.id===group.sessionId).title,'周末值班群');
  const saved=(await f.api(f.path)).chatGroups.find(row=>row.sessionId===group.sessionId);
- assert.deepEqual([saved.title,saved.description,saved.members,saved.revision],[information.title,information.description,information.members,information.revision]);
+ assert.deepEqual([saved.title,saved.description,saved.members,saved.revision],[restoredGroup.title,restoredGroup.description,restoredGroup.members,restoredGroup.revision]);
 
  f.release();
  const original=await until(()=>readRound(initial.id),round=>round?.state==='completed');

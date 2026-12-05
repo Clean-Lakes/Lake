@@ -14,28 +14,12 @@ import {SREPlanCard} from './SREPlanCard';
 import {SRERoleMessage} from './SRERoleMessage';
 import {sreRoles,sreStatus,sreStepStatus} from './sreTranscript';
 import {inspectorGoal,hasInspectorTask,inspectedTask,inspectedCanonicalTask,inspectedAttempt,inspectorAttempts,resolvedInspectorSelection} from './sessionInspectorModel';
-import {inspectorExitMs,retainConversation,sessionInspectorId,useSessionInspector,type InspectSpecialist,type InspectorSelection} from './SessionInspectorContext';
+import {inspectorExitMs,retainConversation,sessionInspectorId,useSessionInspector,type InspectorSelection} from './SessionInspectorContext';
 import {TabSelectionIndicator} from "./TabSelectionIndicator";
-import {AppSelect} from './AppSelect';
-import {SpecialistTaskSteps} from './SpecialistTaskList';
+import {SpecialistTaskExecution} from './SpecialistTaskExecution';
 import {WorkerContextDetails} from './WorkerContextUsage';
 
-export function ReplyProcessSelect({sessionId,onSpecialist,onPilot}:{sessionId?:string;onSpecialist:InspectSpecialist;onPilot?:()=>void}){
- const inspector=useSessionInspector();
- const sources=inspector?.selection?.replySources;
- if(!sources||sources.pilot.sessionId!==sessionId)return null;
- return <label className="specialist-task-select"><span>记录来源</span>
-  <AppSelect popupMotion aria-label="记录来源" value={inspector.selection?.sessionId===sources.specialist.sessionId?'specialist':'pilot'} onChange={event=>{
-   if(event.target.value==='specialist'){onSpecialist(sources.specialist,sources.pilot);return;}
-   onPilot?.();
-   inspector.open({...sources.pilot,tab:'execution',replySources:sources});
-  }}>
-   <option value="specialist">{sources.specialist.name}</option><option value="pilot">Pilot 协调记录</option>
-  </AppSelect>
- </label>;
-}
-
-export function SessionInspector({snapshot,connected,onUpdated,worker,readOnly=false,taskNavigation,taskMetadata,taskControls,resultsFooter,taskPage=false,waitingForWindow=false,nativePresence}:{snapshot:SessionSnapshot;connected:boolean;onUpdated:()=>void;worker?:SuperWorker;readOnly?:boolean;taskNavigation?:ReactNode;taskMetadata?:ReactNode;taskControls?:ReactNode;resultsFooter?:ReactNode;taskPage?:boolean;waitingForWindow?:boolean;nativePresence?:boolean}){
+export function SessionInspector({snapshot,connected,onUpdated,worker,readOnly=false,taskMetadata,taskControls,resultsFooter,taskPage=false,waitingForWindow=false,nativePresence}:{snapshot:SessionSnapshot;connected:boolean;onUpdated:()=>void;worker?:SuperWorker;readOnly?:boolean;taskMetadata?:ReactNode;taskControls?:ReactNode;resultsFooter?:ReactNode;taskPage?:boolean;waitingForWindow?:boolean;nativePresence?:boolean}){
  readOnly=readOnly||snapshot.session.workspaceRole==='legacy';
  const inspector=useSessionInspector()!;
  const selection=resolvedInspectorSelection(snapshot,inspector.selection);
@@ -66,7 +50,7 @@ export function SessionInspector({snapshot,connected,onUpdated,worker,readOnly=f
   if(!selectedSessionId)return;
   const scroll=panel.current?.querySelector('.session-inspector-scroll');
   if(scroll)scroll.scrollTop=0;
- },[selectedSessionId,selection?.turnId,selection?.taskId,selection?.canonicalGoalId,followTurn]);
+ },[selectedSessionId,selection?.taskId,selection?.canonicalGoalId,followTurn]);
  const task=target?inspectedTask(snapshot,target):undefined;
  const plan=task?.plans?.at(-1);
  const canonical=target?inspectedCanonicalTask(snapshot,target):undefined;
@@ -95,7 +79,6 @@ export function SessionInspector({snapshot,connected,onUpdated,worker,readOnly=f
    </header>
   <ObjectReferencesProvider resources={snapshot.resources} tasks={snapshot.ai?.agentRuns}>
    <div className="session-inspector-scroll">
-    {taskNavigation}
     {goal&&canonical&&<><SuperTaskInspector task={canonical} goal={goal} worker={worker} summaryOnly hideStatus={taskPage}/>{taskMetadata}</>}
     {canonical&&<WorkerContextDetails key={canonical.taskId} execution={taskExecution}/>}
     {goal&&canonical&&<>{taskControls}{tabs}</>}
@@ -116,15 +99,14 @@ export function SessionInspector({snapshot,connected,onUpdated,worker,readOnly=f
       </details>
      </>}
      {canonical&&<>
-      {taskPage?<><SpecialistTaskSteps snapshot={snapshot} worker={worker} connected={connected}/><details className="specialist-inspector-records"><DisclosureSummary><Glyph name="layers" size={14}/><span>完整执行记录</span>{!!snapshot.ai?.agentRuns?.length&&<small>协作 Agent · {snapshot.ai.agentRuns.length}</small>}</DisclosureSummary><WorkerExecutionTree snapshot={snapshot} worker={worker} connected={connected&&!readOnly} onUpdated={onUpdated}/></details></>:<><TaskProgress cards={snapshot.ai?.cards??[]} executionId={canonical.executionGoalId??canonical.taskId} historical={!hasCurrentTaskProgress(canonical.state)}/><WorkerExecutionTree snapshot={snapshot} worker={worker} connected={connected&&!readOnly} onUpdated={onUpdated}/></>}
+      {taskPage?<SpecialistTaskExecution snapshot={snapshot} worker={worker} connected={connected&&!readOnly} onUpdated={onUpdated}/>:<><TaskProgress cards={snapshot.ai?.cards??[]} executionId={canonical.executionGoalId??canonical.taskId} historical={!hasCurrentTaskProgress(canonical.state)}/><WorkerExecutionTree snapshot={snapshot} worker={worker} connected={connected&&!readOnly} onUpdated={onUpdated}/></>}
       {goal&&<SuperTaskInspector task={canonical} goal={goal} worker={worker} controlsOnly connected={connected&&!readOnly} onUpdated={onUpdated}/>}
      </>}
      {goal && canonical && snapshot.superagent?.watchdog && <TaskWatchdog
        key={JSON.stringify([snapshot.session.projectId, snapshot.session.id, goal.id])}
        view={snapshot.superagent.watchdog}/>}
      {!task&&!canonical&&<h3 className="inspector-execution-title"><Glyph name="document" size={17}/>当前执行</h3>}
-     {!hasInspectorTask(snapshot,target)&&!target.turnId&&(!target.followLatest||!(snapshot.messages?.length??0)&&!snapshot.ai?.cards.length)&&<p className="inspector-empty">本轮尚无执行记录。</p>}
-     {!canonical&&<div ref={inspector.setHost} className="inspector-turn-host"/>}
+     {!hasInspectorTask(snapshot,target)&&(!target.followLatest||!(snapshot.messages?.length??0)&&!snapshot.ai?.cards.length)&&<p className="inspector-empty">本轮尚无执行记录。</p>}
     </div>
    </div>
   </ObjectReferencesProvider>

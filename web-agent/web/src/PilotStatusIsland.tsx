@@ -6,8 +6,9 @@ import {AgentIcon} from './AgentIcon';
 import {Glyph} from './Icons';
 import {pilotRoleStatus,pilotIslandFocus, type PilotIslandModel} from './pilotIslandModel';
 
-export function PilotStatusIsland({model, onInspect,visible=true,status}: {model: PilotIslandModel; status?:WorkSession['status']; visible?:boolean; onInspect: (targetId: string) => void}) {
-  const inspector=useSessionInspector();
+export function PilotStatusIsland({model,onInspect,visible=true,status,inlineExecution=false}: {model: PilotIslandModel; status?:WorkSession['status']; visible?:boolean; onInspect: (targetId: string) => void; inlineExecution?:boolean}) {
+  const inspectorContext=useSessionInspector();
+  const inspector=inlineExecution?null:inspectorContext;
   const inspectorOpen=!!inspector?.selection;
   const [open, setOpen] = useState(false), [present,setPresent]=useState(false);
   const motion=useRef<Animation|null>(null);

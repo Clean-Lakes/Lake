@@ -1,5 +1,5 @@
 import type {AgentActivity,AgentConnection,AgentLaunch,AgentTurnResult} from './client';
-import {CodexChecklist,codexToolDetail,CodexOutputBuffer,outputLine,readCodexChecklist,type CodexChecklistSnapshot,type CodexDetail} from './codex-activity';
+import {CodexChecklist,codexToolDetail,CodexOutputBuffer,outputLine,publicSpecialistChecklist,readCodexChecklist,type CodexChecklistSnapshot,type CodexDetail} from './codex-activity';
 import {JsonRpcProcess} from './process';
 import {contextMeasurement} from '../context-usage';
 
@@ -180,7 +180,10 @@ export class CodexAppServer implements AgentConnection {
       },200);
     }else if(method==='turn/plan/updated'){
       const plan=readCodexChecklist(params.plan,'step');
-      if(plan)this.publishChecklist(turn,turn.plan.update(plan),'更新计划');
+      if(plan){
+        this.activity({kind:'steps',steps:publicSpecialistChecklist(plan),source:'plan'});
+        this.publishChecklist(turn,turn.plan.update(plan),'更新计划');
+      }
     }else if(method==='item/started'||method==='item/completed') {
       const item=params.item;if(!item||typeof item.id!=='string')return;
       if(item.type==='userMessage'&&typeof item.clientId==='string') {

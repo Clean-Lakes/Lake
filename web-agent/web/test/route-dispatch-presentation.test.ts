@@ -1,3 +1,4 @@
+import {visibleConversationMarkup} from './conversationMarkup';
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import {createElement} from 'react';
@@ -100,7 +101,7 @@ function handoffSnapshot(cards:AICard[],status='completed'):SessionSnapshot {
 }
 const interim=(cards:AICard[])=>pilotHandoffInterimIds(orderedTranscript(handoffSnapshot(cards),cards,0));
 function handoffHTML(snapshot:SessionSnapshot,pilot=true){return renderToStaticMarkup(createElement(AITranscript,{snapshot,assistantIdentity:{name:pilot?'Pilot':'普通助手',pilot}}))}
-const mainReply=(html:string)=>html.split(/<div[^>]*class="turn-execution-details/)[0]!;
+const mainReply=visibleConversationMarkup;
 
 test('confirmed pure delegation retires the preamble only after a real reply, retaining its original audit and reply identity',()=>{
  for(const status of ['running','completed']){
@@ -178,13 +179,74 @@ test('HTTP-inserted dispatch forwarding bridges only its exact successful receip
  cards.unshift(bound({id:'earlier-card',type:'message',status:'completed',content:'前一轮的回复',at:'2026-11-05T00:01:00Z'},'earlier-root'));
  const html=handoffHTML(snapshot),main=mainReply(html);
  assert.ok(!main.includes('我安排重新检查运行时长。')&&!html.includes('内部转发'));
- assert.ok(main.includes('已安排重新检查运行时长。')&&html.includes('我安排重新检查运行时长。'));
+ assert.ok(!main.includes('已安排重新检查运行时长。')&&html.includes('已安排重新检查运行时长。')&&html.includes('我安排重新检查运行时长。'));
  const entries=orderedTranscript(snapshot,cards,0).filter(entry=>entry.id!=='earlier');
  assert.deepEqual([...pilotHandoffInterimIds(entries)],['before']);
  for(const changed of [{id:'other'},{sourceMessageId:'other'},{workerId:'other'},{taskId:'other'},{action:'followup'}]){
   const altered=entries.map(entry=>entry.id==='forward'?{...entry,message:{...entry.message!,dispatch:{...dispatch,...changed}}}:entry);
   assert.equal(pilotHandoffInterimIds(altered).size,0,JSON.stringify(changed));
  }
+});
+
+test('a confirmed dispatch owns the turn before its acknowledgement arrives',()=>{
+ const routing=bound({...route('dispatch','completed',2),content:JSON.stringify({...receipt(),id:'receipt'})});
+ const earlierOperation=bound({id:'old-tool',type:'operation',title:'inspect_host',status:'running',at:at(1)},'earlier-root');
+ const snapshot=handoffSnapshot([earlierOperation,routing],'running');
+ snapshot.ai={...snapshot.ai!,rootTurnId:'root',sourceMessageIds:['user'],turnStartedAt:at(0)};
+ const dispatch={id:'receipt',sourceMessageId:'user',workerId:'worker',sessionId:'worker-session',taskId:'task',roleId:'ops',roleName:'运维专员',instruction:'重新检查运行时长',action:'create'} as const;
+ const forward={id:'forward',sessionId:'pilot',role:'assistant' as const,text:'内部转发',createdAt:at(2),dispatch};
+ snapshot.messages.push(forward);
+ assert.doesNotMatch(mainReply(handoffHTML(snapshot)),/turn-status is-live|正在执行工具/);
+ snapshot.ai.status='completed';snapshot.ai.turnFinishedAt=at(3);snapshot.pilotWorkPending=true;
+ assert.doesNotMatch(mainReply(handoffHTML(snapshot)),/class="reply-execution"/,'waiting for the roster adds no interim duration row');
+
+ snapshot.ai.status='waiting_approval';
+ assert.match(mainReply(handoffHTML(snapshot)),/等待确认/);
+ snapshot.ai.status='running';
+ snapshot.ai.rootTurnId='earlier-root';
+ assert.match(mainReply(handoffHTML(snapshot)),/正在执行工具…/,'another root retains its own live status');
+});
+
+test('a stopped pure followup with unresolved specialist operations keeps the dispatch records with the request',()=>{
+ const assignment={workerId:'worker',roleId:'ops',sessionId:'worker-session',dispatch:{state:'queued',unresolvedOperations:true}};
+ const result={...receipt(),...assignment,id:'receipt',action:'followup',assignments:[assignment],handoff:{recorded:true}};
+ const routing=bound({...route('dispatch','completed',2),content:JSON.stringify(result),
+  data:{source_message_id:'user',arguments:{event_id:'event',part_key:'host',action:'followup',task_id:'task',role_id:'ops'}}});
+ assert.equal(confirmsDispatch(routing,routingCall(routing)!),false,'a recorded handoff does not resolve previously started operations');
+ const thinking=bound({id:'thinking',type:'thinking',status:'cancelled',at:at(3),content:'已记录的内部思考'});
+ const snapshot=handoffSnapshot([routing,thinking],'cancelled');
+ snapshot.ai={...snapshot.ai!,rootTurnId:'root',sourceMessageIds:['user'],turnStartedAt:at(0),turnFinishedAt:at(7)};
+ snapshot.replyTimings=[{messageId:'user',startedAt:at(0),finishedAt:at(7),status:'cancelled'}];
+ const dispatch={id:'receipt',sourceMessageId:'user',workerId:'worker',sessionId:'worker-session',taskId:'task',roleId:'ops',roleName:'运维专员',instruction:'重新检查运行时长',action:'followup'} as const;
+ const forward={id:'forward',sessionId:'pilot',role:'assistant' as const,text:'内部转发',createdAt:at(2),dispatch};
+ const report={id:'report',sessionId:'pilot',role:'assistant' as const,text:'已停止这次工作。',createdAt:at(8),
+  author:{kind:'specialist' as const,name:'运维专员',workerId:'worker',roleId:'ops',sessionId:'worker-session',taskId:'task'}};
+ snapshot.messages.push(forward,report);
+
+ for(const reply of [undefined,report,{...report,replyToMessageId:'user'}]){
+  snapshot.messages=[snapshot.messages[0]!,forward,...(reply?[reply]:[])];
+  const html=handoffHTML(snapshot),visible=mainReply(html);
+  assert.doesNotMatch(visible,/<strong>Pilot<\/strong>|用时 7 秒|>已停止<\/span>/);
+  if(reply)assert.match(visible,/<strong>运维专员<\/strong>[\s\S]*已停止这次工作。/);
+  const controls=html.match(/aria-label="查看派单记录"[^>]*aria-controls="([^"]+)"[^>]*aria-expanded="false"/);
+  assert.ok(controls, 'the exact request can open its own routing details');
+  assert.ok(html.includes(`id="${controls[1]}" class="turn-execution-details" aria-hidden="true"`));
+  assert.match(html,/用时 7 秒[\s\S]*data-conversation-entry="dispatch"/);
+ }
+
+ snapshot.messages=[snapshot.messages[0]!,{...forward,dispatch:{...dispatch,id:'different-receipt'}},report];
+ assert.match(mainReply(handoffHTML(snapshot)),/<strong>Pilot<\/strong>[\s\S]*用时 7 秒/);
+
+ snapshot.messages=[snapshot.messages[0]!,forward,report];
+ for(const changed of [{...result,handoff:undefined},{...result,eventId:'other-event'},
+  {...result,assignments:[{...assignment,dispatch:{state:'needs_input',unresolvedOperations:true}}]}]){
+  snapshot.ai.cards=[{...routing,content:JSON.stringify(changed)},thinking];
+  assert.match(mainReply(handoffHTML(snapshot)),/<strong>Pilot<\/strong>[\s\S]*用时 7 秒/);
+  assert.doesNotMatch(handoffHTML(snapshot),/aria-label="查看派单记录"/);
+ }
+
+ snapshot.ai.cards=[routing,prose('partial',4,'上次检查还有一项未结束。')];
+ assert.match(mainReply(handoffHTML(snapshot)),/<strong>Pilot<\/strong>[\s\S]*上次检查还有一项未结束。/);
 });
 
 test('joint handoff folds only with all requested members and each exact forwarded session',()=>{
@@ -234,14 +296,14 @@ test('a finished Ops handoff archives the pre-check narration through the exact 
   {id:'joint-conclusion',sessionId:'pilot',role:'assistant',text:'两个样例均完成核对。',createdAt:at(10),replyToMessageId:'user',
    jointReport:{taskId:'task',reportId:'result',kind:'summary'}}]};
  const result=handoffHTML(summarized),main=mainReply(result);
- assert.match(main,/data-conversation-entry="after"[^>]+>[\s\S]*两个样例均完成核对。/);
+ assert.match(main,/data-conversation-entry="joint-conclusion"[^>]+>[\s\S]*两个样例均完成核对。/);
  assert.doesNotMatch(main,new RegExp(acknowledgement));
  assert.equal((result.match(/两个样例均完成核对。/g)??[]).length,1);
  assert.ok(result.indexOf('两个样例均完成核对。')<result.indexOf('另一项检查'));
  const reports=main.match(/class="pilot-report-toggle" aria-expanded="false" aria-controls="([^"]+)"/);
  assert.ok(reports);
- assert.ok(main.includes(`id="${reports[1]}" class="pilot-report-body" aria-hidden="true" inert=""`));
- assert.ok(main.indexOf('两个样例均完成核对。')<main.indexOf('2 份专员报告'));
+ assert.ok(result.includes(`id="${reports[1]}" class="pilot-report-body" aria-hidden="true" inert=""`));
+ assert.ok(main.indexOf('2 份专员报告')<main.indexOf('两个样例均完成核对。'));
  assert.ok(result.includes(acknowledgement));
 });
 
@@ -307,4 +369,54 @@ test('resource correction cannot borrow recovery across roots, users, targets, s
  assert.equal(recoveredRouteFailures([success,failed]).size,0);
  assert.deepEqual(notices(render([failed,{...success,at:at(4)}],true)),['1 项失败']);
  assert.deepEqual(notices(render([failed,success,{...route('host-failure','failed',3),title:'inspect_host'}])),['1 项派单重试后已恢复 · 1 项失败']);
+});
+
+test('a host-confirmed parked followup folds Lake dispatch prose and keeps only specialist and final summary',()=>{
+ const assignment={workerId:'worker',roleId:'ops',sessionId:'worker-session',supplement:{state:'recorded',consumed:false},dispatch:{state:'recorded',unresolvedOperations:false}};
+ const result={...receipt(),...assignment,id:'receipt',action:'followup',assignments:[assignment],handoff:{recorded:true}};
+ const args={event_id:'event',part_key:'host',action:'followup',task_id:'task',role_id:'ops'};
+ const routing=bound({...route('dispatch','completed',2),content:JSON.stringify(result),data:{source_message_id:'user',arguments:args}});
+ assert.equal(confirmsDispatch(routing,routingCall(routing)!),true);
+
+ for(const invalid of [
+  {...result,handoff:{recorded:false}},
+  {...result,action:'create'},
+  {...result,assignments:[{...assignment,supplement:undefined}]},
+  {...result,assignments:[{...assignment,supplement:{state:'pending'}}]},
+  {...result,assignments:[{...assignment,dispatch:{state:'needs_input',unresolvedOperations:false}}]},
+  {...result,assignments:[{...assignment,dispatch:{state:'limit_reached',unresolvedOperations:false}}]},
+  {...result,assignments:[{...assignment,dispatch:{state:'recorded',unresolvedOperations:true}}]},
+ ]){
+  const altered={...routing,data:{source_message_id:'user',arguments:{...args,action:invalid.action??'followup'}},content:JSON.stringify(invalid)};
+  assert.equal(confirmsDispatch(altered,routingCall(altered)!),false,JSON.stringify(invalid));
+ }
+
+ const failedRetry=bound({...route('retry-failed','failed',1),data:{source_message_id:'user',arguments:args}});
+ const acknowledgement=prose('after',3,'已请运维专员再试一次检查。');
+ const snapshot=handoffSnapshot([failedRetry,routing,acknowledgement]);
+ snapshot.ai={...snapshot.ai!,rootTurnId:'root',sourceMessageIds:['user'],turnStartedAt:at(0),turnFinishedAt:at(4)};
+ snapshot.replyTimings=[{messageId:'user',startedAt:at(0),finishedAt:at(4),status:'completed'}];
+ const forward={id:'forward',sessionId:'pilot',role:'assistant' as const,text:'内部转发',createdAt:at(2),
+  dispatch:{id:'receipt',sourceMessageId:'user',workerId:'worker',sessionId:'worker-session',taskId:'task',roleId:'ops',roleName:'运维专员',instruction:'再试一次检查',action:'followup' as const}};
+ const specialistReply={id:'specialist-reply',sessionId:'pilot',role:'assistant' as const,text:'重新实测完成，SSH 已连通。',createdAt:at(6),replyToMessageId:'user',
+  author:{kind:'specialist' as const,name:'运维专员',workerId:'worker',roleId:'ops',sessionId:'worker-session',taskId:'task'}};
+ snapshot.messages.push(forward,specialistReply);
+
+ const activeMain=mainReply(handoffHTML(snapshot));
+ assert.doesNotMatch(activeMain,/已请运维专员再试一次检查。|<strong>Pilot<\/strong>/);
+ assert.match(activeMain,/<strong>运维专员<\/strong>[\s\S]*重新实测完成，SSH 已连通。/);
+ const fullActive=handoffHTML(snapshot);
+ assert.match(fullActive,/class="turn-execution-details" aria-hidden="true"/);
+ assert.ok(fullActive.includes('已请运维专员再试一次检查。')&&fullActive.includes('data-conversation-entry="dispatch"'));
+
+ const summarized:SessionSnapshot={...snapshot,messages:[...snapshot.messages,
+  {id:'summary',sessionId:'pilot',role:'assistant',text:'总结：本次 SSH 重试已通过。',createdAt:at(8),replyToMessageId:'user',
+   jointReport:{taskId:'task',reportId:'result',kind:'summary'}}]};
+ const doneMain=mainReply(handoffHTML(summarized));
+ assert.doesNotMatch(doneMain,/已请运维专员再试一次检查。/);
+ assert.ok(doneMain.indexOf('重新实测完成，SSH 已连通。')<doneMain.indexOf('总结：本次 SSH 重试已通过。'));
+
+ const missingSupplement={...routing,content:JSON.stringify({...result,assignments:[{...assignment,supplement:undefined}]})};
+ snapshot.ai.cards=[missingSupplement,acknowledgement];
+ assert.match(mainReply(handoffHTML(snapshot)),/<strong>Pilot<\/strong>[\s\S]*已请运维专员再试一次检查。/);
 });
