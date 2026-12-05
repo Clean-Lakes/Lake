@@ -38,6 +38,13 @@ test('a trailing code block leaves the cursor with the preceding prose',()=>{
  assert.equal((html.match(/class="specialist-reply-cursor"/g)??[]).length,1);
  assert.match(html,/<code[^>]*>本地样例/);
 });
+test('a block-only stage with no preceding prose still appends a specialist cursor',()=>{
+ const html=renderToStaticMarkup(createElement(AssistantMarkdown,{
+  children:'```text\n仅代码块\n```',cursorAvatar:'flamingo',
+ }));
+ assert.equal((html.match(/class="specialist-reply-cursor"/g)??[]).length,1);
+ assert.match(html,/<code[^>]*>仅代码块/);
+});
 
 function fixture(initial='',paceBursts=false){
  let now=0,id=0;const pending=new Map<number,FrameRequestCallback>(),values:string[]=[];

@@ -5,8 +5,7 @@ import {renderToStaticMarkup} from 'react-dom/server';
 import type {Message,SessionSnapshot,SuperWorker,SuperWorkspace} from '../../shared/contracts';
 import type {CodexActivityItem} from '../../shared/codex-activity';
 import {awaitingPilotReport,continuePilotSpecialistTimeline,continuousPilotDispatchRows,pilotDispatchRows,pilotSpecialistBinding,pilotSpecialistPresentation,pilotSpecialistReply,pilotSpecialistTimeline,type PilotSpecialistRow} from '../src/pilotSpecialistReplies';
-import {PilotSpecialistReplyView,pilotSpecialistTimelineStages} from '../src/PilotSpecialistConversation';
-import {CodexActivity} from '../src/CodexActivity';
+import {PilotSpecialistReplyView} from '../src/PilotSpecialistConversation';
 import {ReplyExecutionSource} from '../src/TaskExecutionRecords';
 import {SpecialistLiveReply} from '../src/SpecialistChannel';
 import {redundantJointReports} from '../src/pilotReportGroups';
@@ -43,7 +42,7 @@ test('the running reply appends public stages around real operations and gives t
  assert.doesNotMatch(finished,/第一阶段|第二阶段|正在运行命令/);
 });
 
-test('completed calls render chronologically with public stages and remain visible when checklist completes during writing',()=>{
+test('completed calls render chronologically with public stages and concluding checklist writing switches cleanly to final result prose',()=>{
  const row=advance([],workspace())[0]!,state=snapshot(row);
  const taskId=row.worker.task.executionGoalId!,rootTurnId=state.ai!.rootTurnId!;
  const activity:CodexActivityItem[]=[
@@ -57,12 +56,14 @@ test('completed calls render chronologically with public stages and remain visib
  const streamed=html(row,state);
  assert.match(streamed.replace(/<[^>]*>/g,''),/已查询信息，运行了命令.*样例记录一致，未发现遗漏/s);
  state.ai!.specialistSteps={source:'checklist',taskId,rootTurnId,steps:[{id:'check',title:'核对样例',status:'completed'}]};
- const continuing=html(row,state);
- assert.match(continuing.replace(/<[^>]*>/g,''),/已查询信息，运行了命令.*样例记录一致，未发现遗漏/s);
+ const concluding=html(row,state);
+ assert.match(concluding.replace(/<[^>]*>/g,''),/样例记录一致，未发现遗漏/);
+ assert.equal((concluding.match(/class="specialist-reply-cursor"/g)??[]).length,1);
+ assert.doesNotMatch(concluding,/codex-group-toggle|运行了命令/);
  assert.deepEqual(pilotSpecialistTimeline(state.ai,taskId,rootTurnId),activity);
 });
 
-test('writing preserves earlier completed summaries and suppresses stale tools after reused prose IDs',()=>{
+test('writing preserves earlier stages while working, and checklist completion switches to conclusion only',()=>{
  const row=advance([],workspace())[0]!,state=snapshot(row);
  const taskId=row.worker.task.executionGoalId!,rootTurnId=state.ai!.rootTurnId!;
  const activity:CodexActivityItem[]=[
@@ -79,8 +80,8 @@ test('writing preserves earlier completed summaries and suppresses stale tools a
  assert.doesNotMatch(continuing,/已核对结果/,'a tool recorded after a reused prose ID does not resurface while writing');
  state.ai!.specialistSteps={source:'checklist',taskId,rootTurnId,steps:[{id:'check',title:'核对样例',status:'completed'}]};
  const concluding=html(row,state);
- assert.match(concluding.replace(/<[^>]*>/g,''),/开始核对样例.*运行了命令.*样例记录一致/s);
- assert.doesNotMatch(concluding,/已核对结果/,'completed earlier tools remain mounted without resurfaced trailing tools');
+ assert.match(concluding.replace(/<[^>]*>/g,''),/样例记录一致，未发现遗漏/);
+ assert.doesNotMatch(concluding,/开始核对样例|codex-group-toggle|运行了命令|核对结果/);
  state.ai!.specialistReplyPhase.phase='working';
  activity.push({kind:'integration',id:'verify-again',text:'verify_fixture',status:'running',at});
  assert.match(html(row,state).replace(/<[^>]*>/g,''),/样例记录一致.*正在核对结果/s,'a new real call can start the next stage');
@@ -122,7 +123,9 @@ test('a preparing specialist shows its identity without an empty execution entry
 test('an active specialist has a real opening stage before the first tool even without a public text event',()=>{
  const row=advance([],workspace())[0]!,state=snapshot(row),root=state.ai!.rootTurnId;
  const title=row.worker.task.title;
- assert.ok(html(row).includes(`<p>${title}</p>`),'the title is present before the first tool packet');
+ const initialHtml=html(row);
+ assert.ok(initialHtml.replace(/<[^>]*>/g,'').includes(title),'the title is present before the first tool packet');
+ assert.equal((initialHtml.match(/class="specialist-reply-cursor"/g)??[]).length,1,'opening stage keeps specialist cursor visible');
  const calls=[{kind:'integration',id:'sample',text:'get_metrics',status:'completed',stepId:'lookup',at}];
  const data={source:'external_agent',external_agent:'claude-code',external_run_id:'run',
   taskId:row.worker.task.executionGoalId,root_turn_id:root};
@@ -132,20 +135,25 @@ test('an active specialist has a real opening stage before the first tool even w
   const active={...row,activity:{...row.activity,phase,label:'正在执行工具…'}};
   for(const snapshot of [undefined,state]){
    const started=html(active,snapshot);
-   assert.ok(started.includes(`<p>${title}</p>`));
+   assert.ok(started.replace(/<[^>]*>/g,'').includes(title));
+   assert.equal((started.match(/class="specialist-reply-cursor"/g)??[]).length,1);
    assert.doesNotMatch(started,/reply-process-status|正在执行工具|codex-group-label/);
   }
  }
  state.ai!.cards=[{...run,data:{...data,codex_activity:calls}}];
  const withCall=html(row,state);
- assert.match(withCall,/pilot-specialist-opening-stage"><p>读取服务器指标<\/p>.*data-summary="stage".*codex-group-label">已查询信息/s,'opening black stage stays above chronological tool row until prose arrives');
+ assert.match(withCall.replace(/<[^>]*>/g,''),/读取服务器指标.*已查询信息/s,'opening black stage stays above chronological tool row until prose arrives');
+ assert.match(withCall,/pilot-specialist-opening-stage/);
+ assert.equal((withCall.match(/class="specialist-reply-cursor"/g)??[]).length,1);
  assert.doesNotMatch(withCall,/get_metrics|specialist-live-step-meta/);
  // Checklist step row is shown while no operations or prose have started yet.
  state.ai!.cards=[run];
  state.ai!.specialistSteps={source:'checklist',taskId:row.worker.task.executionGoalId!,rootTurnId:root!,
   steps:[{id:'lookup',title:'查询过去一小时的服务器指标',status:'in_progress'}]};
  const process=html(row,state);
- assert.match(process,/pilot-specialist-opening-stage"><p>读取服务器指标<\/p>.*正在查询过去一小时的服务器指标/s);
+ assert.match(process.replace(/<[^>]*>/g,''),/读取服务器指标.*正在查询过去一小时的服务器指标/s);
+ assert.match(process,/pilot-specialist-opening-stage/);
+ assert.equal((process.match(/class="specialist-reply-cursor"/g)??[]).length,1);
  assert.match(process,/data-glyph="lakeWorkflow" data-active="true"/);
  assert.match(process,/class="status-text status-text--active[^"]*">正在查询过去一小时的服务器指标/);
  assert.doesNotMatch(process,/reply-process-status|正在执行工具|get_metrics/);
@@ -172,7 +180,9 @@ test('the first real operation replaces the opening title without a separate exe
  }));
  state.ai!.cards=[externalCall];
  const opening=render();
- assert.match(opening,/pilot-specialist-opening-stage"><p>读取服务器指标<\/p>.*正在核对结果/s);
+ assert.match(opening.replace(/<[^>]*>/g,''),/读取服务器指标.*正在核对结果/s);
+ assert.match(opening,/pilot-specialist-opening-stage/);
+ assert.equal((opening.match(/class="specialist-reply-cursor"/g)??[]).length,1);
  assert.doesNotMatch(opening,/inspect_fixture|specialist-waiting-entry|data-specialist-process|执行过程/);
  state.ai!.cards=[publicCard!];
  const speaking=render();
@@ -586,29 +596,26 @@ test('specialist chronological timeline interleaves completed groups, prose, and
  assert.doesNotMatch(settledTool,/data-running="true"|正在运行/);
 });
 
-test('settled timeline preserves completed tool rows and final stage prose ID without remounting',()=>{
- const transcript:CodexActivityItem[]=[
+test('completed checklist switches live stages cleanly to conclusion prose and settled report omits process stages',()=>{
+ const row=advance([],workspace())[0]!,state=snapshot(row);
+ const taskId=row.worker.task.executionGoalId!,rootTurnId=state.ai!.rootTurnId!;
+ const activity:CodexActivityItem[]=[
   {kind:'text',id:'stage-1',text:'我先确认资源。'},
   {kind:'integration',id:'op-1',text:'list_assets',status:'completed',at},
-  {kind:'command',id:'op-2',text:'uptime',status:'running',at},
+  {kind:'command',id:'op-2',text:'uptime',status:'completed',at},
   {kind:'text',id:'stage-3',text:'主机目前正常。'},
  ];
- const stages=pilotSpecialistTimelineStages({
-  transcript,
-  report:{id:'report-1',text:'这次检查还没完成，已暂停。\n\n主机目前正常，容器全部在线。'},
-  text:'这次检查还没完成，已暂停。\n\n主机目前正常，容器全部在线。',
-  writing:false,
-  awaitingReport:false,
-  stageEnd:3,
- });
- assert.equal(stages.length,4);
- assert.equal(stages[0]!.id,'stage-1');
- assert.equal((stages[2] as Exclude<CodexActivityItem,{kind:'text'}>).status,'completed','running tool settles to completed');
- assert.equal(stages[3]!.id,'stage-3','final report reuses the streamed stage ID so Markdown stays mounted');
- assert.match(stages[3]!.text,/这次检查还没完成，已暂停/);
- const rendered=renderToStaticMarkup(createElement(CodexActivity,{items:stages,live:false,finishPending:true,stageSummary:true}));
- assert.match(rendered,/我先确认资源/);
- assert.match(rendered,/查找了资源，运行了命令/);
- assert.match(rendered,/这次检查还没完成，已暂停.*主机目前正常，容器全部在线/s);
- assert.doesNotMatch(rendered,/正在运行/);
+ state.ai!.cards=[{id:'run',type:'operation',at,status:'running',data:{source:'external_agent',external_agent:'claude-code',
+  external_run_id:'run',taskId,root_turn_id:rootTurnId,codex_activity:activity}}];
+ state.ai!.specialistReplyPhase={taskId,rootTurnId,phase:'writing'};
+ state.ai!.specialistSteps={source:'checklist',taskId,rootTurnId,steps:[{id:'check',title:'核对主机',status:'completed'}]};
+ const concluding=html(row,state);
+ assert.match(concluding.replace(/<[^>]*>/g,''),/主机目前正常/);
+ assert.doesNotMatch(concluding,/我先确认资源|codex-group-toggle|查找了资源|运行了命令/);
+ assert.equal((concluding.match(/class="specialist-reply-cursor"/g)??[]).length,1);
+ const final={...report(row,rootTurnId),text:'这次检查还没完成，已暂停。\n\n主机目前正常，容器全部在线。',
+  author:{...row.author,rootTurnId,durationMs:42000},codexActivity:activity};
+ const settled=html({...row,finalReport:final},state);
+ assert.match(settled,/aria-expanded="false".*用时 42 秒.*这次检查还没完成，已暂停.*主机目前正常，容器全部在线/s);
+ assert.doesNotMatch(settled,/我先确认资源|codex-group-toggle|class="specialist-reply-cursor"/);
 });

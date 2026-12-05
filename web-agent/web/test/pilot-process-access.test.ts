@@ -117,7 +117,10 @@ test('specialist process becomes accessible with real live work and survives the
  const data={root_turn_id:'sdk-root',taskId:worker.task.taskId};
  const operation={id:'work',type:'operation' as const,status:'completed',at,data};
  live.ai={...live.ai!,session:worker.sessionId,rootTurnId:'sdk-root',cards:[]};
- assert.match(render(live),/<p>样例检查<\/p>/);
+ const liveHtml=render(live);
+ assert.match(liveHtml,/pilot-specialist-opening-stage/);
+ assert.ok(liveHtml.replace(/<[^>]*>/g,'').includes('样例检查'));
+ assert.match(liveHtml,/class="specialist-reply-cursor"/);
  assert.doesNotMatch(render(live),/data-specialist-process|执行过程/);
  live.ai.cards=[{...operation,data:{...data,root_turn_id:'previous-root'}}];
  assert.doesNotMatch(render(live),/data-specialist-process/,'another root cannot fill the entry');
@@ -132,7 +135,9 @@ test('specialist process becomes accessible with real live work and survives the
  assert.doesNotMatch(render(live),/data-specialist-process|执行过程/,'an operation without a public stage adds no generic entry');
  live.ai.specialistSteps={source:'checklist',taskId:worker.task.taskId,rootTurnId:'sdk-root',
   steps:[{id:'lookup',title:'核对样例目录',status:'in_progress'}]};
- assert.match(render(live),/样例检查.*data-specialist-process="task".*正在核对样例目录/s);
+ const stepHtml=render(live);
+ assert.ok(stepHtml.replace(/<[^>]*>/g,'').match(/样例检查.*正在核对样例目录/s));
+ assert.match(stepHtml,/data-specialist-process="task"/);
  const delivered=render(live,report);
  assert.equal((delivered.match(/data-specialist-process="task"/g)??[]).length,1);
  assert.match(delivered,/查看检查专员的执行过程.*唯一最终结论/s);

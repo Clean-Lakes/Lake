@@ -94,9 +94,15 @@ export function remarkSpecialistReplyCursor(avatar: LakeAvatarName) {
       }
       return false;
     }
-    // A new stage can start with Markdown delimiters. Paint its first prose
-    // grapheme immediately if there is no earlier visible anchor in the stage.
-    if(!anchor(tree)&&firstPending)firstPending.properties['data-cursor-minimum']=firstPending.firstLength;
+    // A new stage can start with Markdown delimiters or blocks without inline
+    // prose. Paint its first prose grapheme or append a cursor anchor reliably.
+    if(!anchor(tree)){
+      if(firstPending)firstPending.properties['data-cursor-minimum']=firstPending.firstLength;
+      else if(tree.children)tree.children.push({
+        type:'paragraph',
+        children:[{type:'lakeSpecialistCursor',data:{hName:'lake-specialist-cursor',hProperties:cursorProperties()}}],
+      });
+    }
   };
 }
 

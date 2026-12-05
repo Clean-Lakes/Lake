@@ -193,5 +193,14 @@ test('a checklist completion is a separate checked row and a legacy tool success
  const html=renderToStaticMarkup(createElement(CodexActivity,{items}));
  assert.match(html,/添加了.*?data-state="in_progress".*?核对巡检记录.*?data-state="completed".*?核对巡检记录.*?标记为已完成/s);
  assert.equal(html.match(/标记为已完成/g)?.length,1);
- assert.match(html,/更新了任务.*?旧任务记录/s);
+  assert.match(html,/更新了任务.*?旧任务记录/s);
+});
+test('a tool-only live timeline keeps one active cursor on its trailing tool row',()=>{
+ const items:CodexActivityItem[]=[
+  {id:'op-1',kind:'command',text:'uptime',status:'running',at},
+ ];
+ const html=renderToStaticMarkup(createElement(CodexActivity,{items,live:true,stageSummary:true,cursorAvatar:'kingfisher'}));
+ assert.equal(html.match(/class="specialist-reply-cursor"/g)?.length,1);
+ assert.match(html,/正在运行 uptime[\s\S]*class="specialist-reply-cursor" data-cursor-avatar="kingfisher"/);
+ assert.doesNotMatch(renderToStaticMarkup(createElement(CodexActivity,{items,live:false,stageSummary:true,cursorAvatar:'kingfisher'})),/class="specialist-reply-cursor"/);
 });

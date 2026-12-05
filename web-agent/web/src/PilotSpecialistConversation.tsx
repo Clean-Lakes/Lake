@@ -23,7 +23,8 @@ import {ReplyActions} from './ReplyActions';
 import {turnStatus} from './turnStatus';
 import {useSpecialistAppearance} from './SuperRoleAvatar';
 import {PilotReplyContent,type PilotReplyContentState} from './PilotReplyContent';
-import {specialistInterimText} from './SpecialistReplyCursor';
+import {SpecialistReplyCursorTail,specialistInterimText} from './SpecialistReplyCursor';
+import {useReplyWaitingMotion} from './replyWaitingMotion';
 import {isPreparationLabel,pilotWorkerFailure} from './superPilotActivity';
 import type {LakeAvatarName} from './lakeAvatarCatalog';
 import type {SubscribePilotWorkerEvents} from './PilotWorkspace';
@@ -134,33 +135,27 @@ function PilotSpecialistReply({row,connected,subscribeWorkerEvents,...props}:Spe
   available={connected&&!state?.failed} visible={visible}/>;
 }
 
-function PilotReplyProse({text,active,animateInitial,cursorAvatar,paceBursts}:{text:string;active:boolean;animateInitial?:boolean;cursorAvatar?:LakeAvatarName;paceBursts?:boolean}){
- return <div className="ai-card ai-message"><AssistantMarkdown reveal={active} animateInitial={animateInitial} cursorAvatar={cursorAvatar} paceBursts={paceBursts}>{text}</AssistantMarkdown></div>;
+function PilotReplyProse({text,active,animateInitial,finishPending,cursorAvatar,paceBursts}:{text:string;active:boolean;animateInitial?:boolean;finishPending?:boolean;cursorAvatar?:LakeAvatarName;paceBursts?:boolean}){
+ return <div className="ai-card ai-message"><AssistantMarkdown reveal={active} animateInitial={animateInitial} finishPending={finishPending} cursorAvatar={cursorAvatar} paceBursts={paceBursts}>{text}</AssistantMarkdown></div>;
+}
+
+function OpeningStageProse({text,cursorAvatar}:{text:string;cursorAvatar?:LakeAvatarName}){
+ const body=useRef<HTMLDivElement>(null);
+ useReplyWaitingMotion(body,text,!!cursorAvatar);
+ return <div ref={body} className="ai-markdown assistant-prose pilot-specialist-opening-stage"><p>{cursorAvatar?<SpecialistReplyCursorTail avatar={cursorAvatar}>{text}</SpecialistReplyCursorTail>:text}</p></div>;
 }
 
 type PublicProse={id:string;text:string;root:string};
 type PublicTimeline={root:string;items:CodexActivityItem[]};
 
 export function pilotSpecialistTimelineStages({
- transcript,report,text,writing,awaitingReport,stageEnd,
+ transcript,writing,awaitingReport,stageEnd,
 }:{
  transcript:readonly CodexActivityItem[];
- report?:{id:string;text:string};
- text:string;
  writing:boolean;
  awaitingReport:boolean;
  stageEnd:number;
 }):CodexActivityItem[]{
- if(report){
-  const filtered=transcript.filter(item=>item.kind==='text'?!!item.text.trim():item.kind!=='task')
-   .map(item=>item.kind==='text'?item:item.status==='running'?{...item,status:'completed' as const}:item);
-  const lastTextIndex=filtered.map(item=>item.kind).lastIndexOf('text');
-  const stages=filtered.map((item,index)=>item.kind!=='text'?item:index===lastTextIndex
-   ?{...item,text:text||specialistReportMarkdown(planMarkdown(report.text))}
-   :{...item,text:specialistInterimText(item.text)});
-  if(lastTextIndex<0&&text)stages.push({kind:'text',id:report.id,text});
-  return stages;
- }
  const end=(writing||awaitingReport)&&stageEnd>=0?stageEnd+1:undefined;
  return transcript.slice(0,end).filter(item=>item.kind==='text'?!!item.text.trim():item.kind!=='task')
   .map(item=>item.kind==='text'?{...item,text:specialistInterimText(item.text)}:item);
@@ -183,7 +178,7 @@ export function PilotSpecialistReplyView({
   return ()=>preference.removeEventListener('change',changed);
  },[canAnimate,entering]);
  const appearance=useSpecialistAppearance(row.author);
- const previous=useRef<PilotReplyPresentation&{observed:boolean;prose?:PublicProse;timeline?:PublicTimeline;renderedTimeline?:boolean}>(undefined),binding=pilotSpecialistBinding(row);
+ const previous=useRef<PilotReplyPresentation&{observed:boolean;prose?:PublicProse;timeline?:PublicTimeline}>(undefined),binding=pilotSpecialistBinding(row);
  const entry=pilotSpecialistPresentation(row,snapshot,previous.current);
  const awaitingReport=awaitingPilotReport(row,snapshot);
  const statusSnapshot=snapshot&&specialistSnapshotMatches(row,snapshot)&&(!row.continuity||!!row.observedRootTurnId&&snapshot.ai?.rootTurnId===row.observedRootTurnId)?snapshot:undefined;
@@ -224,13 +219,14 @@ export function PilotSpecialistReplyView({
  const text=failure??(projected?.card?.type==='plan_reference'?'':report?specialistReportMarkdown(planMarkdown(report.text)):
   prose?specialistInterimText(prose.text):'');
  const planState=!failure&&projected?.card?.type==='plan_reference'?(projected.card.data as {state:'saved'|'writing'|'incomplete'}).state:undefined;
- const hadLiveTimeline=previous.current?.binding===binding&&!!previous.current.renderedTimeline;
+ const checklistComplete=!!progress?.steps.length&&progress.steps.every(step=>step.status==='completed');
+ const concluding=checklistComplete&&(writing&&!!latestSegment||awaitingReport&&!!prose);
  const timelineItems=transcript.filter(item=>item.kind!=='task'&&(item.kind!=='text'||!!item.text.trim()));
- const showTimeline=!failure&&!planState&&(report?hadLiveTimeline&&(timelineItems.length>0||!!text):timelineItems.length>0&&(!!latestSegment||!prose));
+ const showTimeline=!report&&!failure&&!planState&&!concluding&&timelineItems.length>0&&(!!latestSegment||!prose);
  const observedRoot=entry?.reply?.turnId??(invocation&&(progress||latestSegment)?invocation.rootTurnId:row.observedRootTurnId);
  useLayoutEffect(()=>{
   previous.current={binding,entry,prose:!report?prose:previousProse,observed:observed||!!statusSnapshot,
-   timeline:root&&transcript.length?{root,items:transcript}:undefined,renderedTimeline:showTimeline};
+   timeline:root&&transcript.length?{root,items:transcript}:undefined};
  });
  useLayoutEffect(()=>{
   if(observedRoot)onObservedTurn?.(row,observedRoot);
@@ -264,31 +260,30 @@ export function PilotSpecialistReplyView({
  const bodyStatus=!report&&!awaitingReport&&!inlineWait?label:undefined;
  const stageEnd=latestSegment?transcript.lastIndexOf(latestSegment):-1;
  const previouslyPublished=!!previousProse||!!previous.current?.prose&&previous.current.binding===binding;
+ const showOpeningStage=!report&&!latestSegment&&!!openingStageTitle;
  const contentState:PilotReplyContentState={
   binding,
   kind:planState?'plan':text||report||showTimeline?'prose':'status',id:report?.id??(showTimeline?root:prose?.id)??'',
   text:planState??(text||openingStageTitle||bodyStatus||''),
   live:working&&visible&&!awaitingReport,
   settled:!!report,
+  timeline:showTimeline,
   arrive:!showTimeline&&!!text&&(report?arriveReport&&!previouslyPublished:working&&(!!livePacket||observed)),
  };
  let body:ReactNode;
  if(planState)body=<PlanReference state={planState}/>;
  else if(showTimeline){
-  // Render chronological operations and public prose together without wiping
-  // completed stage history during writing or final report settlement.
-  const stages=pilotSpecialistTimelineStages({transcript,report,text,writing,awaitingReport,stageEnd});
+  const stages=pilotSpecialistTimelineStages({transcript,writing,awaitingReport,stageEnd});
   body=<div className="ai-card ai-message">
-   {!report&&!latestSegment&&openingStageTitle&&<div className="ai-markdown assistant-prose pilot-specialist-opening-stage"><p>{openingStageTitle}</p></div>}
+   {showOpeningStage&&<OpeningStageProse text={openingStageTitle} cursorAvatar={proseMotion?appearance.icon:undefined}/>}
    <CodexActivity items={stages} live={proseMotion}
-    finishPending={hadLiveTimeline&&!!report}
     animateInitial={!!livePacket||observed} animateOperations={statusMotion} stageSummary
-    cursorAvatar={proseMotion?appearance.icon:undefined}/>
+    cursorAvatar={proseMotion&&!showOpeningStage?appearance.icon:undefined}/>
   </div>;
  }
- else if(text)body=<PilotReplyProse text={text} active={proseMotion} animateInitial={livePacket||!!latestSegment&&observed}
+ else if(text)body=<PilotReplyProse text={text} active={proseMotion} finishPending={!!report} animateInitial={livePacket||!!latestSegment&&observed}
   paceBursts={!!latestSegment||!!report} cursorAvatar={proseMotion?appearance.icon:undefined}/>;
- else if(openingStageTitle)body=<div className="ai-markdown assistant-prose pilot-specialist-opening-stage"><p>{openingStageTitle}</p></div>;
+ else if(openingStageTitle)body=<OpeningStageProse text={openingStageTitle} cursorAvatar={proseMotion?appearance.icon:undefined}/>;
  else if(bodyStatus)body=<ReplyProcessStatus>{bodyStatus}</ReplyProcessStatus>;
  const reply=<PilotReplyContent state={contentState} onPresented={report?reportPresented:undefined} active={(moving||!!report&&!['failed','cancelled'].includes(row.worker.task.state))&&available&&visible}>
    {body}

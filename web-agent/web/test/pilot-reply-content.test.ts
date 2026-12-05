@@ -318,3 +318,13 @@ test('an adopted report keeps attachments and plan projection while stopping wor
  const planned=renderReply(plan,replySnapshot(plan));
  assert.match(planned,/plan-reference/);assert.doesNotMatch(planned,/PRIVATE_PLAN_BODY/);
 });
+
+test('leaving the live process timeline triggers animated replacement for both streaming and directly settled reports',()=>{
+ const process=content('阶段进展',{id:'root-1',live:true,timeline:true});
+ const streamingConclusion=content('最终结论开始输出',{id:'conclusion-1',live:true,timeline:false});
+ assert.equal(changesPilotReplyContent(process,streamingConclusion),true);
+ const settledFromStream=content('最终结论开始输出。',{id:'report-1',settled:true,timeline:false});
+ assert.equal(changesPilotReplyContent(streamingConclusion,settledFromStream),false);
+ const settledDirectFromProcess=content('完整正式结果。',{id:'report-2',settled:true,timeline:false});
+ assert.equal(changesPilotReplyContent(process,settledDirectFromProcess),true);
+});
