@@ -265,15 +265,6 @@
       ]
     },
     {
-      "name": "createSpecialistMcpInvite",
-      "routes": [
-        {
-          "method": "POST",
-          "path": "`/api/projects/${encodeURIComponent(projectId)}/superagent/specialists/${encodeURIComponent(roleId)}/mcp/invites`"
-        }
-      ]
-    },
-    {
       "name": "createSshResource",
       "routes": [
         {
@@ -369,15 +360,6 @@
         {
           "method": "POST",
           "path": "`/api/settings/providers/${encodeURIComponent(id)}/detect-capabilities`"
-        }
-      ]
-    },
-    {
-      "name": "disconnectSpecialistMcp",
-      "routes": [
-        {
-          "method": "POST",
-          "path": "`/api/projects/${encodeURIComponent(projectId)}/superagent/specialists/${encodeURIComponent(roleId)}/mcp/disconnect`"
         }
       ]
     },
@@ -931,15 +913,6 @@
       ]
     },
     {
-      "name": "revokeSpecialistMcpInvite",
-      "routes": [
-        {
-          "method": "DELETE",
-          "path": "`/api/projects/${encodeURIComponent(projectId)}/superagent/specialists/${encodeURIComponent(roleId)}/mcp/invites/${encodeURIComponent(inviteId)}`"
-        }
-      ]
-    },
-    {
       "name": "runWorkflow",
       "routes": [
         {
@@ -1035,15 +1008,6 @@
         {
           "method": "PUT",
           "path": "`/api/settings/skills/${encodeURIComponent(name)}`"
-        }
-      ]
-    },
-    {
-      "name": "saveSpecialistMcpGrants",
-      "routes": [
-        {
-          "method": "PUT",
-          "path": "`/api/projects/${encodeURIComponent(projectId)}/superagent/specialists/${encodeURIComponent(roleId)}/mcp/grants`"
         }
       ]
     },
@@ -1192,15 +1156,6 @@
         {
           "method": "GET",
           "path": "`/api/sessions/${encodeURIComponent(session)}/channel${cursor?`?cursor=${encodeURIComponent(cursor)}`:''}`"
-        }
-      ]
-    },
-    {
-      "name": "specialistMcp",
-      "routes": [
-        {
-          "method": "GET",
-          "path": "`/api/projects/${encodeURIComponent(projectId)}/superagent/specialists/${encodeURIComponent(roleId)}/mcp`"
         }
       ]
     },

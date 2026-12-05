@@ -60,6 +60,42 @@ test('connection APIs validate project scope, keep credentials private and repor
  await f.api(`/api/settings/gateway/connections/${orphan.id}`,'PATCH',{enabled:true},400);
 });
 
+test('the former HTTP specialist gateway cannot serve or reuse an invitation credential', async t => {
+ const f = await fixture(t);
+ const routing = {mode:'specialist',roleId:f.role.id};
+ const local = await f.connect('本机固定专员',routing);
+ const credentials = join(f.home,'secrets/mcp-gateway.json');
+ const config = JSON.parse(await readFile(credentials,'utf8'));
+ const invitation = {id:'old-invite',token:'fixture-retired-invite',createdAt:local.createdAt};
+ const retired = {
+  id:'old-http-connection',name:'原 Web 专员',token:'fixture-retired-http-token',createdAt:local.createdAt,
+  connection:{projectId:f.project.id,enabled:true,routing,updatedAt:local.updatedAt,resourceGrants:[],invites:[invitation]},
+ };
+ config.tokens.push(retired);
+ await writeFile(credentials,JSON.stringify(config),{mode:0o600});
+
+ const specialistPath = '/api/projects/'+f.project.id+'/superagent/specialists/'+f.role.id+'/mcp';
+ const invitationPath = '/api/gateway/invites/'+invitation.token;
+ await f.api(specialistPath,'GET',undefined,404);
+ await f.api(specialistPath+'/grants','PUT',{resourceGrants:[]},404);
+ await f.api(specialistPath+'/invites','POST',{},404);
+ await f.api(specialistPath+'/invites/'+invitation.id,'DELETE',undefined,404);
+ await f.api(specialistPath+'/disconnect','POST',{},404);
+ await f.api(invitationPath,'GET',undefined,404,'');
+ await f.api(invitationPath+'/redeem','POST',{},404,'');
+ await f.api('/api/gateway/mcp','POST',{jsonrpc:'2.0',id:1,method:'initialize'},404,local.token);
+ await f.api('/api/gateway/messages','POST',f.message(),401,retired.token);
+ await f.api('/api/settings/gateway/connections/'+retired.id,'PATCH',{enabled:true},404);
+ await f.api('/api/settings/gateway/connections/'+local.id,'PATCH',{resourceGrants:[]},400);
+ await f.api('/api/settings/gateway/connections','POST',{name:'旧式连接',projectId:f.project.id,routing,resourceGrants:[]},400);
+
+ const list = await f.api('/api/settings/gateway/connections');
+ assert.deepEqual(list.connections.map(connection => connection.id),[local.id]);
+ const accepted = await f.api('/api/gateway/connection','GET',undefined,200,local.token);
+ assert.equal(accepted.connection.routing.roleId,f.role.id);
+ assert.equal(f.app.store.list('superInputs').length,0);
+});
+
 test('archived projects do not block the channel settings catalog or expose archived specialists',async t=>{
  const f=await fixture(t);
  // Existing channels still project their Codex settings under the owning project.

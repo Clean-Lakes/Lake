@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import {mkdtemp,rm} from 'node:fs/promises';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
-import {writeFileSync,chmodSync,mkdirSync,symlinkSync,renameSync,unlinkSync} from 'node:fs';
+import {readFileSync,writeFileSync,chmodSync,mkdirSync,symlinkSync,renameSync,unlinkSync} from 'node:fs';
 import {HttpError} from './store';
 import {LakeGateway} from './gateway';
 
@@ -102,6 +102,24 @@ test('project connections persist without exposing credentials and keep legacy s
  const restarted=new LakeGateway(f.home);
  assert.deepEqual(restarted.connection(connection.id),connection);
  assert.equal(restarted.authenticate(local.token).id,connection.id);
+});
+
+test('archived HTTP connections cannot resolve to local credentials', async t => {
+ const f = await fixture(t);
+ const path = join(f.secrets,'mcp-gateway.json'), createdAt = '2026-11-15T00:00:00Z';
+ const connection = {projectId:'project_a',enabled:true,routing:{mode:'specialist',roleId:'role_dba'},updatedAt:createdAt};
+ const old = [
+  {id:'grants-only',name:'旧授权',token:'fixture-grants-only',createdAt,connection:{...connection,resourceGrants:[]}},
+  {id:'invites-only',name:'旧邀请',token:'fixture-invites-only',createdAt,connection:{...connection,invites:[{token:'fixture-invite'}]}},
+ ];
+ writeFileSync(path,JSON.stringify({version:1,tokens:old}),{mode:0o600});
+ const local = f.gateway.create({name:'本机 stdio'});
+ assert.deepEqual(f.gateway.resolveToken(),{id:local.id,token:local.token});
+ for (const row of old) {
+  assert.throws(() => f.gateway.authenticate(row.token),{status:401});
+  assert.throws(() => f.gateway.resolveToken(row.id),{status:404});
+ }
+ assert.deepEqual(JSON.parse(readFileSync(path,'utf8')).tokens.slice(0,old.length),old);
 });
 
 test('connection changes revoke stale revisions and disabled or deleted connections fail closed',async t=>{
