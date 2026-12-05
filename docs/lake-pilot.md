@@ -257,7 +257,7 @@ Codex 读取本机 CODEX_HOME 的登录与模型设置。Claude Code 默认沿�
 
 Grafana 告警通过项目中的「Grafana」资源接入。Webhook 配置和接收记录在资源详情中查看。 [Grafana 接入步骤](grafana-event-receiver.md)
 
-在左侧专员头像上点右键，进入「MCP 接入」。为该专员选择授权资源，生成连接链接后交给外部客户端。外部请求进入 Lake 主对话的专员通知或审批卡。
+专员的局域网 HTTP MCP 服务已下线，旧邀请链接及其兑换的凭据均已失效。本机 MCP 客户端可使用下面的 stdio 命令接入。
 
 ### 既有项目连接（兼容）
 

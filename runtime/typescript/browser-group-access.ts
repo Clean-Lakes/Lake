@@ -4,7 +4,7 @@ import { createServer, type IncomingMessage, type Server, type ServerResponse } 
 import { extname, join, sep } from "node:path";
 import type { BrowserGroupAccessState, BrowserGroupChat } from "../../web-agent/shared/contracts";
 import type { LakeAvatarName } from "../../web-agent/shared/specialist-avatars";
-import { detectLanIPv4, localOrPrivateIPv4 } from "./gateway-ingress";
+import { detectLanIPv4, localOrPrivateIPv4 } from "./lan-ipv4";
 import type { LakeSecurity } from "./security";
 import { HttpError, id, type LakeStore } from "./store";
 import type { LakeSuperagent } from "./superagent";

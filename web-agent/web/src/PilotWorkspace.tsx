@@ -230,7 +230,6 @@ type PilotWorkspaceProps = {
  onPilot: () => void; onWorker: (worker: SuperWorker) => void; onChannel?: (channel: SpecialistChannelInfo) => void;
  disabled?:boolean; onDeleted?:(channel:SpecialistChannelInfo)=>void;
  onCodexSettings?:(projectId:string,anchor:HTMLButtonElement|null,channel:SpecialistChannelInfo)=>void;
- onSpecialistMcp?:(channel:SpecialistChannelInfo,anchor:HTMLButtonElement|null)=>void;
  onSpecialistSaved?:(channel:SpecialistChannelInfo)=>void;
  createSpecialist?:{projectId:string;onCreated:(channel:SpecialistChannelInfo)=>void};
 };
@@ -279,7 +278,7 @@ function SpecialistNameBubble({name,target,onClose}:{name:string;target?:HTMLBut
  return <span ref={bubble} className="specialist-name-bubble" aria-hidden="true" hidden={!target}>{name}</span>;
 }
 
-export function PilotWorkspace({workspace,error,selectedId,selectedRoleId,activity,pilotButton,pilotActivity='idle',pilotDisabled=false,onPilot,onWorker,onChannel,disabled=false,onDeleted,onCodexSettings,onSpecialistMcp,onSpecialistSaved,createSpecialist,showHeading=true,presentation='list'}: PilotWorkspaceProps) {
+export function PilotWorkspace({workspace,error,selectedId,selectedRoleId,activity,pilotButton,pilotActivity='idle',pilotDisabled=false,onPilot,onWorker,onChannel,disabled=false,onDeleted,onCodexSettings,onSpecialistSaved,createSpecialist,showHeading=true,presentation='list'}: PilotWorkspaceProps) {
  const [menu,setMenu]=useState<SpecialistChannelInfo|null>(null),[deleting,setDeleting]=useState<SpecialistChannelInfo|null>(null),[creating,setCreating]=useState(false);
  const [editing,setEditing]=useState<SpecialistChannelInfo|null>(null);
  const lastMenu=useRef<SpecialistChannelInfo|null>(null);
@@ -399,7 +398,6 @@ export function PilotWorkspace({workspace,error,selectedId,selectedRoleId,activi
    onClose={()=>setMenu(null)} actions={[
    ...(onSpecialistSaved?[{label:'编辑专员',icon:'edit' as const,disabled:disabled||renderedMenu.roleRevision===undefined,run:()=>setEditing(renderedMenu)}]:[]),
    ...(onCodexSettings?[{label:'模型配置',icon:'filter' as const,trailingIcon:'next' as const,disabled,run:()=>onCodexSettings(renderedMenu.projectId,anchor.current,renderedMenu)}]:[]),
-   ...(onSpecialistMcp?[{label:'MCP 接入',icon:'plug' as const,trailingIcon:'next' as const,disabled,run:()=>onSpecialistMcp(renderedMenu,anchor.current)}]:[]),
    {label:'删除专员',icon:'trash',separatorBefore:true,danger:true,disabled:disabled||renderedMenu.roleRevision===undefined,run:()=>setDeleting(renderedMenu)},
   ]}/>}
   {deleting&&<SpecialistDelete channel={deleting} returnFocus={anchor} onClose={()=>setDeleting(null)} onDeleted={()=>{

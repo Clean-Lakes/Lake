@@ -524,24 +524,11 @@ export type BrowserGroupChat = {
   nextCursor?:string;
 };
 export type SpecialistQuestion = {author:SpecialistReplyAuthor;taskTitle:string;request:AIQuestionRequest;pilotSessionId?:string};
-export type GatewayApprovalPolicy = 'always_approve' | 'auto_in_scope';
-export type GatewayResourceGrant = {resourceId:string;approvalPolicy?:GatewayApprovalPolicy;expiresAt?:string};
-export type GatewayInviteStatus = 'active' | 'redeemed' | 'expired' | 'revoked';
-export type GatewayInviteView = {
-  id:string;name?:string;recipient?:string;createdAt:string;expiresAt?:string;redeemedAt?:string;redeemedCount?:number;reusable?:boolean;revokedAt?:string;
-  status:GatewayInviteStatus;inviteUrl?:string;invitePrompt?:string;
-};
-export type SpecialistMcpResourceOption = {id:string;name:string;kind:Resource['kind'];status?:string;host?:string;path?:string};
-export type SpecialistMcpState = {
-  projectId:string;projectName:string;roleId:string;roleName:string;avatarId?:LakeAvatarName;
-  connection:GatewayConnection|null;resources:SpecialistMcpResourceOption[];
-  invites:GatewayInviteView[];remoteEndpoint:string;
-};
 export type SuperWorkspace = {pilotMessageRead?:ConversationReadState;active:boolean;project:SuperProject;workers:SuperWorker[];questions?:SpecialistQuestion[];channels?:SpecialistChannelInfo[];conversations?:SpecialistConversation[];chatGroups?:ChatGroup[];cursor?:number};
 export type GatewayTokenView = {id:string;name:string;roles?:string[];createdAt:string};
 export type GatewayCommand = {program:string;script?:string;home:string;data?:string};
 export type GatewayRouting = {mode:'pilot'} | {mode:'specialist';roleId:string};
-export type GatewayConnection = {id:string;name:string;projectId:string;enabled:boolean;routing:GatewayRouting;resourceGrants?:GatewayResourceGrant[];createdAt:string;updatedAt:string;lastReceivedAt?:string};
+export type GatewayConnection = {id:string;name:string;projectId:string;enabled:boolean;routing:GatewayRouting;createdAt:string;updatedAt:string;lastReceivedAt?:string};
 export type GatewayConnections = {connections:GatewayConnection[];command:GatewayCommand;projects:{id:string;name:string}[];specialists:GatewaySpecialistRef[];legacyTokens:GatewayTokenView[];eventSources?:LakeEventSource[]};
 export type LakeEventSource = {
   id: string;
