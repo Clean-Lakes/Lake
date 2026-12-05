@@ -14,10 +14,11 @@ import {progressGlyph} from './activity';
 import {specialistElapsed} from './replyDurationState';
 
 /** The report header and live step share a disclosure while the body stays mounted. */
-export function SpecialistReplyFlow({binding,author,report,progress,step,animateStep,activity,nativeCalls,waiting,hasOperations,live,onInspect,renderHeader,children}:{
+export function SpecialistReplyFlow({binding,author,report,progress,step,animateStep,activity,nativeCalls,waiting,hasOperations,live,onInspect,renderHeader,wrapReply,children}:{
  binding:string;author:SpecialistReplyAuthor;report?:Message;progress?:SpecialistSteps;step?:SpecialistStep;animateStep:boolean;
  activity:CodexActivityItem[];nativeCalls:AICard[];waiting?:string;
- hasOperations:boolean;live:boolean;onInspect?:()=>void;renderHeader:(metadata?:ReactNode,mergedBackend?:boolean)=>ReactNode;children:ReactNode;
+ hasOperations:boolean;live:boolean;onInspect?:()=>void;renderHeader:(metadata?:ReactNode,mergedBackend?:boolean)=>ReactNode;
+ wrapReply?:(prose:ReactNode,trailing:ReactNode)=>ReactNode;children:ReactNode;
 }){
  const id=useId();
  const [disclosure,setDisclosure]=useState<{binding:string;reportId?:string;open:boolean}>();
@@ -57,8 +58,18 @@ export function SpecialistReplyFlow({binding,author,report,progress,step,animate
  const hasMetadata=!!report&&!!(reportAction||duration||reportStatus);
  const metadata=hasMetadata?<ReplyFooter inline backend={author.execution} duration={duration}
   status={reportStatus} action={reportAction?action:undefined}/>:undefined;
- const flow=<div className="pilot-specialist-flow" data-settlement={!!report||undefined}>
-  {children}
+ const recordsNode=<InlineExecutionRecords id={id} open={open}>
+  {visited&&<>
+   <SpecialistStepRecords progress={progress} activeId={step?.id} activity={activity} nativeCalls={nativeCalls} live={live} reportText={report?.text} chronological={!!report}/>
+   {target&&(waiting
+    ?<TaskExecutionRecords target={target} workerId={author.workerId} root={author.rootTurnId} live={live} hideChecklist/>
+    :(hasOperations||report)&&<DeferredDisclosure className="reply-coordination-records" summary="原始执行记录">
+     <TaskExecutionRecords target={target} workerId={author.workerId} root={author.rootTurnId} live={live} hideChecklist/>
+    </DeferredDisclosure>)}
+   <PilotCoordinationRecords reportId={report?.id} workerId={author.workerId}/>
+  </>}
+ </InlineExecutionRecords>;
+ const trailing=<>
   {!report&&<div className="specialist-live-step-slot" data-shown={!!step||undefined} aria-hidden={!step} inert={!step}>
    <div>
     {painted&&<button type="button" className="specialist-live-step" aria-expanded={open} aria-controls={id}
@@ -74,17 +85,10 @@ export function SpecialistReplyFlow({binding,author,report,progress,step,animate
   {!report&&!step&&waiting&&<div className="specialist-waiting-entry" aria-live={waitingAction?'polite':undefined}>
    <ReplyFooter liveStatus={waitingAction?undefined:waiting} action={waitingAction}/>
   </div>}
-  <InlineExecutionRecords id={id} open={open}>
-   {visited&&<>
-    <SpecialistStepRecords progress={progress} activeId={step?.id} activity={activity} nativeCalls={nativeCalls} live={live} reportText={report?.text} chronological={!!report}/>
-    {target&&(waiting
-     ?<TaskExecutionRecords target={target} workerId={author.workerId} root={author.rootTurnId} live={live} hideChecklist/>
-     :(hasOperations||report)&&<DeferredDisclosure className="reply-coordination-records" summary="原始执行记录">
-      <TaskExecutionRecords target={target} workerId={author.workerId} root={author.rootTurnId} live={live} hideChecklist/>
-     </DeferredDisclosure>)}
-    <PilotCoordinationRecords reportId={report?.id} workerId={author.workerId}/>
-   </>}
-  </InlineExecutionRecords>
+  {recordsNode}
+ </>;
+ const flow=<div className="pilot-specialist-flow" data-settlement={!!report||undefined}>
+  {wrapReply ? wrapReply(children, trailing) : <>{children}{trailing}</>}
  </div>;
  return <>{renderHeader(metadata,hasMetadata&&!!author.execution)}{flow}</>;
 }

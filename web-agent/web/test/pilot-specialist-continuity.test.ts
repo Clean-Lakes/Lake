@@ -619,3 +619,31 @@ test('completed checklist switches live stages cleanly to conclusion prose and s
  assert.match(settled,/aria-expanded="false".*用时 42 秒.*这次检查还没完成，已暂停.*主机目前正常，容器全部在线/s);
  assert.doesNotMatch(settled,/我先确认资源|codex-group-toggle|class="specialist-reply-cursor"/);
 });
+
+test('awaiting formal report retains trailing completed grey stage until the settled conclusion replaces it',()=>{
+ const base=advance([],workspace())[0]!;
+ const row:PilotSpecialistRow={...base,observedRootTurnId:snapshot(base).ai!.rootTurnId,continuity:'terminal',
+  worker:{...base.worker,task:{...base.worker.task,state:'completed'}}};
+ const state=snapshot(row);
+ const taskId=row.worker.task.executionGoalId!,rootTurnId=state.ai!.rootTurnId!;
+ const activity:CodexActivityItem[]=[
+  {kind:'text',id:'stage-1',text:'主机层与审计计数已经采集完成。现在核对 PostgreSQL 探针报错和业务可用性'},
+  {kind:'command',id:'op-last',text:'docker ps --format "{{.Names}}"',status:'completed',at},
+ ];
+ state.superagent!.task.state='completed';
+ state.ai!.cards=[{id:'run',type:'operation',at,status:'completed',data:{source:'external_agent',external_agent:'claude-code',
+  external_run_id:'run',taskId,root_turn_id:rootTurnId,codex_activity:activity}}];
+ state.ai!.specialistReplyPhase={taskId,rootTurnId,phase:'working'};
+ state.ai!.specialistSteps={source:'checklist',taskId,rootTurnId,steps:[{id:'check',title:'核对业务可用性',status:'completed'}]};
+ const awaiting=html(row,state);
+ assert.ok(awaiting.includes('class="ui-ansc lake-ai-answer"'));
+ assert.match(awaiting.replace(/<[^>]*>/g,''),/主机层与审计计数已经采集完成.*运行了命令/s);
+ assert.match(awaiting,/codex-group-label">运行了命令</);
+
+ const final={...report(row,rootTurnId),text:'复测完成：主机和业务均正常。',
+  author:{...row.author,rootTurnId,durationMs:18000},codexActivity:activity};
+ const settled=html({...row,finalReport:final},state);
+ assert.ok(settled.includes('class="ui-ansc lake-ai-answer"'));
+ assert.match(settled,/复测完成：主机和业务均正常/);
+ assert.doesNotMatch(settled,/codex-group-toggle/);
+});

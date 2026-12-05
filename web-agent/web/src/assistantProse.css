@@ -1,8 +1,8 @@
-.ai-markdown.assistant-prose { max-width: 860px; color: var(--foreground); font-family:var(--font-prose); font-size: var(--font-size-body); font-weight:var(--font-weight-ui); line-height: 1.85; overflow-wrap: anywhere; }
+.ai-markdown.assistant-prose { max-width: 860px; color: var(--foreground); font-family:var(--font-prose); font-size: var(--font-size-body); font-weight:var(--font-weight-normal); line-height: 1.85; overflow-wrap: anywhere; }
 .ai-markdown.assistant-prose > :first-child { margin-top: 0; }
 .ai-markdown.assistant-prose > :last-child { margin-bottom: 0; }
 .ai-markdown.assistant-prose p { margin: 0 0 16px; line-height: inherit; }
-.ai-markdown.assistant-prose :is(strong,b) { font-weight:inherit; }
+.ai-markdown.assistant-prose :is(strong,b) { font-weight:600; color:var(--foreground); }
 div.ai-markdown.assistant-prose:has(> .reply-info-facts) { padding: 0; border: 0; border-radius: 0; background: none; }
 div.ai-markdown.assistant-prose:has(> .reply-info-facts) > :is(h1,h2,h3,h4) { font-weight:var(--font-weight-semibold); }
 .ai-markdown.assistant-prose .reply-number { font-weight: inherit; }
@@ -26,9 +26,12 @@ div.ai-markdown.assistant-prose:has(> .reply-info-facts) > :is(h1,h2,h3,h4) { fo
 .ai-markdown.assistant-prose table { width: max-content; min-width: 100%; max-width: none; margin: 0; border-collapse: collapse; font-size: var(--font-size-ui); line-height: 1.7; font-variant-numeric: tabular-nums; }
 .assistant-reply-details { margin: 12px 0 0; }
 .assistant-reply-details[open] > summary { margin-bottom: 14px; }
-.ai-markdown.assistant-prose td,.ai-markdown.assistant-prose th { max-width: 36ch; padding: 6px 10px; border: 1px solid var(--border); text-align: start; vertical-align: top; white-space: normal; overflow-wrap: break-word; word-break: normal; }
-.ai-markdown.assistant-prose th { color: var(--foreground); background: var(--surface-muted); font-weight: var(--font-weight-medium); }
-.ai-markdown.assistant-prose :is(td,th) code { overflow-wrap: normal; word-break: normal; }
+.ai-markdown.assistant-prose td,.ai-markdown.assistant-prose th { max-width: 36ch; padding: 9px 14px 9px 0; border: 0; border-bottom: 1px solid color-mix(in srgb, var(--border) 62%, transparent); text-align: start; vertical-align: top; white-space: normal; overflow-wrap: break-word; word-break: normal; }
+.ai-markdown.assistant-prose :is(td,th):last-child { padding-inline-end: 0; }
+.ai-markdown.assistant-prose th { padding-top: 0; padding-bottom: 8px; border-bottom: 1px solid var(--border); color: var(--text-muted); background: transparent; font-size: var(--font-size-process); font-weight: var(--font-weight-medium); }
+.ai-markdown.assistant-prose tbody tr:last-child td { border-bottom: 0; }
+.ai-markdown.assistant-prose td:first-child { color: var(--text-muted); font-size: var(--font-size-process); font-weight: var(--font-weight-medium); }
+.ai-markdown.assistant-prose :is(td,th) code { padding: 0; border-radius: 0; background: transparent; font-size: .92em; font-family: var(--font-mono); overflow-wrap: normal; word-break: normal; }
 .sre-report-facts > li > .sre-prose > .assistant-prose { display: inline; }
 .sre-report-facts > li > .sre-prose > .assistant-prose > p:last-child { display: inline; margin: 0; }
 .sre-report-section h4 { font-weight:var(--font-weight-semibold); }

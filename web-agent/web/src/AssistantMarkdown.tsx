@@ -20,6 +20,8 @@ import type {LakeAvatarName} from './lakeAvatarCatalog';
 
 const emptyCatalog = objectCatalog();
 const References = createContext<{catalog: ObjectCatalog; open?: (reference: ObjectReference) => void}>({catalog: emptyCatalog});
+export const AnswerSourceHighlightContext = createContext<{litIds: ReadonlySet<string>; onHover?: (id: string | null) => void}>({litIds: new Set()});
+export const useObjectReferences = () => useContext(References);
 export const TextOnlyReplies = createContext(false);
 
 function ReferenceDetails({reference, onClose}: {reference: ObjectReference; onClose: () => void}) {
@@ -74,10 +76,18 @@ export function ReplyReferenceScope({cards, children}: {cards: AICard[]; childre
 
 function InlineReference({reference}: {reference: ObjectReference}) {
   const {open} = useContext(References);
+  const {litIds, onHover} = useContext(AnswerSourceHighlightContext);
   const inspectable = !!open && !!(reference.resource || reference.file || reference.task);
+  const lit = litIds.has(reference.key) || undefined;
   const className = `object-reference${reference.resource ? ' message-reference-token' : ''}`;
   const content = <>{reference.resource ? <ResourceIcon kind={reference.resource.jumpServer ? "jumpserver" : reference.resource.kind} size={12}/> : <Glyph name={reference.icon} size={12}/>}<span className="object-reference-label">{reference.label}</span></>;
-  return inspectable ? <button type="button" className={className} data-object-kind={reference.kind} data-object-id={reference.key} title={reference.description} aria-label={`查看${reference.description}`} onClick={() => open(reference)}>{content}</button> : <span className={className} data-object-kind={reference.kind} title={reference.description}>{content}</span>;
+  const hoverProps = onHover ? {
+    onMouseEnter: () => onHover(reference.key),
+    onMouseLeave: () => onHover(null),
+    onFocus: () => onHover(reference.key),
+    onBlur: () => onHover(null),
+  } : {};
+  return inspectable ? <button type="button" className={className} data-object-kind={reference.kind} data-object-id={reference.key} data-lit={lit} title={reference.description} aria-label={`查看${reference.description}`} {...hoverProps} onClick={() => open(reference)}>{content}</button> : <span className={className} data-object-kind={reference.kind} data-lit={lit} title={reference.description} {...hoverProps}>{content}</span>;
 }
 
 const liveTextComponents={
