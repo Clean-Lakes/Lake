@@ -355,6 +355,7 @@ test('a group summarizes independent assignments once, after every report from t
     title:'双任务群',roleIds:[f.role.id,second.id],requestId:'create-two-task-group',
   });
   const user=await f.host.sendGroupMessage(f.project.id,group.sessionId,{text:'读取样例目录。整理本轮记录。',requestId:'two-tasks'});
+  assert.ok('id' in user);
   const event=f.store.list<any>('superInputs').find(input=>input.messageId===user.id)!;
   await f.activate();
   const assign=(roleId:string,part:string,title:string)=>f.internal.route(group.sessionId,{
