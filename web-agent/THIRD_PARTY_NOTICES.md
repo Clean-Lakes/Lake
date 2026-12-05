@@ -1,6 +1,8 @@
 # Third-party notices
 
-Lake group replies adapt the routed light from [Agent Router (Clean)](https://www.affectui.com/components/agent-router) and the expanding branch motion from [Agent Tree (Clean)](https://www.affectui.com/components/agent-tree). The adapted component and stylesheet carry the [affectUI Pro license](https://www.affectui.com/license).
+Lake group replies use [Agent Router (Clean)](https://www.affectui.com/components/agent-router) and [Agent Tree (Clean)](https://www.affectui.com/components/agent-tree). Their source files retain the [affectUI Pro license](https://www.affectui.com/license) notice and the original Hugeicons Free glyph credits. The [Hugeicons MIT license](https://github.com/hugeicons/hugeicons/blob/main/LICENSE.md) is in `licenses/hugeicons-MIT`.
+
+These components use the same Latin Inter variable font as the official previews. The [Inter Project](https://github.com/rsms/inter) licenses it under SIL OFL 1.1, included at `web/public/fonts/Inter-OFL`.
 
 The TypeScript candidate uses mysql2 v3.24.6 (MIT) for bounded MySQL reads. Its pinned production dependency licenses and any upstream NOTICE/COPYRIGHT files are bundled in `bin/lake-runtime/licenses/mysql-*`; `mysql-dependencies.json` records the exact shipped dependency versions and license identifiers. This includes long (Apache-2.0) and the MIT-licensed driver dependencies.
 

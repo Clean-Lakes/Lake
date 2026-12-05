@@ -1,11 +1,13 @@
 import type {AgentRun, Message, SpecialistConversation, SuperWorker, SuperWorkspace, WorkSession} from '../../shared/contracts';
+import type {AgentModelRef} from '../../shared/external-agents';
 
 export type GroupRoutingNode = {
   id: string;
   name: string;
   parentId?: string;
-  roleId?: string;
-  avatarId?: SuperWorker['avatarId'];
+  model?: AgentModelRef;
+  started?: number;
+  ended?: number;
   state: 'queued'|'running'|'waiting'|'external'|'paused'|'done'|'failed'|'stopped'|'unknown';
   label: string;
 };
@@ -17,6 +19,10 @@ export type GroupRoutingModel = {
 type NodeStatus = Pick<GroupRoutingNode,'state'|'label'>;
 type RoundFacts = {nodes: Map<string, GroupRoutingNode>; summarizing: boolean};
 const workerNodeId = (id: string) => JSON.stringify(['worker', id]);
+const timestamp = (value?: string) => {
+  const time = Date.parse(value ?? '');
+  return Number.isFinite(time) && time > 0 ? time : undefined;
+};
 const memberStatus: Record<SpecialistConversation['members'][number]['state'], NodeStatus> = {
   queued: {state:'queued',label:'已入队'}, running: {state:'running',label:'回复中'},
   replied: {state:'done',label:'已回复'}, failed: {state:'failed',label:'回应失败'},
@@ -68,8 +74,12 @@ export function groupChildRuns(worker: SuperWorker, root: string, runs: readonly
       : run.status === 'waiting_input' ? taskStatus.waiting_user
       : run.status === 'interrupted' ? {state:'stopped',label:'已中断'}
       : run.status === 'unknown' ? {state:'unknown',label:'结果未定'} : taskStatus[run.status];
+    const ended = timestamp(run.finishedAt);
+    const timed = ended !== undefined || status.state === 'running' || status.state === 'waiting';
+    const started = timed ? timestamp(run.startedAt) : undefined;
+    const model = run.execution?.model;
     const node: GroupRoutingNode = {id:JSON.stringify(['child',worker.id,root,run.id]),parentId:parentId ?? owner,
-      name:run.name?.trim() || '子代理',...status};
+      name:run.name?.trim() || '子代理',...status,...(model && {model}),...(started && {started}),...(ended && {ended})};
     emitted.set(run.id,node);
     return node;
   }
@@ -99,7 +109,7 @@ export function groupRoutingFacts(session: WorkSession, messages: readonly Messa
     forwards.set(receipt.workerId, receipt);
     records.set(JSON.stringify([receipt.sourceMessageId,receipt.workerId]), receipt);
     const id = workerNodeId(receipt.workerId);
-    turn(receipt.sourceMessageId).nodes.set(id, {id,name:receipt.roleName,roleId:receipt.roleId,state:'unknown',label:'已派发'});
+    turn(receipt.sourceMessageId).nodes.set(id, {id,name:receipt.roleName,state:'unknown',label:'已派发'});
   }
   // A later follow-up can reuse the worker. Preserve the older turn's delivered
   // report even after the current workspace snapshot moves to the new request.
@@ -119,7 +129,8 @@ export function groupRoutingFacts(session: WorkSession, messages: readonly Messa
     item.summarizing ||= round.state === 'summarizing';
     for (const member of round.members) {
       const id = JSON.stringify(['round',round.id,member.id]);
-      item.nodes.set(id, {id,name:member.roleName,roleId:member.roleId,avatarId:member.avatarId,...memberStatus[member.state]});
+      const model = member.execution?.model;
+      item.nodes.set(id, {id,name:member.roleName,...memberStatus[member.state],...(model && {model})});
     }
   }
   const workers = new Map((scoped?.workers ?? []).filter(worker =>
@@ -142,7 +153,8 @@ export function groupRoutingFacts(session: WorkSession, messages: readonly Messa
     if (!source || !users.has(source) || parentTurn && source !== parentTurn) return;
     if (!parentTurn && worker.sourceSessionId && worker.sourceSessionId !== session.id && !dispatched) return;
     const id = workerNodeId(worker.id);
-    turn(source).nodes.set(id, {id,name:worker.roleName,roleId:worker.roleId,avatarId:worker.avatarId,...workerStatus(worker),...(parent && {parentId:workerNodeId(parent.id)})});
+    const model = worker.execution?.backend.model;
+    turn(source).nodes.set(id, {id,name:worker.roleName,...workerStatus(worker),...(model && {model}),...(parent && {parentId:workerNodeId(parent.id)})});
     const observed = observations?.get(groupRoutingBinding(session.projectId,session.id,source,worker));
     for (const child of observed?.nodes ?? []) turn(source).nodes.set(child.id,child);
     sources.set(worker.id, source);
