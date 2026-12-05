@@ -21,3 +21,4 @@ import './composerModelSelect.css';
 import './composerCompletion.css';
 import './assistantProse.css';
 import './objectReferences.css';
+import './lakeAIAnswer.css';

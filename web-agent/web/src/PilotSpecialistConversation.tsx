@@ -19,7 +19,7 @@ import {SpecialistReplyFlow} from './SpecialistReplyFlow';
 import {CodexActivity} from './CodexActivity';
 import {quietCoordination} from './coordinationActivity';
 import {executionCard,nativeControlCard} from './workerExecutionModel';
-import {ReplyActions} from './ReplyActions';
+import {LakeAIAnswer} from './LakeAIAnswer';
 import {turnStatus} from './turnStatus';
 import {useSpecialistAppearance} from './SuperRoleAvatar';
 import {PilotReplyContent,type PilotReplyContentState} from './PilotReplyContent';
@@ -299,12 +299,16 @@ export function PilotSpecialistReplyView({
   <SpecialistReplyFlow binding={binding} author={author} report={report} progress={progress} step={showTimeline?undefined:activeStep} animateStep={statusMotion}
    activity={records} nativeCalls={nativeCalls} waiting={inlineWait} hasOperations={hasOperations}
    live={available&&!report&&!failure} onInspect={onInspectProcess}
+   wrapSettledReply={report&&!planState ? (proseNode, executionRecords) => (
+    <LakeAIAnswer sessionId={report.sessionId} id={report.id} text={text} createdAt={report.createdAt} afterAnswer={executionRecords} showActions>
+     {proseNode}
+    </LakeAIAnswer>
+   ) : undefined}
    renderHeader={(metadata,mergedBackend=false)=><>
     <ReplyIdentity identity={pilotIdentity} author={author} showBackendName={!mergedBackend&&(hasActivity||!!progress?.steps.length)} hideBackend={mergedBackend} authorMotion={moving?'working':'still'}
      nameMotion={statusMotion} onSpecialist={onSpecialist} metadata={metadata}/>
     {taskLabel&&taskLabel!==openingStageTitle&&<small className="pilot-specialist-task-label">{taskLabel}</small>}
    </>}>{reply}</SpecialistReplyFlow>
-  {report&&!planState&&<ReplyActions sessionId={report.sessionId} id={report.id} text={text} createdAt={report.createdAt}/>}
   {!report&&text&&(!available||updating&&!awaitingReport)&&<small className="pilot-specialist-connection" role="status">{label}</small>}
  </section>;
 }
