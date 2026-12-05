@@ -246,7 +246,8 @@ test('a stopped pure followup with unresolved specialist operations keeps the di
  }
 
  snapshot.ai.cards=[routing,prose('partial',4,'上次检查还有一项未结束。')];
- assert.match(mainReply(handoffHTML(snapshot)),/<strong>Pilot<\/strong>[\s\S]*上次检查还有一项未结束。/);
+ assert.doesNotMatch(mainReply(handoffHTML(snapshot)),/<strong>Pilot<\/strong>|上次检查还有一项未结束。/);
+ assert.ok(handoffHTML(snapshot).includes('上次检查还有一项未结束。'));
 });
 
 test('joint handoff folds only with all requested members and each exact forwarded session',()=>{
@@ -283,14 +284,17 @@ test('a finished Ops handoff archives the pre-check narration through the exact 
    author:{kind:'specialist',name:roleName,roleId,workerId,sessionId,taskId:'task'}});
  }
  const original=JSON.stringify(snapshot),html=handoffHTML(snapshot);
- assert.match(mainReply(html),new RegExp(acknowledgement));
+ assert.doesNotMatch(mainReply(html),new RegExp(acknowledgement));
  assert.doesNotMatch(mainReply(html),new RegExp(preface));
  assert.match(html,/data-conversation-entry="before" class="turn-process-prose/);
+ assert.match(html,new RegExp(`class="turn-process-prose[^>]*>[\\s\\S]*${acknowledgement}`));
  assert.match(mainReply(html),/2 份专员报告/);
  assert.equal(JSON.stringify(snapshot),original);
- assert.match(mainReply(handoffHTML({...snapshot,ai:{...snapshot.ai!,status:'running'}})),new RegExp(preface));
+ assert.doesNotMatch(mainReply(handoffHTML({...snapshot,ai:{...snapshot.ai!,status:'running'}})),new RegExp(`${preface}|${acknowledgement}`));
+ assert.match(mainReply(handoffHTML({...snapshot,ai:{...snapshot.ai!,cards:[cards[0]!,cards[1]!,{...cards[2]!,status:'running'}]}})),new RegExp(preface));
  const foreign={...snapshot,messages:snapshot.messages.map(message=>message.dispatch?{...message,dispatch:{...message.dispatch,workerId:'another-worker'}}:message)};
  assert.match(mainReply(handoffHTML(foreign)),new RegExp(preface));
+ assert.match(mainReply(handoffHTML(foreign)),new RegExp(acknowledgement));
  const summarized:SessionSnapshot={...snapshot,messages:[...snapshot.messages,
   {id:'next-question',sessionId:'pilot',role:'user',text:'另一项检查',createdAt:at(8)},
   {id:'joint-conclusion',sessionId:'pilot',role:'assistant',text:'两个样例均完成核对。',createdAt:at(10),replyToMessageId:'user',
@@ -419,4 +423,39 @@ test('a host-confirmed parked followup folds Lake dispatch prose and keeps only 
  const missingSupplement={...routing,content:JSON.stringify({...result,assignments:[{...assignment,supplement:undefined}]})};
  snapshot.ai.cards=[missingSupplement,acknowledgement];
  assert.match(mainReply(handoffHTML(snapshot)),/<strong>Pilot<\/strong>[\s\S]*已请运维专员再试一次检查。/);
+});
+
+test('a followup dispatch with unresolved specialist operations hides Lake opening prose and source cards, showing Lake only for the conclusion',()=>{
+ const assignment={workerId:'worker',roleId:'ops',sessionId:'worker-session',supplement:{state:'recorded',consumed:false},dispatch:{state:'queued',unresolvedOperations:true}};
+ const result={...receipt(),...assignment,id:'receipt',action:'followup',assignments:[assignment],handoff:{recorded:true}};
+ const args={event_id:'event',part_key:'host',action:'followup',task_id:'task',role_id:'ops'};
+ const routing=bound({...route('dispatch','completed',2),content:JSON.stringify(result),data:{source_message_id:'user',root_turn_id:'root',arguments:args}});
+ const openingText='已请服务器运维排查专员继续只读复测 京东云服务器 的内存，看看是否出现内存压力。';
+ const acknowledgement=prose('after',3,openingText);
+ const snapshot=handoffSnapshot([routing,acknowledgement]);
+ snapshot.session.workspaceRole='group';
+ snapshot.resources=[{id:'host-jdy',projectId:'project',kind:'ssh',name:'京东云服务器',description:'',status:'available'}];
+ snapshot.ai={...snapshot.ai!,rootTurnId:'root',sourceMessageIds:['user'],turnStartedAt:at(0),turnFinishedAt:at(4)};
+ snapshot.replyTimings=[{messageId:'user',startedAt:at(0),finishedAt:at(4),status:'completed'}];
+ snapshot.messages.push(
+  {id:'forward',sessionId:'pilot',role:'assistant',text:'内部转发',createdAt:at(2),
+   dispatch:{id:'receipt',sourceMessageId:'user',workerId:'worker',sessionId:'worker-session',taskId:'task',roleId:'ops',roleName:'服务器运维排查专员',instruction:'再试试',action:'followup'}},
+  {id:'specialist-reply',sessionId:'pilot',role:'assistant',text:'复测 京东云服务器 内存可用 2.10 GiB，未见压力。',createdAt:at(6),replyToMessageId:'user',
+   author:{kind:'specialist',name:'服务器运维排查专员',workerId:'worker',roleId:'ops',sessionId:'worker-session',taskId:'task'}},
+ );
+
+ const activeHtml=handoffHTML(snapshot),activeMain=mainReply(activeHtml);
+ assert.doesNotMatch(activeMain,/已请服务器运维排查专员继续只读复测|<strong>Pilot<\/strong>|用时 4 秒/);
+ assert.match(activeMain,/<strong>服务器运维排查专员<\/strong>[\s\S]*复测[\s\S]*京东云服务器/);
+ assert.ok(!activeHtml.includes('class="ui-ansc__sources"'));
+ assert.ok(activeHtml.includes(openingText),'the retired opening stays inspectable in execution details');
+
+ const summarized:SessionSnapshot={...snapshot,messages:[...snapshot.messages,
+  {id:'summary',sessionId:'pilot',role:'assistant',text:'总结：京东云服务器 当前可用内存 2.10 GiB，无异常。',createdAt:at(8),replyToMessageId:'user',
+   jointReport:{taskId:'task',reportId:'result',kind:'summary'}}]};
+ const doneHtml=handoffHTML(summarized),doneMain=mainReply(doneHtml);
+ assert.doesNotMatch(doneMain,/已请服务器运维排查专员继续只读复测/);
+ assert.match(doneMain,/<strong>Pilot<\/strong>[\s\S]*总结：[\s\S]*京东云服务器/);
+ assert.ok(doneMain.indexOf('未见压力')<doneMain.indexOf('总结：'));
+ assert.ok(!doneHtml.includes('class="ui-ansc__sources"'));
 });

@@ -56,7 +56,7 @@ export function PilotSummaryReply({slot,connected,subscribe,arrive=false,showRep
  const summary=visible&&!!text;
  return <div ref={body} className="ai-card ai-message" data-pilot-summary={slot.id}>
   {summary ? (
-   <LakeAIAnswer sessionId={slot.final?.sessionId} id={slot.final?.id} text={text} createdAt={slot.final?.createdAt} streaming={active} showActions={showReplyActions&&!!slot.final} showSources={!!slot.final}>
+   <LakeAIAnswer sessionId={slot.final?.sessionId} id={slot.final?.id} text={text} createdAt={slot.final?.createdAt} streaming={active} showActions={showReplyActions&&!!slot.final}>
     <SummaryProse key={slot.id} text={text}
      working={connected&&active} reveal={connected&&active}
      animateInitial={reveal} finishPending={connected&&!active} arrive={connected&&arrive&&!reveal}/>
@@ -79,7 +79,7 @@ export function PilotTaskConclusion({slot,connected,subscribe,arrive,renderReply
  if(!text)return null;
  if(slot.final?.jointReport?.kind==='notice')return renderReply(<p className="execution-detail-note" role="status">{text}</p>,false);
  return renderReply(<div className="ai-card ai-message" data-pilot-summary={slot.id}>
-  <LakeAIAnswer sessionId={slot.final?.sessionId} id={slot.final?.id} text={text} createdAt={slot.final?.createdAt} streaming={working} showActions={!!slot.final} showSources={!!slot.final}>
+  <LakeAIAnswer sessionId={slot.final?.sessionId} id={slot.final?.id} text={text} createdAt={slot.final?.createdAt} streaming={working} showActions={!!slot.final}>
    <SummaryProse text={text} working={working} reveal={working} animateInitial={working}
     finishPending={connected&&!working} arrive={connected&&(working||arrive)}/>
   </LakeAIAnswer>

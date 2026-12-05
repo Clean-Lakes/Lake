@@ -9,6 +9,7 @@ const settled=new Set(['completed','succeeded','success']);
 // Deliberately excludes history/evidence reads and business tools: their prose
 // may contain findings, rather than just an announcement of delegation.
 const handoffTools=new Set(['list_specialists','manage_specialist','search_super_tasks','route_work']);
+const delegationTools=new Set(['list_specialists','manage_specialist','search_super_tasks','read_super_object','recall_task_context','recall_memory','list_specialist_execution_options','list_specialist_avatars','route_work']);
 const rootOf=(card:AICard)=>{const root=record(card.data)?.root_turn_id;return typeof root==='string'&&root.trim()?root:undefined};
 
 export function confirmedRouteReceipt(card:AICard,options?:{allowRecordedHandoff?:boolean}){
@@ -60,35 +61,44 @@ function taskAcknowledgements(turn:readonly TranscriptEntry[],taskId:string) {
 
 /** Bind UI handoff to confirmed routing and its exact forwarding records.
  * The handoff already exists before the coordinator produces any prose. */
-export function pilotDelegationPresentation(turn:readonly TranscriptEntry[]){
+export function pilotDelegationPresentation(turn:readonly TranscriptEntry[],rounds:readonly SpecialistConversation[]=[]){
  const acknowledgements=new Set<string>(),roots=new Set<string>();
  const user=turn[0]?.message;
  if(user?.role!=='user'||turn.some(entry=>entry.action||entry.agentRun||entry.sre||entry.card?.type==='error'))return {acknowledgements,roots};
  const forwards=turn.flatMap(({message})=>message?.dispatch?[message]:[]);
- if(!forwards.length)return {acknowledgements,roots};
+ const dialogueRounds=rounds.filter(round=>round.kind!=='task-summary'&&round.sessionId===user.sessionId&&round.sourceMessageId===user.id);
+ if(!forwards.length&&!dialogueRounds.length)return {acknowledgements,roots};
  const cards=turn.flatMap(({card})=>card?[card]:[]);
  const recovered=recoveredRouteFailures(cards);
  for(const root of new Set(cards.map(rootOf))){
   if(!root)continue;
   const invocation=cards.filter(card=>rootOf(card)===root);
-  // Stopping after a successful dispatch can also mark private reasoning as cancelled.
-  if(invocation.some(card=>!normal.has(card.status)&&!(card.type==='thinking'&&card.status==='cancelled')&&!recovered.has(card.id)||
-     !['message','text','thinking'].includes(card.type)&&
-     (card.type!=='operation'||!handoffTools.has(card.title??'')||!settled.has(card.status)&&!recovered.has(card.id))))continue;
-  const routes=invocation.filter(card=>card.type==='operation'&&card.title==='route_work'&&!recovered.has(card.id));
-  // An unresolved operation can still have a saved routing receipt. Allow it
-  // to own a dispatch-only turn without folding any Lake prose on that basis.
-  const hasPublicProse=invocation.some(card=>['message','text'].includes(card.type)&&card.content?.trim());
-  if(!routes.length||!routes.every(card=>{
-   const receipt=confirmedRouteReceipt(card,{allowRecordedHandoff:!hasPublicProse});
-   if(!receipt)return false;
-   const matching=forwards.filter(message=>matchesPilotForwarding(message,user,receipt));
-   const recipients=Array.isArray(receipt.assignments)?receipt.assignments.length:1;
-   return new Set(matching.map(message=>message.dispatch!.workerId)).size===recipients;
-  }))continue;
-  roots.add(root);
-  const tail=invocation.slice(invocation.indexOf(routes.at(-1)!)+1).filter(card=>['message','text'].includes(card.type)&&card.content?.trim());
-  if(tail.length===1)acknowledgements.add(tail[0]!.id);
+  if(forwards.length){
+   // Stopping after a successful dispatch can also mark private reasoning as cancelled.
+   if(invocation.some(card=>!normal.has(card.status)&&!(card.type==='thinking'&&card.status==='cancelled')&&!recovered.has(card.id)||
+      !['message','text','thinking'].includes(card.type)&&
+      (card.type!=='operation'||!delegationTools.has(card.title??'')||!settled.has(card.status)&&!recovered.has(card.id))))continue;
+   const routes=invocation.filter(card=>card.type==='operation'&&card.title==='route_work'&&!recovered.has(card.id));
+   if(!routes.length||!routes.every(card=>{
+    const receipt=confirmedRouteReceipt(card,{allowRecordedHandoff:true});
+    if(!receipt)return false;
+    const matching=forwards.filter(message=>matchesPilotForwarding(message,user,receipt));
+    const recipients=Array.isArray(receipt.assignments)?receipt.assignments.length:1;
+    return new Set(matching.map(message=>message.dispatch!.workerId)).size===recipients;
+   }))continue;
+   roots.add(root);
+   for(const card of invocation)if(['message','text'].includes(card.type)&&card.content?.trim())acknowledgements.add(card.id);
+  }else if(dialogueRounds.length){
+   if(invocation.some(card=>!normal.has(card.status)&&!(card.type==='thinking'&&card.status==='cancelled')&&!recovered.has(card.id)||
+      !['message','text','thinking'].includes(card.type)&&
+      (card.type!=='operation'||!(delegationTools.has(card.title??'')||card.title==='convene_specialists')||!settled.has(card.status)&&!recovered.has(card.id))))continue;
+   const invitations=invocation.filter(card=>card.type==='operation'&&card.title==='convene_specialists');
+   if(invitations.length!==1)continue;
+   const receipt=record(invitations[0]!.content);
+   if(!receipt||!dialogueRounds.some(round=>receipt.id===round.id&&receipt.sessionId===user.sessionId&&receipt.sourceMessageId===user.id))continue;
+   roots.add(root);
+   for(const card of invocation)if(['message','text'].includes(card.type)&&card.content?.trim())acknowledgements.add(card.id);
+  }
  }
  return {acknowledgements,roots};
 }
