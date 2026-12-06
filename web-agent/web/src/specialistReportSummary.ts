@@ -115,12 +115,17 @@ function compactBullets(listText: string, limit = 3): string[] {
 }
 
 /** Extracts a factual concise view alongside the full detailed report when the report is long/structured. */
-export function buildSpecialistDualSummary(markdown: string): SpecialistDualSummary | undefined {
+export function buildSpecialistDualSummary(
+  markdown: string,
+  options?: {streaming?: boolean},
+): SpecialistDualSummary | undefined {
   const trimmed = markdown.trim();
-  if (trimmed.length < 220) return undefined;
+  if (trimmed.length < 160) return undefined;
 
   const blocks = splitReportBlocks(trimmed);
   if (blocks.length < 2) return undefined;
+  const hasStructuredBlock = blocks.some((b) => b.kind === 'table' || b.kind === 'code') || blocks.length >= 3;
+  if (!hasStructuredBlock && trimmed.length < 220) return undefined;
 
   const paragraphs = blocks.filter((b) => b.kind === 'paragraph');
   const lists = blocks.filter((b) => b.kind === 'list');
@@ -129,7 +134,19 @@ export function buildSpecialistDualSummary(markdown: string): SpecialistDualSumm
 
   const selected: string[] = [];
 
-  if (conclusion) {
+  if (options?.streaming) {
+    if (opening) {
+      const lead = trimSentences(opening.text, 2, 160);
+      if (lead) selected.push(lead);
+    }
+    if (conclusion && conclusion.text !== selected[0]) {
+      selected.push(conclusion.text);
+    }
+    if (!selected.length && lists.length) {
+      const bullets = compactBullets(lists[0]!.text, 2);
+      if (bullets.length) selected.push(bullets.join('\n'));
+    }
+  } else if (conclusion) {
     if (opening && opening.text !== conclusion.text) {
       const lead = trimSentences(opening.text, 1, 140);
       if (lead && lead !== conclusion.text) selected.push(lead);
@@ -154,8 +171,8 @@ export function buildSpecialistDualSummary(markdown: string): SpecialistDualSumm
 
   const concise = selected.filter(Boolean).join('\n\n').trim();
   if (!concise) return undefined;
-  if (concise.length > trimmed.length * 0.75) return undefined;
-  if (trimmed.length - concise.length < 60) return undefined;
+  if (concise.length > trimmed.length * 0.78) return undefined;
+  if (trimmed.length - concise.length < 50) return undefined;
 
   return {concise, detailed: markdown};
 }

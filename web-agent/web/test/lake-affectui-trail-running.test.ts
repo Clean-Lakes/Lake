@@ -670,6 +670,64 @@ test('buildSpecialistDualSummary, SpecialistSummarySwitch (style 1), and live pr
   assert.match(liveProseHtml, /class="lake-live-prose-row"><div class="lake-live-prose-row__inner">/);
   assert.doesNotMatch(liveProseHtml, /data-enter/);
 
+  // Streaming detailed conclusion with a table defaults to concise BEFORE finalReport arrives (in both concluding & timeline states).
+  const streamingDetailedText = [
+    '京东云服务器本次复测已完成只读内存采样，运行平稳。',
+    '',
+    '| 维度 | 本次实测 | 21:30 基线 |',
+    '| --- | --- | --- |',
+    '| MemAvailable | 2.13 GiB (28.21%) | 2.13–2.14 GiB |',
+    '| AnonPages / 页缓存 | 4.41 GiB / 1.89 GiB | 缓存正常波动 |',
+    '| vmstat si / so | 0 / 0（3 次采样） | CPU 空闲 98% |',
+    '',
+    '结论：内存水位稳定在 28.2%，无新增压力。',
+  ].join('\n');
+
+  const streamDual = buildSpecialistDualSummary(streamingDetailedText, {streaming: true});
+  assert.ok(streamDual);
+  assert.ok(streamDual.concise.includes('京东云服务器本次复测已完成只读内存采样') && streamDual.concise.includes('结论：内存水位稳定在 28.2%'));
+  assert.doesNotMatch(streamDual.concise, /MemAvailable/);
+
+  const concludingSnap: any = {
+    ...liveSnap,
+    ai: {
+      ...liveSnap.ai,
+      specialistReplyPhase: {taskId: 't-live', rootTurnId: 'root-live', phase: 'writing'},
+      specialistSteps: {taskId: 't-live', rootTurnId: 'root-live', source: 'checklist', steps: [{id: 's1', title: '核对指标', status: 'completed'}]},
+      cards: [{
+        id: 'run',
+        type: 'operation',
+        status: 'running',
+        at: at(1),
+        data: {
+          source: 'external_agent',
+          external_agent: 'claude-code',
+          external_run_id: 'run',
+          taskId: 't-live',
+          root_turn_id: 'root-live',
+          codex_activity: [
+            {kind: 'command', id: 'cmd-1', text: 'free -m', status: 'completed', at: at(2)},
+            {kind: 'text', id: 'txt-final', text: streamingDetailedText},
+          ],
+        },
+      }],
+    },
+  };
+  const concludingHtml = renderToStaticMarkup(createElement(PilotSpecialistReplyView, {row: liveRow, snapshot: concludingSnap}));
+  assert.match(concludingHtml, /class="ui-seg lake-summary-switch"/);
+  assert.ok(concludingHtml.includes('结论：内存水位稳定在 28.2%'));
+  assert.doesNotMatch(concludingHtml, /MemAvailable/);
+
+  const stableVariantHtml = renderToStaticMarkup(
+    createElement(PilotReplyContent, {
+      state: {binding: 'b-stable', kind: 'prose', id: 'c1', text: '简洁正文', timeline: false},
+      active: true,
+      crossfadeTimeline: true,
+      contentVariant: 'concise',
+    }, createElement('p', null, '简洁正文')),
+  );
+  assert.match(stableVariantHtml, /^<div class="pilot-specialist-reply-content"><div class="pilot-specialist-reply-body"><div class="ui-bx ui-bx--height lake-reply-crossfade">/);
+
   const summaryCss = readFileSync(new URL('../src/lakeSummarySwitch.css', import.meta.url), 'utf8');
   assert.match(summaryCss, /\.ui-seg\.lake-summary-switch/);
   assert.match(summaryCss, /@keyframes lake-prose-row-in/);

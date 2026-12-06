@@ -223,7 +223,8 @@ export function PilotSpecialistReplyView({
  useLayoutEffect(()=>{if(working)workedBinding.current=binding;},[working,binding]);
  const [presented,setPresented]=useState('');
  const reportPresented=useCallback((id:string)=>{setPresented(id);onReportPresented?.(id);},[onReportPresented]);
- const [summaryViewState,setSummaryViewState]=useState<{reportId?:string;view:SpecialistSummaryView}>({view:'concise'});
+ const [summaryViewState,setSummaryViewState]=useState<{binding:string;view:SpecialistSummaryView}>({binding,view:'concise'});
+ const summaryView:SpecialistSummaryView=summaryViewState.binding===binding?summaryViewState.view:'concise';
  const initialProseIdsRef=useRef<{binding:string;ids:Set<string>}|null>(null);
  const moving=working||!!report&&available&&presented!==report.id&&workedBinding.current===binding;
  const reportEntry=report?conversationPlanEntry({id:report.id,at:report.createdAt,message:report},{planMode:snapshot?.conversationMode==='plan',live:false,currentPlanId:snapshot?.ai?.proposedPlan?.id}):undefined;
@@ -253,12 +254,11 @@ export function PilotSpecialistReplyView({
  const concluding=checklistComplete&&(writing&&!!latestSegment||awaitingReport&&!!prose&&!hasTrailingTool);
  const timelineItems=transcript.filter(item=>item.kind!=='task'&&(item.kind!=='text'||!!item.text.trim()));
  const showTimeline=!report&&!failure&&!planState&&!concluding&&timelineItems.length>0&&(!!latestSegment||!prose);
- const dualSummary=report&&!planState?buildSpecialistDualSummary(text):undefined;
- const summaryView:SpecialistSummaryView=summaryViewState.reportId===report?.id?summaryViewState.view:'concise';
- const displayedText=dualSummary&&summaryView==='concise'?dualSummary.concise:text;
- const summarySwitch=dualSummary
-  ?<SpecialistSummarySwitch value={summaryView} onChange={view=>setSummaryViewState({reportId:report?.id,view})}/>
+ const dualSummary=planState||failure?undefined
+  :report?buildSpecialistDualSummary(text)
+  :concluding?buildSpecialistDualSummary(text,{streaming:true})
   :undefined;
+ const displayedText=dualSummary&&summaryView==='concise'?dualSummary.concise:text;
  const observedRoot=entry?.reply?.turnId??(invocation&&(progress||latestSegment)?invocation.rootTurnId:row.observedRootTurnId);
  useLayoutEffect(()=>{
   previous.current={binding,entry,prose:!report?prose:previousProse,observed:observed||!!statusSnapshot,
@@ -306,6 +306,7 @@ export function PilotSpecialistReplyView({
   arrive:!showTimeline&&!!text&&(report?arriveReport&&!previouslyPublished:working&&(!!livePacket||observed)),
  };
  let body:ReactNode;
+ let latestStageDual:ReturnType<typeof buildSpecialistDualSummary>;
  if(planState)body=<PlanReference state={planState}/>;
  else if(showTimeline){
   const stages=pilotSpecialistTimelineStages({transcript,writing,awaitingReport,stageEnd});
@@ -332,8 +333,11 @@ export function PilotSpecialistReplyView({
    />}
    {proseStages.map(item=>{
     const current=item===latestProseStage;
+    const stageDual=buildSpecialistDualSummary(item.text,{streaming:true});
+    if(current&&stageDual)latestStageDual=stageDual;
+    const stageText=stageDual&&summaryView==='concise'?stageDual.concise:item.text;
     const isNewStage=!initialProseIdsRef.current!.ids.has(item.id);
-    return <LiveProseStageRow key={item.id} enter={isNewStage}><AssistantMarkdown reveal={proseMotion&&current} animateInitial={false} finishPending={false} paceBursts cursorAvatar={proseMotion&&current&&!showOpeningStage?appearance.icon:undefined}>{item.text}</AssistantMarkdown></LiveProseStageRow>;
+    return <LiveProseStageRow key={item.id} enter={isNewStage}><AssistantMarkdown reveal={proseMotion&&current} animateInitial={false} finishPending={false} paceBursts cursorAvatar={proseMotion&&current&&!showOpeningStage?appearance.icon:undefined}>{stageText}</AssistantMarkdown></LiveProseStageRow>;
    })}
    {!proseStages.length&&!showOpeningStage&&proseMotion&&<SpecialistReplyCursor avatar={appearance.icon}/>}
   </div>;
@@ -342,7 +346,11 @@ export function PilotSpecialistReplyView({
   paceBursts={!!latestSegment} cursorAvatar={proseMotion?appearance.icon:undefined}/>;
  else if(openingStageTitle)body=<OpeningStageProse text={openingStageTitle} cursorAvatar={proseMotion?appearance.icon:undefined}/>;
  else if(bodyStatus)body=<ReplyProcessStatus>{bodyStatus}</ReplyProcessStatus>;
- const reply=<PilotReplyContent state={contentState} crossfadeTimeline contentVariant={dualSummary?summaryView:undefined} onPresented={report?reportPresented:undefined} active={(moving||!!report&&!['failed','cancelled'].includes(row.worker.task.state))&&available&&visible}>
+ const activeDual=dualSummary??latestStageDual;
+ const summarySwitch=activeDual
+  ?<SpecialistSummarySwitch value={summaryView} onChange={view=>setSummaryViewState({binding,view})}/>
+  :undefined;
+ const reply=<PilotReplyContent state={contentState} crossfadeTimeline contentVariant={activeDual?summaryView:undefined} onPresented={report?reportPresented:undefined} active={(moving||!!report&&!['failed','cancelled'].includes(row.worker.task.state))&&available&&visible}>
    {body}
    {report&&<MessageAttachments message={report} sessionId={report.sessionId}/>}
  </PilotReplyContent>;

@@ -114,7 +114,7 @@ function PilotReplyCrossfadeContent({state,active,contentVariant,children,onPres
  if(seenTimelineRef.current.binding!==state.binding){seenTimelineRef.current={binding:state.binding,seen:!!state.timeline};}
  else if(state.timeline){seenTimelineRef.current.seen=true;}
  const baseId=seenTimelineRef.current.seen&&!state.timeline?(state.kind==='plan'?'plan':'answer'):'working';
- const crossfadeId=contentVariant?`${baseId}:${contentVariant}`:baseId;
+ const crossfadeId=contentVariant==='detailed'?`${baseId}:detailed`:baseId;
  const allowed=active&&(typeof document==='undefined'||!document.hidden)&&(typeof window==='undefined'||!window.matchMedia('(prefers-reduced-motion: reduce)').matches);
  useEffect(()=>{
   if(state.id)onPresented?.(state.id);
