@@ -227,6 +227,8 @@ export function AgentTrail({ steps, title, agent, expanded: expandedProp, onExpa
 
   const initialStepIds = useRef<Set<string> | null>(null);
   if (!initialStepIds.current) initialStepIds.current = new Set(list.map((s) => s.id));
+  const initialHasTitle = useRef(!!title);
+  const headEnters = !!title && !initialHasTitle.current;
   const listRef = useRef<HTMLOListElement>(null);
   const prevListHeight = useRef(0);
   const prevStepCount = useRef(list.length);
@@ -286,7 +288,7 @@ export function AgentTrail({ steps, title, agent, expanded: expandedProp, onExpa
       ) : null}
       <div className={["ui-atrc", className].filter(Boolean).join(" ")}>
         {title ? (
-          <div className="ui-atrc__head">
+          <div className="ui-atrc__head" data-enter={headEnters ? "" : undefined}>
             <span className="ui-atrc__task" dir="auto" title={title}>
               {title}
             </span>
@@ -761,6 +763,7 @@ const css = /* css */ `
 
 /* ----- Header: the task and how many steps are done ----- */
 .ui-atrc__head { display: flex; align-items: center; gap: 12px; height: 36px; margin: 0 -8px; padding: 0 16px; }
+.ui-atrc__head[data-enter] { overflow: hidden; animation: ui-atrc-head-in 260ms var(--ui-atrc-ease) both; }
 .ui-atrc__task { flex: 1; min-width: 0; overflow: hidden; font-weight: 500; color: var(--ui-atrc-strong); white-space: nowrap; text-overflow: ellipsis; }
 /* Who works on it: the agent's logo and name, quiet, before the count */
 .ui-atrc__agent { display: inline-flex; flex: 0 1 auto; align-items: center; gap: 6px; min-width: 0; height: 22px; padding: 0 8px 0 7px; border-radius: var(--aui-radius-sm, 5px); background: var(--ui-atrc-hover); font-size: 12px; line-height: 16px; color: var(--ui-atrc-text); }
@@ -960,6 +963,7 @@ div.ui-atrc__row:focus:not(:focus-visible) { outline: none; }
 @keyframes ui-atrc-pop { from { transform: scale(0.5); } }
 @keyframes ui-atrc-draw { from { stroke-dashoffset: 1; } to { stroke-dashoffset: 0; } }
 @keyframes ui-atrc-in { from { opacity: 0; transform: translateY(3px); } }
+@keyframes ui-atrc-head-in { from { height: 0; opacity: 0; } to { height: 36px; opacity: 1; } }
 @keyframes ui-atrc-step-in { from { opacity: 0; transform: translateY(-4px); } to { opacity: 1; transform: translateY(0); } }
 @keyframes ui-atrc-sub-in { from { opacity: 0; transform: translateY(-6px); filter: blur(2px); } to { opacity: 1; transform: translateY(0); filter: blur(0); } }
 @keyframes ui-atrc-shine { from { background-position: 100% 0; } to { background-position: 0 0; } }
@@ -971,6 +975,7 @@ div.ui-atrc__row:focus:not(:focus-visible) { outline: none; }
 }
 @media (prefers-reduced-motion: reduce) {
   .ui-atrc *, .ui-atrc *::before, .ui-atrc *::after { animation: none !important; transition: none !important; }
+  .ui-atrc__head[data-enter] { animation: none; }
   .ui-atrc__spark { display: none; }
   .ui-atrc__status { color: var(--ui-atrc-accent); background: none; }
 }

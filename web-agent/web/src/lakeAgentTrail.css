@@ -46,10 +46,43 @@
   --ui-atrc-shadow: 0 0 0 0.5px color-mix(in srgb, var(--foreground) 11%, transparent), 0 1px 2px 0 rgba(0, 0, 0, 0.4);
 }
 
-.ai-message > .ui-atrc.lake-agent-trail {
+.ai-message > .ui-atrc.lake-agent-trail,
+.ai-message > .lake-live-trail-slot {
   margin: 4px 0 10px;
 }
 
-.pilot-specialist-opening-stage + .ui-atrc.lake-agent-trail {
+.pilot-specialist-opening-stage + .ui-atrc.lake-agent-trail,
+.pilot-specialist-opening-stage + .lake-live-trail-slot {
   margin-top: 10px;
+}
+
+.lake-live-trail-slot__inner > .ui-atrc.lake-agent-trail {
+  margin: 0;
+}
+
+.lake-live-trail-slot {
+  transition: height 320ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.lake-live-trail-slot[data-enter] > .lake-live-trail-slot__inner {
+  animation: lake-trail-card-in 280ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+@keyframes lake-trail-card-in {
+  from {
+    opacity: 0;
+    transform: translateY(-4px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .lake-live-trail-slot,
+  .lake-live-trail-slot[data-enter] > .lake-live-trail-slot__inner {
+    animation: none !important;
+    transition: none !important;
+  }
 }

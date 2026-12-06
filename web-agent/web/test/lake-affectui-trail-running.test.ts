@@ -12,7 +12,7 @@ import {ConversationDirectory} from '../src/ConversationDirectory';
 import {buildLakeActivityTrailSteps, buildLakeTrailSteps, LakeAgentTrail} from '../src/LakeAgentTrail';
 import {buildLakeRunningTasks, LakeRunningNow} from '../src/LakeRunningNow';
 import {PilotReplyContent} from '../src/PilotReplyContent';
-import {PilotSpecialistReplyView} from '../src/PilotSpecialistConversation';
+import {PilotSpecialistReplyView, resolvePilotConcludingState} from '../src/PilotSpecialistConversation';
 import {buildSpecialistDualSummary} from '../src/specialistReportSummary';
 import {SpecialistSummarySwitch} from '../src/SpecialistSummarySwitch';
 import {SpecialistStepRecords} from '../src/SpecialistStepRecords';
@@ -767,4 +767,181 @@ test('buildSpecialistDualSummary, SpecialistSummarySwitch (style 1), and live pr
   const stylesTs = readFileSync(new URL('../src/conversationStyles.ts', import.meta.url), 'utf8');
   assert.match(stylesTs, /segmented-control\.css/);
   assert.match(stylesTs, /lakeSummarySwitch\.css/);
+});
+
+test('Bug 1 & Bug 2 regressions: streaming structured conclusions promote without double rendering and opening stage shares ai-card wrapper with live trail slot', () => {
+  const openingRow: any = {
+    projectId: 'proj-1',
+    worker: {
+      id: 'w-bugfix',
+      roleId: 'role-ops',
+      roleName: '服务器运维排查专员',
+      sessionId: 'sw-bugfix',
+      assignmentState: 'active',
+      task: {
+        taskId: 't-bugfix',
+        sessionId: 'sw-bugfix',
+        projectId: 'proj-1',
+        title: '重新实测京东云服务器当前内存压力',
+        state: 'running',
+        acceptanceState: 'not_evaluated',
+        revision: 1,
+        originRootTurnId: 'root-bugfix',
+        deadlineAt: at(60),
+      },
+      activity: {phase: 'thinking', label: '分析中', updatedAt: at(5), sourceSessionId: 'pilot-1', sourceMessageId: 'u-bugfix'},
+    },
+    activity: {phase: 'thinking', label: '分析中', updatedAt: at(5), sourceSessionId: 'pilot-1', sourceMessageId: 'u-bugfix'},
+    sourceMessageId: 'u-bugfix',
+    sourceCreatedAt: at(0),
+    author: {kind: 'specialist', name: '服务器运维排查专员', roleId: 'role-ops', workerId: 'w-bugfix', sessionId: 'sw-bugfix', taskId: 't-bugfix'},
+    reportedTurns: [],
+  };
+  const baseSnap: any = {
+    session: {id: 'sw-bugfix', projectId: 'proj-1'},
+    messages: [],
+    resources: [],
+    actions: [],
+    superagent: {roleId: 'role-ops', task: openingRow.worker.task},
+    ai: {
+      session: 'sw-bugfix',
+      status: 'running',
+      rootTurnId: 'root-bugfix',
+      turnStartedAt: at(0),
+      cards: [],
+    },
+  };
+
+  // Bug 2: opening stage (before tools/checklist arrive) already wraps pilot-specialist-opening-stage inside <div class="ai-card ai-message">
+  const openingHtml = renderToStaticMarkup(createElement(PilotSpecialistReplyView, {row: openingRow, snapshot: baseSnap}));
+  assert.match(openingHtml, /<div class="ai-card ai-message"><div class="ai-markdown assistant-prose pilot-specialist-opening-stage">/);
+
+  // Bug 2: initial SSR render with LakeAgentTrail wraps it in .lake-live-trail-slot without data-enter
+  const trailSnap: any = {
+    ...baseSnap,
+    ai: {
+      ...baseSnap.ai,
+      specialistSteps: {taskId: 't-bugfix', rootTurnId: 'root-bugfix', source: 'checklist', steps: [{id: 's1', title: '确认资源', status: 'in_progress'}]},
+      cards: [{
+        id: 'run',
+        type: 'operation',
+        status: 'running',
+        at: at(1),
+        data: {
+          source: 'external_agent',
+          external_agent: 'claude-code',
+          external_run_id: 'run',
+          taskId: 't-bugfix',
+          root_turn_id: 'root-bugfix',
+          codex_activity: [
+            {kind: 'command', id: 'cmd-1', text: 'free -m', status: 'completed', at: at(2)},
+            {kind: 'text', id: 'txt-interim', text: '资源可用，正在只读采样。'},
+          ],
+        },
+      }],
+    },
+  };
+  const trailHtml = renderToStaticMarkup(createElement(PilotSpecialistReplyView, {row: openingRow, snapshot: trailSnap}));
+  assert.match(trailHtml, /class="lake-live-trail-slot"><div class="lake-live-trail-slot__inner"><div class="ui-atrc lake-agent-trail">/);
+  assert.doesNotMatch(trailHtml, /lake-live-trail-slot[^>]*data-enter/);
+
+  // Bug 1: incomplete checklist (1/2, in_progress) + structured detailed streaming report promotes directly to concluding without AgentTrail
+  const structuredStreamingText = [
+    '京东云服务器本次复测已完成只读内存采样，运行平稳。',
+    '',
+    '| 维度 | 本次实测 | 21:30 基线 |',
+    '| --- | --- | --- |',
+    '| MemAvailable | 2.13 GiB (28.21%) | 2.13–2.14 GiB |',
+    '| vmstat si / so | 0 / 0（3 次采样） | CPU 空闲 98% |',
+    '',
+    '结论：内存水位稳定在 28.2%，无新增压力。',
+  ].join('\n');
+
+  const incompleteChecklistConcludingSnap: any = {
+    ...trailSnap,
+    ai: {
+      ...trailSnap.ai,
+      specialistSteps: {
+        taskId: 't-bugfix',
+        rootTurnId: 'root-bugfix',
+        source: 'checklist',
+        steps: [
+          {id: 's1', title: '确认资源', status: 'completed'},
+          {id: 's2', title: '对比基线并给结论', status: 'in_progress'},
+        ],
+      },
+      cards: [{
+        ...trailSnap.ai.cards[0],
+        data: {
+          ...trailSnap.ai.cards[0].data,
+          codex_activity: [
+            {kind: 'command', id: 'cmd-1', text: 'free -m', status: 'completed', at: at(2)},
+            {kind: 'text', id: 'txt-final', text: structuredStreamingText},
+          ],
+        },
+      }],
+    },
+  };
+  const promotedHtml = renderToStaticMarkup(createElement(PilotSpecialistReplyView, {row: openingRow, snapshot: incompleteChecklistConcludingSnap}));
+  assert.doesNotMatch(promotedHtml, /ui-atrc lake-agent-trail/);
+  assert.match(promotedHtml, /class="ui-seg lake-summary-switch"/);
+  assert.ok(promotedHtml.includes('结论：内存水位稳定在 28.2%'));
+  assert.doesNotMatch(promotedHtml, /MemAvailable/);
+
+  // Bug 1 trailing tool guard: if a tool runs AFTER the long prose segment, AgentTrail remains and no summary switch is shown
+  const trailingToolSnap: any = {
+    ...incompleteChecklistConcludingSnap,
+    ai: {
+      ...incompleteChecklistConcludingSnap.ai,
+      cards: [{
+        ...trailSnap.ai.cards[0],
+        data: {
+          ...trailSnap.ai.cards[0].data,
+          codex_activity: [
+            {kind: 'text', id: 'txt-long', text: structuredStreamingText},
+            {kind: 'command', id: 'cmd-2', text: 'uptime', status: 'running', at: at(3)},
+          ],
+        },
+      }],
+    },
+  };
+  const trailingToolHtml = renderToStaticMarkup(createElement(PilotSpecialistReplyView, {row: openingRow, snapshot: trailingToolSnap}));
+  assert.match(trailingToolHtml, /class="ui-atrc lake-agent-trail"/);
+  assert.doesNotMatch(trailingToolHtml, /lake-summary-switch/);
+
+  // Bug 1 latch: writing -> !writing keeps concluding state unless a trailing tool appears
+  assert.equal(resolvePilotConcludingState({
+    report: false,
+    failure: false,
+    planState: false,
+    checklistComplete: false,
+    writing: false,
+    awaitingReport: false,
+    hasLatestSegment: false,
+    hasProse: true,
+    hasTrailingTool: false,
+    hasStreamingDual: false,
+    previouslyConcluded: true,
+  }), true);
+  assert.equal(resolvePilotConcludingState({
+    report: false,
+    failure: false,
+    planState: false,
+    checklistComplete: true,
+    writing: false,
+    awaitingReport: true,
+    hasLatestSegment: false,
+    hasProse: true,
+    hasTrailingTool: true,
+    hasStreamingDual: false,
+    previouslyConcluded: true,
+  }), false);
+
+  // CSS rules for Bug 2 transitions
+  const trailCss = readFileSync(new URL('../src/lakeAgentTrail.css', import.meta.url), 'utf8');
+  assert.match(trailCss, /\.lake-live-trail-slot/);
+  assert.match(trailCss, /@keyframes lake-trail-card-in/);
+  const cleanTrailCss = readFileSync(new URL('../src/components/ui/agent-trail-clean.css', import.meta.url), 'utf8');
+  assert.match(cleanTrailCss, /\.ui-atrc__head\[data-enter\]/);
+  assert.match(cleanTrailCss, /@keyframes ui-atrc-head-in/);
 });
