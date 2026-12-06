@@ -304,7 +304,7 @@ export function PilotSpecialistReplyView({
   paceBursts={!!latestSegment||!!report} cursorAvatar={proseMotion?appearance.icon:undefined}/>;
  else if(openingStageTitle)body=<OpeningStageProse text={openingStageTitle} cursorAvatar={proseMotion?appearance.icon:undefined}/>;
  else if(bodyStatus)body=<ReplyProcessStatus>{bodyStatus}</ReplyProcessStatus>;
- const reply=<PilotReplyContent state={contentState} onPresented={report?reportPresented:undefined} active={(moving||!!report&&!['failed','cancelled'].includes(row.worker.task.state))&&available&&visible}>
+ const reply=<PilotReplyContent state={contentState} crossfadeTimeline onPresented={report?reportPresented:undefined} active={(moving||!!report&&!['failed','cancelled'].includes(row.worker.task.state))&&available&&visible}>
    {body}
    {report&&<MessageAttachments message={report} sessionId={report.sessionId}/>}
  </PilotReplyContent>;

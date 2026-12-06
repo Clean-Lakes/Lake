@@ -7,9 +7,11 @@ import type {CodexActivityItem} from '../../shared/codex-activity';
 import type {AICard, SessionSnapshot, SuperWorkspace} from '../../shared/contracts';
 import type {SpecialistSteps} from '../../shared/specialist-steps';
 import {AgentTrail} from '../src/components/ui/agent-trail-clean';
+import {BlurCrossfade} from '../src/components/ui/blur-crossfade';
 import {ConversationDirectory} from '../src/ConversationDirectory';
 import {buildLakeActivityTrailSteps, buildLakeTrailSteps, LakeAgentTrail} from '../src/LakeAgentTrail';
 import {buildLakeRunningTasks, LakeRunningNow} from '../src/LakeRunningNow';
+import {PilotReplyContent} from '../src/PilotReplyContent';
 import {SpecialistStepRecords} from '../src/SpecialistStepRecords';
 
 const at = (sec: number) => new Date(Date.UTC(2026, 11, 6, 10, 0, sec)).toISOString();
@@ -417,4 +419,43 @@ test('ConversationDirectory merges Running Now and Directory into a single top-r
   assert.equal((idleMergedHtml.match(/<button\b/g) ?? []).length, 1);
   assert.doesNotMatch(idleMergedHtml, /is-running-now/);
   assert.ok(idleMergedHtml.includes('>目录<'));
+});
+
+test('BlurCrossfade, PilotReplyContent crossfadeTimeline, and Pro hairline shadows render without hoisted styles', () => {
+  const bxHtml = renderToStaticMarkup(
+    createElement(BlurCrossfade, {id: 'working', inlineStyles: false, className: 'lake-reply-crossfade'}, createElement('p', null, '执行中')),
+  );
+  assert.ok(
+    bxHtml.startsWith('<div class="ui-bx ui-bx--height lake-reply-crossfade">'),
+    `expected clean SSR root, got: ${bxHtml}`,
+  );
+  assert.doesNotMatch(bxHtml, /<style\b|style=/);
+
+  const replyHtml = renderToStaticMarkup(
+    createElement(
+      PilotReplyContent,
+      {
+        state: {binding: 'b1', kind: 'prose', id: 'r1', text: '最终结论', timeline: false},
+        active: true,
+        crossfadeTimeline: true,
+      },
+      createElement('p', null, '最终结论'),
+    ),
+  );
+  assert.match(
+    replyHtml,
+    /^<div class="pilot-specialist-reply-content"><div class="pilot-specialist-reply-body"><div class="ui-bx ui-bx--height lake-reply-crossfade">/,
+  );
+  assert.doesNotMatch(replyHtml, /<style\b|style=/);
+
+  const stylesTs = readFileSync(new URL('../src/conversationStyles.ts', import.meta.url), 'utf8');
+  assert.match(stylesTs, /import '\.\/components\/ui\/blur-crossfade\.css';/);
+
+  const trailCss = readFileSync(new URL('../src/lakeAgentTrail.css', import.meta.url), 'utf8');
+  assert.match(trailCss, /--ui-atrc-shadow:\s*0 0 0 0\.5px color-mix/);
+  assert.match(trailCss, /max-width:\s*440px;/);
+
+  const runningCss = readFileSync(new URL('../src/lakeRunningNow.css', import.meta.url), 'utf8');
+  assert.match(runningCss, /--ui-rnc-shadow:\s*0 0 0 0\.5px color-mix/);
+  assert.match(runningCss, /box-shadow:\s*var\(--ui-rnc-shadow\);/);
 });

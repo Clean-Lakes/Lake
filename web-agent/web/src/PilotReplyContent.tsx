@@ -1,4 +1,5 @@
 import {useEffect,useLayoutEffect,useMemo,useRef,useState,type ReactNode} from 'react';
+import {BlurCrossfade} from './components/ui/blur-crossfade';
 import {animateReplyEntrance} from './replyEntrance';
 
 export type PilotReplyContentState={binding:string;kind:'prose'|'plan'|'status';id:string;text:string;live?:boolean;arrive?:boolean;settled?:boolean;timeline?:boolean};
@@ -108,23 +109,31 @@ export class PilotReplyContentTransition {
  stop(){this.clearAnimations();this.phase='idle';}
 }
 
-export function PilotReplyContent({state,active,children,onPresented}:{state:PilotReplyContentState;active:boolean;children:ReactNode;onPresented?:(id:string)=>void}){
+export function PilotReplyContent({state,active,crossfadeTimeline=false,children,onPresented}:{state:PilotReplyContentState;active:boolean;crossfadeTimeline?:boolean;children:ReactNode;onPresented?:(id:string)=>void}){
  const source=useMemo(()=>({state,children}),[state,children]);
  const [shown,setShown]=useState(source);
  const [presented,setPresented]=useState('');
+ const seenTimelineRef=useRef({binding:state.binding,seen:!!state.timeline});
+ if(seenTimelineRef.current.binding!==state.binding){seenTimelineRef.current={binding:state.binding,seen:!!state.timeline};}
+ else if(state.timeline){seenTimelineRef.current.seen=true;}
+ const crossfadeId=seenTimelineRef.current.seen&&!state.timeline?(state.kind==='plan'?'plan':'answer'):'working';
+ const useCrossfade=crossfadeTimeline&&(!!shown.state.timeline||!!state.timeline);
  const allowed=active&&(typeof document==='undefined'||!document.hidden)&&(typeof window==='undefined'||!window.matchMedia('(prefers-reduced-motion: reduce)').matches);
- const displayed=allowed&&changesPilotReplyContent(shown.state,state)?shown:source;
- const surface=useRef<HTMLDivElement>(null),latest=useRef({source,active,onPresented});
+ const displayed=allowed&&!useCrossfade&&changesPilotReplyContent(shown.state,state)?shown:source;
+ const surface=useRef<HTMLDivElement>(null),latest=useRef({source,active,crossfadeTimeline,shownTimeline:shown.state.timeline,onPresented});
  const body=useRef<HTMLDivElement>(null);
  const sync=useRef<()=>void>(()=>{});
- useLayoutEffect(()=>{latest.current={source,active,onPresented};});
+ useLayoutEffect(()=>{latest.current={source,active,crossfadeTimeline,shownTimeline:shown.state.timeline,onPresented};});
  useLayoutEffect(()=>{
   const element=surface.current;if(!element)return;
   const media=window.matchMedia('(prefers-reduced-motion: reduce)');
   const transition=new PilotReplyContentTransition(element,()=>{
    const style=getComputedStyle(element);return {clipPath:style.clipPath,height:style.height,opacity:style.opacity,filter:style.filter,transform:style.transform};
   },()=>setShown(latest.current.source),next=>{if(latest.current.onPresented)setPresented(next.id);});
-  const update=()=>transition.update(latest.current.source.state,latest.current.active&&!document.hidden&&!media.matches&&!element.contains(document.activeElement),body.current?.getBoundingClientRect().height);
+  const update=()=>{
+   const skipForCrossfade=latest.current.crossfadeTimeline&&(!!latest.current.shownTimeline||!!latest.current.source.state.timeline);
+   transition.update(latest.current.source.state,latest.current.active&&!skipForCrossfade&&!document.hidden&&!media.matches&&!element.contains(document.activeElement),body.current?.getBoundingClientRect().height);
+  };
   const stop=()=>transition.update(latest.current.source.state,false,body.current?.getBoundingClientRect().height);
   sync.current=update;
   // Track smooth prefix growth without remounting or measuring the whole page.
@@ -138,9 +147,12 @@ export function PilotReplyContent({state,active,children,onPresented}:{state:Pil
    element.removeEventListener('focusin',stop);observer?.disconnect();
   };
  },[]);
- useLayoutEffect(()=>sync.current(),[active,state.binding,state.kind,state.id,state.text,state.live,state.settled,state.arrive,shown]);
+ useLayoutEffect(()=>sync.current(),[active,crossfadeTimeline,state.binding,state.kind,state.id,state.text,state.live,state.settled,state.arrive,state.timeline,shown]);
  useEffect(()=>{
   if(presented&&presented===state.id&&presented===displayed.state.id)onPresented?.(presented);
  },[presented,state.id,displayed.state.id,onPresented]);
- return <div ref={surface} className="pilot-specialist-reply-content"><div ref={body} className="pilot-specialist-reply-body">{displayed.children}</div></div>;
+ const content=crossfadeTimeline
+  ?<BlurCrossfade id={crossfadeId} morph="height" inlineStyles={false} disabled={!allowed} className="lake-reply-crossfade">{displayed.children}</BlurCrossfade>
+  :displayed.children;
+ return <div ref={surface} className="pilot-specialist-reply-content"><div ref={body} className="pilot-specialist-reply-body">{content}</div></div>;
 }

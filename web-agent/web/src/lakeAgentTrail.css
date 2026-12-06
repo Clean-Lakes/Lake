@@ -5,9 +5,9 @@
   --ui-atrc-text: var(--text-secondary);
   --ui-atrc-muted: var(--text-muted);
   --ui-atrc-faint: var(--text-disabled);
-  --ui-atrc-line: var(--border);
-  --ui-atrc-divider: var(--border);
-  --ui-atrc-hover: var(--surface-hover);
+  --ui-atrc-line: color-mix(in srgb, var(--foreground) 10%, transparent);
+  --ui-atrc-divider: color-mix(in srgb, var(--foreground) 6%, transparent);
+  --ui-atrc-hover: color-mix(in srgb, var(--foreground) 3.5%, transparent);
   --ui-atrc-focus: var(--focus-outline);
   --ui-atrc-accent: var(--info);
   --ui-atrc-wash: var(--info-soft);
@@ -16,11 +16,11 @@
   --ui-atrc-badge-wash: var(--warning-soft);
   --ui-atrc-red: var(--danger);
   --ui-atrc-red-wash: color-mix(in srgb, var(--danger) 12%, transparent);
-  --ui-atrc-shadow: 0 0 0 1px var(--border), 0 1px 2px rgba(0, 0, 0, 0.04);
+  --ui-atrc-shadow: 0 0 0 0.5px color-mix(in srgb, var(--foreground) 8%, transparent), 0 1px 1px -1px color-mix(in srgb, var(--foreground) 11%, transparent), 0 1px 2px 0 color-mix(in srgb, var(--foreground) 5%, transparent);
   --ui-atrc-font: var(--font-ui);
   --ui-atrc-mono: var(--font-mono);
   width: 100%;
-  max-width: 100%;
+  max-width: 440px;
   border-radius: var(--radius-settings-panel);
   corner-shape: var(--corner-window);
 }
@@ -32,9 +32,9 @@
   --ui-atrc-text: var(--text-secondary);
   --ui-atrc-muted: var(--text-muted);
   --ui-atrc-faint: var(--text-disabled);
-  --ui-atrc-line: var(--border);
-  --ui-atrc-divider: var(--border);
-  --ui-atrc-hover: var(--surface-hover);
+  --ui-atrc-line: color-mix(in srgb, var(--foreground) 12%, transparent);
+  --ui-atrc-divider: color-mix(in srgb, var(--foreground) 8%, transparent);
+  --ui-atrc-hover: color-mix(in srgb, var(--foreground) 5%, transparent);
   --ui-atrc-focus: var(--focus-outline);
   --ui-atrc-accent: var(--info);
   --ui-atrc-wash: var(--info-soft);
@@ -43,7 +43,7 @@
   --ui-atrc-badge-wash: var(--warning-soft);
   --ui-atrc-red: var(--danger);
   --ui-atrc-red-wash: var(--danger-soft);
-  --ui-atrc-shadow: 0 0 0 1px var(--border), 0 1px 2px rgba(0, 0, 0, 0.28);
+  --ui-atrc-shadow: 0 0 0 0.5px color-mix(in srgb, var(--foreground) 11%, transparent), 0 1px 2px 0 rgba(0, 0, 0, 0.4);
 }
 
 .ai-message > .ui-atrc.lake-agent-trail {
