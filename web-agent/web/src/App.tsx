@@ -2089,6 +2089,9 @@ function AppContent() {
   const navigationProjects = projectList.filter(project => project.id === sidebarProject?.id);
   const itemList = activeSnapshot ? timelineItems(activeSnapshot) : [];
   const hasConversationItems=!!(itemList.length||activeSnapshot?.ai?.cards.length||activeSnapshot?.superagent||activeSnapshot?.sre?.tasks.length||activeSnapshot?.ai?.operationOutcomes?.length);
+  const showAssistantHome=!!activeSnapshot&&canCompose&&conversationMode==='conversation'&&!historyPending&&
+    !hasConversationItems&&!turnActive&&!pilotTaskReference&&!activeSnapshot.messageQueue?.items.length&&
+    activeSnapshot.conversationMode!=='plan';
   const groupStartMembers=activeSnapshot&&!hasConversationItems&&!historyPending?(selectedChatGroup?.members??[]).flatMap(member=>{
     const channel=mentionSpecialists?.find(item=>item.roleId===member.roleId);
     return channel&&!member.unavailable?[{roleId:member.roleId,roleName:channel.roleName,avatarId:channel.avatarId??member.avatarId,
@@ -2098,11 +2101,11 @@ function AppContent() {
   const starterRole = starter?.roleId ? allMentionOptions.find(option => option.kind === 'role' && option.id === starter.roleId) : undefined;
   const starterExample = '帮我列一份发布前的检查清单。';
   const canUseStarter = sessionConnected && !hasMessageDraft && !pendingOperation;
-  function draftStarterExample() {
-    if (!canUseStarter || !starter || (starter.roleId && !starterRole)) return;
-    const draft = starterRole
-      ? selectComposerMention(`@ ${starterExample}`, 1, [], starterRole)
-      : {next:starterExample, references:[]};
+  function draftHomePrompt(prompt:string,role?:typeof starterRole) {
+    if (!canUseStarter) return;
+    const draft = role
+      ? selectComposerMention(`@ ${prompt}`, 1, [], role)
+      : {next:prompt, references:[]};
     setMention(null);
     setMessageDraft(draft.next);
     setMentionRefs(draft.references);
@@ -2113,7 +2116,19 @@ function AppContent() {
       input?.setSelectionRange(draft.next.length, draft.next.length);
     });
   }
-  const emptyConversation=isChatGroup?null:<div className={selectedSuperPilot?"timeline-empty is-pilot":"timeline-empty"}>
+  const groupStart=groupStartMembers.length>0&&
+    <ChatGroupStart key={sessionId} members={groupStartMembers} disabled={!canMentionFromGroupStart} inert={!!mention} onMention={mentionGroupMember}/>;
+  const assistantHome=showAssistantHome?{
+    title:isChatGroup?'让专员一起处理什么？':'今天想让 Lake 帮你做什么？',
+    actions:[
+      {label:starterRole?`请 ${starterRole.name} 整理检查清单`:'整理检查清单',
+        icon:<Glyph name="check" size={15}/>,disabled:!canUseStarter,onSelect:()=>draftHomePrompt(starterExample,starterRole)},
+      {label:'梳理排查步骤',icon:<Glyph name="search" size={15}/>,disabled:!canUseStarter,onSelect:()=>draftHomePrompt('帮我梳理问题的排查步骤，先列出需要确认的信息。')},
+      {label:'整理已有材料',icon:<Glyph name="book" size={15}/>,disabled:!canUseStarter,onSelect:()=>draftHomePrompt('把我提供的材料整理成摘要、待确认问题和下一步。')},
+    ],
+    below:groupStart,
+  }:undefined;
+  const emptyConversation=isChatGroup||showAssistantHome?null:<div className={selectedSuperPilot?"timeline-empty is-pilot":"timeline-empty"}>
     {selectedSuperPilot?<div className="pilot-empty-shore" aria-hidden="true">
       <SuperRoleAvatar avatarId="kingfisher" size={58} motion="still"/>
     </div>:<div className="empty-icon"><Glyph name="chat" size={25}/></div>}
@@ -2121,7 +2136,7 @@ function AppContent() {
     {!selectedSuperPilot&&<p>描述你看到的故障或想核实的现象。Lake 会把调查过程、证据和需要确认的操作留在这里。</p>}
     {starterRole && <p className="first-run-created"><Glyph name="check" size={15}/>已创建专员「{starterRole.name}」</p>}
     {starter && (!starter.roleId || starterRole) &&
-      <button type="button" className="first-run-example" disabled={!canUseStarter} onClick={draftStarterExample}>
+      <button type="button" className="first-run-example" disabled={!canUseStarter} onClick={()=>draftHomePrompt(starterExample,starterRole)}>
         <Glyph name="return" size={16}/>
         <span>{starterRole && <strong>@{starterRole.name}</strong>}{starterExample}</span>
       </button>}
@@ -2529,7 +2544,7 @@ function AppContent() {
 
       {selectedResource ? <><ResourceDetail serviceEditing={bootstrap?.backendRuntime==='typescript'} resource={selectedResource} pilotSessionId={pilotWorkspace.workspace?.active&&pilotWorkspace.workspace.project.projectId===selectedResource.projectId?pilotWorkspace.workspace.project.routerSessionId:undefined} project={projectList.find(project => project.id === selectedResource.projectId)} sessions={catalog.sessions.filter(session => session.projectId === selectedResource.projectId)} selectedSession={selectedSession} terminalList={resourceTerminals} disabled={!connected || !!pendingOperation} onBack={() => navigate({ sessionId, resourceId: null })} onNewSession={() => openSessionDialog(selectedResource.projectId)} onSession={id => navigate({ sessionId: id, resourceId: null })} onEdit={() => selectedResource.jumpServer ? setJumpAccount(selectedResource) : setEditTerminalResource(selectedResource)} />
         </> : sessionId && selectedSession ? isPlansPage ? <SessionPlansPage key={sessionId} session={selectedSession} snapshot={activeSnapshot} error={visibleSessionError} disabled={!sessionConnected||turnActive||!!pendingOperation||modeSaving.has(sessionId)} onBack={returnToConversation} onRetry={()=>setSessionReload(value=>value+1)} onRevise={()=>{returnToConversation();requestAnimationFrame(()=>messageInputRef.current?.focus());}} onExecuted={async()=>{await refreshCurrent();returnToConversation();}}/> : <ConversationPane viewRef={attachInspectorView} conversationRef={attachConversation}
-        backdrop={sessionHeader} pending={historyPending} specialistTasks={specialistTaskPage} inspector={inspectorView}
+        backdrop={sessionHeader} pending={historyPending} specialistTasks={specialistTaskPage} assistantHome={showAssistantHome} inspector={inspectorView}
         content={<>
           {!activeSnapshot ? visibleSessionError ? <div className="timeline-empty"><div className="empty-icon"><Glyph name="refresh" size={24}/></div><h2>会话未能加载</h2><p>{visibleSessionError}</p><button className="button secondary" onClick={() => setSessionReload(value => value + 1)}><Glyph name="refresh" size={16}/>重新获取</button></div> : <div className="session-loading" aria-busy="true"/> : selectedSession.workspaceRole==='role'?<div className="timeline-list"><SpecialistChannel key={sessionId} snapshot={activeSnapshot} connected={sessionConnected}
             sources={specialistSources} initialFilters={taskListVisits.current.get(sessionId)} onTask={openSpecialistTask} onOpenSource={openSpecialistTaskSource}
@@ -2545,9 +2560,9 @@ function AppContent() {
           </div> : emptyConversation}
           {isPilotConversation&&activeSnapshot&&<ConversationReadMarker session={activeSnapshot.session.id} state={activeSnapshot.messageRead} enabled={sessionConnected&&!historyPending}/>}
         </>}
-        dock={isLegacyHistory?<div className="pilot-history-notice"><span>历史记录只读，原操作与证据保留。</span><button type="button" className="button secondary" onClick={()=>void openProjectPilot(selectedSession.projectId)}>前往 Pilot 继续沟通<Glyph name="arrow" size={14}/></button></div>:!canCompose?null:<ConversationDock conversation={conversationRef} latestKey={`${sessionId}:${conversationMode}`} onLatest={isSpecialistTasks?undefined:jumpToLatest}>{activeSnapshot?.ai && <div className="composer-session-controls">{selectedSuperPilot&&(!detachedConversation||!activeIslandQuestion?.isSpecialist)&&<PilotSpecialistQuestions questions={pilotConversation?.questions} connected={pilotWorkspaceConnected} onAnswered={pilotWorkspace.refresh}/>}<AIControls snapshot={activeSnapshot} refresh={refreshCurrent} hideQuestion={detachedConversation&&!!activeIslandQuestion&&!activeIslandQuestion.isSpecialist} optionsOpen={agentOptionsOpen} onCloseOptions={() => setAgentOptionsOpen(false)} permissionsOpen={permissionsOpen&&activeSnapshot.session.workspaceRole!=="role"&&activeSnapshot.session.workspaceRole!=="worker"} permissionAnchor={permissionButtonRef} onClosePermissions={() => setPermissionsOpen(false)}/></div>}<PendingMessages key={sessionId} supplementRootTurnId={conversationMode==='conversation'?activeSnapshot?.ai?.rootTurnId:undefined} sessionId={sessionId} queue={activeSnapshot?.messageQueue ?? {paused:false,revision:0,lastError:"",items:[]}} disabled={!sessionConnected} active={turnActive} sendShortcut={sendShortcut} resourceIds={mentionedResourceIds} onUpdated={messageQueue => setSnapshot(current => current?.session.id===sessionId && messageQueue.revision>=(current.messageQueue?.revision ?? 0) ? {...current,messageQueue} : current)}/>{activeSnapshot?.conversationMode==='plan'&&<p className="plan-mode-hint" role="status">Plan 模式 · 只读调查与制定方案，确认计划后再执行。{activeSnapshot.sre?.enabled?'SRE 协作将在退出 Plan 模式后恢复。':''}</p>}<ConversationComposer onSubmit={sendMessage} sessionId={sessionId} dragging={attachmentDragOver}
-          pinnedOpen={composerPinnedOpen} modelBrand={composerPreviewBrand} running={executionStoppable}
-          beforeSurface={groupStartMembers.length>0&&<ChatGroupStart key={sessionId} members={groupStartMembers} disabled={!canMentionFromGroupStart} inert={!!mention} onMention={mentionGroupMember}/>}
+        dock={isLegacyHistory?<div className="pilot-history-notice"><span>历史记录只读，原操作与证据保留。</span><button type="button" className="button secondary" onClick={()=>void openProjectPilot(selectedSession.projectId)}>前往 Pilot 继续沟通<Glyph name="arrow" size={14}/></button></div>:!canCompose?null:<ConversationDock conversation={conversationRef} assistantHome={assistantHome} latestKey={`${sessionId}:${conversationMode}`} onLatest={isSpecialistTasks?undefined:jumpToLatest}>{activeSnapshot?.ai && <div className="composer-session-controls">{selectedSuperPilot&&(!detachedConversation||!activeIslandQuestion?.isSpecialist)&&<PilotSpecialistQuestions questions={pilotConversation?.questions} connected={pilotWorkspaceConnected} onAnswered={pilotWorkspace.refresh}/>}<AIControls snapshot={activeSnapshot} refresh={refreshCurrent} hideQuestion={detachedConversation&&!!activeIslandQuestion&&!activeIslandQuestion.isSpecialist} optionsOpen={agentOptionsOpen} onCloseOptions={() => setAgentOptionsOpen(false)} permissionsOpen={permissionsOpen&&activeSnapshot.session.workspaceRole!=="role"&&activeSnapshot.session.workspaceRole!=="worker"} permissionAnchor={permissionButtonRef} onClosePermissions={() => setPermissionsOpen(false)}/></div>}<PendingMessages key={sessionId} supplementRootTurnId={conversationMode==='conversation'?activeSnapshot?.ai?.rootTurnId:undefined} sessionId={sessionId} queue={activeSnapshot?.messageQueue ?? {paused:false,revision:0,lastError:"",items:[]}} disabled={!sessionConnected} active={turnActive} sendShortcut={sendShortcut} resourceIds={mentionedResourceIds} onUpdated={messageQueue => setSnapshot(current => current?.session.id===sessionId && messageQueue.revision>=(current.messageQueue?.revision ?? 0) ? {...current,messageQueue} : current)}/>{activeSnapshot?.conversationMode==='plan'&&<p className="plan-mode-hint" role="status">Plan 模式 · 只读调查与制定方案，确认计划后再执行。{activeSnapshot.sre?.enabled?'SRE 协作将在退出 Plan 模式后恢复。':''}</p>}<ConversationComposer onSubmit={sendMessage} sessionId={sessionId} dragging={attachmentDragOver}
+          pinnedOpen={showAssistantHome||composerPinnedOpen} modelBrand={composerPreviewBrand} running={executionStoppable}
+          beforeSurface={!showAssistantHome&&groupStart}
           beforeInput={<>
           {pilotTaskReference&&!pilotTaskReference.sent&&<div className="composer-task-context" aria-live="polite"><PilotTaskReferenceChip task={pilotTaskReference} members={pilotTaskMembers} onClear={()=>selectPilotTask()}/></div>}
           {mention && <ComposerMentions rows={mentionRows} allOptions={allMentionOptions}
@@ -2569,7 +2584,7 @@ function AppContent() {
               messageInputRef.current?.focus({preventScroll:true});
             }}/>
           {composerModelConfigured && imageDraft.length > 0 && !acceptsInlineImages && <p className="composer-image-hint" role="status">当前模型不接受图片输入，请切换模型或在模型设置中手动调整。</p>}</>}
-          input={<ComposerTextInput key={sessionId} completion={composerCompletion} references={mentionRefs} renderReference={ref=><>{ref.kind==="role"?<RoleMentionAvatar id={ref.resourceId} name={ref.label.slice(1)} size={14}/>:ref.kind==="resource"?<ResourceIcon kind={resourceMap.get(ref.resourceId)?.jumpServer ? "jumpserver" : resourceMap.get(ref.resourceId)?.kind ?? "ssh"} size={13}/>:<Glyph name={ref.kind==="skill"?"book":"plug"} size={13}/>}<span>{ref.label.slice(1)}</span>{ref.kind!=="resource"&&<small>{ref.kind==="role"?"专员":ref.kind==="skill"?"Skill":"MCP"}</small>}</>} id="message-input" ref={messageInputRef} aria-label={"给 Lake 的消息"} role="combobox" aria-haspopup={mentionTreeView?"tree":"listbox"} aria-autocomplete={mention?"list":undefined} aria-expanded={!!mention} aria-controls={mention?"composer-mention-options":undefined} aria-activedescendant={activeMentionRow?mentionRowId(activeMentionRow):undefined} placeholder={queueMode ? "继续输入，稍后发送…" : activeSnapshot?.conversationMode === "plan" ? "描述目标或修改意见，Lake 会先制定计划…" : pendingApproval ? "可以继续讨论，操作由确认按钮单独处理" : pilotTaskReference ? "接着问这项任务…" : continuousPilot&&turnActive ? "继续发送新任务或补充要求…" : groupStartMembers.length ? "描述你想处理的事…" : "想让 Lake 帮你做什么？"} value={messageDraft} onPaste={event => { const files = clipboardFiles(event.clipboardData); if (!files.length) return; event.preventDefault(); void attachFiles(files); }} onCaretMove={moveMentionCaret} onChange={(value,refs,caret)=>{setMessageDraft(value);setMentionRefs(refs);syncMention(value,caret);}} disabled={!sessionConnected || !!pendingOperation} onCompositionStart={() => messageComposition.current.start()} onCompositionEnd={() => messageComposition.current.end()} onBlur={() => { messageComposition.current = new CompositionGuard(); }} onKeyDown={event => {
+          input={<ComposerTextInput key={sessionId} completion={composerCompletion} references={mentionRefs} renderReference={ref=><>{ref.kind==="role"?<RoleMentionAvatar id={ref.resourceId} name={ref.label.slice(1)} size={14}/>:ref.kind==="resource"?<ResourceIcon kind={resourceMap.get(ref.resourceId)?.jumpServer ? "jumpserver" : resourceMap.get(ref.resourceId)?.kind ?? "ssh"} size={13}/>:<Glyph name={ref.kind==="skill"?"book":"plug"} size={13}/>}<span>{ref.label.slice(1)}</span>{ref.kind!=="resource"&&<small>{ref.kind==="role"?"专员":ref.kind==="skill"?"Skill":"MCP"}</small>}</>} id="message-input" ref={messageInputRef} aria-label={"给 Lake 的消息"} role="combobox" aria-haspopup={mentionTreeView?"tree":"listbox"} aria-autocomplete={mention?"list":undefined} aria-expanded={!!mention} aria-controls={mention?"composer-mention-options":undefined} aria-activedescendant={activeMentionRow?mentionRowId(activeMentionRow):undefined} placeholder={queueMode ? "继续输入，稍后发送…" : activeSnapshot?.conversationMode === "plan" ? "描述目标或修改意见，Lake 会先制定计划…" : pendingApproval ? "可以继续讨论，操作由确认按钮单独处理" : pilotTaskReference ? "接着问这项任务…" : continuousPilot&&turnActive ? "继续发送新任务或补充要求…" : groupStartMembers.length ? "描述目标，或提及一位专员…" : showAssistantHome ? "输入你的问题…" : "想让 Lake 帮你做什么？"} value={messageDraft} onPaste={event => { const files = clipboardFiles(event.clipboardData); if (!files.length) return; event.preventDefault(); void attachFiles(files); }} onCaretMove={moveMentionCaret} onChange={(value,refs,caret)=>{setMessageDraft(value);setMentionRefs(refs);syncMention(value,caret);}} disabled={!sessionConnected || !!pendingOperation} onCompositionStart={() => messageComposition.current.start()} onCompositionEnd={() => messageComposition.current.end()} onBlur={() => { messageComposition.current = new CompositionGuard(); }} onKeyDown={event => {
             if (messageComposition.current.ignores(event.nativeEvent)) return;
             if (mention) {
               if (event.key === "Escape") { event.preventDefault(); event.stopPropagation(); setMention(null); return; }

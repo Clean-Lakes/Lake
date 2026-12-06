@@ -6,6 +6,7 @@ import {PilotActiveSpecialists} from './PilotActiveSpecialists';
 import {PilotHeaderState} from './PilotHeaderState';
 import {SessionLoading} from './SessionLoading';
 import type {WorkbenchIslandHeaderControls} from './WorkbenchIsland';
+import {AssistantHomeScreen,type AssistantHomeStart} from './components/assistant-home';
 
 type ConversationHeaderProps = {
   title?: string;
@@ -45,11 +46,12 @@ export function ConversationHeader({
 }
 
 export function ConversationPane({
-  backdrop, pending=false, specialistTasks=false, viewRef, conversationRef, onScroll, content, dock, inspector,
+  backdrop, pending=false, specialistTasks=false, assistantHome=false, viewRef, conversationRef, onScroll, content, dock, inspector,
 }: {
   backdrop?: boolean;
   pending?: boolean;
   specialistTasks?: boolean;
+  assistantHome?: boolean;
   viewRef?: Ref<HTMLDivElement>;
   conversationRef?: Ref<HTMLElement>;
   onScroll?: UIEventHandler<HTMLElement>;
@@ -58,12 +60,12 @@ export function ConversationPane({
   inspector?: ReactNode;
 }) {
   return <div className={`session-layout${specialistTasks?' is-specialist-tasks':''}`}>
-    <div className="session-view" ref={viewRef}>
+    <div className="session-view" data-assistant-home={assistantHome||undefined} ref={viewRef}>
       {backdrop&&<span className="conversation-header-backdrop" aria-hidden="true"/>}
       <div className="conversation-stage" aria-busy={pending}>
         {pending&&<SessionLoading/>}
         <section id="session-view-panel" ref={conversationRef} tabIndex={-1}
-          className={`conversation${pending?' is-entering':''}`} inert={pending} onScroll={onScroll}
+          className={`conversation${pending?' is-entering':''}`} inert={pending||assistantHome} onScroll={onScroll}
           aria-label={specialistTasks?'专员任务':'会话记录'}>
           {content}
         </section>
@@ -74,16 +76,17 @@ export function ConversationPane({
   </div>;
 }
 
-export function ConversationDock({conversation, onLatest, latestKey, children}: {
+export function ConversationDock({conversation, onLatest, latestKey, assistantHome, children}: {
   conversation: RefObject<HTMLElement|null>;
   onLatest?: ()=>void;
   latestKey?: string;
+  assistantHome?: AssistantHomeStart;
   children: ReactNode;
 }) {
-  return <div className="composer-dock">
-    {onLatest&&<ConversationLatest key={latestKey} container={conversation} onJump={onLatest}/>}
+  return <AssistantHomeScreen sessionKey={latestKey} start={assistantHome}>
+    {onLatest&&!assistantHome&&<ConversationLatest key={latestKey} container={conversation} onJump={onLatest}/>}
     {children}
-  </div>;
+  </AssistantHomeScreen>;
 }
 
 type ConversationComposerProps = Omit<ComponentProps<typeof ComposerSurface>, 'children'> & {

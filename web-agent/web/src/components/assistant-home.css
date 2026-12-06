@@ -1,0 +1,104 @@
+/* Assistant Home from affectUI Pro, adapted for Lake. See THIRD_PARTY_NOTICES.md. */
+
+.session-layout > .session-view[data-assistant-home] {
+  overflow-x: hidden;
+  overflow-y: auto;
+}
+
+.session-view[data-assistant-home] > .conversation-stage {
+  flex: 0 0 0;
+  overflow: hidden;
+}
+
+.composer-dock.ui-as-start {
+  display: flex;
+  flex: 1 0 auto;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  min-width: 0;
+  width: min(672px, calc(100% - 48px));
+  margin: 0 auto;
+  padding: max(64px, var(--conversation-header-clearance, 64px)) 0 48px;
+  background: transparent;
+}
+
+.composer-dock.ui-as-start::before { content: none; }
+
+.ui-as-start__title {
+  margin: 0 0 30px;
+  font-size: 28px;
+  line-height: 34px;
+  font-weight: var(--font-weight-medium);
+  letter-spacing: -0.025em;
+  color: var(--foreground);
+  text-align: center;
+  text-wrap: balance;
+}
+
+.workspace .composer-dock.ui-as-start > :is(.composer, .composer-session-controls) {
+  width: 100%;
+}
+
+.ui-as-chips {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 7px 8px;
+  margin-top: 18px;
+}
+
+.ui-as-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  min-width: 0;
+  max-width: 100%;
+  min-height: 32px;
+  padding: 0 12px;
+  border: 0;
+  border-radius: 16px;
+  color: color-mix(in srgb, var(--text-secondary) 65%, var(--foreground));
+  background: transparent;
+  font: inherit;
+  font-size: var(--font-size-process);
+  line-height: 1.4;
+  transition: background-color 140ms ease, color 140ms ease;
+}
+
+.ui-as-chip > svg { flex: none; }
+.ui-as-chip > span { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+
+.ui-as-chip:not(:disabled):hover {
+  background: var(--surface-hover);
+  color: var(--foreground);
+}
+
+.ui-as-chip:focus-visible {
+  outline: 2px solid var(--focus-outline);
+  outline-offset: 2px;
+}
+
+.ui-as-chip:disabled {
+  color: var(--text-muted);
+  cursor: default;
+}
+
+.ui-as-start__below {
+  width: 100%;
+  margin-top: 20px;
+}
+
+@media (max-width: 767px) {
+  .composer-dock.ui-as-start { width: calc(100% - 24px); padding-bottom: 32px; }
+  .ui-as-start__title { margin-bottom: 22px; font-size: 23px; line-height: 29px; }
+  .ui-as-chips { margin-top: 14px; }
+}
+
+@media (pointer: coarse) {
+  .ui-as-chip { min-height: 44px; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .ui-as-chip { transition: none; }
+}
