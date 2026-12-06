@@ -1,0 +1,77 @@
+.ui-rnc.lake-running-now {
+  --ui-rnc-card: var(--surface);
+  --ui-rnc-strong: var(--foreground);
+  --ui-rnc-ink: var(--foreground);
+  --ui-rnc-text: var(--text-secondary);
+  --ui-rnc-muted: var(--text-muted);
+  --ui-rnc-faint: var(--text-disabled);
+  --ui-rnc-icon: var(--text-secondary);
+  --ui-rnc-line: var(--border);
+  --ui-rnc-hover: var(--surface-hover);
+  --ui-rnc-press: var(--surface-selected);
+  --ui-rnc-focus: var(--focus-outline);
+  --ui-rnc-teal: var(--chart-2);
+  --ui-rnc-amber: var(--warning);
+  --ui-rnc-orange: var(--tag-orange);
+  --ui-rnc-blue: var(--info);
+  --ui-rnc-badge: var(--warning);
+  --ui-rnc-badge-wash: var(--warning-soft);
+  --ui-rnc-shadow: 0 0 0 1px var(--border);
+  --ui-rnc-pop: var(--shadow-popover);
+  --ui-rnc-font: var(--font-ui);
+  --aui-surface: var(--surface);
+  --aui-overlay: var(--surface);
+  --aui-radius: var(--radius-settings-control);
+  --aui-radius-sm: 6px;
+  --aui-radius-lg: 18px;
+  font-family: var(--font-ui);
+}
+
+.ui-rnc.lake-running-now .ui-rnc__trigger {
+  min-height: 28px;
+  border-radius: var(--radius-settings-control);
+  corner-shape: var(--corner-window);
+  box-shadow: 0 0 0 1px var(--border);
+}
+
+.ui-rnc.lake-running-now .ui-rnc__panel {
+  z-index: 100;
+  border: 1px solid var(--border);
+  border-radius: 18px;
+  corner-shape: var(--corner-window);
+  background: var(--surface);
+  box-shadow: var(--shadow-popover);
+}
+
+.ui-rnc.lake-running-now .ui-rnc__row {
+  padding-right: 4px;
+}
+
+.ui-rnc.lake-running-now .ui-rnc__label,
+.ui-rnc.lake-running-now .ui-rnc__count {
+  font-size: 11px;
+  letter-spacing: 0.02em;
+  text-transform: none;
+}
+
+:root[data-theme="dark"] .ui-rnc.lake-running-now {
+  --ui-rnc-card: var(--surface);
+  --ui-rnc-strong: var(--foreground);
+  --ui-rnc-ink: var(--foreground);
+  --ui-rnc-text: var(--text-secondary);
+  --ui-rnc-muted: var(--text-muted);
+  --ui-rnc-faint: var(--text-disabled);
+  --ui-rnc-icon: var(--text-secondary);
+  --ui-rnc-line: var(--border);
+  --ui-rnc-hover: var(--surface-hover);
+  --ui-rnc-press: var(--surface-selected);
+  --ui-rnc-focus: var(--focus-outline);
+  --ui-rnc-teal: var(--chart-2);
+  --ui-rnc-amber: var(--warning);
+  --ui-rnc-orange: var(--tag-orange);
+  --ui-rnc-blue: var(--info);
+  --ui-rnc-badge: var(--warning);
+  --ui-rnc-badge-wash: var(--warning-soft);
+  --ui-rnc-shadow: 0 0 0 1px var(--border);
+  --ui-rnc-pop: var(--shadow-popover);
+}

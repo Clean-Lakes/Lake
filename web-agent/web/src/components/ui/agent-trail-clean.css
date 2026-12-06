@@ -1,0 +1,286 @@
+/* Colors and motion as variables – override them on .ui-atrc (e.g. --ui-atrc-accent: #ee3e9e for pink) */
+.ui-atrc {
+  --ui-atrc-card: var(--aui-surface, #ffffff);
+  --ui-atrc-strong: var(--aui-ink, #000000);
+  --ui-atrc-ink: var(--aui-ink, rgba(0, 0, 0, 0.88));
+  --ui-atrc-text: var(--aui-muted, rgba(0, 0, 0, 0.61));
+  --ui-atrc-muted: var(--aui-muted, rgba(0, 0, 0, 0.45));
+  --ui-atrc-faint: var(--aui-placeholder, rgba(0, 0, 0, 0.27));
+  --ui-atrc-line: var(--aui-border-strong, rgba(0, 0, 0, 0.1));
+  --ui-atrc-divider: var(--aui-border, rgba(0, 0, 0, 0.06));
+  --ui-atrc-hover: var(--aui-subtle, rgba(0, 0, 0, 0.035));
+  --ui-atrc-focus: var(--aui-focus, rgba(0, 96, 226, 0.7));
+  --ui-atrc-logo-edge: var(--aui-border, rgba(0, 0, 0, 0.08));
+  --ui-atrc-logo-shadow: rgba(0, 0, 0, 0.08);
+  --ui-atrc-accent: var(--aui-blue, #0190fe);
+  --ui-atrc-wash: color-mix(in srgb, var(--aui-blue, #0190fe) 12%, transparent);
+  --ui-atrc-orange: var(--aui-orange, #f28a2e);
+  --ui-atrc-badge: var(--aui-warning, #b25e00);
+  --ui-atrc-badge-wash: var(--aui-warning-soft, rgba(242, 138, 46, 0.12));
+  --ui-atrc-red: var(--aui-red, #f04438);
+  --ui-atrc-red-wash: color-mix(in srgb, var(--aui-red, #f04438) 12%, transparent);
+  --ui-atrc-shadow: 0 0 0 0.5px var(--aui-border, rgba(0, 0, 0, 0.06)), 0 1px 1px -1px rgba(0, 0, 0, 0.1), 0 1px 2px 0 rgba(0, 0, 0, 0.05);
+  --ui-atrc-ease: var(--aui-ease, cubic-bezier(0.22, 1, 0.36, 1));
+  /* One loop of the light down the trail */
+  --ui-atrc-loop: 2400ms;
+  /* Row heights – the trail is drawn from them, so change them only together with ROW / SUB in the code */
+  --ui-atrc-row: 32px;
+  --ui-atrc-sub: 24px;
+  display: block;
+  box-sizing: border-box;
+  width: 100%;
+  max-width: 380px;
+  padding: 4px 8px 10px;
+  border-radius: calc(var(--aui-radius-lg, 10px) + 2px);
+  background: var(--ui-atrc-card);
+  box-shadow: var(--aui-shadow-card, var(--ui-atrc-shadow));
+  font-family: var(--aui-font, "Inter", "InterVariable", ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif);
+  font-size: 13px;
+  line-height: 20px;
+  font-weight: 400;
+  color: var(--ui-atrc-ink);
+  text-align: start;
+  -webkit-font-smoothing: antialiased;
+}
+.ui-atrc *, .ui-atrc *::before, .ui-atrc *::after { box-sizing: border-box; }
+.ui-atrc :is(ol, ul) { margin: 0; padding: 0; list-style: none; }
+.ui-atrc svg { display: block; flex: none; }
+.ui-atrc__sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+.ui-atrc__list { padding-top: 6px; }
+
+/* ----- Header: the task and how many steps are done ----- */
+.ui-atrc__head { display: flex; align-items: center; gap: 12px; height: 36px; margin: 0 -8px; padding: 0 16px; }
+.ui-atrc__task { flex: 1; min-width: 0; overflow: hidden; font-weight: 500; color: var(--ui-atrc-strong); white-space: nowrap; text-overflow: ellipsis; }
+/* Who works on it: the agent's logo and name, quiet, before the count */
+.ui-atrc__agent { display: inline-flex; flex: 0 1 auto; align-items: center; gap: 6px; min-width: 0; height: 22px; padding: 0 8px 0 7px; border-radius: var(--aui-radius-sm, 5px); background: var(--ui-atrc-hover); font-size: 12px; line-height: 16px; color: var(--ui-atrc-text); }
+.ui-atrc__agent-name { min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+/* A logo: small, in its own colors, on a white disc with a fine edge and a soft shadow – single-color marks take the ink */
+.ui-atrc__logo { display: grid; flex: none; place-items: center; width: 20px; height: 20px; border-radius: 50%; background: var(--ui-atrc-card); box-shadow: 0 0 0 0.5px var(--ui-atrc-logo-edge), 0 1px 2px var(--ui-atrc-logo-shadow); color: var(--ui-atrc-strong); }
+.ui-atrc__logo > svg, .ui-atrc__logo > img { display: block; width: 11px; height: 11px; }
+/* In the header chip the logo stands on its own – no disc, no edge, no shadow */
+.ui-atrc__agent .ui-atrc__logo { width: 12px; height: 12px; border-radius: 0; background: none; box-shadow: none; }
+.ui-atrc__agent .ui-atrc__logo > :is(svg, img) { width: 12px; height: 12px; }
+/* The step's tool, between the marker and the title */
+.ui-atrc__tool { margin-inline-end: 6px; transition: opacity 300ms ease; }
+.ui-atrc__step[data-state="pending"] .ui-atrc__tool { opacity: 0.55; }
+.ui-atrc__count { flex: none; font-size: 12px; line-height: 16px; color: var(--ui-atrc-muted); font-variant-numeric: tabular-nums; }
+
+/* ----- One step: a 32px row, the sub-steps under it ----- */
+.ui-atrc__step { position: relative; }
+.ui-atrc__row {
+  position: relative;
+  display: flex;
+  align-items: center;
+  width: 100%;
+  height: var(--ui-atrc-row);
+  margin: 0;
+  padding: 0 8px;
+  border: 0;
+  border-radius: calc(var(--aui-radius-sm, 5px) + 1px);
+  background: none;
+  font: inherit;
+  color: inherit;
+  text-align: inherit;
+}
+button.ui-atrc__row { cursor: pointer; -webkit-tap-highlight-color: transparent; transition: background-color 140ms ease; }
+button.ui-atrc__row:hover { background: var(--ui-atrc-hover); }
+.ui-atrc__row:focus-visible { outline: 2px solid var(--ui-atrc-focus); outline-offset: -2px; }
+div.ui-atrc__row:focus:not(:focus-visible) { outline: none; }
+
+/* The trail between markers: half a line above the marker, half below – they meet between two rows */
+.ui-atrc__row::before, .ui-atrc__row::after {
+  content: "";
+  position: absolute;
+  inset-inline-start: calc(8px + 9px - 0.75px);
+  width: 1.5px;
+  height: calc((var(--ui-atrc-row) - 16px) / 2);
+  background: var(--ui-atrc-line);
+  transition: background-color 400ms ease, opacity 420ms var(--ui-atrc-ease);
+}
+.ui-atrc__row::before { top: 0; }
+.ui-atrc__row::after { bottom: 0; }
+.ui-atrc__step:not([data-in]) > .ui-atrc__row::before,
+.ui-atrc__step:not([data-out]) > .ui-atrc__row::after { visibility: hidden; }
+/* Opening a step: the straight line fades out while the branch fades in and grows with the sub-steps – in step, so the
+   trail never breaks or jumps; closing runs the same way back */
+.ui-atrc__step[data-open] > .ui-atrc__row::after,
+.ui-atrc__step[data-after-branch] > .ui-atrc__row::before { opacity: 0; }
+.ui-atrc__step[data-in="on"] > .ui-atrc__row::before,
+.ui-atrc__step[data-out="on"] > .ui-atrc__row::after { background: var(--ui-atrc-accent); }
+
+/* ----- Markers, 16px ----- */
+.ui-atrc__mark { position: relative; display: grid; flex: none; place-items: center; width: 18px; height: 16px; margin-inline-end: 14px; }
+.ui-atrc__mark::before { content: ""; position: absolute; inset-inline-start: 1px; width: 16px; height: 16px; border-radius: 50%; transition: background-color 300ms ease, box-shadow 300ms ease; }
+.ui-atrc__mark > svg { position: relative; }
+.ui-atrc__mark :is(path, circle) { fill: none; stroke-width: 1.5; stroke-linecap: round; stroke-linejoin: round; }
+/* Up next: an empty ring */
+.ui-atrc__mark[data-kind="pending"]::before { background: var(--ui-atrc-card); box-shadow: inset 0 0 0 1.5px var(--ui-atrc-line); }
+/* Done: a tinted disc, the check draws itself */
+.ui-atrc__mark[data-kind="done"]::before { background: var(--ui-atrc-wash); animation: ui-atrc-pop 380ms var(--ui-atrc-ease) both; }
+.ui-atrc__mark[data-kind="done"] path { stroke: var(--ui-atrc-accent); stroke-width: 1.7; stroke-dasharray: 1; animation: ui-atrc-draw 360ms 120ms var(--ui-atrc-ease) both; }
+/* Running: a faint ring with an arc going round */
+.ui-atrc__mark[data-kind="running"]::before { background: var(--ui-atrc-card); }
+.ui-atrc__track { stroke: var(--ui-atrc-wash); }
+.ui-atrc__arc { stroke: var(--ui-atrc-accent); stroke-dasharray: 12 28; transform-origin: 8px 8px; animation: ui-atrc-spin 900ms linear infinite; }
+/* Needs approval before it runs: a dashed ring – a stop ahead */
+.ui-atrc__mark[data-kind="gate"]::before { background: var(--ui-atrc-card); }
+.ui-atrc__mark[data-kind="gate"] circle { stroke: var(--ui-atrc-orange); stroke-dasharray: 2.4 2.5; }
+/* Waiting for you: a tinted orange disc with a pause – like done and failed, a disc with its sign */
+.ui-atrc__mark[data-kind="waiting"]::before { background: var(--ui-atrc-badge-wash); animation: ui-atrc-pop 380ms var(--ui-atrc-ease) both; }
+.ui-atrc__mark[data-kind="waiting"] path { stroke: var(--ui-atrc-badge); stroke-width: 1.7; }
+/* Failed */
+.ui-atrc__mark[data-kind="failed"]::before { background: var(--ui-atrc-red-wash); animation: ui-atrc-pop 380ms var(--ui-atrc-ease) both; }
+.ui-atrc__mark[data-kind="failed"] path { stroke: var(--ui-atrc-red); stroke-width: 1.7; }
+/* Declined by you: a quiet gray disc with a dash – a choice, not an error */
+.ui-atrc__mark[data-kind="declined"]::before { background: var(--ui-atrc-hover); box-shadow: inset 0 0 0 1px var(--ui-atrc-divider); animation: ui-atrc-pop 380ms var(--ui-atrc-ease) both; }
+.ui-atrc__mark[data-kind="declined"] path { stroke: var(--ui-atrc-muted); stroke-width: 1.7; }
+
+/* ----- Title and what's on the right ----- */
+.ui-atrc__title { flex: 0 1 auto; min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; color: var(--ui-atrc-text); transition: color 300ms ease; }
+.ui-atrc__step:is([data-state="running"], [data-state="failed"], [data-state="waiting"]) .ui-atrc__title { color: var(--ui-atrc-ink); }
+.ui-atrc__step[data-state="pending"] .ui-atrc__title { color: var(--ui-atrc-muted); }
+.ui-atrc__title[data-untitled], .ui-atrc__subtitle[data-untitled] { color: var(--ui-atrc-faint) !important; font-weight: 400 !important; }
+.ui-atrc__empty { margin: 0; padding: 8px 8px 4px; font-size: 12px; line-height: 16px; color: var(--ui-atrc-muted); }
+.ui-atrc__list[hidden] { display: none; }
+.ui-atrc__chev { flex: none; margin-inline-start: 4px; color: var(--ui-atrc-faint); opacity: 0; rotate: -90deg; transition: rotate 200ms var(--ui-atrc-ease), opacity 140ms ease; }
+.ui-atrc:dir(rtl) .ui-atrc__chev { rotate: 90deg; }
+.ui-atrc__step[data-open] .ui-atrc__chev { rotate: 0deg; }
+.ui-atrc__row:is(:hover, :focus-visible) .ui-atrc__chev { opacity: 1; }
+.ui-atrc__meta { display: flex; flex: none; justify-content: flex-end; max-width: 40%; min-width: 0; margin-inline-start: auto; padding-inline-start: 12px; animation: ui-atrc-in 260ms var(--ui-atrc-ease) both; }
+.ui-atrc__time { font-size: 12px; line-height: 16px; color: var(--ui-atrc-faint); font-variant-numeric: tabular-nums; white-space: nowrap; }
+.ui-atrc__declined { font-size: 12px; font-weight: 500; line-height: 16px; color: var(--ui-atrc-muted); white-space: nowrap; }
+.ui-atrc__step[data-state="declined"] .ui-atrc__title { color: var(--ui-atrc-muted); text-decoration: line-through; text-decoration-color: var(--ui-atrc-faint); }
+.ui-atrc__fail { font-size: 12px; font-weight: 500; line-height: 16px; color: var(--ui-atrc-red); white-space: nowrap; }
+/* Running: what it does, shimmering, and how long it has been at it */
+.ui-atrc__live { display: flex; align-items: center; gap: 6px; min-width: 0; }
+.ui-atrc__status {
+  min-width: 0;
+  overflow: hidden;
+  font-size: 12px;
+  font-weight: 500;
+  line-height: 16px;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  background: linear-gradient(90deg, var(--ui-atrc-accent) 0 40%, color-mix(in srgb, var(--ui-atrc-accent) 35%, var(--ui-atrc-card)) 50%, var(--ui-atrc-accent) 60% 100%) 0 0 / 250% 100%;
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+  animation: ui-atrc-shine 1300ms linear infinite;
+}
+.ui-atrc__clock { flex: none; min-width: 3ch; font-size: 12px; line-height: 16px; color: var(--ui-atrc-faint); font-variant-numeric: tabular-nums; text-align: end; }
+/* "Needs you" you can answer: the badge opens a small panel under the row */
+.ui-atrc__needs { display: inline-flex; align-items: center; gap: 4px; margin: 0; border: 0; font-family: inherit; cursor: pointer; transition: background-color 140ms ease, box-shadow 140ms ease; }
+.ui-atrc__needs:hover, .ui-atrc__needs[aria-expanded="true"] { box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--ui-atrc-badge) 30%, transparent); }
+.ui-atrc__needs > svg { flex: none; transition: rotate 200ms var(--ui-atrc-ease); }
+.ui-atrc__needs[aria-expanded="true"] > svg { rotate: 180deg; }
+.ui-atrc__needs:focus-visible { outline: 2px solid var(--ui-atrc-focus); outline-offset: 2px; }
+.ui-atrc__ask { position: relative; display: grid; grid-template-rows: 0fr; transition: grid-template-rows 360ms var(--ui-atrc-ease); }
+.ui-atrc__ask[data-open] { grid-template-rows: 1fr; }
+/* The trail runs on through the panel when a step follows */
+.ui-atrc__step[data-out] > .ui-atrc__ask::before { content: ""; position: absolute; top: 0; bottom: 0; inset-inline-start: calc(8px + 9px - 0.75px); width: 1.5px; background: var(--ui-atrc-line); }
+.ui-atrc__ask-in { min-height: 0; overflow: hidden; padding-inline: 40px 8px; opacity: 0; translate: 0 -4px; transition: opacity 220ms ease, translate 320ms var(--ui-atrc-ease); }
+.ui-atrc__ask[data-open] .ui-atrc__ask-in { opacity: 1; translate: 0 0; }
+.ui-atrc__ask-text { margin: 2px 0 0; font-size: 12px; line-height: 17px; color: var(--ui-atrc-text); overflow-wrap: anywhere; }
+.ui-atrc__ask-actions { display: flex; justify-content: flex-end; gap: 6px; padding: 8px 0 8px; }
+.ui-atrc__ask-btn { height: 26px; margin: 0; padding: 0 10px; border: 0; border-radius: var(--aui-radius, 7px); background: var(--ui-atrc-card); box-shadow: 0 0 0 0.5px var(--ui-atrc-divider), 0 1px 2px rgba(0, 0, 0, 0.06); font: inherit; font-size: 12px; font-weight: 500; color: var(--ui-atrc-ink); cursor: pointer; transition: box-shadow 140ms ease, opacity 140ms ease; }
+.ui-atrc__ask-btn:hover { box-shadow: 0 0 0 0.5px var(--ui-atrc-line), 0 1px 3px rgba(0, 0, 0, 0.1); }
+.ui-atrc__ask-btn[data-approve] { background: var(--aui-primary, var(--ui-atrc-ink)); box-shadow: none; color: var(--aui-on-primary, var(--ui-atrc-card)); }
+.ui-atrc__ask-btn[data-approve]:hover { opacity: 0.86; }
+.ui-atrc__ask-btn:focus-visible { outline: 2px solid var(--ui-atrc-focus); outline-offset: 2px; }
+.ui-atrc__badge { overflow: hidden; height: 20px; padding: 0 7px; border-radius: calc(var(--aui-radius-sm, 5px) + 1px); background: var(--ui-atrc-badge-wash); font-size: 12px; font-weight: 500; line-height: 20px; color: var(--ui-atrc-badge); white-space: nowrap; text-overflow: ellipsis; }
+
+/* ----- The branch: sub-steps under a step, on their own line a little to the side ----- */
+.ui-atrc__subs { display: grid; grid-template-rows: 0fr; transition: grid-template-rows 420ms var(--ui-atrc-ease); }
+.ui-atrc__subs[data-open] { grid-template-rows: 1fr; }
+.ui-atrc__sublist { min-height: 0; overflow: hidden; }
+.ui-atrc__sublist::before, .ui-atrc__sublist::after { content: ""; display: block; height: 2px; }
+.ui-atrc__sub { display: flex; align-items: center; gap: 12px; height: var(--ui-atrc-sub); padding-inline: calc(8px + 21px - 2.5px) 8px; opacity: 0; translate: 0 -4px; transition: opacity 260ms ease, translate 360ms var(--ui-atrc-ease); }
+.ui-atrc__subs[data-open] .ui-atrc__sub { opacity: 1; translate: 0 0; }
+.ui-atrc__dot { position: relative; flex: none; width: 5px; height: 5px; margin-inline-end: 2.5px; border-radius: 50%; background: linear-gradient(var(--ui-atrc-faint), var(--ui-atrc-faint)), var(--ui-atrc-card); transition: background-color 300ms ease; }
+.ui-atrc__sub[data-state="pending"] .ui-atrc__dot { background: var(--ui-atrc-card); box-shadow: inset 0 0 0 1px var(--ui-atrc-faint); }
+.ui-atrc__sub[data-state="running"] .ui-atrc__dot { background: var(--ui-atrc-accent); }
+/* Once the whole step is done, its sub-steps turn blue too, when you open it again; while it runs they stay gray */
+.ui-atrc__step[data-state="done"] .ui-atrc__sub[data-state="done"] .ui-atrc__dot { background: var(--ui-atrc-accent); }
+/* When the light arrives, the dot rings once */
+.ui-atrc__sub[data-state="running"] .ui-atrc__dot::after { content: ""; position: absolute; inset: -3px; border-radius: 50%; box-shadow: 0 0 0 1.5px var(--ui-atrc-accent); opacity: 0; animation: ui-atrc-ring var(--ui-atrc-loop) ease-out infinite; }
+.ui-atrc__subtitle { flex: 0 1 auto; min-width: 0; overflow: hidden; font-size: 12px; line-height: 16px; color: var(--ui-atrc-muted); white-space: nowrap; text-overflow: ellipsis; }
+.ui-atrc__sub[data-state="running"] .ui-atrc__subtitle { color: var(--ui-atrc-text); }
+.ui-atrc__sub[data-state="pending"] .ui-atrc__subtitle { color: var(--ui-atrc-faint); }
+.ui-atrc__detail { flex: none; max-width: 45%; margin-inline-start: auto; overflow: hidden; font-size: 11px; line-height: 16px; color: var(--ui-atrc-faint); font-variant-numeric: tabular-nums; white-space: nowrap; text-overflow: ellipsis; }
+
+/* "+35 earlier" / "+3 more": a quiet row on the branch that opens the rest */
+.ui-atrc__sub--fold { padding-inline-end: 0; }
+.ui-atrc__fold { display: flex; flex: 1; align-items: center; gap: 12px; min-width: 0; height: 100%; margin: 0; margin-inline-start: -6px; padding: 0; padding-inline: 6px 8px; border: 0; border-radius: calc(var(--aui-radius-sm, 5px) + 1px); background: none; font: inherit; font-size: 12px; line-height: 16px; color: var(--ui-atrc-muted); text-align: start; cursor: pointer; -webkit-tap-highlight-color: transparent; transition: background-color 140ms ease, color 140ms ease; }
+.ui-atrc__fold:hover { background: var(--ui-atrc-hover); color: var(--ui-atrc-text); }
+.ui-atrc__fold:focus-visible { outline: 2px solid var(--ui-atrc-focus); outline-offset: -2px; }
+.ui-atrc__fold .ui-atrc__dot { background: var(--ui-atrc-card); box-shadow: inset 0 0 0 1px var(--ui-atrc-faint); }
+
+/* The branch line: a bend out of the marker, straight down, a bend back onto the trail */
+.ui-atrc__wire { position: absolute; top: calc(var(--ui-atrc-row) / 2 + 8px); bottom: calc((16px - var(--ui-atrc-row)) / 2); inset-inline-start: 8px; width: 28px; pointer-events: none; opacity: 0; transition: opacity 420ms var(--ui-atrc-ease); }
+.ui-atrc__step[data-open] > .ui-atrc__wire { opacity: 1; }
+.ui-atrc__step:not([data-out]) > .ui-atrc__wire > .ui-atrc__bend--out { display: none; }
+.ui-atrc__bend { position: absolute; top: 0; left: 0; }
+.ui-atrc__bend--out { top: auto; bottom: 0; }
+.ui-atrc__bend path { fill: none; stroke: var(--ui-atrc-line); stroke-width: 1.5; }
+/* A finished step opened by hand: its branch is part of the walked trail */
+.ui-atrc__step[data-out="on"] > .ui-atrc__wire .ui-atrc__bend path { stroke: var(--ui-atrc-accent); }
+.ui-atrc__step[data-out="on"] > .ui-atrc__wire .ui-atrc__spine { background: var(--ui-atrc-accent); }
+.ui-atrc__spine { position: absolute; top: 14px; bottom: 14px; left: calc(21px - 0.75px); width: 1.5px; background: var(--ui-atrc-line); }
+.ui-atrc__step:not([data-out]) > .ui-atrc__wire > .ui-atrc__spine { bottom: calc((var(--ui-atrc-row) - 16px) / 2 + 2px + var(--ui-atrc-sub) / 2); }
+.ui-atrc:dir(rtl) :is(.ui-atrc__wire, .ui-atrc__spark) { scale: -1 1; }
+
+/* The light: one line, full at the front and fading to nothing at the back */
+.ui-atrc__spark { position: absolute; top: calc(var(--ui-atrc-row) / 2 + 8px); inset-inline-start: 8px; overflow: visible; pointer-events: none; }
+.ui-atrc__probe { fill: none; stroke: none; }
+.ui-atrc__slice { fill: none; stroke: var(--ui-atrc-accent); stroke-width: 1.5; stroke-linecap: butt; animation: ui-atrc-run var(--ui-atrc-loop) linear infinite; }
+
+/* An even glide down – most of the loop – then a short rest before the next one */
+@keyframes ui-atrc-run {
+  0% { stroke-dashoffset: calc(var(--k) * 1px); animation-timing-function: cubic-bezier(0.45, 0, 0.3, 1); }
+  62%, 100% { stroke-dashoffset: calc((var(--k) - var(--len) - var(--tail)) * 1px); }
+}
+@keyframes ui-atrc-ring {
+  0%, 50% { opacity: 0; transform: scale(0.5); }
+  56% { opacity: 0.6; }
+  85%, 100% { opacity: 0; transform: scale(1.4); }
+}
+@keyframes ui-atrc-spin { to { transform: rotate(360deg); } }
+@keyframes ui-atrc-pop { from { transform: scale(0.5); } }
+@keyframes ui-atrc-draw { from { stroke-dashoffset: 1; } to { stroke-dashoffset: 0; } }
+@keyframes ui-atrc-in { from { opacity: 0; transform: translateY(3px); } }
+@keyframes ui-atrc-shine { from { background-position: 100% 0; } to { background-position: 0 0; } }
+
+/* Touch screens: taller rows to tap, and the chevron shows without hover */
+@media (hover: none) and (pointer: coarse) {
+  .ui-atrc { --ui-atrc-row: 40px; --ui-atrc-sub: 28px; }
+  .ui-atrc__chev { opacity: 1; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .ui-atrc *, .ui-atrc *::before, .ui-atrc *::after { animation: none !important; transition: none !important; }
+  .ui-atrc__spark { display: none; }
+  .ui-atrc__status { color: var(--ui-atrc-accent); background: none; }
+}
+
+/* Dark mode: follows a .dark class or data-theme="dark" on any ancestor, e.g. <html> */
+:where(.dark, [data-theme="dark"]) .ui-atrc {
+  --ui-atrc-card: var(--aui-surface, #1c1c1e);
+  --ui-atrc-strong: var(--aui-ink, #ffffff);
+  --ui-atrc-ink: var(--aui-ink, rgba(255, 255, 255, 0.9));
+  --ui-atrc-text: var(--aui-muted, rgba(255, 255, 255, 0.62));
+  --ui-atrc-muted: var(--aui-muted, rgba(255, 255, 255, 0.46));
+  --ui-atrc-faint: var(--aui-placeholder, rgba(255, 255, 255, 0.3));
+  --ui-atrc-line: var(--aui-border-strong, rgba(255, 255, 255, 0.12));
+  --ui-atrc-divider: var(--aui-border, rgba(255, 255, 255, 0.08));
+  --ui-atrc-hover: var(--aui-subtle, rgba(255, 255, 255, 0.05));
+  --ui-atrc-focus: var(--aui-focus, rgba(77, 141, 255, 0.8));
+  --ui-atrc-logo-edge: var(--aui-border, rgba(255, 255, 255, 0.12));
+  --ui-atrc-logo-shadow: rgba(0, 0, 0, 0.4);
+  --ui-atrc-accent: var(--aui-blue, #4fb0fe);
+  --ui-atrc-wash: color-mix(in srgb, var(--aui-blue, #4fb0fe) 18%, transparent);
+  --ui-atrc-orange: var(--aui-orange, #f2a15c);
+  --ui-atrc-badge: var(--aui-warning, #ffb35c);
+  --ui-atrc-badge-wash: var(--aui-warning-soft, rgba(242, 161, 92, 0.14));
+  --ui-atrc-red: var(--aui-red, #ff6b5f);
+  --ui-atrc-red-wash: color-mix(in srgb, var(--aui-red, #ff6b5f) 16%, transparent);
+  --ui-atrc-shadow: 0 0 0 0.5px var(--aui-border, rgba(255, 255, 255, 0.1)), 0 1px 2px rgba(0, 0, 0, 0.4);
+}

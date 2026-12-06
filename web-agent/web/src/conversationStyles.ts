@@ -23,3 +23,7 @@ import './assistantProse.css';
 import './objectReferences.css';
 import './components/ui/ai-answer-clean.css';
 import './lakeAIAnswer.css';
+import './components/ui/agent-trail-clean.css';
+import './lakeAgentTrail.css';
+import './components/ui/running-now-clean.css';
+import './lakeRunningNow.css';

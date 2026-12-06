@@ -1,0 +1,238 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import {createElement} from 'react';
+import {renderToStaticMarkup} from 'react-dom/server';
+import type {CodexActivityItem} from '../../shared/codex-activity';
+import type {AICard, SessionSnapshot, SuperWorkspace} from '../../shared/contracts';
+import type {SpecialistSteps} from '../../shared/specialist-steps';
+import {buildLakeTrailSteps, LakeAgentTrail} from '../src/LakeAgentTrail';
+import {buildLakeRunningTasks, LakeRunningNow} from '../src/LakeRunningNow';
+import {SpecialistStepRecords} from '../src/SpecialistStepRecords';
+
+const at = (sec: number) => new Date(Date.UTC(2026, 11, 6, 10, 0, sec)).toISOString();
+
+test('buildLakeTrailSteps and LakeAgentTrail project steps, real durations, substeps, waiting gates and cold history safely', () => {
+  const progress: SpecialistSteps = {
+    taskId: 'task-1',
+    rootTurnId: 'root-1',
+    source: 'checklist',
+    steps: [
+      {id: 's1', title: '核对目标资源', status: 'completed'},
+      {id: 's2', title: '定位探针报错', status: 'in_progress'},
+      {id: 's3', title: '提交最终结论', status: 'pending'},
+    ],
+  };
+
+  const activity: CodexActivityItem[] = [
+    {
+      kind: 'integration',
+      id: 'c1',
+      text: 'list_assets',
+      status: 'completed',
+      at: at(0),
+      endedAt: at(4),
+      stepId: 's1',
+    },
+    {
+      kind: 'command',
+      id: 'c2',
+      text: 'free -m',
+      status: 'running',
+      at: at(5),
+      stepId: 's2',
+    },
+  ];
+  const nativeCalls: AICard[] = [
+    {
+      id: 'n1',
+      type: 'operation',
+      title: 'execute_sql',
+      status: 'pending',
+      at: at(6),
+      data: {stepId: 's2'},
+    },
+  ];
+
+  const liveSteps = buildLakeTrailSteps(progress, {activeId: 's2', activity, nativeCalls, live: true});
+  assert.equal(liveSteps.length, 3);
+  assert.equal(liveSteps[0]?.state, 'done');
+  assert.equal(liveSteps[0]?.duration, 4000);
+  assert.equal(liveSteps[1]?.state, 'waiting');
+  assert.equal(liveSteps[1]?.gate, true);
+  assert.equal(liveSteps[1]?.substeps?.length, 2);
+  assert.equal(liveSteps[2]?.state, 'pending');
+
+  const liveHtml = renderToStaticMarkup(createElement(LakeAgentTrail, {progress, activeId: 's2', activity, nativeCalls, live: true}));
+  assert.ok(liveHtml.startsWith('<div class="ui-atrc lake-agent-trail">'), 'never hoist inline <style> ahead of SSR container');
+  assert.ok(liveHtml.includes('核对目标资源') && liveHtml.includes('4s'));
+  assert.ok(liveHtml.includes('需要你确认') && liveHtml.includes('定位探针报错'));
+  assert.ok(liveHtml.includes('提交最终结论'));
+
+  // Cold history without pending approvals renders inactive steps without live spinner/timer.
+  const coldSteps = buildLakeTrailSteps(progress, {activeId: 's2', activity: activity.slice(0, 1), live: false});
+  assert.equal(coldSteps[1]?.state, 'pending');
+  const coldHtml = renderToStaticMarkup(createElement(LakeAgentTrail, {progress, activeId: 's2', activity: activity.slice(0, 1), live: false}));
+  assert.ok(!coldHtml.includes('data-kind="running"') && !coldHtml.includes('ui-atrc__clock') && !coldHtml.includes('ui-atrc__live'));
+});
+
+test('SpecialistStepRecords renders LakeAgentTrail and retains unassigned activity', () => {
+  const progress: SpecialistSteps = {
+    taskId: 'task-2',
+    rootTurnId: 'root-2',
+    source: 'checklist',
+    steps: [
+      {id: 's1', title: '采样主机内存', status: 'completed'},
+      {id: 's2', title: '核对容器状态', status: 'in_progress'},
+    ],
+  };
+  const activity: CodexActivityItem[] = [
+    {kind: 'command', id: 'c1', text: 'free -m', status: 'completed', at: at(0), endedAt: at(2), stepId: 's1'},
+    {kind: 'integration', id: 'c2', text: 'inspect_postgres', status: 'completed', at: at(3), endedAt: at(5)},
+  ];
+
+  const html = renderToStaticMarkup(createElement(SpecialistStepRecords, {progress, activeId: 's2', activity, live: true}));
+  assert.match(html, /class="specialist-step-records"/);
+  assert.match(html, /class="ui-atrc lake-agent-trail"/);
+  assert.ok(html.includes('采样主机内存') && html.includes('核对容器状态'));
+  assert.ok(html.includes('其他执行记录'));
+});
+
+test('buildLakeRunningTasks and LakeRunningNow map project workers accurately without dead buttons or SSR style hoisting', () => {
+  const workspace: SuperWorkspace = {
+    active: true,
+    project: {projectId: 'proj-1', routerSessionId: 'pilot-1', version: 1},
+    conversations: [],
+    workers: [
+      {
+        id: 'w-run',
+        roleId: 'role-ops',
+        roleName: '服务器运维排查专员',
+        sessionId: 'sw-run',
+        assignmentState: 'active',
+        task: {
+          taskId: 'task-run',
+          sessionId: 'sw-run',
+          projectId: 'proj-1',
+          title: '京东云服务器内存复测',
+          state: 'running',
+          acceptanceState: 'not_evaluated',
+          revision: 1,
+          originRootTurnId: 'root-run',
+          deadlineAt: at(60),
+        },
+        activity: {phase: 'tool', label: '采集主机内存指标', updatedAt: at(10), sourceSessionId: 'pilot-1', sourceMessageId: 'm1'},
+      },
+      {
+        id: 'w-wait',
+        roleId: 'role-pg',
+        roleName: '数据库专员',
+        sessionId: 'sw-wait',
+        assignmentState: 'active',
+        task: {
+          taskId: 'task-wait',
+          sessionId: 'sw-wait',
+          projectId: 'proj-1',
+          title: 'PostgreSQL 探针修复',
+          state: 'running',
+          acceptanceState: 'not_evaluated',
+          revision: 1,
+          originRootTurnId: 'root-wait',
+          deadlineAt: at(60),
+        },
+        activity: {phase: 'waiting_approval', label: '等待重载 pg_hba.conf', updatedAt: at(12), sourceSessionId: 'pilot-1', sourceMessageId: 'm2'},
+      },
+      {
+        id: 'w-paused',
+        roleId: 'role-k8s',
+        roleName: 'K8s 巡检专员',
+        sessionId: 'sw-paused',
+        assignmentState: 'active',
+        task: {
+          taskId: 'task-paused',
+          sessionId: 'sw-paused',
+          projectId: 'proj-1',
+          title: '集群节点巡检',
+          state: 'paused',
+          acceptanceState: 'not_evaluated',
+          revision: 1,
+          originRootTurnId: 'root-paused',
+          deadlineAt: at(60),
+        },
+      },
+      {
+        id: 'w-done',
+        roleId: 'role-done',
+        roleName: '归档专员',
+        sessionId: 'sw-done',
+        assignmentState: 'active',
+        task: {
+          taskId: 'task-done',
+          sessionId: 'sw-done',
+          projectId: 'proj-1',
+          title: '已完成任务',
+          state: 'completed',
+          acceptanceState: 'not_evaluated',
+          revision: 1,
+          originRootTurnId: 'root-done',
+          deadlineAt: at(60),
+        },
+        activity: {phase: 'thinking', label: '已结束', updatedAt: at(5), sourceSessionId: 'pilot-1', sourceMessageId: 'm3'},
+      },
+    ],
+  };
+
+  const workerSnapshots = new Map<string, SessionSnapshot>([
+    [
+      'sw-run',
+      {
+        session: {id: 'sw-run', projectId: 'proj-1'},
+        messages: [],
+        resources: [],
+        actions: [],
+        ai: {
+          session: 'sw-run',
+          status: 'running',
+          rootTurnId: 'root-run',
+          cards: [],
+          cardsOffset: 0,
+          specialistSteps: {
+            taskId: 'task-run',
+            rootTurnId: 'root-run',
+            source: 'checklist',
+            steps: [
+              {id: 'a', title: '步1', status: 'completed'},
+              {id: 'b', title: '步2', status: 'completed'},
+              {id: 'c', title: '步3', status: 'in_progress'},
+              {id: 'd', title: '步4', status: 'pending'},
+            ],
+          },
+        },
+      } as unknown as SessionSnapshot,
+    ],
+  ]);
+
+  const tasks = buildLakeRunningTasks(workspace, {projectId: 'proj-1', workerSnapshots});
+  assert.deepEqual(tasks, [
+    {id: 'w-run', title: '京东云服务器内存复测', step: '服务器运维排查专员 · 采集主机内存指标', done: 2, total: 4, state: 'running'},
+    {id: 'w-wait', title: 'PostgreSQL 探针修复', step: '数据库专员 · 等待重载 pg_hba.conf', done: 0, total: 0, state: 'needs-you'},
+    {id: 'w-paused', title: '集群节点巡检', step: 'K8s 巡检专员', done: 0, total: 0, state: 'paused'},
+  ]);
+
+  const html = renderToStaticMarkup(
+    createElement(LakeRunningNow, {
+      workspace,
+      projectId: 'proj-1',
+      workerSnapshots,
+      onOpenTask() {},
+      onOpenAll() {},
+    }),
+  );
+  assert.ok(html.startsWith('<div class="ui-rnc lake-running-now"'), 'never hoist inline <style> ahead of SSR container');
+  assert.ok(html.includes('运行中') && html.includes('待确认'));
+  assert.ok(html.includes('2/4') && !html.includes('0/0'));
+  assert.ok(html.includes('打开全部任务') && html.includes('打开 PostgreSQL 探针修复'));
+  assert.ok(!html.includes('title="暂停"') && !html.includes('title="继续"'));
+
+  const idleHtml = renderToStaticMarkup(createElement(LakeRunningNow, {workspace: {...workspace, workers: []}, projectId: 'proj-1'}));
+  assert.equal(idleHtml, '');
+});

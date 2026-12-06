@@ -52,6 +52,11 @@ function liveCallLabel(call:Call){
   return `${prefix}${action.verb} ${name}`;
 }
 
+export function callSubstepLabel(call: Call, live: boolean): string {
+  if (call.status === 'completed') return completedCallPhrase(call);
+  return live ? liveCallLabel(call) : completedCallPhrase(call);
+}
+
 function groupLabel(calls:Call[],live:boolean){
   const counts=new Map<string,number>();
   for(const call of calls){

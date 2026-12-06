@@ -1,4 +1,4 @@
-import {useEffect,useId,useLayoutEffect,useRef,useState} from 'react';
+import {useEffect,useId,useLayoutEffect,useRef,useState,type ReactNode} from 'react';
 import {createPortal} from 'react-dom';
 import {TabSelectionIndicator} from "./TabSelectionIndicator";
 import {useMenuMotion} from "./useMenuMotion";
@@ -38,9 +38,10 @@ function directoryItemAtScrollPosition(container: HTMLElement, items: Conversati
  return activeDirectoryItem(positions, container.getBoundingClientRect().top + padding);
 }
 
-export function ConversationDirectory({sessionId,items,onJump,onLatest,onLoadOlder,loading=false,taskDirectory}:{
+export function ConversationDirectory({sessionId,items,onJump,onLatest,onLoadOlder,loading=false,taskDirectory,runningNow}:{
  sessionId:string;items:ConversationDirectoryItem[];onJump:(id:string)=>void;onLatest:()=>void;
  onLoadOlder?:()=>void;loading?:boolean;taskDirectory?:PilotTaskDirectoryData;
+ runningNow?:ReactNode|((openTasks:()=>void)=>ReactNode);
 }) {
  const [open,setOpen]=useState(false),[selected,setSelected]=useState<string|null>(items[0]?.id??null);
  const [view,setView]=useState<'tasks'|'messages'>('tasks');
@@ -88,7 +89,8 @@ export function ConversationDirectory({sessionId,items,onJump,onLatest,onLoadOld
     const rowTop=heading?.top??((header!.offsetParent?.getBoundingClientRect().top??0)+header!.offsetTop);
     const rowHeight=heading?Math.min(heading.height,46):46;
     rowBottom=rowTop+rowHeight;
-    left=Math.max(bounds.left+4,bounds.right-actionsOffset);
+    const widthOffset=Math.max(actionsOffset,(root.current?.offsetWidth??0)+12);
+    left=Math.max(bounds.left+4,bounds.right-widthOffset);
     top=rowTop+Math.max(0,(rowHeight-(trigger.current?.offsetHeight??28))/2);
    }
    const compact=!!heading&&left<heading.right+8&&left+64>heading.left;
@@ -140,7 +142,13 @@ export function ConversationDirectory({sessionId,items,onJump,onLatest,onLoadOld
   document.addEventListener('pointerdown',outside);document.addEventListener('focusin',outside);document.addEventListener('keydown',escape);
   return()=>{document.removeEventListener('pointerdown',outside);document.removeEventListener('focusin',outside);document.removeEventListener('keydown',escape);};
  },[open]);
- if(!taskDirectory&&items.length<2&&!onLoadOlder)return null;
+ function openTasks(){
+  if(!taskDirectory)return;
+  setView('tasks');
+  setOpen(true);
+ }
+ const runningNowNode=typeof runningNow==='function'?runningNow(openTasks):runningNow;
+ if(!taskDirectory&&!runningNowNode&&items.length<2&&!onLoadOlder)return null;
  const tabs=taskDirectory&&<div role="tablist" aria-label="目录视图" className="conversation-directory-tabs"
   onKeyDown={event=>{
    if(!['ArrowLeft','ArrowRight','Home','End'].includes(event.key))return;
@@ -177,6 +185,7 @@ export function ConversationDirectory({sessionId,items,onJump,onLatest,onLoadOld
   </div>
  </section>;
  const navigation=<div className={`conversation-directory${open?' is-open':''}`} ref={root}>
+  {runningNowNode}
   <button ref={trigger} type="button" className="conversation-directory-trigger" aria-label="会话目录" title="会话目录" aria-haspopup="dialog" aria-expanded={open} aria-controls={open?id:undefined} onClick={toggle}><Glyph name="listTasks" size={15}/><span>目录</span></button>
   {content}
  </div>;
