@@ -520,7 +520,7 @@
     // The conversation island handles pointer presses on its surface, including the title and timer.
     if (conversationIsland && getComputedStyle(conversationIsland).visibility === 'visible') excluded.push(rect(conversationIsland));
     if (sidebarSlide?.shell === shell) excluded.push(...sidebarSlide.buttonPaths);
-    for (const element of document.querySelectorAll('.conversation-directory-trigger, .modal-scrim, dialog[open], [role="dialog"], [role="menu"], [role="listbox"]')) excluded.push(rect(element));
+    for (const element of document.querySelectorAll('.conversation-directory-trigger, .ui-rnc__trigger, .modal-scrim, dialog[open], [role="dialog"], [role="menu"], [role="listbox"]')) excluded.push(rect(element));
     const body = JSON.stringify({ regions, excluded, theme: document.documentElement.dataset.theme || 'light', appearance: window.lakeAppearance || 'light' });
     if (body !== lastChrome) { lastChrome = body; bridge.postMessage(JSON.parse(body)); }
   }

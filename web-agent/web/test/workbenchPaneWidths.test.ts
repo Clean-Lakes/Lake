@@ -7,7 +7,8 @@ import {runInNewContext} from 'node:vm';
 const source=readFileSync(new URL('../src/workbenchLayout.js',import.meta.url),'utf8');
 const railWidth=52;
 type ChromeIsland = { x:number; y:number; width:number; height:number; interactive:boolean };
-function fixture(saved={sidebar:280,terminal:400,inspector:382},docked=false,sidebarDuration='420ms',railReadingLeft?:number,options?:{dockWidth?:number;chrome?:boolean;sidebarControls?:Array<{x:number;y:number;width:number;height:number;hidden?:boolean}>;chromeIsland?:ChromeIsland}){
+type ChromeRect = { x:number; y:number; width:number; height:number };
+function fixture(saved={sidebar:280,terminal:400,inspector:382},docked=false,sidebarDuration='420ms',railReadingLeft?:number,options?:{dockWidth?:number;chrome?:boolean;sidebarControls?:Array<{x:number;y:number;width:number;height:number;hidden?:boolean}>;chromeIsland?:ChromeIsland;runningNowTrigger?:ChromeRect}){
  const properties=new Map<string,string>(),callbacks=new Map<number,(time:number)=>void>(),events=new Map<string,Function>();
  const widthSaves:Array<typeof saved>=[];
  const chromeMessages:Array<{regions:number[][];excluded:number[][]}>=[];
@@ -107,7 +108,8 @@ function fixture(saved={sidebar:280,terminal:400,inspector:382},docked=false,sid
   transitionDuration:pseudo==='::before'?'0.42s':'0s',
   transitionTimingFunction:'ease',
  });
- const context={window,Event,innerWidth:1512,innerHeight:900,localStorage:{getItem(){return null;},setItem(_key:string,value:string){widthSaves.push(JSON.parse(value));}},document:{body:{},head:{appendChild(){}},documentElement:{dataset:{theme:'light'},classList:{add(){},remove(){}}},timeline:{currentTime:10},createElement:()=>makeNode(),querySelector:()=>shell,querySelectorAll:()=>[],addEventListener(){}},getComputedStyle,ResizeObserver:class{
+ const runningNowNode=options?.runningNowTrigger?{getBoundingClientRect:()=>{const t=options.runningNowTrigger!;return {x:t.x,y:t.y,width:t.width,height:t.height,left:t.x,top:t.y,right:t.x+t.width,bottom:t.y+t.height};}}:null;
+ const context={window,Event,innerWidth:1512,innerHeight:900,localStorage:{getItem(){return null;},setItem(_key:string,value:string){widthSaves.push(JSON.parse(value));}},document:{body:{},head:{appendChild(){}},documentElement:{dataset:{theme:'light'},classList:{add(){},remove(){}}},timeline:{currentTime:10},createElement:()=>makeNode(),querySelector:()=>shell,querySelectorAll:(selector:string)=>selector.includes('.ui-rnc__trigger')&&runningNowNode?[runningNowNode]:[],addEventListener(){}},getComputedStyle,ResizeObserver:class{
   constructor(private readonly onResize:()=>void){}
   observe(element:unknown){if(element===chromeIsland)islandResized=this.onResize;}
   disconnect(){if(islandResized===this.onResize)islandResized=undefined;}
@@ -117,6 +119,7 @@ function fixture(saved={sidebar:280,terminal:400,inspector:382},docked=false,sid
  return {properties,animations,flush,widthSaves,chromeMessages,conversation,surface,sidebarPane:sidebar,workspace,dock,islands,navigation,shell,
   sidebar:handles.get('sidebar') as ReturnType<typeof makeNode>,
   resizeIsland(bounds:Partial<ChromeIsland>){Object.assign(options?.chromeIsland??{},bounds);islandResized?.();flush();},
+  chromeResize(trigger?:Partial<ChromeRect>){if(trigger&&options?.runningNowTrigger)Object.assign(options.runningNowTrigger,trigger);events.get('lake-chrome-resize')!();flush();},
   drag(type:string,clientX:number,pointerId=1){handles.get('sidebar')[type]({type,clientX,pointerId,button:0,preventDefault(){}});},
   resize(width:number){shell.clientWidth=width;context.innerWidth=width;events.get('resize')!();flush();},reset(pane:string){handles.get(pane).dblclick();flush();},toggle(inspectorOpen:boolean,terminalOpen:boolean){shell.inspectorOpen=inspectorOpen;shell.terminalOpen=terminalOpen;events.get('resize')!();flush();},commit(inspectorOpen:boolean,terminalOpen:boolean){shell.inspectorOpen=inspectorOpen;shell.terminalOpen=terminalOpen;events.get('lake-workbench-layout')!();},collapseSidebar(collapsed:boolean){events.get('lake-workbench-sidebar-toggle')!();shell.sidebarCollapsed=collapsed;events.get('lake-workbench-layout')!();},widths(){return ['--sidebar-width','--terminal-panel-width','--inspector-preferred-width'].map(key=>parseFloat(properties.get(key)!));}};
 }
@@ -382,4 +385,22 @@ test('native titlebar leaves the interactive island clickable as its running sta
  page.resizeIsland({interactive:false});
  page.commit(false,false);
  assert.equal(isDraggable(955,34),true,'noninteractive islands do not claim titlebar drag space');
+});
+
+test('native titlebar chrome excludes Running Now trigger and updates bounds on lake-chrome-resize',()=>{
+ const page=fixture(undefined,true,'420ms',undefined,{
+  chrome:true,
+  runningNowTrigger:{x:1320,y:18,width:96,height:28},
+ });
+ const contains=(rect:number[],x:number,y:number)=>x>=rect[0]!&&x<rect[0]!+rect[2]!&&y>=rect[1]!&&y<rect[1]!+rect[3]!;
+ const isDraggable=(x:number,y:number)=>{
+  const {regions,excluded}=page.chromeMessages.at(-1)!;
+  return regions.some(rect=>contains(rect,x,y))&&!excluded.some(rect=>contains(rect,x,y));
+ };
+ assert.equal(isDraggable(1360,32),false,'Running Now trigger receives clicks instead of window drag');
+ assert.equal(isDraggable(1200,32),true,'empty titlebar space beside Running Now stays draggable');
+
+ page.chromeResize({x:1270,width:136});
+ assert.equal(isDraggable(1285,32),false,'lake-chrome-resize updates Running Now trigger drag exclusion');
+ assert.equal(isDraggable(1200,32),true,'neighboring titlebar remains draggable after resize');
 });

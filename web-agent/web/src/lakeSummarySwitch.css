@@ -1,0 +1,92 @@
+/* Style 1: Header-right underline switch (concise / detailed) and smooth live prose row entrance. */
+.response-identity:has(> .lake-summary-switch) {
+  width: 100%;
+  flex-wrap: wrap;
+}
+
+.ui-seg.lake-summary-switch {
+  --ui-seg-ink: var(--foreground);
+  --ui-seg-text: var(--text-secondary);
+  --ui-seg-soft: var(--text-muted);
+  --ui-seg-line: color-mix(in srgb, var(--foreground) 10%, transparent);
+  --ui-seg-focus: var(--focus-outline);
+  --ui-seg-h: 22px;
+  --ui-seg-px: 1px;
+  --ui-seg-fs: 12px;
+  --ui-seg-gap: 14px;
+  flex: none;
+  margin-inline-start: auto;
+  font-family: var(--font-ui);
+}
+
+.ui-seg.lake-summary-switch[data-variant="underline"] .ui-seg__opt {
+  height: 22px;
+}
+
+.ui-seg.lake-summary-switch[data-variant="underline"] .ui-seg__pill {
+  height: 1.5px;
+}
+
+.lake-live-prose-row {
+  transition: height 340ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.lake-live-prose-row + .lake-live-prose-row {
+  margin-top: 8px;
+}
+
+.lake-live-prose-row[data-enter] > .lake-live-prose-row__inner {
+  animation: lake-prose-row-in 300ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+@keyframes lake-prose-row-in {
+  from {
+    opacity: 0;
+    filter: blur(4px);
+    transform: translateY(-4px);
+  }
+  to {
+    opacity: 1;
+    filter: blur(0);
+    transform: translateY(0);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .lake-live-prose-row,
+  .lake-live-prose-row[data-enter] > .lake-live-prose-row__inner,
+  .lake-concise-pending {
+    animation: none !important;
+    transition: none !important;
+  }
+  .lake-concise-pending {
+    color: var(--text-muted);
+    background: none;
+  }
+}
+
+.lake-concise-pending {
+  margin: 8px 0 0;
+  font-size: var(--font-size-process, 12px);
+  line-height: 18px;
+  background: linear-gradient(
+      90deg,
+      var(--text-muted) 0 40%,
+      color-mix(in srgb, var(--foreground) 72%, var(--text-muted)) 50%,
+      var(--text-muted) 60% 100%
+    )
+    0 0 / 240% 100%;
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+  animation: lake-concise-pending-shine 1.6s linear infinite;
+}
+
+@keyframes lake-concise-pending-shine {
+  from {
+    background-position: 100% 0;
+  }
+  to {
+    background-position: 0 0;
+  }
+}

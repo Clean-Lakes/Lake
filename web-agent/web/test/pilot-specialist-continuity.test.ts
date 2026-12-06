@@ -33,7 +33,8 @@ test('the running reply appends public stages around real operations and gives t
  state.ai!.cards=[{id:'run',type:'operation',at,status:'running',data:{source:'external_agent',external_agent:'claude-code',
   external_run_id:'run',taskId:row.worker.task.executionGoalId,root_turn_id:root,codex_activity:activity}}];
  const running=html(row,state);
- assert.match(running.replace(/<[^>]*>/g,''),/第一阶段已核对样例.*读取了文件.*第二阶段开始比对记录.*正在运行 示例命令/s);
+ assert.match(running,/class="ui-atrc lake-agent-trail"/);
+ assert.match(running.replace(/<[^>]*>/g,''),/读取了文件.*正在运行 示例命令.*第一阶段已核对样例.*第二阶段开始比对记录/s);
  assert.doesNotMatch(running,/fixture\.yml|项失败|已处理/);
  const final={...report(row),author:{...row.author,rootTurnId:root,durationMs:23000},codexActivity:activity};
  const finished=html({...row,finalReport:final},state);
@@ -57,9 +58,9 @@ test('completed calls render chronologically with public stages and concluding c
  assert.match(streamed.replace(/<[^>]*>/g,''),/已查询信息，运行了命令.*样例记录一致，未发现遗漏/s);
  state.ai!.specialistSteps={source:'checklist',taskId,rootTurnId,steps:[{id:'check',title:'核对样例',status:'completed'}]};
  const concluding=html(row,state);
- assert.match(concluding.replace(/<[^>]*>/g,''),/样例记录一致，未发现遗漏/);
- assert.equal((concluding.match(/class="specialist-reply-cursor"/g)??[]).length,1);
- assert.doesNotMatch(concluding,/codex-group-toggle|运行了命令/);
+ assert.match(concluding,/class="ui-atrc lake-agent-trail"/);
+ assert.match(concluding,/class="lake-concise-pending"[^>]*>正在整理并汇总结论…/);
+ assert.doesNotMatch(concluding,/样例记录一致，未发现遗漏|codex-group-toggle/);
  assert.deepEqual(pilotSpecialistTimeline(state.ai,taskId,rootTurnId),activity);
 });
 
@@ -76,15 +77,17 @@ test('writing preserves earlier stages while working, and checklist completion s
   external_run_id:'run',taskId,root_turn_id:rootTurnId,codex_activity:activity}}];
  state.ai!.specialistReplyPhase={taskId,rootTurnId,phase:'writing'};
  const continuing=html(row,state);
- assert.match(continuing.replace(/<[^>]*>/g,''),/开始核对样例.*运行了命令.*样例记录一致/s);
+ assert.match(continuing,/class="ui-atrc lake-agent-trail"/);
+ assert.match(continuing.replace(/<[^>]*>/g,''),/运行了命令.*开始核对样例.*样例记录一致/s);
  assert.doesNotMatch(continuing,/已核对结果/,'a tool recorded after a reused prose ID does not resurface while writing');
  state.ai!.specialistSteps={source:'checklist',taskId,rootTurnId,steps:[{id:'check',title:'核对样例',status:'completed'}]};
  const concluding=html(row,state);
- assert.match(concluding.replace(/<[^>]*>/g,''),/样例记录一致，未发现遗漏/);
- assert.doesNotMatch(concluding,/开始核对样例|codex-group-toggle|运行了命令|核对结果/);
+ assert.match(concluding,/class="ui-atrc lake-agent-trail"/);
+ assert.match(concluding,/class="lake-concise-pending"[^>]*>正在整理并汇总结论…/);
+ assert.doesNotMatch(concluding,/样例记录一致，未发现遗漏|codex-group-toggle/);
  state.ai!.specialistReplyPhase.phase='working';
  activity.push({kind:'integration',id:'verify-again',text:'verify_fixture',status:'running',at});
- assert.match(html(row,state).replace(/<[^>]*>/g,''),/样例记录一致.*正在核对结果/s,'a new real call can start the next stage');
+ assert.match(html(row,state).replace(/<[^>]*>/g,''),/正在核对结果.*开始核对样例.*样例记录一致/s,'a new real call can start the next stage');
 });
 
 test('native public stages use real card order and never display earlier invocations',()=>{
@@ -95,7 +98,7 @@ test('native public stages use real card order and never display earlier invocat
   {id:'lookup',type:'operation',title:'list_files',status:'completed',at,data},
   {id:'next',type:'message',status:'running',at,content:'今日样例数量已确认。',data},
  ];
- assert.match(html(row,state).replace(/<[^>]*>/g,''),/正在核对今日样例.*读取了文件.*今日样例数量已确认/s);
+ assert.match(html(row,state).replace(/<[^>]*>/g,''),/读取了文件.*正在核对今日样例.*今日样例数量已确认/s);
  assert.doesNotMatch(html(row,state),/前一次任务正文/);
  const timeline=pilotSpecialistTimeline(state.ai,row.worker.task.executionGoalId!,data.root_turn_id);
  const [first,operation,second]=timeline;
@@ -205,7 +208,7 @@ test('both specialist surfaces keep one animal on the latest Codex prose through
    assert.equal((html.match(/class="specialist-reply-cursor"/g)??[]).length,connected?1:0);
    if(connected)assert.match(html,/class="specialist-reply-cursor-tail">录<span/);
   }
-  assert.match(pilot.replace(/<[^>]*>/g,''),connected?/第一阶段.*接着核对记录.*正在运行 date/s:/第一阶段.*接着核对记录.*运行了命令/s);
+  assert.match(pilot.replace(/<[^>]*>/g,''),connected?/正在运行 date.*第一阶段.*接着核对记录/s:/运行了命令.*第一阶段.*接着核对记录/s);
   assert.match(channel.replace(/<[^>]*>/g,''),connected?/正在运行 date/:/运行了命令/);
  }
 });
@@ -236,7 +239,7 @@ test('tool-only activity does not replace public prose supplied separately by th
  const markup=html(row,state);
  assert.match(markup,/class="ai-markdown assistant-prose"/);
  const visibleText=markup.replace(/<[^>]*>/g,'');
- assert.match(visibleText,/这是真实公开进度[^]*正在读取 fixture\.yml/);
+ assert.match(visibleText,/正在读取 fixture\.yml[^]*这是真实公开进度/);
  assert.equal(visibleText.split('这是真实公开进度').length-1,1);
  state.ai!.cards.shift();
  assert.doesNotMatch(html(row,state),/class="ai-markdown assistant-prose"/);
@@ -581,8 +584,9 @@ test('specialist chronological timeline interleaves completed groups, prose, and
   {kind:'command',id:'3',text:'python3 -u /private/tmp/check.py',status:'running',stepId,at},
  ]}}];
  const running=html(row,state);
- assert.match(running.replace(/<[^>]*>/g,''),/查找了资源，检查了主机状态.*主机已找到，继续检查审计计数.*正在运行 python3 -u \/private\/tmp\/check\.py/s);
- assert.match(running,/data-running="true" data-fade="true"/);
+ assert.match(running,/class="ui-atrc lake-agent-trail"/);
+ assert.match(running.replace(/<[^>]*>/g,''),/查找了资源.*检查了主机状态.*正在运行 python3 -u \/private\/tmp\/check\.py.*主机已找到，继续检查审计计数/s);
+ assert.match(running,/data-state="running"/);
  assert.doesNotMatch(running,/data-shown|class="specialist-live-step"|specialist-live-step-meta/);
  state.ai!.cards=[{id:'run',type:'operation',at,status:'running',data:{...data,codex_activity:[
   {kind:'integration',id:'1',text:'list_assets',status:'completed',stepId,at},
@@ -591,9 +595,9 @@ test('specialist chronological timeline interleaves completed groups, prose, and
   {kind:'command',id:'3',text:'python3 -u /private/tmp/check.py',status:'completed',stepId,at},
  ]}}];
  const settledTool=html(row,state);
- assert.match(settledTool.replace(/<[^>]*>/g,''),/主机已找到，继续检查审计计数.*运行了命令/s);
- assert.match(settledTool,/codex-group-label">运行了命令</);
- assert.doesNotMatch(settledTool,/data-running="true"|正在运行/);
+ assert.match(settledTool,/class="ui-atrc lake-agent-trail"/);
+ assert.match(settledTool.replace(/<[^>]*>/g,''),/确认目标资源的配置.*查找了资源.*检查了主机状态.*运行了命令.*主机已找到，继续检查审计计数/s);
+ assert.doesNotMatch(settledTool,/正在运行/);
 });
 
 test('completed checklist switches live stages cleanly to conclusion prose and settled report omits process stages',()=>{
@@ -610,14 +614,14 @@ test('completed checklist switches live stages cleanly to conclusion prose and s
  state.ai!.specialistReplyPhase={taskId,rootTurnId,phase:'writing'};
  state.ai!.specialistSteps={source:'checklist',taskId,rootTurnId,steps:[{id:'check',title:'核对主机',status:'completed'}]};
  const concluding=html(row,state);
- assert.match(concluding.replace(/<[^>]*>/g,''),/主机目前正常/);
- assert.doesNotMatch(concluding,/我先确认资源|codex-group-toggle|查找了资源|运行了命令/);
- assert.equal((concluding.match(/class="specialist-reply-cursor"/g)??[]).length,1);
+ assert.match(concluding,/class="ui-atrc lake-agent-trail"/);
+ assert.match(concluding.replace(/<[^>]*>/g,''),/我先确认资源.*正在整理并汇总结论…/s);
+ assert.doesNotMatch(concluding,/主机目前正常|codex-group-toggle/);
  const final={...report(row,rootTurnId),text:'这次检查还没完成，已暂停。\n\n主机目前正常，容器全部在线。',
   author:{...row.author,rootTurnId,durationMs:42000},codexActivity:activity};
  const settled=html({...row,finalReport:final},state);
  assert.match(settled,/aria-expanded="false".*用时 42 秒.*这次检查还没完成，已暂停.*主机目前正常，容器全部在线/s);
- assert.doesNotMatch(settled,/我先确认资源|codex-group-toggle|class="specialist-reply-cursor"/);
+ assert.doesNotMatch(settled,/我先确认资源|codex-group-toggle|class="specialist-reply-cursor"|lake-concise-pending/);
 });
 
 test('awaiting formal report retains trailing completed grey stage until the settled conclusion replaces it',()=>{
@@ -637,13 +641,13 @@ test('awaiting formal report retains trailing completed grey stage until the set
  state.ai!.specialistSteps={source:'checklist',taskId,rootTurnId,steps:[{id:'check',title:'核对业务可用性',status:'completed'}]};
  const awaiting=html(row,state);
  assert.ok(awaiting.includes('class="ui-ansc lake-ai-answer"'));
- assert.match(awaiting.replace(/<[^>]*>/g,''),/主机层与审计计数已经采集完成.*运行了命令/s);
- assert.match(awaiting,/codex-group-label">运行了命令</);
+ assert.match(awaiting,/class="ui-atrc lake-agent-trail"/);
+ assert.match(awaiting.replace(/<[^>]*>/g,''),/核对业务可用性.*运行了命令.*主机层与审计计数已经采集完成/s);
 
  const final={...report(row,rootTurnId),text:'复测完成：主机和业务均正常。',
   author:{...row.author,rootTurnId,durationMs:18000},codexActivity:activity};
  const settled=html({...row,finalReport:final},state);
  assert.ok(settled.includes('class="ui-ansc lake-ai-answer"'));
  assert.match(settled,/复测完成：主机和业务均正常/);
- assert.doesNotMatch(settled,/codex-group-toggle/);
+ assert.doesNotMatch(settled,/codex-group-toggle|ui-atrc lake-agent-trail/);
 });

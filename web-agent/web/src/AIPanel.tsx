@@ -21,6 +21,9 @@ import {MiniBoxCompletionNotice} from './MiniBox';
 import {hasMultipleMiniResources,isTerminalCommand} from './miniBoxModel';
 import {UserMessageCopy,type UserMessageProcess} from './UserMessageCopy';
 import {LakeAIAnswer} from './LakeAIAnswer';
+import {BlurCrossfade} from './components/ui/blur-crossfade';
+import {buildSpecialistDualSummary,type SpecialistSummaryView} from './specialistReportSummary';
+import {SpecialistSummarySwitch} from './SpecialistSummarySwitch';
 import {ReplyProcessHeader} from './ReplyFooter';
 import {MemoryAccessSummary} from "./MemoryAccessSummary";
 import type {MemoryAccess} from "../../shared/contracts";
@@ -193,22 +196,31 @@ export function TranscriptMessage({
   message.codexActivity?.length?message.codexActivity:undefined;
  const replyText=message.role==='assistant'&&message.text?planMarkdown(message.text):'';
  const reportText=message.author?.kind==='specialist'&&!message.conversation?specialistReportMarkdown(replyText):replyText;
+ const dualSummary=message.role==='assistant'&&message.author?.kind==='specialist'&&!message.conversation?buildSpecialistDualSummary(reportText):undefined;
+ const [summaryViewState,setSummaryViewState]=useState<{messageId:string;view:SpecialistSummaryView}>({messageId:message.id,view:'concise'});
+ const summaryView:SpecialistSummaryView=summaryViewState.messageId===message.id?summaryViewState.view:'concise';
+ const summarySwitch=dualSummary
+  ?<SpecialistSummarySwitch value={summaryView} onChange={view=>setSummaryViewState({messageId:message.id,view})}/>
+  :undefined;
  const collapseProcess=!!activity&&foldSpecialistProcess&&!!reportText.trim();
  const steps=message.author?.rootTurnId&&message.specialistSteps?.rootTurnId===message.author.rootTurnId?message.specialistSteps:undefined;
  const renderHeader=(metadata?:ReactNode,mergedBackend=false)=>message.role==='assistant'&&<ReplyProcessHeader id={processHeaderId}
   inline={!message.author&&!hideIdentity&&!continued} renderIdentity={timing=><>
    <ReplyIdentity identity={assistantIdentity} author={message.author} showBackendName={!mergedBackend&&message.codexActivity?.some(item=>item.kind!=='text')} hideBackend={mergedBackend} onSpecialist={onSpecialist}
-    hidden={hideIdentity} continued={continued} motion={motion} nameMotion={nameMotion} metadata={metadata??timing}/>
+    hidden={hideIdentity} continued={continued} motion={motion} nameMotion={nameMotion} metadata={metadata??timing} trailing={summarySwitch}/>
    {taskLabel&&<small className="pilot-specialist-task-label">{taskLabel}</small>}
   </>}/>;
  const specialistHeader=message.role==='assistant'&&message.author?.kind==='specialist'&&!hideIdentity&&!continued?renderHeader:undefined;
  const process=activity&&<SpecialistExecutionProcess key="process" items={activity} report={message} collapse={collapseProcess} onInspect={onInspectProcess} renderHeader={specialistHeader}>
    {steps?.steps.length?<SpecialistStepRecords progress={steps} activity={activity} reportText={message.text} chronological={collapseProcess}/>:undefined}
  </SpecialistExecutionProcess>;
+ const answerNode=dualSummary
+  ?<BlurCrossfade id={summaryView} morph="height" inlineStyles={false} className="lake-reply-crossfade"><AssistantMarkdown arrive={arrive}>{summaryView==='concise'?dualSummary.concise:dualSummary.detailed}</AssistantMarkdown></BlurCrossfade>
+  :<AssistantMarkdown arrive={arrive}>{reportText}</AssistantMarkdown>;
  const reply=<Fragment key="reply">
   {message.text ? (message.role === 'assistant' ? (
    <LakeAIAnswer sessionId={sessionId} id={message.id} text={reportText} createdAt={message.createdAt} showActions={showReplyActions}>
-    <AssistantMarkdown arrive={arrive}>{reportText}</AssistantMarkdown>
+    {answerNode}
     {attachments}
    </LakeAIAnswer>
   ) : (
@@ -334,7 +346,18 @@ function AITranscriptContent({ history,proseInChannel=false,pilotWorkspace,pilot
   return <div className="ai-transcript" data-transcript-mode={mode} data-reply-avatar={hideReplyIdentity?"hidden":undefined} ref={transcript}>
     {(snapshot.sre?.tasks.length??0)>=20&&sreCursor!==''&&<button type="button" disabled={loadingSRE} onClick={()=>void loadOlderSRE()}>{loadingSRE?'正在加载…':'加载更早的 SRE 任务'}</button>}
     {mode==='activity'&&mergedSRE.length>1&&<label className="sre-task-filter">任务<AppSelect label="筛选 SRE 任务" value={sreTaskFilter} onChange={event=>setSRETaskFilter(event.target.value)}><option value="">全部任务</option>{mergedSRE.map(task=><option key={task.id} value={task.id}>{task.goal}</option>)}</AppSelect></label>}
-    <ConversationDirectory key={snapshot.session.id} sessionId={snapshot.session.id} items={directoryItems} onJump={jumpTo} onLatest={onFollowLatest??(() => jumpTo())} onLoadOlder={history?history.loadOlder:before > 0 ? () => void loadOlder() : undefined} loading={history?.loading??loading} taskDirectory={mode==='conversation'&&pilotTaskDirectory?{...pilotTaskDirectory,workspace:pilotWorkspace??null,session:snapshot.session,messages:snapshot.messages,resources:snapshot.resources}:undefined}/>
+    <ConversationDirectory key={snapshot.session.id} sessionId={snapshot.session.id} items={directoryItems} onJump={jumpTo} onLatest={onFollowLatest??(() => jumpTo())} onLoadOlder={history?history.loadOlder:before > 0 ? () => void loadOlder() : undefined} loading={history?.loading??loading}
+      runningNow={mode==='conversation'&&pilotWorkspace?.active?{workspace:pilotWorkspace,projectId:snapshot.session.projectId,workerSnapshots,
+        onOpenTask:workerId=>{
+          const worker=pilotWorkspace.workers.find(item=>item.id===workerId);
+          if(!worker)return;
+          if(worker.pilotSourceMessageId&&turns.some(turn=>turn.some(entry=>entry.message?.id===worker.pilotSourceMessageId))){
+            jumpTo(worker.pilotSourceMessageId);
+            return;
+          }
+          onSpecialist?.({kind:'specialist',name:worker.roleName,roleId:worker.roleId,workerId:worker.id,sessionId:worker.sessionId,taskId:worker.task.taskId});
+        }}:undefined}
+      taskDirectory={mode==='conversation'&&pilotTaskDirectory?{...pilotTaskDirectory,workspace:pilotWorkspace??null,session:snapshot.session,messages:snapshot.messages,resources:snapshot.resources}:undefined}/>
     {mode === 'activity' && <OperationOutcomes session={snapshot.session.id} operations={snapshot.ai?.operationOutcomes ?? []} running={['running', 'waiting_approval'].includes(snapshot.ai?.status ?? '')} disabled={disabled} refresh={refresh}/>}
     {mode === "activity" && !turns.length && !snapshot.ai?.operationOutcomes?.some(operation => operation.status === "unknown") && <div className="record-empty"><h2>暂无执行记录</h2><p>工具调用、子 Agent 任务和文件变更会按轮次保留在这里。</p></div>}
     {error && <p role="alert">{error}</p>}

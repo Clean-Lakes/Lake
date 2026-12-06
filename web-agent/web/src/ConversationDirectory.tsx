@@ -4,6 +4,7 @@ import {TabSelectionIndicator} from "./TabSelectionIndicator";
 import {useMenuMotion} from "./useMenuMotion";
 import {Glyph} from './Icons';
 import type {Message} from '../../shared/contracts';
+import {buildLakeRunningTasks,LakeRunningNowEmbedded,LakeRunningNowTriggerContent,type LakeRunningNowData} from './LakeRunningNow';
 import {PilotTaskDirectory,type PilotTaskDirectoryData} from './PilotTaskDirectory';
 
 export type ConversationDirectoryItem = {id:string;number:number;label:string;summary?:string};
@@ -38,25 +39,37 @@ function directoryItemAtScrollPosition(container: HTMLElement, items: Conversati
  return activeDirectoryItem(positions, container.getBoundingClientRect().top + padding);
 }
 
-export function ConversationDirectory({sessionId,items,onJump,onLatest,onLoadOlder,loading=false,taskDirectory}:{
+export function ConversationDirectory({sessionId,items,onJump,onLatest,onLoadOlder,loading=false,taskDirectory,runningNow}:{
  sessionId:string;items:ConversationDirectoryItem[];onJump:(id:string)=>void;onLatest:()=>void;
  onLoadOlder?:()=>void;loading?:boolean;taskDirectory?:PilotTaskDirectoryData;
+ runningNow?:LakeRunningNowData;
 }) {
  const [open,setOpen]=useState(false),[selected,setSelected]=useState<string|null>(items[0]?.id??null);
- const [view,setView]=useState<'tasks'|'messages'>('tasks');
- const showTasks=!!taskDirectory&&view==='tasks';
+ const [view,setView]=useState<'running'|'tasks'|'messages'>('running');
+ const runningTasks=runningNow?buildLakeRunningTasks(runningNow.workspace,{projectId:runningNow.projectId,workerSnapshots:runningNow.workerSnapshots}):[];
+ const hasRunning=runningTasks.length>0;
+ const activeView:'running'|'tasks'|'messages'=view==='running'&&hasRunning?'running'
+  :view==='tasks'&&taskDirectory?'tasks'
+  :view==='running'&&!hasRunning?(taskDirectory?'tasks':'messages')
+  :'messages';
+ const availableTabs=[...(hasRunning?(['running'] as const):[]),...(taskDirectory?(['tasks'] as const):[]),'messages' as const];
+ const hasTabs=availableTabs.length>1;
+ const showRunning=hasRunning&&activeView==='running';
+ const showTasks=!!taskDirectory&&activeView==='tasks';
  const [position,setPosition]=useState<ReturnType<typeof directoryPopoverPosition>&{origin:string}|null>(null);
  const trigger=useRef<HTMLButtonElement>(null),panel=useRef<HTMLElement>(null),list=useRef<HTMLElement>(null);
  const root=useRef<HTMLDivElement>(null);
- const headerBottom=useRef(0);
+ const headerBottom=useRef(0),lastRootWidth=useRef(0),expandedRootWidth=useRef(0);
  const rows=useRef(new Map<string,HTMLButtonElement>()),id=useId();
  const itemIds=JSON.stringify(items.map(item=>item.id));
+ const visible=Boolean(taskDirectory||hasRunning||items.length>=2||onLoadOlder);
  function close(restoreFocus=false){setOpen(false);if(restoreFocus)trigger.current?.focus({preventScroll:true});}
  function toggle() {
   if (open) { close(); return; }
-  setView(taskDirectory?'tasks':'messages');
+  const initialView=hasRunning?'running':taskDirectory?'tasks':'messages';
+  setView(initialView);
   const container = document.querySelector<HTMLElement>('.conversation');
-  if (container&&!taskDirectory) setSelected(directoryItemAtScrollPosition(container, items, sessionId));
+  if (container&&initialView==='messages') setSelected(directoryItemAtScrollPosition(container, items, sessionId));
   setOpen(true);
  }
  useLayoutEffect(()=>{
@@ -88,29 +101,36 @@ export function ConversationDirectory({sessionId,items,onJump,onLatest,onLoadOld
     const rowTop=heading?.top??((header!.offsetParent?.getBoundingClientRect().top??0)+header!.offsetTop);
     const rowHeight=heading?Math.min(heading.height,46):46;
     rowBottom=rowTop+rowHeight;
-    left=Math.max(bounds.left+4,bounds.right-actionsOffset);
+    const rootWidth=root.current?.offsetWidth??0;
+    const wasCompact=root.current?.hasAttribute('data-compact')??false;
+    if(rootWidth>0&&!wasCompact)expandedRootWidth.current=rootWidth;
+    const measureWidth=wasCompact&&expandedRootWidth.current>rootWidth?expandedRootWidth.current:rootWidth;
+    const widthOffset=Math.max(actionsOffset,measureWidth+12);
+    left=Math.max(bounds.left+4,bounds.right-widthOffset);
     top=rowTop+Math.max(0,(rowHeight-(trigger.current?.offsetHeight??28))/2);
    }
    const compact=!!heading&&left<heading.right+8&&left+64>heading.left;
    if(compact){left=bounds.left+2;top=Math.max(bounds.top+12,heading!.bottom+10);}
-   if(open&&!showTasks)setSelected(directoryItemAtScrollPosition(container!,items,sessionId));
+   if(open&&activeView==='messages')setSelected(directoryItemAtScrollPosition(container!,items,sessionId));
    if(root.current){
+    const rootWidth=root.current.offsetWidth;
     const nextLeft=`${left}px`,nextTop=`${top}px`;
-    const moved=root.current.style.left!==nextLeft||root.current.style.top!==nextTop||headerBottom.current!==rowBottom;
+    const moved=root.current.style.left!==nextLeft||root.current.style.top!==nextTop||headerBottom.current!==rowBottom||lastRootWidth.current!==rootWidth;
     headerBottom.current=rowBottom;
+    lastRootWidth.current=rootWidth;
     root.current.style.left=nextLeft;root.current.style.top=nextTop;root.current.toggleAttribute('data-compact',compact);
     if(moved)window.dispatchEvent(new Event('lake-chrome-resize'));
    }
   }
   function schedule(){cancelAnimationFrame(frame);frame=requestAnimationFrame(update);}
   const observer=new ResizeObserver(schedule),headerObserver=new MutationObserver(schedule);
-  observer.observe(container);update();
-  const content=open&&!showTasks&&container.querySelector('.timeline-list');if(content)observer.observe(content);
-  if(open&&!showTasks)container.addEventListener('scroll',schedule,{passive:true});
+  observer.observe(container);if(root.current)observer.observe(root.current);update();
+  const content=open&&activeView==='messages'&&container.querySelector('.timeline-list');if(content)observer.observe(content);
+  if(open&&activeView==='messages')container.addEventListener('scroll',schedule,{passive:true});
   window.addEventListener('resize',schedule);
   window.addEventListener('lake-workbench-layout',schedule);
   return()=>{cancelAnimationFrame(frame);observer.disconnect();headerObserver.disconnect();container.removeEventListener('scroll',schedule);window.removeEventListener('resize',schedule);window.removeEventListener('lake-workbench-layout',schedule);};
- },[sessionId,itemIds,open,showTasks]);
+ },[sessionId,itemIds,open,activeView,visible,hasRunning]);
  useLayoutEffect(()=>{
   if(!open)return;
   function measure(){
@@ -127,12 +147,12 @@ export function ConversationDirectory({sessionId,items,onJump,onLatest,onLoadOld
  const retainPanel=useMenuMotion(panel,open&&positioned,true);
  useLayoutEffect(()=>{
   if(!open||!positioned)return;
-  if(taskDirectory)panel.current?.querySelector<HTMLElement>('[role=tab][aria-selected=true]')?.focus({preventScroll:true});
-  if(showTasks)return;
+  if(hasTabs)panel.current?.querySelector<HTMLElement>('[role=tab][aria-selected=true]')?.focus({preventScroll:true});
+  if(activeView!=='messages')return;
   const row=rows.current.get(selected??'')??rows.current.get(items[0]?.id??'');
-  if(!taskDirectory)row?.focus({preventScroll:true});
+  if(!hasTabs)row?.focus({preventScroll:true});
   if(row&&list.current)list.current.scrollTop=row.offsetTop-list.current.clientHeight/2;
- },[open,positioned,showTasks,!!taskDirectory]);
+ },[open,positioned,activeView,hasTabs]);
  useEffect(()=>{
   if(!open)return;
   function outside(event:Event){const target=event.target as Node;if(!trigger.current?.contains(target)&&!panel.current?.contains(target))close();}
@@ -140,26 +160,38 @@ export function ConversationDirectory({sessionId,items,onJump,onLatest,onLoadOld
   document.addEventListener('pointerdown',outside);document.addEventListener('focusin',outside);document.addEventListener('keydown',escape);
   return()=>{document.removeEventListener('pointerdown',outside);document.removeEventListener('focusin',outside);document.removeEventListener('keydown',escape);};
  },[open]);
- if(!taskDirectory&&items.length<2&&!onLoadOlder)return null;
- const tabs=taskDirectory&&<div role="tablist" aria-label="目录视图" className="conversation-directory-tabs"
+ if(!visible)return null;
+ const tabLabels:{running:string;tasks:string;messages:string}={running:'后台',tasks:'任务',messages:'消息'};
+ const tabs=hasTabs&&<div role="tablist" aria-label="目录视图" className="conversation-directory-tabs"
   onKeyDown={event=>{
    if(!['ArrowLeft','ArrowRight','Home','End'].includes(event.key))return;
    event.preventDefault();
-   const next=event.key==='Home'?'tasks':event.key==='End'?'messages':showTasks?'messages':'tasks';
+   const index=availableTabs.indexOf(activeView);
+   const next=event.key==='Home'?availableTabs[0]!
+    :event.key==='End'?availableTabs[availableTabs.length-1]!
+    :event.key==='ArrowLeft'?availableTabs[(index-1+availableTabs.length)%availableTabs.length]!
+    :availableTabs[(index+1)%availableTabs.length]!;
    setView(next);
    document.getElementById(`${id}-${next}-tab`)?.focus({preventScroll:true});
   }}>
-  <button type="button" role="tab" id={`${id}-tasks-tab`} aria-controls={`${id}-tasks`} aria-selected={showTasks} tabIndex={showTasks?0:-1} onClick={()=>setView('tasks')}>任务</button>
-  <button type="button" role="tab" id={`${id}-messages-tab`} aria-controls={`${id}-messages`} aria-selected={!showTasks} tabIndex={showTasks?-1:0} onClick={()=>setView('messages')}>消息</button>
-  <TabSelectionIndicator selection={showTasks}/>
+  {availableTabs.map(tab=>{
+   const selectedTab=activeView===tab;
+   return <button key={tab} type="button" role="tab" id={`${id}-${tab}-tab`} aria-controls={`${id}-${tab}`} aria-selected={selectedTab} tabIndex={selectedTab?0:-1} onClick={()=>setView(tab)}>{tabLabels[tab]}</button>;
+  })}
+  <TabSelectionIndicator selection={activeView}/>
  </div>;
  const content=(open||retainPanel)&&<section ref={panel} className="conversation-directory-popover" data-menu-motion="true" inert={!open} aria-hidden={!open||undefined} style={position?{left:position.left,top:position.top,width:position.width,maxHeight:position.maxHeight,transformOrigin:position.origin}:{left:12,top:80,width:360,visibility:'hidden'}} id={id} role="dialog" aria-label="会话目录">
   <header className="conversation-directory-heading">{tabs||<span>当前对话</span>}<button type="button" aria-label="关闭会话目录" onClick={()=>close(true)}><Glyph name="close" size={15}/></button></header>
+  {hasRunning&&<div id={`${id}-running`} role="tabpanel" aria-labelledby={`${id}-running-tab`} className="conversation-directory-view" hidden={!showRunning}>
+   {showRunning&&<LakeRunningNowEmbedded tasks={runningTasks}
+    onOpenTask={workerId=>{close();runningNow?.onOpenTask?.(workerId);}}
+    onOpenAll={taskDirectory?()=>setView('tasks'):undefined}/>}
+  </div>}
   {taskDirectory&&<div id={`${id}-tasks`} role="tabpanel" aria-labelledby={`${id}-tasks-tab`} className="conversation-directory-view" hidden={!showTasks}>
    {showTasks&&<PilotTaskDirectory data={taskDirectory} visibleSources={new Set(items.map(item=>item.id))}
     onContinue={task=>{close();taskDirectory.onContinue(task);}} onLocate={source=>{onJump(source);close(true);}}/>}
   </div>}
-  <div className="conversation-directory-view" id={taskDirectory?`${id}-messages`:undefined} role={taskDirectory?'tabpanel':undefined} aria-labelledby={taskDirectory?`${id}-messages-tab`:undefined} hidden={showTasks}>
+  <div className="conversation-directory-view" id={hasTabs?`${id}-messages`:undefined} role={hasTabs?'tabpanel':undefined} aria-labelledby={hasTabs?`${id}-messages-tab`:undefined} hidden={activeView!=='messages'}>
   <nav className="conversation-directory-list" aria-label="会话提问" ref={list}>
    {items.map((item,index)=><button type="button" key={item.id} ref={node=>{if(node)rows.current.set(item.id,node);else rows.current.delete(item.id);}}
     className="conversation-directory-item" aria-current={selected===item.id?'location':undefined} title={item.label}
@@ -177,7 +209,12 @@ export function ConversationDirectory({sessionId,items,onJump,onLatest,onLoadOld
   </div>
  </section>;
  const navigation=<div className={`conversation-directory${open?' is-open':''}`} ref={root}>
-  <button ref={trigger} type="button" className="conversation-directory-trigger" aria-label="会话目录" title="会话目录" aria-haspopup="dialog" aria-expanded={open} aria-controls={open?id:undefined} onClick={toggle}><Glyph name="listTasks" size={15}/><span>目录</span></button>
+  <button ref={trigger} type="button"
+   className={`conversation-directory-trigger${hasRunning?' is-running-now ui-rnc lake-running-now':''}`}
+   aria-label="会话目录" title={hasRunning?'后台任务与会话目录':'会话目录'}
+   aria-haspopup="dialog" aria-expanded={open} aria-controls={open?id:undefined} onClick={toggle}>
+   {hasRunning?<LakeRunningNowTriggerContent tasks={runningTasks}/>:<><Glyph name="listTasks" size={15}/><span>目录</span></>}
+  </button>
   {content}
  </div>;
  return typeof document==='undefined'?navigation:createPortal(navigation,document.body);

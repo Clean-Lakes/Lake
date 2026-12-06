@@ -1,4 +1,5 @@
 import {useEffect,useLayoutEffect,useMemo,useRef,useState,type ReactNode} from 'react';
+import {BlurCrossfade} from './components/ui/blur-crossfade';
 import {animateReplyEntrance} from './replyEntrance';
 
 export type PilotReplyContentState={binding:string;kind:'prose'|'plan'|'status';id:string;text:string;live?:boolean;arrive?:boolean;settled?:boolean;timeline?:boolean};
@@ -10,12 +11,14 @@ function presentsImmediately(previous:PilotReplyContentState|undefined,next:Pilo
  // Always play the exit/height/entry replacement animation when leaving the
  // live process timeline for the formal result (even if settled directly).
  if(previous?.timeline&&!next.timeline&&next.kind==='prose')return false;
+ if(!previous?.timeline&&next.timeline&&next.live)return true;
  return (next.settled&&!previous?.settled)||previous?.kind==='status'&&next.kind==='prose'&&(next.live||next.arrive);
 }
 
 /** Only a replacement needs a transition; received prefixes already stream smoothly. */
 export function changesPilotReplyContent(previous:PilotReplyContentState|undefined,next:PilotReplyContentState){
  if(!previous||previous.binding!==next.binding||presentsImmediately(previous,next))return false;
+ if(previous.timeline&&next.timeline)return false;
  if(previous.timeline!==next.timeline)return true;
  if(previous.kind===next.kind&&previous.text===next.text)return false;
  return previous.kind!==next.kind||previous.id!==next.id;
@@ -106,7 +109,20 @@ export class PilotReplyContentTransition {
  stop(){this.clearAnimations();this.phase='idle';}
 }
 
-export function PilotReplyContent({state,active,children,onPresented}:{state:PilotReplyContentState;active:boolean;children:ReactNode;onPresented?:(id:string)=>void}){
+function PilotReplyCrossfadeContent({state,active,contentVariant,children,onPresented}:{state:PilotReplyContentState;active:boolean;contentVariant?:string;children:ReactNode;onPresented?:(id:string)=>void}){
+ const seenTimelineRef=useRef({binding:state.binding,seen:!!state.timeline});
+ if(seenTimelineRef.current.binding!==state.binding){seenTimelineRef.current={binding:state.binding,seen:!!state.timeline};}
+ else if(state.timeline){seenTimelineRef.current.seen=true;}
+ const baseId=seenTimelineRef.current.seen&&!state.timeline?(state.kind==='plan'?'plan':'answer'):'working';
+ const crossfadeId=contentVariant==='detailed'?`${baseId}:detailed`:baseId;
+ const allowed=active&&(typeof document==='undefined'||!document.hidden)&&(typeof window==='undefined'||!window.matchMedia('(prefers-reduced-motion: reduce)').matches);
+ useEffect(()=>{
+  if(state.id)onPresented?.(state.id);
+ },[state.id,onPresented]);
+ return <div className="pilot-specialist-reply-content"><div className="pilot-specialist-reply-body"><BlurCrossfade id={crossfadeId} morph="height" inlineStyles={false} disabled={!allowed} className="lake-reply-crossfade">{children}</BlurCrossfade></div></div>;
+}
+
+function PilotReplyLegacyContent({state,active,children,onPresented}:{state:PilotReplyContentState;active:boolean;children:ReactNode;onPresented?:(id:string)=>void}){
  const source=useMemo(()=>({state,children}),[state,children]);
  const [shown,setShown]=useState(source);
  const [presented,setPresented]=useState('');
@@ -141,4 +157,11 @@ export function PilotReplyContent({state,active,children,onPresented}:{state:Pil
   if(presented&&presented===state.id&&presented===displayed.state.id)onPresented?.(presented);
  },[presented,state.id,displayed.state.id,onPresented]);
  return <div ref={surface} className="pilot-specialist-reply-content"><div ref={body} className="pilot-specialist-reply-body">{displayed.children}</div></div>;
+}
+
+export function PilotReplyContent({state,active,crossfadeTimeline=false,contentVariant,children,onPresented}:{state:PilotReplyContentState;active:boolean;crossfadeTimeline?:boolean;contentVariant?:string;children:ReactNode;onPresented?:(id:string)=>void}){
+ if(crossfadeTimeline){
+  return <PilotReplyCrossfadeContent state={state} active={active} contentVariant={contentVariant} onPresented={onPresented}>{children}</PilotReplyCrossfadeContent>;
+ }
+ return <PilotReplyLegacyContent state={state} active={active} onPresented={onPresented}>{children}</PilotReplyLegacyContent>;
 }

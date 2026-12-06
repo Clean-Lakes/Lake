@@ -1,0 +1,88 @@
+.ui-atrc.lake-agent-trail {
+  --ui-atrc-card: var(--surface);
+  --ui-atrc-strong: var(--foreground);
+  --ui-atrc-ink: var(--foreground);
+  --ui-atrc-text: var(--text-secondary);
+  --ui-atrc-muted: var(--text-muted);
+  --ui-atrc-faint: var(--text-disabled);
+  --ui-atrc-line: color-mix(in srgb, var(--foreground) 10%, transparent);
+  --ui-atrc-divider: color-mix(in srgb, var(--foreground) 6%, transparent);
+  --ui-atrc-hover: color-mix(in srgb, var(--foreground) 3.5%, transparent);
+  --ui-atrc-focus: var(--focus-outline);
+  --ui-atrc-accent: var(--info);
+  --ui-atrc-wash: var(--info-soft);
+  --ui-atrc-orange: var(--warning);
+  --ui-atrc-badge: var(--warning);
+  --ui-atrc-badge-wash: var(--warning-soft);
+  --ui-atrc-red: var(--danger);
+  --ui-atrc-red-wash: color-mix(in srgb, var(--danger) 12%, transparent);
+  --ui-atrc-shadow: 0 0 0 0.5px color-mix(in srgb, var(--foreground) 8%, transparent), 0 1px 1px -1px color-mix(in srgb, var(--foreground) 11%, transparent), 0 1px 2px 0 color-mix(in srgb, var(--foreground) 5%, transparent);
+  --ui-atrc-font: var(--font-ui);
+  --ui-atrc-mono: var(--font-mono);
+  width: 100%;
+  max-width: 440px;
+  border-radius: var(--radius-settings-panel);
+  corner-shape: var(--corner-window);
+}
+
+:root[data-theme="dark"] .ui-atrc.lake-agent-trail {
+  --ui-atrc-card: var(--surface);
+  --ui-atrc-strong: var(--foreground);
+  --ui-atrc-ink: var(--foreground);
+  --ui-atrc-text: var(--text-secondary);
+  --ui-atrc-muted: var(--text-muted);
+  --ui-atrc-faint: var(--text-disabled);
+  --ui-atrc-line: color-mix(in srgb, var(--foreground) 12%, transparent);
+  --ui-atrc-divider: color-mix(in srgb, var(--foreground) 8%, transparent);
+  --ui-atrc-hover: color-mix(in srgb, var(--foreground) 5%, transparent);
+  --ui-atrc-focus: var(--focus-outline);
+  --ui-atrc-accent: var(--info);
+  --ui-atrc-wash: var(--info-soft);
+  --ui-atrc-orange: var(--warning);
+  --ui-atrc-badge: var(--warning);
+  --ui-atrc-badge-wash: var(--warning-soft);
+  --ui-atrc-red: var(--danger);
+  --ui-atrc-red-wash: var(--danger-soft);
+  --ui-atrc-shadow: 0 0 0 0.5px color-mix(in srgb, var(--foreground) 11%, transparent), 0 1px 2px 0 rgba(0, 0, 0, 0.4);
+}
+
+.ai-message > .ui-atrc.lake-agent-trail,
+.ai-message > .lake-live-trail-slot {
+  margin: 4px 0 10px;
+}
+
+.pilot-specialist-opening-stage + .ui-atrc.lake-agent-trail,
+.pilot-specialist-opening-stage + .lake-live-trail-slot {
+  margin-top: 10px;
+}
+
+.lake-live-trail-slot__inner > .ui-atrc.lake-agent-trail {
+  margin: 0;
+}
+
+.lake-live-trail-slot {
+  transition: height 320ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.lake-live-trail-slot[data-enter] > .lake-live-trail-slot__inner {
+  animation: lake-trail-card-in 280ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+@keyframes lake-trail-card-in {
+  from {
+    opacity: 0;
+    transform: translateY(-4px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .lake-live-trail-slot,
+  .lake-live-trail-slot[data-enter] > .lake-live-trail-slot__inner {
+    animation: none !important;
+    transition: none !important;
+  }
+}
