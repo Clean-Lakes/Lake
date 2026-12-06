@@ -80,7 +80,7 @@ export function BlurCrossfade({
 
     // Mid-swap the box is already animating – start from where it is right now
     const r = root.getBoundingClientRect();
-    const from = busy.current ? { w: r.width, h: r.height } : size.current;
+    const from = busy.current || size.current.h <= 0 ? { w: r.width, h: r.height } : size.current;
     setExit({ id: lastId.current, node: leaving, n: ++counter.current, w: size.current.w, h: size.current.h });
     size.current = to;
     busy.current = true;

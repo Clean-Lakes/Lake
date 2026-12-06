@@ -12,6 +12,7 @@ import {ConversationDirectory} from '../src/ConversationDirectory';
 import {buildLakeActivityTrailSteps, buildLakeTrailSteps, LakeAgentTrail} from '../src/LakeAgentTrail';
 import {buildLakeRunningTasks, LakeRunningNow} from '../src/LakeRunningNow';
 import {PilotReplyContent} from '../src/PilotReplyContent';
+import {PilotSpecialistReplyView} from '../src/PilotSpecialistConversation';
 import {SpecialistStepRecords} from '../src/SpecialistStepRecords';
 
 const at = (sec: number) => new Date(Date.UTC(2026, 11, 6, 10, 0, sec)).toISOString();
@@ -458,4 +459,75 @@ test('BlurCrossfade, PilotReplyContent crossfadeTimeline, and Pro hairline shado
   const runningCss = readFileSync(new URL('../src/lakeRunningNow.css', import.meta.url), 'utf8');
   assert.match(runningCss, /--ui-rnc-shadow:\s*0 0 0 0\.5px color-mix/);
   assert.match(runningCss, /box-shadow:\s*var\(--ui-rnc-shadow\);/);
+});
+
+test('AgentTrail extends substep container by explicit pixel height and settled reports bypass typewriter replay', () => {
+  const trailCss = readFileSync(new URL('../src/components/ui/agent-trail-clean.css', import.meta.url), 'utf8');
+  assert.match(trailCss, /\.ui-atrc__subs\s*\{[^}]*height:\s*0;[^}]*transition:\s*height 340ms/);
+  assert.match(trailCss, /@keyframes ui-atrc-step-in/);
+  assert.match(trailCss, /@keyframes ui-atrc-sub-in/);
+
+  const trailHtml = renderToStaticMarkup(
+    createElement(AgentTrail, {
+      inlineStyles: false,
+      steps: [
+        {
+          id: 'step-1',
+          title: '核对指标',
+          state: 'running',
+          substeps: [
+            {id: 'sub-1', title: '查找了资源', state: 'done'},
+            {id: 'sub-2', title: '运行了命令', state: 'running'},
+          ],
+        },
+      ],
+    }),
+  );
+  // 2 substeps * 24px + 4px spacer padding = 52px
+  assert.match(trailHtml, /class="ui-atrc__subs"[^>]*style="height:52px"/);
+  assert.doesNotMatch(trailHtml, /data-enter/);
+
+  const settledHtml = renderToStaticMarkup(
+    createElement(PilotSpecialistReplyView, {
+      row: {
+        projectId: 'proj-1',
+        routerSessionId: 'pilot-1',
+        worker: {
+          id: 'w-1',
+          roleId: 'role-ops',
+          roleName: '服务器运维排查专员',
+          sessionId: 'sw-1',
+          assignmentState: 'active',
+          task: {
+            taskId: 't-1',
+            sessionId: 'sw-1',
+            projectId: 'proj-1',
+            title: '复测内存水位',
+            state: 'completed',
+            acceptanceState: 'not_evaluated',
+            revision: 1,
+            originRootTurnId: 'root-1',
+            deadlineAt: at(60),
+          },
+          activity: {phase: 'thinking', label: '已完成', updatedAt: at(10), sourceSessionId: 'pilot-1', sourceMessageId: 'u-1'},
+        },
+        activity: {phase: 'updating', label: '已完成', updatedAt: at(10), sourceSessionId: 'pilot-1', sourceMessageId: 'u-1'},
+        sourceMessageId: 'u-1',
+        sourceCreatedAt: at(0),
+        author: {kind: 'specialist', name: '服务器运维排查专员', roleId: 'role-ops', workerId: 'w-1', sessionId: 'sw-1', taskId: 't-1'},
+        reportedTurns: [],
+        finalReport: {
+          id: 'rep-1',
+          sessionId: 'pilot-1',
+          role: 'assistant',
+          text: '结论：当前内存水位正常，无需扩容。',
+          createdAt: at(20),
+          author: {kind: 'specialist', name: '服务器运维排查专员', roleId: 'role-ops', workerId: 'w-1', sessionId: 'sw-1', taskId: 't-1', rootTurnId: 'root-1'},
+        },
+      },
+      arriveReport: true,
+    }),
+  );
+  assert.ok(settledHtml.includes('结论：当前内存水位正常，无需扩容。'));
+  assert.doesNotMatch(settledHtml, /specialist-reply-cursor|data-reveal-start/);
 });

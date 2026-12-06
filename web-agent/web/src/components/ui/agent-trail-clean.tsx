@@ -225,6 +225,58 @@ export function AgentTrail({ steps, title, agent, expanded: expandedProp, onExpa
   const reached = (s?: TrailStep) => !!s && s.state !== "pending";
   const doneCount = list.filter((s) => s.state === "done").length;
 
+  const initialStepIds = useRef<Set<string> | null>(null);
+  if (!initialStepIds.current) initialStepIds.current = new Set(list.map((s) => s.id));
+  const listRef = useRef<HTMLOListElement>(null);
+  const prevListHeight = useRef(0);
+  const prevStepCount = useRef(list.length);
+  const listBusy = useRef(false);
+  const listTimer = useRef(0);
+
+  useLayoutEffect(() => {
+    const el = listRef.current;
+    const prevCount = prevStepCount.current;
+    prevStepCount.current = list.length;
+    if (!el) return;
+    const reduced = typeof window !== "undefined" && window.matchMedia?.("(prefers-reduced-motion: reduce)").matches;
+    if (list.length > prevCount && prevListHeight.current > 0 && !reduced) {
+      window.clearTimeout(listTimer.current);
+      const from = listBusy.current ? el.getBoundingClientRect().height : prevListHeight.current;
+      el.style.transition = "none";
+      el.style.overflow = "hidden";
+      el.style.height = `${from}px`;
+      void el.offsetHeight;
+      const to = el.scrollHeight;
+      if (Math.abs(to - from) > 0.5) {
+        el.style.transition = "height 320ms cubic-bezier(0.22, 1, 0.36, 1)";
+        el.style.height = `${to}px`;
+        listBusy.current = true;
+        listTimer.current = window.setTimeout(() => {
+          el.style.height = el.style.transition = el.style.overflow = "";
+          listBusy.current = false;
+          prevListHeight.current = el.offsetHeight;
+        }, 340);
+      } else {
+        el.style.height = el.style.transition = el.style.overflow = "";
+        prevListHeight.current = el.offsetHeight;
+      }
+      return;
+    }
+    if (!listBusy.current) prevListHeight.current = el.offsetHeight;
+  });
+
+  useEffect(() => {
+    const el = listRef.current;
+    if (!el || typeof ResizeObserver === "undefined") return;
+    const ro = new ResizeObserver(() => {
+      if (!listBusy.current) prevListHeight.current = el.offsetHeight;
+    });
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, [list.length > 0]);
+
+  useEffect(() => () => window.clearTimeout(listTimer.current), []);
+
   return (
     <>
       {inlineStyles ? (
@@ -252,7 +304,7 @@ export function AgentTrail({ steps, title, agent, expanded: expandedProp, onExpa
           </div>
         ) : null}
         {list.length ? null : <p className="ui-atrc__empty">{labels.empty}</p>}
-        <ol className="ui-atrc__list" aria-label={title || labels.title} hidden={!list.length}>
+        <ol ref={listRef} className="ui-atrc__list" aria-label={title || labels.title} hidden={!list.length}>
           {list.map((s, i) => {
             const prev = list[i - 1];
             const next = list[i + 1];
@@ -265,6 +317,7 @@ export function AgentTrail({ steps, title, agent, expanded: expandedProp, onExpa
                 step={s}
                 subs={subsOf(s)}
                 open={isOpen(s)}
+                enter={!initialStepIds.current!.has(s.id)}
                 linkIn={linkIn}
                 linkOut={linkOut}
                 afterBranch={!!prev && isOpen(prev)}
@@ -291,6 +344,7 @@ function Step({
   step: s,
   subs,
   open,
+  enter,
   linkIn,
   linkOut,
   afterBranch,
@@ -305,6 +359,7 @@ function Step({
   step: TrailStep;
   subs: TrailSubstep[];
   open: boolean;
+  enter?: boolean;
   linkIn?: "on" | "off";
   linkOut?: "on" | "off";
   afterBranch: boolean;
@@ -334,6 +389,11 @@ function Step({
   const shown = subs.slice(start, end);
   const later = subs.length - end;
   const showTopFold = long && (all || start > 0);
+  const showBottomFold = long && later > 0 && !all;
+  const subRows = (showTopFold ? 1 : 0) + shown.length + (showBottomFold ? 1 : 0);
+  const subsHeight = open ? subRows * geo.sub + PAD * 2 : 0;
+  const initialSubKeys = useRef<Set<string> | null>(null);
+  if (!initialSubKeys.current) initialSubKeys.current = new Set(subs.map((x, idx) => x.id ?? `${idx}-${x.title}`));
   // The light counts the fold row on top only when it is rendered
   const target = current >= start && current < end ? current - start + (showTopFold ? 1 : 0) : -1;
   const name = s.title.trim() || labels.untitled;
@@ -439,6 +499,7 @@ function Step({
       data-state={s.state}
       data-gate={gated || undefined}
       data-open={open || undefined}
+      data-enter={enter || undefined}
       data-in={linkIn}
       data-out={linkOut}
       data-after-branch={afterBranch || undefined}
@@ -502,7 +563,7 @@ function Step({
             </svg>
           </span>
           {open && target >= 0 ? <Spark index={target} geo={geo} /> : null}
-          <div className="ui-atrc__subs" id={panelId} data-open={open || undefined} inert={!open || undefined}>
+          <div className="ui-atrc__subs" id={panelId} data-open={open || undefined} inert={!open || undefined} style={open ? { height: `${subsHeight}px` } : undefined}>
             <ul className="ui-atrc__sublist">
               {showTopFold ? (
                 <li className="ui-atrc__sub ui-atrc__sub--fold">
@@ -515,9 +576,10 @@ function Step({
               {shown.map((x, i) => {
                 const k = start + i;
                 const st = x.state ?? "done";
+                const subKey = x.id ?? `${k}-${x.title}`;
                 const subName = String(x.title ?? "").replace(/\s+/g, " ").trim();
                 return (
-                  <li key={x.id ?? `${k}-${x.title}`} className="ui-atrc__sub" data-state={st} aria-current={st === "running" ? "step" : undefined}>
+                  <li key={subKey} className="ui-atrc__sub" data-state={st} data-enter={!initialSubKeys.current!.has(subKey) || undefined} aria-current={st === "running" ? "step" : undefined}>
                     <span className="ui-atrc__dot" aria-hidden="true" />
                     <span className="ui-atrc__subtitle" dir="auto" title={subName || labels.untitled} data-untitled={subName ? undefined : ""}>
                       {subName || labels.untitled}
@@ -530,7 +592,7 @@ function Step({
                   </li>
                 );
               })}
-              {long && later > 0 && !all ? (
+              {showBottomFold ? (
                 <li className="ui-atrc__sub ui-atrc__sub--fold">
                   <button type="button" className="ui-atrc__fold" aria-expanded={false} onClick={() => setAll(true)}>
                     <span className="ui-atrc__dot" aria-hidden="true" />
@@ -716,6 +778,7 @@ const css = /* css */ `
 
 /* ----- One step: a 32px row, the sub-steps under it ----- */
 .ui-atrc__step { position: relative; }
+.ui-atrc__step[data-enter] { animation: ui-atrc-step-in 300ms var(--ui-atrc-ease) both; }
 .ui-atrc__row {
   position: relative;
   display: flex;
@@ -839,12 +902,12 @@ div.ui-atrc__row:focus:not(:focus-visible) { outline: none; }
 .ui-atrc__badge { overflow: hidden; height: 20px; padding: 0 7px; border-radius: calc(var(--aui-radius-sm, 5px) + 1px); background: var(--ui-atrc-badge-wash); font-size: 12px; font-weight: 500; line-height: 20px; color: var(--ui-atrc-badge); white-space: nowrap; text-overflow: ellipsis; }
 
 /* ----- The branch: sub-steps under a step, on their own line a little to the side ----- */
-.ui-atrc__subs { display: grid; grid-template-rows: 0fr; transition: grid-template-rows 420ms var(--ui-atrc-ease); }
-.ui-atrc__subs[data-open] { grid-template-rows: 1fr; }
-.ui-atrc__sublist { min-height: 0; overflow: hidden; }
+.ui-atrc__subs { height: 0; overflow: hidden; transition: height 340ms var(--ui-atrc-ease); }
+.ui-atrc__sublist { min-height: 0; }
 .ui-atrc__sublist::before, .ui-atrc__sublist::after { content: ""; display: block; height: ${PAD}px; }
 .ui-atrc__sub { display: flex; align-items: center; gap: 12px; height: var(--ui-atrc-sub); padding-inline: calc(8px + ${XS}px - 2.5px) 8px; opacity: 0; translate: 0 -4px; transition: opacity 260ms ease, translate 360ms var(--ui-atrc-ease); }
 .ui-atrc__subs[data-open] .ui-atrc__sub { opacity: 1; translate: 0 0; }
+.ui-atrc__subs[data-open] .ui-atrc__sub[data-enter] { animation: ui-atrc-sub-in 280ms var(--ui-atrc-ease) both; }
 .ui-atrc__dot { position: relative; flex: none; width: 5px; height: 5px; margin-inline-end: ${32 - XS - 2.5 - 12 + 6}px; border-radius: 50%; background: linear-gradient(var(--ui-atrc-faint), var(--ui-atrc-faint)), var(--ui-atrc-card); transition: background-color 300ms ease; }
 .ui-atrc__sub[data-state="pending"] .ui-atrc__dot { background: var(--ui-atrc-card); box-shadow: inset 0 0 0 1px var(--ui-atrc-faint); }
 .ui-atrc__sub[data-state="running"] .ui-atrc__dot { background: var(--ui-atrc-accent); }
@@ -897,6 +960,8 @@ div.ui-atrc__row:focus:not(:focus-visible) { outline: none; }
 @keyframes ui-atrc-pop { from { transform: scale(0.5); } }
 @keyframes ui-atrc-draw { from { stroke-dashoffset: 1; } to { stroke-dashoffset: 0; } }
 @keyframes ui-atrc-in { from { opacity: 0; transform: translateY(3px); } }
+@keyframes ui-atrc-step-in { from { opacity: 0; transform: translateY(-4px); } to { opacity: 1; transform: translateY(0); } }
+@keyframes ui-atrc-sub-in { from { opacity: 0; transform: translateY(-6px); filter: blur(2px); } to { opacity: 1; transform: translateY(0); filter: blur(0); } }
 @keyframes ui-atrc-shine { from { background-position: 100% 0; } to { background-position: 0 0; } }
 
 /* Touch screens: taller rows to tap, and the chevron shows without hover */

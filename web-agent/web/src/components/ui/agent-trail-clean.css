@@ -67,6 +67,7 @@
 
 /* ----- One step: a 32px row, the sub-steps under it ----- */
 .ui-atrc__step { position: relative; }
+.ui-atrc__step[data-enter] { animation: ui-atrc-step-in 300ms var(--ui-atrc-ease) both; }
 .ui-atrc__row {
   position: relative;
   display: flex;
@@ -190,12 +191,12 @@ div.ui-atrc__row:focus:not(:focus-visible) { outline: none; }
 .ui-atrc__badge { overflow: hidden; height: 20px; padding: 0 7px; border-radius: calc(var(--aui-radius-sm, 5px) + 1px); background: var(--ui-atrc-badge-wash); font-size: 12px; font-weight: 500; line-height: 20px; color: var(--ui-atrc-badge); white-space: nowrap; text-overflow: ellipsis; }
 
 /* ----- The branch: sub-steps under a step, on their own line a little to the side ----- */
-.ui-atrc__subs { display: grid; grid-template-rows: 0fr; transition: grid-template-rows 420ms var(--ui-atrc-ease); }
-.ui-atrc__subs[data-open] { grid-template-rows: 1fr; }
-.ui-atrc__sublist { min-height: 0; overflow: hidden; }
+.ui-atrc__subs { height: 0; overflow: hidden; transition: height 340ms var(--ui-atrc-ease); }
+.ui-atrc__sublist { min-height: 0; }
 .ui-atrc__sublist::before, .ui-atrc__sublist::after { content: ""; display: block; height: 2px; }
 .ui-atrc__sub { display: flex; align-items: center; gap: 12px; height: var(--ui-atrc-sub); padding-inline: calc(8px + 21px - 2.5px) 8px; opacity: 0; translate: 0 -4px; transition: opacity 260ms ease, translate 360ms var(--ui-atrc-ease); }
 .ui-atrc__subs[data-open] .ui-atrc__sub { opacity: 1; translate: 0 0; }
+.ui-atrc__subs[data-open] .ui-atrc__sub[data-enter] { animation: ui-atrc-sub-in 280ms var(--ui-atrc-ease) both; }
 .ui-atrc__dot { position: relative; flex: none; width: 5px; height: 5px; margin-inline-end: 2.5px; border-radius: 50%; background: linear-gradient(var(--ui-atrc-faint), var(--ui-atrc-faint)), var(--ui-atrc-card); transition: background-color 300ms ease; }
 .ui-atrc__sub[data-state="pending"] .ui-atrc__dot { background: var(--ui-atrc-card); box-shadow: inset 0 0 0 1px var(--ui-atrc-faint); }
 .ui-atrc__sub[data-state="running"] .ui-atrc__dot { background: var(--ui-atrc-accent); }
@@ -248,6 +249,8 @@ div.ui-atrc__row:focus:not(:focus-visible) { outline: none; }
 @keyframes ui-atrc-pop { from { transform: scale(0.5); } }
 @keyframes ui-atrc-draw { from { stroke-dashoffset: 1; } to { stroke-dashoffset: 0; } }
 @keyframes ui-atrc-in { from { opacity: 0; transform: translateY(3px); } }
+@keyframes ui-atrc-step-in { from { opacity: 0; transform: translateY(-4px); } to { opacity: 1; transform: translateY(0); } }
+@keyframes ui-atrc-sub-in { from { opacity: 0; transform: translateY(-6px); filter: blur(2px); } to { opacity: 1; transform: translateY(0); filter: blur(0); } }
 @keyframes ui-atrc-shine { from { background-position: 100% 0; } to { background-position: 0 0; } }
 
 /* Touch screens: taller rows to tap, and the chevron shows without hover */

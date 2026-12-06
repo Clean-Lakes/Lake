@@ -135,8 +135,9 @@ function PilotSpecialistReply({row,connected,subscribeWorkerEvents,...props}:Spe
   available={connected&&!state?.failed} visible={visible}/>;
 }
 
-function PilotReplyProse({text,active,animateInitial,finishPending,cursorAvatar,paceBursts}:{text:string;active:boolean;animateInitial?:boolean;finishPending?:boolean;cursorAvatar?:LakeAvatarName;paceBursts?:boolean}){
- return <div className="ai-card ai-message"><AssistantMarkdown reveal={active} animateInitial={animateInitial} finishPending={finishPending} cursorAvatar={cursorAvatar} paceBursts={paceBursts}>{text}</AssistantMarkdown></div>;
+function PilotReplyProse({text,active,settled,cursorAvatar,paceBursts}:{text:string;active:boolean;settled?:boolean;cursorAvatar?:LakeAvatarName;paceBursts?:boolean}){
+ if(settled)return <div className="ai-card ai-message"><AssistantMarkdown>{text}</AssistantMarkdown></div>;
+ return <div className="ai-card ai-message"><AssistantMarkdown reveal={active} animateInitial={false} finishPending={false} cursorAvatar={cursorAvatar} paceBursts={paceBursts}>{text}</AssistantMarkdown></div>;
 }
 
 function OpeningStageProse({text,cursorAvatar}:{text:string;cursorAvatar?:LakeAvatarName}){
@@ -300,8 +301,8 @@ export function PilotSpecialistReplyView({
    {!proseStages.length&&!showOpeningStage&&proseMotion&&<SpecialistReplyCursor avatar={appearance.icon}/>}
   </div>;
  }
- else if(text)body=<PilotReplyProse text={text} active={proseMotion} finishPending={!!report} animateInitial={livePacket||!!latestSegment&&observed}
-  paceBursts={!!latestSegment||!!report} cursorAvatar={proseMotion?appearance.icon:undefined}/>;
+ else if(text)body=<PilotReplyProse text={text} active={proseMotion} settled={!!report}
+  paceBursts={!!latestSegment} cursorAvatar={proseMotion?appearance.icon:undefined}/>;
  else if(openingStageTitle)body=<OpeningStageProse text={openingStageTitle} cursorAvatar={proseMotion?appearance.icon:undefined}/>;
  else if(bodyStatus)body=<ReplyProcessStatus>{bodyStatus}</ReplyProcessStatus>;
  const reply=<PilotReplyContent state={contentState} crossfadeTimeline onPresented={report?reportPresented:undefined} active={(moving||!!report&&!['failed','cancelled'].includes(row.worker.task.state))&&available&&visible}>
