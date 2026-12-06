@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import {readFileSync} from 'node:fs';
 import test from 'node:test';
 import {createElement} from 'react';
 import {renderToStaticMarkup} from 'react-dom/server';
@@ -235,4 +236,10 @@ test('buildLakeRunningTasks and LakeRunningNow map project workers accurately wi
 
   const idleHtml = renderToStaticMarkup(createElement(LakeRunningNow, {workspace: {...workspace, workers: []}, projectId: 'proj-1'}));
   assert.equal(idleHtml, '');
+
+  const dirCss = readFileSync(new URL('../src/conversationDirectory.css', import.meta.url), 'utf8');
+  assert.match(dirCss, /\.conversation-directory\.is-open,\s*\.conversation-directory:has\(\.ui-rnc\[data-open\]\)\s*\{\s*z-index:\s*100;\s*\}/);
+
+  const layoutJs = readFileSync(new URL('../src/workbenchLayout.js', import.meta.url), 'utf8');
+  assert.match(layoutJs, /\.conversation-directory-trigger,\s*\.ui-rnc__trigger\b/);
 });

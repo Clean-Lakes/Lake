@@ -1,3 +1,4 @@
+import {useEffect, useState} from 'react';
 import {RunningNow, type RunningNowLabels, type RunningTask, type RunningTaskState} from './components/ui/running-now-clean';
 import type {SessionSnapshot, SuperWorker, SuperWorkspace} from '../../shared/contracts';
 
@@ -108,16 +109,32 @@ export function LakeRunningNow({
   onOpenTask?: (workerId: string) => void;
   onOpenAll?: () => void;
 }) {
+  const [open, setOpen] = useState(false);
   const tasks = buildLakeRunningTasks(workspace, {projectId, workerSnapshots});
+
+  useEffect(() => {
+    if (!tasks.length && open) setOpen(false);
+  }, [tasks.length, open]);
+
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    const frame = window.requestAnimationFrame(() => {
+      window.dispatchEvent(new Event('lake-chrome-resize'));
+    });
+    return () => window.cancelAnimationFrame(frame);
+  }, [open, tasks.length]);
+
   if (!tasks.length) return null;
   return (
     <RunningNow
       className="lake-running-now"
       tasks={tasks}
+      open={open}
+      onOpenChange={setOpen}
       align="end"
       labels={lakeRunningNowLabels}
-      onOpen={onOpenTask}
-      onOpenAll={onOpenAll}
+      onOpen={onOpenTask ? (workerId) => { setOpen(false); onOpenTask(workerId); } : undefined}
+      onOpenAll={onOpenAll ? () => { setOpen(false); onOpenAll(); } : undefined}
       inlineStyles={false}
     />
   );

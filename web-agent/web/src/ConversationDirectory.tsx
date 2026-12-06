@@ -49,9 +49,16 @@ export function ConversationDirectory({sessionId,items,onJump,onLatest,onLoadOld
  const [position,setPosition]=useState<ReturnType<typeof directoryPopoverPosition>&{origin:string}|null>(null);
  const trigger=useRef<HTMLButtonElement>(null),panel=useRef<HTMLElement>(null),list=useRef<HTMLElement>(null);
  const root=useRef<HTMLDivElement>(null);
- const headerBottom=useRef(0);
+ const headerBottom=useRef(0),lastRootWidth=useRef(0),expandedRootWidth=useRef(0);
  const rows=useRef(new Map<string,HTMLButtonElement>()),id=useId();
  const itemIds=JSON.stringify(items.map(item=>item.id));
+ function openTasks(){
+  if(!taskDirectory)return;
+  setView('tasks');
+  setOpen(true);
+ }
+ const runningNowNode=typeof runningNow==='function'?runningNow(openTasks):runningNow;
+ const visible=Boolean(taskDirectory||runningNowNode||items.length>=2||onLoadOlder);
  function close(restoreFocus=false){setOpen(false);if(restoreFocus)trigger.current?.focus({preventScroll:true});}
  function toggle() {
   if (open) { close(); return; }
@@ -89,7 +96,11 @@ export function ConversationDirectory({sessionId,items,onJump,onLatest,onLoadOld
     const rowTop=heading?.top??((header!.offsetParent?.getBoundingClientRect().top??0)+header!.offsetTop);
     const rowHeight=heading?Math.min(heading.height,46):46;
     rowBottom=rowTop+rowHeight;
-    const widthOffset=Math.max(actionsOffset,(root.current?.offsetWidth??0)+12);
+    const rootWidth=root.current?.offsetWidth??0;
+    const wasCompact=root.current?.hasAttribute('data-compact')??false;
+    if(rootWidth>0&&!wasCompact)expandedRootWidth.current=rootWidth;
+    const measureWidth=wasCompact&&expandedRootWidth.current>rootWidth?expandedRootWidth.current:rootWidth;
+    const widthOffset=Math.max(actionsOffset,measureWidth+12);
     left=Math.max(bounds.left+4,bounds.right-widthOffset);
     top=rowTop+Math.max(0,(rowHeight-(trigger.current?.offsetHeight??28))/2);
    }
@@ -97,22 +108,24 @@ export function ConversationDirectory({sessionId,items,onJump,onLatest,onLoadOld
    if(compact){left=bounds.left+2;top=Math.max(bounds.top+12,heading!.bottom+10);}
    if(open&&!showTasks)setSelected(directoryItemAtScrollPosition(container!,items,sessionId));
    if(root.current){
+    const rootWidth=root.current.offsetWidth;
     const nextLeft=`${left}px`,nextTop=`${top}px`;
-    const moved=root.current.style.left!==nextLeft||root.current.style.top!==nextTop||headerBottom.current!==rowBottom;
+    const moved=root.current.style.left!==nextLeft||root.current.style.top!==nextTop||headerBottom.current!==rowBottom||lastRootWidth.current!==rootWidth;
     headerBottom.current=rowBottom;
+    lastRootWidth.current=rootWidth;
     root.current.style.left=nextLeft;root.current.style.top=nextTop;root.current.toggleAttribute('data-compact',compact);
     if(moved)window.dispatchEvent(new Event('lake-chrome-resize'));
    }
   }
   function schedule(){cancelAnimationFrame(frame);frame=requestAnimationFrame(update);}
   const observer=new ResizeObserver(schedule),headerObserver=new MutationObserver(schedule);
-  observer.observe(container);update();
+  observer.observe(container);if(root.current)observer.observe(root.current);update();
   const content=open&&!showTasks&&container.querySelector('.timeline-list');if(content)observer.observe(content);
   if(open&&!showTasks)container.addEventListener('scroll',schedule,{passive:true});
   window.addEventListener('resize',schedule);
   window.addEventListener('lake-workbench-layout',schedule);
   return()=>{cancelAnimationFrame(frame);observer.disconnect();headerObserver.disconnect();container.removeEventListener('scroll',schedule);window.removeEventListener('resize',schedule);window.removeEventListener('lake-workbench-layout',schedule);};
- },[sessionId,itemIds,open,showTasks]);
+ },[sessionId,itemIds,open,showTasks,visible]);
  useLayoutEffect(()=>{
   if(!open)return;
   function measure(){
@@ -142,13 +155,7 @@ export function ConversationDirectory({sessionId,items,onJump,onLatest,onLoadOld
   document.addEventListener('pointerdown',outside);document.addEventListener('focusin',outside);document.addEventListener('keydown',escape);
   return()=>{document.removeEventListener('pointerdown',outside);document.removeEventListener('focusin',outside);document.removeEventListener('keydown',escape);};
  },[open]);
- function openTasks(){
-  if(!taskDirectory)return;
-  setView('tasks');
-  setOpen(true);
- }
- const runningNowNode=typeof runningNow==='function'?runningNow(openTasks):runningNow;
- if(!taskDirectory&&!runningNowNode&&items.length<2&&!onLoadOlder)return null;
+ if(!visible)return null;
  const tabs=taskDirectory&&<div role="tablist" aria-label="目录视图" className="conversation-directory-tabs"
   onKeyDown={event=>{
    if(!['ArrowLeft','ArrowRight','Home','End'].includes(event.key))return;
