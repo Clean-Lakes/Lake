@@ -13,6 +13,8 @@ import {buildLakeActivityTrailSteps, buildLakeTrailSteps, LakeAgentTrail} from '
 import {buildLakeRunningTasks, LakeRunningNow} from '../src/LakeRunningNow';
 import {PilotReplyContent} from '../src/PilotReplyContent';
 import {PilotSpecialistReplyView} from '../src/PilotSpecialistConversation';
+import {buildSpecialistDualSummary} from '../src/specialistReportSummary';
+import {SpecialistSummarySwitch} from '../src/SpecialistSummarySwitch';
 import {SpecialistStepRecords} from '../src/SpecialistStepRecords';
 
 const at = (sec: number) => new Date(Date.UTC(2026, 11, 6, 10, 0, sec)).toISOString();
@@ -530,4 +532,148 @@ test('AgentTrail extends substep container by explicit pixel height and settled 
   );
   assert.ok(settledHtml.includes('结论：当前内存水位正常，无需扩容。'));
   assert.doesNotMatch(settledHtml, /specialist-reply-cursor|data-reveal-start/);
+});
+
+test('buildSpecialistDualSummary, SpecialistSummarySwitch (style 1), and live prose row render cleanly', () => {
+  assert.equal(buildSpecialistDualSummary('只有一句话的简单结论。'), undefined);
+
+  const detailedReport = [
+    '京东云服务器本次复测已完成只读内存采样，整机运行平稳。',
+    '',
+    '| 指标 | 实测 | 基线 |',
+    '| --- | --- | --- |',
+    '| MemAvailable | 2.13 GiB | 2.14 GiB |',
+    '| vmstat si/so | 0 / 0 | 无交换 |',
+    '',
+    '- mysqld: 1,110,136 kB (变化 < 1 MiB)',
+    '- java: 1,068,560 kB (变化 < 1 MiB)',
+    '',
+    '结论：内存水位稳定在 28.2%，无新增压力与 OOM 风险，暂不需要处置。',
+  ].join('\n');
+
+  const dual = buildSpecialistDualSummary(detailedReport);
+  assert.ok(dual, 'long structured report should produce dual summary');
+  assert.ok(dual.concise.includes('结论：内存水位稳定在 28.2%'));
+  assert.doesNotMatch(dual.concise, /\| MemAvailable \|/);
+  assert.equal(dual.detailed, detailedReport);
+
+  const switchHtml = renderToStaticMarkup(
+    createElement(SpecialistSummarySwitch, {value: 'concise', onChange() {}}),
+  );
+  assert.match(switchHtml, /^<div class="ui-seg lake-summary-switch" data-size="sm" data-variant="underline">/);
+  assert.ok(switchHtml.includes('简洁') && switchHtml.includes('详细'));
+  assert.doesNotMatch(switchHtml, /<style\b/);
+
+  const settledWithSwitch = renderToStaticMarkup(
+    createElement(PilotSpecialistReplyView, {
+      row: {
+        projectId: 'proj-1',
+        routerSessionId: 'pilot-1',
+        worker: {
+          id: 'w-2',
+          roleId: 'role-ops',
+          roleName: '服务器运维排查专员',
+          sessionId: 'sw-2',
+          assignmentState: 'active',
+          task: {
+            taskId: 't-2',
+            sessionId: 'sw-2',
+            projectId: 'proj-1',
+            title: '复测内存水位',
+            state: 'completed',
+            acceptanceState: 'not_evaluated',
+            revision: 1,
+            originRootTurnId: 'root-2',
+            deadlineAt: at(60),
+          },
+          activity: {phase: 'thinking', label: '已完成', updatedAt: at(10), sourceSessionId: 'pilot-1', sourceMessageId: 'u-2'},
+        },
+        activity: {phase: 'updating', label: '已完成', updatedAt: at(10), sourceSessionId: 'pilot-1', sourceMessageId: 'u-2'},
+        sourceMessageId: 'u-2',
+        sourceCreatedAt: at(0),
+        author: {kind: 'specialist', name: '服务器运维排查专员', roleId: 'role-ops', workerId: 'w-2', sessionId: 'sw-2', taskId: 't-2'},
+        reportedTurns: [],
+        finalReport: {
+          id: 'rep-2',
+          sessionId: 'pilot-1',
+          role: 'assistant',
+          text: detailedReport,
+          createdAt: at(20),
+          author: {kind: 'specialist', name: '服务器运维排查专员', roleId: 'role-ops', workerId: 'w-2', sessionId: 'sw-2', taskId: 't-2', rootTurnId: 'root-2', durationMs: 18000},
+        },
+      },
+    }),
+  );
+  assert.match(settledWithSwitch, /class="response-identity[^"]*">.*用时 18 秒.*class="ui-seg lake-summary-switch"/s);
+  assert.ok(settledWithSwitch.includes('结论：内存水位稳定在 28.2%'));
+  assert.doesNotMatch(settledWithSwitch, /MemAvailable/);
+
+  const liveRow: any = {
+    projectId: 'proj-1',
+    routerSessionId: 'pilot-1',
+    worker: {
+      id: 'w-live',
+      roleId: 'role-ops',
+      roleName: '服务器运维排查专员',
+      sessionId: 'sw-live',
+      assignmentState: 'active',
+      task: {
+        taskId: 't-live',
+        sessionId: 'sw-live',
+        projectId: 'proj-1',
+        title: '复测内存水位',
+        state: 'running',
+        acceptanceState: 'not_evaluated',
+        revision: 1,
+        originRootTurnId: 'root-live',
+        deadlineAt: at(60),
+      },
+      activity: {phase: 'tool', label: '运行命令', updatedAt: at(10), sourceSessionId: 'pilot-1', sourceMessageId: 'u-live'},
+    },
+    activity: {phase: 'tool', label: '运行命令', updatedAt: at(10), sourceSessionId: 'pilot-1', sourceMessageId: 'u-live'},
+    sourceMessageId: 'u-live',
+    sourceCreatedAt: at(0),
+    author: {kind: 'specialist', name: '服务器运维排查专员', roleId: 'role-ops', workerId: 'w-live', sessionId: 'sw-live', taskId: 't-live'},
+    reportedTurns: [],
+  };
+  const liveSnap: any = {
+    session: {id: 'sw-live', projectId: 'proj-1'},
+    messages: [],
+    resources: [],
+    actions: [],
+    superagent: {roleId: 'role-ops', task: liveRow.worker.task},
+    ai: {
+      session: 'sw-live',
+      status: 'running',
+      rootTurnId: 'root-live',
+      turnStartedAt: at(0),
+      cards: [{
+        id: 'run',
+        type: 'operation',
+        status: 'running',
+        at: at(1),
+        data: {
+          source: 'external_agent',
+          external_agent: 'claude-code',
+          external_run_id: 'run',
+          taskId: 't-live',
+          root_turn_id: 'root-live',
+          codex_activity: [
+            {kind: 'command', id: 'cmd-1', text: 'free -m', status: 'completed', at: at(2)},
+            {kind: 'text', id: 'txt-1', text: '资源可用，正在采样。'},
+          ],
+        },
+      }],
+    },
+  };
+  const liveProseHtml = renderToStaticMarkup(createElement(PilotSpecialistReplyView, {row: liveRow, snapshot: liveSnap}));
+  assert.match(liveProseHtml, /class="lake-live-prose-row"><div class="lake-live-prose-row__inner">/);
+  assert.doesNotMatch(liveProseHtml, /data-enter/);
+
+  const summaryCss = readFileSync(new URL('../src/lakeSummarySwitch.css', import.meta.url), 'utf8');
+  assert.match(summaryCss, /\.ui-seg\.lake-summary-switch/);
+  assert.match(summaryCss, /@keyframes lake-prose-row-in/);
+  const stylesTs = readFileSync(new URL('../src/conversationStyles.ts', import.meta.url), 'utf8');
+  assert.match(stylesTs, /segmented-control\.css/);
+  assert.match(stylesTs, /lakeSummarySwitch\.css/);
 });

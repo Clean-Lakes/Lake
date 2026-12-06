@@ -109,11 +109,12 @@ export class PilotReplyContentTransition {
  stop(){this.clearAnimations();this.phase='idle';}
 }
 
-function PilotReplyCrossfadeContent({state,active,children,onPresented}:{state:PilotReplyContentState;active:boolean;children:ReactNode;onPresented?:(id:string)=>void}){
+function PilotReplyCrossfadeContent({state,active,contentVariant,children,onPresented}:{state:PilotReplyContentState;active:boolean;contentVariant?:string;children:ReactNode;onPresented?:(id:string)=>void}){
  const seenTimelineRef=useRef({binding:state.binding,seen:!!state.timeline});
  if(seenTimelineRef.current.binding!==state.binding){seenTimelineRef.current={binding:state.binding,seen:!!state.timeline};}
  else if(state.timeline){seenTimelineRef.current.seen=true;}
- const crossfadeId=seenTimelineRef.current.seen&&!state.timeline?(state.kind==='plan'?'plan':'answer'):'working';
+ const baseId=seenTimelineRef.current.seen&&!state.timeline?(state.kind==='plan'?'plan':'answer'):'working';
+ const crossfadeId=contentVariant?`${baseId}:${contentVariant}`:baseId;
  const allowed=active&&(typeof document==='undefined'||!document.hidden)&&(typeof window==='undefined'||!window.matchMedia('(prefers-reduced-motion: reduce)').matches);
  useEffect(()=>{
   if(state.id)onPresented?.(state.id);
@@ -158,9 +159,9 @@ function PilotReplyLegacyContent({state,active,children,onPresented}:{state:Pilo
  return <div ref={surface} className="pilot-specialist-reply-content"><div ref={body} className="pilot-specialist-reply-body">{displayed.children}</div></div>;
 }
 
-export function PilotReplyContent({state,active,crossfadeTimeline=false,children,onPresented}:{state:PilotReplyContentState;active:boolean;crossfadeTimeline?:boolean;children:ReactNode;onPresented?:(id:string)=>void}){
+export function PilotReplyContent({state,active,crossfadeTimeline=false,contentVariant,children,onPresented}:{state:PilotReplyContentState;active:boolean;crossfadeTimeline?:boolean;contentVariant?:string;children:ReactNode;onPresented?:(id:string)=>void}){
  if(crossfadeTimeline){
-  return <PilotReplyCrossfadeContent state={state} active={active} onPresented={onPresented}>{children}</PilotReplyCrossfadeContent>;
+  return <PilotReplyCrossfadeContent state={state} active={active} contentVariant={contentVariant} onPresented={onPresented}>{children}</PilotReplyCrossfadeContent>;
  }
  return <PilotReplyLegacyContent state={state} active={active} onPresented={onPresented}>{children}</PilotReplyLegacyContent>;
 }

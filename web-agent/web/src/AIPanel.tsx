@@ -21,6 +21,9 @@ import {MiniBoxCompletionNotice} from './MiniBox';
 import {hasMultipleMiniResources,isTerminalCommand} from './miniBoxModel';
 import {UserMessageCopy,type UserMessageProcess} from './UserMessageCopy';
 import {LakeAIAnswer} from './LakeAIAnswer';
+import {BlurCrossfade} from './components/ui/blur-crossfade';
+import {buildSpecialistDualSummary,type SpecialistSummaryView} from './specialistReportSummary';
+import {SpecialistSummarySwitch} from './SpecialistSummarySwitch';
 import {ReplyProcessHeader} from './ReplyFooter';
 import {MemoryAccessSummary} from "./MemoryAccessSummary";
 import type {MemoryAccess} from "../../shared/contracts";
@@ -193,22 +196,31 @@ export function TranscriptMessage({
   message.codexActivity?.length?message.codexActivity:undefined;
  const replyText=message.role==='assistant'&&message.text?planMarkdown(message.text):'';
  const reportText=message.author?.kind==='specialist'&&!message.conversation?specialistReportMarkdown(replyText):replyText;
+ const dualSummary=message.role==='assistant'&&message.author?.kind==='specialist'&&!message.conversation?buildSpecialistDualSummary(reportText):undefined;
+ const [summaryViewState,setSummaryViewState]=useState<{messageId:string;view:SpecialistSummaryView}>({messageId:message.id,view:'concise'});
+ const summaryView:SpecialistSummaryView=summaryViewState.messageId===message.id?summaryViewState.view:'concise';
+ const summarySwitch=dualSummary
+  ?<SpecialistSummarySwitch value={summaryView} onChange={view=>setSummaryViewState({messageId:message.id,view})}/>
+  :undefined;
  const collapseProcess=!!activity&&foldSpecialistProcess&&!!reportText.trim();
  const steps=message.author?.rootTurnId&&message.specialistSteps?.rootTurnId===message.author.rootTurnId?message.specialistSteps:undefined;
  const renderHeader=(metadata?:ReactNode,mergedBackend=false)=>message.role==='assistant'&&<ReplyProcessHeader id={processHeaderId}
   inline={!message.author&&!hideIdentity&&!continued} renderIdentity={timing=><>
    <ReplyIdentity identity={assistantIdentity} author={message.author} showBackendName={!mergedBackend&&message.codexActivity?.some(item=>item.kind!=='text')} hideBackend={mergedBackend} onSpecialist={onSpecialist}
-    hidden={hideIdentity} continued={continued} motion={motion} nameMotion={nameMotion} metadata={metadata??timing}/>
+    hidden={hideIdentity} continued={continued} motion={motion} nameMotion={nameMotion} metadata={metadata??timing} trailing={summarySwitch}/>
    {taskLabel&&<small className="pilot-specialist-task-label">{taskLabel}</small>}
   </>}/>;
  const specialistHeader=message.role==='assistant'&&message.author?.kind==='specialist'&&!hideIdentity&&!continued?renderHeader:undefined;
  const process=activity&&<SpecialistExecutionProcess key="process" items={activity} report={message} collapse={collapseProcess} onInspect={onInspectProcess} renderHeader={specialistHeader}>
    {steps?.steps.length?<SpecialistStepRecords progress={steps} activity={activity} reportText={message.text} chronological={collapseProcess}/>:undefined}
  </SpecialistExecutionProcess>;
+ const answerNode=dualSummary
+  ?<BlurCrossfade id={summaryView} morph="height" inlineStyles={false} className="lake-reply-crossfade"><AssistantMarkdown arrive={arrive}>{summaryView==='concise'?dualSummary.concise:dualSummary.detailed}</AssistantMarkdown></BlurCrossfade>
+  :<AssistantMarkdown arrive={arrive}>{reportText}</AssistantMarkdown>;
  const reply=<Fragment key="reply">
   {message.text ? (message.role === 'assistant' ? (
    <LakeAIAnswer sessionId={sessionId} id={message.id} text={reportText} createdAt={message.createdAt} showActions={showReplyActions}>
-    <AssistantMarkdown arrive={arrive}>{reportText}</AssistantMarkdown>
+    {answerNode}
     {attachments}
    </LakeAIAnswer>
   ) : (

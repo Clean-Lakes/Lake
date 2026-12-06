@@ -28,3 +28,5 @@ import './lakeAgentTrail.css';
 import './components/ui/running-now-clean.css';
 import './lakeRunningNow.css';
 import './components/ui/blur-crossfade.css';
+import './components/ui/segmented-control.css';
+import './lakeSummarySwitch.css';
