@@ -114,7 +114,7 @@ export function LakeAIAnswer({
   createdAt,
   streaming = false,
   showActions = true,
-  showSources = true,
+  showSources = false,
   afterAnswer,
   children,
 }: {

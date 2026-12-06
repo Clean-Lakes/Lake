@@ -63,7 +63,7 @@ test('extractAnswerSources collects deduplicated resources, files and tasks whil
   assert.deepEqual(extractAnswerSources('只是普通对话，没有引用任何资源或文件。', catalog), []);
 });
 
-test('LakeAIAnswer renders affectUI Clean shell, source cards, GFM tables, inline references and localized feedback actions', () => {
+test('LakeAIAnswer renders affectUI Clean shell without source cards by default, keeps GFM tables, inline references and localized actions', () => {
   const markdown = [
     '复测完成：**主机和业务正常**，已核对 京东云服务器 与 pg_hba.conf。',
     '',
@@ -88,7 +88,7 @@ test('LakeAIAnswer renders affectUI Clean shell, source cards, GFM tables, inlin
   );
 
   assert.ok(html.includes('class="ui-ansc lake-ai-answer"'));
-  assert.ok(html.includes('ui-ansc__sources') && html.includes('aria-label="参考来源"'));
+  assert.ok(!html.includes('class="ui-ansc__sources"') && !html.includes('aria-label="参考来源"'));
   assert.ok(html.includes('京东云服务器') && html.includes('pg_hba.conf'));
   assert.ok(html.includes('markdown-table-scroll') && html.includes('<td>SSH</td>'));
   assert.ok(html.includes('data-object-id="resource:host-jdy-4c8g"'));
@@ -98,16 +98,18 @@ test('LakeAIAnswer renders affectUI Clean shell, source cards, GFM tables, inlin
   assert.ok(html.includes('aria-label="朗读回复"') && html.includes('aria-label="更多回复操作"'));
   assert.ok(html.includes('<time '));
 
-  const plainHtml = renderToStaticMarkup(
+  const optedInHtml = renderToStaticMarkup(
     createElement(ObjectReferencesProvider, {
-      resources: [],
+      resources: [sshResource],
+      files,
       children: createElement(LakeAIAnswer, {
         sessionId: 'sess-1',
-        id: 'msg-2',
-        text: '没有引用任何资源的纯文本回复。',
-        children: createElement(AssistantMarkdown, {children: '没有引用任何资源的纯文本回复。'}),
+        id: 'msg-1b',
+        text: markdown,
+        showSources: true,
+        children: createElement(AssistantMarkdown, {children: markdown}),
       }),
     }),
   );
-  assert.ok(!plainHtml.includes('class="ui-ansc__sources"') && !plainHtml.includes('aria-label="参考来源"'));
+  assert.ok(optedInHtml.includes('class="ui-ansc__sources"') && optedInHtml.includes('aria-label="参考来源"'));
 });

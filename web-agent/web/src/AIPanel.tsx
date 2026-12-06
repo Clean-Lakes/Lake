@@ -340,8 +340,11 @@ function AITranscriptContent({ history,proseInChannel=false,pilotWorkspace,pilot
     {error && <p role="alert">{error}</p>}
     {turns.map((turn, index) => {
       const canFoldPilotProcess=mode==='conversation'&&assistantIdentity?.pilot&&!(index===0&&before>0)&&!(turn===currentTurn&&(snapshot.ai?.pending||snapshot.ai?.question));
+      const turnRounds=mode==='conversation'&&assistantIdentity?.pilot&&turn[0]?.message?.role==='user'
+        ?(pilotWorkspace?.conversations??snapshot.chatGroupRounds)?.filter(round=>round.projectId===snapshot.session.projectId&&round.sessionId===snapshot.session.id&&round.sourceMessageId===turn[0]!.id)??[]:[];
+      const turnConversations=turnRounds.filter(round=>round.kind!=='task-summary');
       const handoffInterim=canFoldPilotProcess?pilotHandoffInterimIds(turn):new Set<string>();
-      const delegation=canFoldPilotProcess?pilotDelegationPresentation(turn):undefined;
+      const delegation=canFoldPilotProcess?pilotDelegationPresentation(turn,turnConversations):undefined;
       const groups=mode==='conversation'?conversationDisplayGroups(sreConversationRoles(conversationTurnEntries(turn)),turn===currentTurn&&liveConversation,snapshot.resources):transcriptGroups(turn.filter(entry=>!isFileChangeCard(entry.card)&&activityEntry(entry))).map(entries=>({progress:false,entries}));
       const processGroups=mode==='conversation'?groups.filter(group=>group.progress):[];
       const activeReply=turn===currentTurn&&(!currentTiming||currentTiming.status==='running')?turn.filter(isAssistantProse).at(-1)?.id:undefined;
@@ -349,9 +352,6 @@ function AITranscriptContent({ history,proseInChannel=false,pilotWorkspace,pilot
       const completed=timing?.status??(turn===currentTurn?snapshot.ai?.status:undefined);
       const executionEnded=['completed','failed','cancelled','interrupted'].includes(completed??'');
       const turnDispatchRows=dispatchRows.filter(row=>turn.some(entry=>entry.message?.id===row.sourceMessageId));
-      const turnRounds=mode==='conversation'&&assistantIdentity?.pilot&&turn[0]?.message?.role==='user'
-        ?(pilotWorkspace?.conversations??snapshot.chatGroupRounds)?.filter(round=>round.projectId===snapshot.session.projectId&&round.sessionId===snapshot.session.id&&round.sourceMessageId===turn[0]!.id)??[]:[];
-      const turnConversations=turnRounds.filter(round=>round.kind!=='task-summary');
       const summarySlots=mode==='conversation'&&assistantIdentity?.pilot?pilotSummarySlots(turn,turnRounds,!!canFoldPilotProcess):[];
       const dialogueSummaries=summarySlots.filter(slot=>!isTaskConclusion(slot));
       const taskSummaries=summarySlots.filter(isTaskConclusion);
@@ -459,7 +459,7 @@ function AITranscriptContent({ history,proseInChannel=false,pilotWorkspace,pilot
       const canonicalGoalId=canonicalGoalForExecution(snapshot,timingProps.cards,pilotWorkspace?.workers.map(worker=>worker.task));
       const executionDetails=[...detailGroups.map(group=>renderGroup(group)).filter(node=>node!=null),...compactionDiagnostics];
       for(const {acknowledgement} of summarySlots){
-        if(!acknowledgement)continue;
+        if(!acknowledgement||interimProse.has(acknowledgement.id))continue;
         executionDetails.push(<InterimReply key={acknowledgement.id} entryId={acknowledgement.id} text={acknowledgement.content??''}/>);
       }
       if(canonicalGoalId){
@@ -531,7 +531,7 @@ function AITranscriptContent({ history,proseInChannel=false,pilotWorkspace,pilot
       const pilotNeedsAttention=pilotTurnStatus?.waiting||
         pilotTurnStatus?.phase==='settled'&&pilotTurnStatus.state&&pilotTurnStatus.state!=='回复结束';
       const hideDelegationStatus=dispatchOnly&&!pilotNeedsAttention&&
-        (pilotTurnLive||turn===currentTurn&&!!snapshot.pilotWorkPending||turnDispatchRows.length>0||!!footerReport);
+        (pilotTurnLive||turn===currentTurn&&!!snapshot.pilotWorkPending||turnDispatchRows.length>0||turnConversations.length>0||!!footerReport);
       // Lake Island carries group routing even before the first tool or receipt.
       const quietGroupRouting=snapshot.session.workspaceRole==='group'&&!!assistantIdentity?.pilot&&!!sourceUser&&!replyHeaderId&&
         (pilotTurnStatus?.phase==='thinking'||pilotTurnStatus?.phase==='compacting'||
