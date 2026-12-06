@@ -168,7 +168,10 @@ export function buildLakeTrailSteps(
   const stepIds = new Set(steps.map((s) => s.id));
   const projected: TrailStep[] = steps.map((step) => {
     const calls = activity.filter((item): item is OperationItem => item.kind !== 'text' && item.stepId === step.id);
-    const cards = nativeCalls.filter((card) => (card.data as {stepId?: string} | undefined)?.stepId === step.id);
+    const stepCards = nativeCalls.filter((card) => (card.data as {stepId?: string} | undefined)?.stepId === step.id);
+    // External-agent codex_activity already reports each tool call; only retain
+    // host-side cards alongside calls when they carry a live pending approval gate.
+    const cards = calls.length > 0 ? stepCards.filter((card) => card.status === 'pending') : stepCards;
     const substeps: TrailSubstep[] = [
       ...calls.map((call) => callSubstep(call, live)),
       ...cards.map((card) => nativeSubstep(card, live)),

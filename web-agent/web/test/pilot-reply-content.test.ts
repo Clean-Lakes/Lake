@@ -319,8 +319,12 @@ test('an adopted report keeps attachments and plan projection while stopping wor
  assert.match(planned,/plan-reference/);assert.doesNotMatch(planned,/PRIVATE_PLAN_BODY/);
 });
 
-test('leaving the live process timeline triggers animated replacement for both streaming and directly settled reports',()=>{
+test('entering or updating a live process timeline stays in place while leaving it triggers animated replacement',()=>{
+ const opening=content('再次实测服务器内存',{id:'',live:true,timeline:false});
  const process=content('阶段进展',{id:'root-1',live:true,timeline:true});
+ const updatedProcess=content('阶段进展继续',{id:'root-2',live:true,timeline:true});
+ assert.equal(changesPilotReplyContent(opening,process),false,'entering live timeline updates in place');
+ assert.equal(changesPilotReplyContent(process,updatedProcess),false,'updates inside live timeline never trigger a wipe refresh');
  const streamingConclusion=content('最终结论开始输出',{id:'conclusion-1',live:true,timeline:false});
  assert.equal(changesPilotReplyContent(process,streamingConclusion),true);
  const settledFromStream=content('最终结论开始输出。',{id:'report-1',settled:true,timeline:false});

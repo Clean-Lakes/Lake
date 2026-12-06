@@ -333,8 +333,9 @@ function Step({
   const start = long && !all ? end - VISIBLE : 0;
   const shown = subs.slice(start, end);
   const later = subs.length - end;
-  // The light counts the fold row on top as one row
-  const target = current >= start && current < end ? current - start + (long ? 1 : 0) : -1;
+  const showTopFold = long && (all || start > 0);
+  // The light counts the fold row on top only when it is rendered
+  const target = current >= start && current < end ? current - start + (showTopFold ? 1 : 0) : -1;
   const name = s.title.trim() || labels.untitled;
 
   // A step that loses its sub-steps while focused turns from a button into a plain row – focus stays on it
@@ -503,7 +504,7 @@ function Step({
           {open && target >= 0 ? <Spark index={target} geo={geo} /> : null}
           <div className="ui-atrc__subs" id={panelId} data-open={open || undefined} inert={!open || undefined}>
             <ul className="ui-atrc__sublist">
-              {long ? (
+              {showTopFold ? (
                 <li className="ui-atrc__sub ui-atrc__sub--fold">
                   <button type="button" className="ui-atrc__fold" aria-expanded={all} onClick={() => setAll((v) => !v)}>
                     <span className="ui-atrc__dot" aria-hidden="true" />

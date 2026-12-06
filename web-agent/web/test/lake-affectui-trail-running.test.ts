@@ -6,6 +6,7 @@ import {renderToStaticMarkup} from 'react-dom/server';
 import type {CodexActivityItem} from '../../shared/codex-activity';
 import type {AICard, SessionSnapshot, SuperWorkspace} from '../../shared/contracts';
 import type {SpecialistSteps} from '../../shared/specialist-steps';
+import {AgentTrail} from '../src/components/ui/agent-trail-clean';
 import {buildLakeActivityTrailSteps, buildLakeTrailSteps, LakeAgentTrail} from '../src/LakeAgentTrail';
 import {buildLakeRunningTasks, LakeRunningNow} from '../src/LakeRunningNow';
 import {SpecialistStepRecords} from '../src/SpecialistStepRecords';
@@ -284,4 +285,52 @@ test('buildLakeActivityTrailSteps and activity-fallback LakeAgentTrail project a
   assert.match(coldRecordsHtml, /class="ui-atrc lake-agent-trail"/);
   assert.match(coldRecordsHtml, /执行步骤/);
   assert.ok(!coldRecordsHtml.includes('ui-atrc__live'));
+});
+
+test('AgentTrail never renders +0 earlier when start === 0 and buildLakeTrailSteps deduplicates mirrored nativeCalls', () => {
+  const trailHtml = renderToStaticMarkup(
+    createElement(AgentTrail, {
+      inlineStyles: false,
+      labels: {earlier: '更早', more: '更多', fewer: '收起'},
+      steps: [
+        {
+          id: 'step-1',
+          title: '确认目标资源',
+          state: 'running',
+          substeps: [
+            {id: '1', title: '子步 1', state: 'done'},
+            {id: '2', title: '子步 2', state: 'done'},
+            {id: '3', title: '子步 3', state: 'running'},
+            {id: '4', title: '子步 4', state: 'done'},
+            {id: '5', title: '子步 5', state: 'done'},
+            {id: '6', title: '子步 6', state: 'done'},
+            {id: '7', title: '子步 7', state: 'done'},
+            {id: '8', title: '子步 8', state: 'done'},
+          ],
+        },
+      ],
+    }),
+  );
+  assert.match(trailHtml, /\+3 更多/);
+  assert.doesNotMatch(trailHtml, /\+0 更早/);
+
+  const progress: SpecialistSteps = {
+    taskId: 'task-dedup',
+    rootTurnId: 'root-dedup',
+    source: 'checklist',
+    steps: [{id: 's1', title: '核对资源', status: 'in_progress'}],
+  };
+  const activity: CodexActivityItem[] = [
+    {kind: 'integration', id: 'c1', text: 'list_assets', status: 'completed', at: at(0), endedAt: at(1), stepId: 's1'},
+    {kind: 'command', id: 'c2', text: 'free -m', status: 'running', at: at(2), stepId: 's1'},
+  ];
+  const nativeCalls: AICard[] = [
+    {id: 'n-dup', type: 'operation', title: 'list_assets', status: 'completed', at: at(0), data: {stepId: 's1'}},
+    {id: 'n-run', type: 'operation', title: 'inspect_host', status: 'running', at: at(2), data: {stepId: 's1'}},
+    {id: 'n-wait', type: 'operation', title: 'execute_sql', status: 'pending', at: at(3), data: {stepId: 's1'}},
+  ];
+  const deduped = buildLakeTrailSteps(progress, {activeId: 's1', activity, nativeCalls, live: true});
+  assert.equal(deduped[0]?.substeps?.length, 3);
+  assert.equal(deduped[0]?.substeps?.[2]?.id, 'n-wait');
+  assert.equal(deduped[0]?.state, 'waiting');
 });

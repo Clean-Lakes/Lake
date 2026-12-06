@@ -10,12 +10,14 @@ function presentsImmediately(previous:PilotReplyContentState|undefined,next:Pilo
  // Always play the exit/height/entry replacement animation when leaving the
  // live process timeline for the formal result (even if settled directly).
  if(previous?.timeline&&!next.timeline&&next.kind==='prose')return false;
+ if(!previous?.timeline&&next.timeline&&next.live)return true;
  return (next.settled&&!previous?.settled)||previous?.kind==='status'&&next.kind==='prose'&&(next.live||next.arrive);
 }
 
 /** Only a replacement needs a transition; received prefixes already stream smoothly. */
 export function changesPilotReplyContent(previous:PilotReplyContentState|undefined,next:PilotReplyContentState){
  if(!previous||previous.binding!==next.binding||presentsImmediately(previous,next))return false;
+ if(previous.timeline&&next.timeline)return false;
  if(previous.timeline!==next.timeline)return true;
  if(previous.kind===next.kind&&previous.text===next.text)return false;
  return previous.kind!==next.kind||previous.id!==next.id;
