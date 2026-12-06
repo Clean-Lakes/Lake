@@ -36,8 +36,8 @@ const reduced = () => typeof window !== "undefined" && window.matchMedia?.("(pre
 export function BlurCrossfade({
   id,
   children,
-  duration = 420,
-  blur = 10,
+  duration = 320,
+  blur = 5,
   morph = "height",
   as: Tag = "div",
   inlineStyles = true,
@@ -119,11 +119,11 @@ export function BlurCrossfade({
 
   useEffect(() => () => window.clearTimeout(timer.current), []);
 
-  const hasCustomVars = duration !== 420 || blur !== 10 || !!style;
+  const hasCustomVars = duration !== 320 || blur !== 5 || !!style;
   const vars = hasCustomVars
     ? ({
-        ...(duration !== 420 ? { "--ui-bx-duration": `${duration}ms` } : {}),
-        ...(blur !== 10 ? { "--ui-bx-blur": `${blur}px` } : {}),
+        ...(duration !== 320 ? { "--ui-bx-duration": `${duration}ms` } : {}),
+        ...(blur !== 5 ? { "--ui-bx-blur": `${blur}px` } : {}),
         ...style,
       } as CSSProperties)
     : undefined;
@@ -166,8 +166,8 @@ export function BlurCrossfade({
 
 const css = /* css */ `
 .ui-bx {
-  --ui-bx-duration: 420ms;
-  --ui-bx-blur: 10px;
+  --ui-bx-duration: 320ms;
+  --ui-bx-blur: 5px;
   --ui-bx-ease: cubic-bezier(0.22, 1, 0.36, 1);
   position: relative;
   display: block;
@@ -176,8 +176,9 @@ const css = /* css */ `
   display: inline-block;
   vertical-align: top;
 }
-/* Clip only while swapping, so shadows and focus rings show the rest of the time */
-.ui-bx[data-busy] { overflow: hidden; }
+/* Clip and promote only while swapping, so shadows and focus rings show the rest of the time */
+.ui-bx[data-busy] { overflow: hidden; will-change: height; }
+.ui-bx[data-busy] > .ui-bx__layer { will-change: opacity, transform, filter; }
 
 .ui-bx__layer { display: block; }
 .ui-bx--both > .ui-bx__layer { width: max-content; }
@@ -187,6 +188,7 @@ const css = /* css */ `
   left: 0;
   pointer-events: none;
 }
+.ui-bx__layer--out * { animation-play-state: paused !important; }
 .ui-bx--height > .ui-bx__layer--out,
 .ui-bx--none > .ui-bx__layer--out { right: 0; }
 /* With width morph both layers stay centered in the gliding box */

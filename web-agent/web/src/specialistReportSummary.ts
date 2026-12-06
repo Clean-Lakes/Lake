@@ -1,5 +1,5 @@
 export type SpecialistSummaryView = 'concise' | 'detailed';
-export type SpecialistDualSummary = {concise: string; detailed: string};
+export type SpecialistDualSummary = {concise: string; detailed: string; hasConclusion: boolean};
 
 type ReportBlock = {
   kind: 'heading' | 'code' | 'table' | 'list' | 'paragraph';
@@ -136,7 +136,7 @@ export function buildSpecialistDualSummary(
 
   if (options?.streaming) {
     if (opening) {
-      const lead = trimSentences(opening.text, 2, 160);
+      const lead = trimSentences(opening.text, 2, 180);
       if (lead) selected.push(lead);
     }
     if (conclusion && conclusion.text !== selected[0]) {
@@ -148,7 +148,7 @@ export function buildSpecialistDualSummary(
     }
   } else if (conclusion) {
     if (opening && opening.text !== conclusion.text) {
-      const lead = trimSentences(opening.text, 1, 140);
+      const lead = trimSentences(opening.text, 2, 180);
       if (lead && lead !== conclusion.text) selected.push(lead);
     }
     selected.push(conclusion.text);
@@ -174,5 +174,5 @@ export function buildSpecialistDualSummary(
   if (concise.length > trimmed.length * 0.78) return undefined;
   if (trimmed.length - concise.length < 50) return undefined;
 
-  return {concise, detailed: markdown};
+  return {concise, detailed: markdown, hasConclusion: !!conclusion};
 }

@@ -685,8 +685,18 @@ test('buildSpecialistDualSummary, SpecialistSummarySwitch (style 1), and live pr
 
   const streamDual = buildSpecialistDualSummary(streamingDetailedText, {streaming: true});
   assert.ok(streamDual);
+  assert.equal(streamDual.hasConclusion, true);
   assert.ok(streamDual.concise.includes('京东云服务器本次复测已完成只读内存采样') && streamDual.concise.includes('结论：内存水位稳定在 28.2%'));
   assert.doesNotMatch(streamDual.concise, /MemAvailable/);
+
+  const settledDual = buildSpecialistDualSummary(streamingDetailedText);
+  assert.ok(settledDual);
+  assert.equal(streamDual.concise, settledDual.concise, 'streaming concise text with conclusion matches settled concise text verbatim (no finish-line jump)');
+
+  const preConclusionStreaming = streamingDetailedText.replace(/\n\n结论：.*$/, '');
+  const preDual = buildSpecialistDualSummary(preConclusionStreaming, {streaming: true});
+  assert.ok(preDual);
+  assert.equal(preDual.hasConclusion, false);
 
   const concludingSnap: any = {
     ...liveSnap,
@@ -716,7 +726,30 @@ test('buildSpecialistDualSummary, SpecialistSummarySwitch (style 1), and live pr
   const concludingHtml = renderToStaticMarkup(createElement(PilotSpecialistReplyView, {row: liveRow, snapshot: concludingSnap}));
   assert.match(concludingHtml, /class="ui-seg lake-summary-switch"/);
   assert.ok(concludingHtml.includes('结论：内存水位稳定在 28.2%'));
-  assert.doesNotMatch(concludingHtml, /MemAvailable/);
+  assert.doesNotMatch(concludingHtml, /MemAvailable|lake-concise-pending/);
+
+  const preConclusionSnap: any = {
+    ...concludingSnap,
+    ai: {
+      ...concludingSnap.ai,
+      cards: [{
+        ...concludingSnap.ai.cards[0],
+        data: {
+          ...concludingSnap.ai.cards[0].data,
+          codex_activity: [
+            {kind: 'command', id: 'cmd-1', text: 'free -m', status: 'completed', at: at(2)},
+            {kind: 'text', id: 'txt-final', text: preConclusionStreaming},
+          ],
+        },
+      }],
+    },
+  };
+  const pendingHtml = renderToStaticMarkup(createElement(PilotSpecialistReplyView, {row: liveRow, snapshot: preConclusionSnap}));
+  assert.match(pendingHtml, /class="lake-concise-pending"[^>]*>正在整理详细指标并汇总结论…/);
+
+  const bxCss = readFileSync(new URL('../src/components/ui/blur-crossfade.css', import.meta.url), 'utf8');
+  assert.match(bxCss, /\.ui-bx__layer--out \*\s*\{\s*animation-play-state:\s*paused !important;\s*\}/);
+  assert.doesNotMatch(bxCss, /@keyframes lake-bx-block-in\s*\{[^}]*filter:\s*blur/);
 
   const stableVariantHtml = renderToStaticMarkup(
     createElement(PilotReplyContent, {

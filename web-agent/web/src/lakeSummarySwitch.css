@@ -54,8 +54,39 @@
 
 @media (prefers-reduced-motion: reduce) {
   .lake-live-prose-row,
-  .lake-live-prose-row[data-enter] > .lake-live-prose-row__inner {
+  .lake-live-prose-row[data-enter] > .lake-live-prose-row__inner,
+  .lake-concise-pending {
     animation: none !important;
     transition: none !important;
+  }
+  .lake-concise-pending {
+    color: var(--text-muted);
+    background: none;
+  }
+}
+
+.lake-concise-pending {
+  margin: 8px 0 0;
+  font-size: var(--font-size-process, 12px);
+  line-height: 18px;
+  background: linear-gradient(
+      90deg,
+      var(--text-muted) 0 40%,
+      color-mix(in srgb, var(--foreground) 72%, var(--text-muted)) 50%,
+      var(--text-muted) 60% 100%
+    )
+    0 0 / 240% 100%;
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+  animation: lake-concise-pending-shine 1.6s linear infinite;
+}
+
+@keyframes lake-concise-pending-shine {
+  from {
+    background-position: 100% 0;
+  }
+  to {
+    background-position: 0 0;
   }
 }

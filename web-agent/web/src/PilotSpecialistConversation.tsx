@@ -137,9 +137,11 @@ function PilotSpecialistReply({row,connected,subscribeWorkerEvents,...props}:Spe
   available={connected&&!state?.failed} visible={visible}/>;
 }
 
-function PilotReplyProse({text,active,settled,cursorAvatar,paceBursts}:{text:string;active:boolean;settled?:boolean;cursorAvatar?:LakeAvatarName;paceBursts?:boolean}){
- if(settled)return <div className="ai-card ai-message"><AssistantMarkdown>{text}</AssistantMarkdown></div>;
- return <div className="ai-card ai-message"><AssistantMarkdown reveal={active} animateInitial={false} finishPending={false} cursorAvatar={cursorAvatar} paceBursts={paceBursts}>{text}</AssistantMarkdown></div>;
+function PilotReplyProse({text,active,settled,cursorAvatar,paceBursts,pendingConclusion}:{text:string;active:boolean;settled?:boolean;cursorAvatar?:LakeAvatarName;paceBursts?:boolean;pendingConclusion?:boolean}){
+ return <div className="ai-card ai-message">
+  <AssistantMarkdown reveal={settled?false:active} animateInitial={false} finishPending={!!settled} cursorAvatar={settled?undefined:cursorAvatar} paceBursts={paceBursts}>{text}</AssistantMarkdown>
+  {pendingConclusion&&<p className="lake-concise-pending" role="status">正在整理详细指标并汇总结论…</p>}
+ </div>;
 }
 
 function OpeningStageProse({text,cursorAvatar}:{text:string;cursorAvatar?:LakeAvatarName}){
@@ -343,7 +345,8 @@ export function PilotSpecialistReplyView({
   </div>;
  }
  else if(displayedText)body=<PilotReplyProse text={displayedText} active={proseMotion} settled={!!report}
-  paceBursts={!!latestSegment} cursorAvatar={proseMotion?appearance.icon:undefined}/>;
+  paceBursts={!!latestSegment} cursorAvatar={proseMotion?appearance.icon:undefined}
+  pendingConclusion={!report&&!!dualSummary&&summaryView==='concise'&&!dualSummary.hasConclusion&&proseMotion}/>;
  else if(openingStageTitle)body=<OpeningStageProse text={openingStageTitle} cursorAvatar={proseMotion?appearance.icon:undefined}/>;
  else if(bodyStatus)body=<ReplyProcessStatus>{bodyStatus}</ReplyProcessStatus>;
  const activeDual=dualSummary??latestStageDual;
