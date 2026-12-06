@@ -58,9 +58,9 @@ test('completed calls render chronologically with public stages and concluding c
  assert.match(streamed.replace(/<[^>]*>/g,''),/已查询信息，运行了命令.*样例记录一致，未发现遗漏/s);
  state.ai!.specialistSteps={source:'checklist',taskId,rootTurnId,steps:[{id:'check',title:'核对样例',status:'completed'}]};
  const concluding=html(row,state);
- assert.match(concluding.replace(/<[^>]*>/g,''),/样例记录一致，未发现遗漏/);
- assert.equal((concluding.match(/class="specialist-reply-cursor"/g)??[]).length,1);
- assert.doesNotMatch(concluding,/codex-group-toggle|运行了命令/);
+ assert.match(concluding,/class="ui-atrc lake-agent-trail"/);
+ assert.match(concluding,/class="lake-concise-pending"[^>]*>正在整理并汇总结论…/);
+ assert.doesNotMatch(concluding,/样例记录一致，未发现遗漏|codex-group-toggle/);
  assert.deepEqual(pilotSpecialistTimeline(state.ai,taskId,rootTurnId),activity);
 });
 
@@ -82,8 +82,9 @@ test('writing preserves earlier stages while working, and checklist completion s
  assert.doesNotMatch(continuing,/已核对结果/,'a tool recorded after a reused prose ID does not resurface while writing');
  state.ai!.specialistSteps={source:'checklist',taskId,rootTurnId,steps:[{id:'check',title:'核对样例',status:'completed'}]};
  const concluding=html(row,state);
- assert.match(concluding.replace(/<[^>]*>/g,''),/样例记录一致，未发现遗漏/);
- assert.doesNotMatch(concluding,/开始核对样例|codex-group-toggle|ui-atrc lake-agent-trail|运行了命令|核对结果/);
+ assert.match(concluding,/class="ui-atrc lake-agent-trail"/);
+ assert.match(concluding,/class="lake-concise-pending"[^>]*>正在整理并汇总结论…/);
+ assert.doesNotMatch(concluding,/样例记录一致，未发现遗漏|codex-group-toggle/);
  state.ai!.specialistReplyPhase.phase='working';
  activity.push({kind:'integration',id:'verify-again',text:'verify_fixture',status:'running',at});
  assert.match(html(row,state).replace(/<[^>]*>/g,''),/正在核对结果.*开始核对样例.*样例记录一致/s,'a new real call can start the next stage');
@@ -613,14 +614,14 @@ test('completed checklist switches live stages cleanly to conclusion prose and s
  state.ai!.specialistReplyPhase={taskId,rootTurnId,phase:'writing'};
  state.ai!.specialistSteps={source:'checklist',taskId,rootTurnId,steps:[{id:'check',title:'核对主机',status:'completed'}]};
  const concluding=html(row,state);
- assert.match(concluding.replace(/<[^>]*>/g,''),/主机目前正常/);
- assert.doesNotMatch(concluding,/我先确认资源|codex-group-toggle|查找了资源|运行了命令/);
- assert.equal((concluding.match(/class="specialist-reply-cursor"/g)??[]).length,1);
+ assert.match(concluding,/class="ui-atrc lake-agent-trail"/);
+ assert.match(concluding.replace(/<[^>]*>/g,''),/我先确认资源.*正在整理并汇总结论…/s);
+ assert.doesNotMatch(concluding,/主机目前正常|codex-group-toggle/);
  const final={...report(row,rootTurnId),text:'这次检查还没完成，已暂停。\n\n主机目前正常，容器全部在线。',
   author:{...row.author,rootTurnId,durationMs:42000},codexActivity:activity};
  const settled=html({...row,finalReport:final},state);
  assert.match(settled,/aria-expanded="false".*用时 42 秒.*这次检查还没完成，已暂停.*主机目前正常，容器全部在线/s);
- assert.doesNotMatch(settled,/我先确认资源|codex-group-toggle|class="specialist-reply-cursor"/);
+ assert.doesNotMatch(settled,/我先确认资源|codex-group-toggle|class="specialist-reply-cursor"|lake-concise-pending/);
 });
 
 test('awaiting formal report retains trailing completed grey stage until the settled conclusion replaces it',()=>{

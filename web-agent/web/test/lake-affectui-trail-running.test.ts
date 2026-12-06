@@ -12,7 +12,7 @@ import {ConversationDirectory} from '../src/ConversationDirectory';
 import {buildLakeActivityTrailSteps, buildLakeTrailSteps, LakeAgentTrail} from '../src/LakeAgentTrail';
 import {buildLakeRunningTasks, LakeRunningNow} from '../src/LakeRunningNow';
 import {PilotReplyContent} from '../src/PilotReplyContent';
-import {PilotSpecialistReplyView, resolvePilotConcludingState} from '../src/PilotSpecialistConversation';
+import {isLikelyFinalReportLead, PilotSpecialistReplyView, resolvePilotConcludingState} from '../src/PilotSpecialistConversation';
 import {buildSpecialistDualSummary} from '../src/specialistReportSummary';
 import {SpecialistSummarySwitch} from '../src/SpecialistSummarySwitch';
 import {SpecialistStepRecords} from '../src/SpecialistStepRecords';
@@ -724,9 +724,9 @@ test('buildSpecialistDualSummary, SpecialistSummarySwitch (style 1), and live pr
     },
   };
   const concludingHtml = renderToStaticMarkup(createElement(PilotSpecialistReplyView, {row: liveRow, snapshot: concludingSnap}));
-  assert.match(concludingHtml, /class="ui-seg lake-summary-switch"/);
-  assert.ok(concludingHtml.includes('结论：内存水位稳定在 28.2%'));
-  assert.doesNotMatch(concludingHtml, /MemAvailable|lake-concise-pending/);
+  assert.match(concludingHtml, /class="ui-atrc lake-agent-trail"/);
+  assert.match(concludingHtml, /class="lake-concise-pending"[^>]*>正在整理并汇总结论…/);
+  assert.doesNotMatch(concludingHtml, /MemAvailable|结论：内存水位稳定|class="ui-seg lake-summary-switch"/);
 
   const preConclusionSnap: any = {
     ...concludingSnap,
@@ -745,7 +745,35 @@ test('buildSpecialistDualSummary, SpecialistSummarySwitch (style 1), and live pr
     },
   };
   const pendingHtml = renderToStaticMarkup(createElement(PilotSpecialistReplyView, {row: liveRow, snapshot: preConclusionSnap}));
-  assert.match(pendingHtml, /class="lake-concise-pending"[^>]*>正在整理详细指标并汇总结论…/);
+  assert.match(pendingHtml, /class="ui-atrc lake-agent-trail"/);
+  assert.match(pendingHtml, /class="lake-concise-pending"[^>]*>正在整理并汇总结论…/);
+  assert.doesNotMatch(pendingHtml, /MemAvailable|京东云服务器本次复测已完成只读内存采样/);
+
+  // Text-only specialist without timeline still defaults to concise while live streaming.
+  const textOnlySnap: any = {
+    ...liveSnap,
+    ai: {
+      ...liveSnap.ai,
+      specialistSteps: undefined,
+      cards: [{
+        id: 'run',
+        type: 'operation',
+        status: 'running',
+        at: at(1),
+        data: {
+          source: 'external_agent',
+          external_agent: 'claude-code',
+          external_run_id: 'run',
+          taskId: 't-live',
+          root_turn_id: 'root-live',
+          codex_activity: [{kind: 'text', id: 'txt-only', text: preConclusionStreaming}],
+        },
+      }],
+    },
+  };
+  const textOnlyPendingHtml = renderToStaticMarkup(createElement(PilotSpecialistReplyView, {row: liveRow, snapshot: textOnlySnap}));
+  assert.match(textOnlyPendingHtml, /class="ui-seg lake-summary-switch"/);
+  assert.match(textOnlyPendingHtml, /class="lake-concise-pending"[^>]*>正在整理详细指标并汇总结论…/);
 
   const bxCss = readFileSync(new URL('../src/components/ui/blur-crossfade.css', import.meta.url), 'utf8');
   assert.match(bxCss, /\.ui-bx__layer--out \*\s*\{\s*animation-play-state:\s*paused !important;\s*\}/);
@@ -882,11 +910,55 @@ test('Bug 1 & Bug 2 regressions: streaming structured conclusions promote withou
       }],
     },
   };
-  const promotedHtml = renderToStaticMarkup(createElement(PilotSpecialistReplyView, {row: openingRow, snapshot: incompleteChecklistConcludingSnap}));
-  assert.doesNotMatch(promotedHtml, /ui-atrc lake-agent-trail/);
-  assert.match(promotedHtml, /class="ui-seg lake-summary-switch"/);
-  assert.ok(promotedHtml.includes('结论：内存水位稳定在 28.2%'));
-  assert.doesNotMatch(promotedHtml, /MemAvailable/);
+  // Before finalReport arrives, incomplete checklist keeps AgentTrail + shimmer without leaking black conclusion prose or premature switch.
+  const duringConclusionHtml = renderToStaticMarkup(createElement(PilotSpecialistReplyView, {row: openingRow, snapshot: incompleteChecklistConcludingSnap}));
+  assert.match(duringConclusionHtml, /class="ui-atrc lake-agent-trail"/);
+  assert.match(duringConclusionHtml, /class="lake-concise-pending"[^>]*>正在整理并汇总结论…/);
+  assert.doesNotMatch(duringConclusionHtml, /class="ui-seg lake-summary-switch"|结论：内存水位稳定|MemAvailable/);
+
+  // Short report lead ("观测时间：...") while streaming also suppresses premature black prose until finalReport settles.
+  const shortLeadSnap: any = {
+    ...incompleteChecklistConcludingSnap,
+    ai: {
+      ...incompleteChecklistConcludingSnap.ai,
+      cards: [{
+        ...trailSnap.ai.cards[0],
+        data: {
+          ...trailSnap.ai.cards[0].data,
+          codex_activity: [
+            {kind: 'command', id: 'cmd-1', text: 'free -m', status: 'completed', at: at(2)},
+            {kind: 'text', id: 'txt-lead', text: '观测时间：2026-12-07 01:12:36 CST，目标 jdy-4c8g-host。'},
+          ],
+        },
+      }],
+    },
+  };
+  const shortLeadHtml = renderToStaticMarkup(createElement(PilotSpecialistReplyView, {row: openingRow, snapshot: shortLeadSnap}));
+  assert.match(shortLeadHtml, /class="ui-atrc lake-agent-trail"/);
+  assert.match(shortLeadHtml, /class="lake-concise-pending"[^>]*>正在整理并汇总结论…/);
+  assert.doesNotMatch(shortLeadHtml, /观测时间：2026-12-07|class="ui-seg lake-summary-switch"/);
+
+  // Settled finalReport transitions cleanly to dual-view concise summary + switch + duration in one step.
+  const settledReport: any = {
+    id: 'report-bugfix',
+    sessionId: 'pilot-1',
+    role: 'assistant',
+    text: structuredStreamingText,
+    createdAt: at(30),
+    replyToMessageId: 'u-bugfix',
+    author: {...openingRow.author, rootTurnId: 'root-bugfix', durationMs: 18000},
+    codexActivity: incompleteChecklistConcludingSnap.ai.cards[0].data.codex_activity,
+  };
+  const settledHtml = renderToStaticMarkup(createElement(PilotSpecialistReplyView, {row: {...openingRow, finalReport: settledReport}, snapshot: incompleteChecklistConcludingSnap}));
+  assert.doesNotMatch(settledHtml, /ui-atrc lake-agent-trail|lake-concise-pending/);
+  assert.match(settledHtml, /用时 18 秒.*class="ui-seg lake-summary-switch"/s);
+  assert.ok(settledHtml.includes('结论：内存水位稳定在 28.2%'));
+  assert.doesNotMatch(settledHtml, /MemAvailable/);
+
+  assert.equal(isLikelyFinalReportLead('观测时间：2026-12-07 01:12:36 CST'), true);
+  assert.equal(isLikelyFinalReportLead('结论：可用内存 2.09 GiB'), true);
+  assert.equal(isLikelyFinalReportLead('## 复测结果'), true);
+  assert.equal(isLikelyFinalReportLead('我先确认目标资源，再采样。'), false);
 
   // Bug 1 trailing tool guard: if a tool runs AFTER the long prose segment, AgentTrail remains and no summary switch is shown
   const trailingToolSnap: any = {

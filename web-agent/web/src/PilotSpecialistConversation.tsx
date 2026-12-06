@@ -196,8 +196,14 @@ function LiveTrailSlot({enter,children}:{enter:boolean;children:ReactNode}){
  return <div ref={slotRef} className="lake-live-trail-slot" data-enter={enter||undefined}><div className="lake-live-trail-slot__inner">{children}</div></div>;
 }
 
+const FINAL_REPORT_LEAD_RE=/^(?:#{1,4}\s+\S|\*\*|(?:观测时间|复测时间|实测时间|检查时间|巡检时间|排查时间|最终结论|综合结论|核心结论|结论|总结|小结|概况|排查结果|核对结果|复测结果|结果|处理建议|处置建议)[：:])/u;
+
+export function isLikelyFinalReportLead(text:string):boolean{
+ return FINAL_REPORT_LEAD_RE.test(text.trimStart());
+}
+
 export function resolvePilotConcludingState({
- report,failure,planState,checklistComplete,writing,awaitingReport,hasLatestSegment,hasProse,hasTrailingTool,hasStreamingDual,previouslyConcluded,
+ report,failure,planState,checklistComplete,writing,awaitingReport,hasLatestSegment,hasProse,hasTrailingTool,hasStreamingDual,isFinalReportLead=false,previouslyConcluded,
 }:{
  report:boolean;
  failure:boolean;
@@ -209,13 +215,14 @@ export function resolvePilotConcludingState({
  hasProse:boolean;
  hasTrailingTool:boolean;
  hasStreamingDual:boolean;
+ isFinalReportLead?:boolean;
  previouslyConcluded:boolean;
 }):boolean{
  if(report||failure||planState)return false;
  if(checklistComplete&&writing&&hasLatestSegment)return true;
  if(hasTrailingTool)return false;
  if(checklistComplete&&awaitingReport&&hasProse)return true;
- if(hasStreamingDual&&hasLatestSegment)return true;
+ if(hasLatestSegment&&(hasStreamingDual||isFinalReportLead))return true;
  if(previouslyConcluded&&hasProse)return true;
  return false;
 }
@@ -276,6 +283,7 @@ export function PilotSpecialistReplyView({
  const summaryView:SpecialistSummaryView=summaryViewState.binding===binding?summaryViewState.view:'concise';
  const initialProseIdsRef=useRef<{binding:string;ids:Set<string>}|null>(null);
  const initialTrailRef=useRef<{binding:string;hadTrail:boolean}|null>(null);
+ const initialConcludingRef=useRef<{binding:string;wasConcluding:boolean}|null>(null);
  const concludedRef=useRef<{binding:string;root?:string}|null>(null);
  const moving=working||!!report&&available&&presented!==report.id&&workedBinding.current===binding;
  const reportEntry=report?conversationPlanEntry({id:report.id,at:report.createdAt,message:report},{planMode:snapshot?.conversationMode==='plan',live:false,currentPlanId:snapshot?.ai?.proposedPlan?.id}):undefined;
@@ -302,9 +310,11 @@ export function PilotSpecialistReplyView({
  const checklistComplete=!!progress?.steps.length&&progress.steps.every(step=>step.status==='completed');
  const stageEnd=latestSegment?transcript.lastIndexOf(latestSegment):-1;
  const hasTrailingTool=stageEnd>=0&&transcript.slice(stageEnd+1).some(item=>item.kind!=='text'&&item.kind!=='task');
+ const latestSegmentText=latestSegment?specialistInterimText(latestSegment.text):'';
  const latestStreamingDual=!report&&!failure&&!planState&&!hasTrailingTool&&!!latestSegment
-  ?buildSpecialistDualSummary(specialistInterimText(latestSegment.text),{streaming:true})
+  ?buildSpecialistDualSummary(latestSegmentText,{streaming:true})
   :undefined;
+ const isFinalReportLead=!report&&!failure&&!planState&&!hasTrailingTool&&!!latestSegment&&isLikelyFinalReportLead(latestSegmentText);
  const previouslyConcluded=!!concludedRef.current&&concludedRef.current.binding===binding&&concludedRef.current.root===root;
  const concluding=resolvePilotConcludingState({
   report:!!report,
@@ -317,8 +327,12 @@ export function PilotSpecialistReplyView({
   hasProse:!!prose,
   hasTrailingTool,
   hasStreamingDual:!!latestStreamingDual,
+  isFinalReportLead,
   previouslyConcluded,
  });
+ if(!initialConcludingRef.current||initialConcludingRef.current.binding!==binding){
+  initialConcludingRef.current={binding,wasConcluding:concluding};
+ }
  useLayoutEffect(()=>{
   if(concluding)concludedRef.current={binding,root};
   else if(hasTrailingTool||(concludedRef.current&&(concludedRef.current.binding!==binding||concludedRef.current.root!==root))){
@@ -326,8 +340,9 @@ export function PilotSpecialistReplyView({
   }
  },[concluding,hasTrailingTool,binding,root]);
  const timelineItems=transcript.filter(item=>item.kind!=='task'&&(item.kind!=='text'||!!item.text.trim()));
- const showTimeline=!report&&!failure&&!planState&&!concluding&&timelineItems.length>0&&(!!latestSegment||!prose);
- const dualSummary=planState||failure?undefined
+ const hasTimelineWork=!!progress?.steps.length||transcript.some(item=>item.kind!=='text'&&item.kind!=='task');
+ const showTimeline=!report&&!failure&&!planState&&timelineItems.length>0&&(!!latestSegment||!prose)&&(hasTimelineWork||!concluding);
+ const dualSummary=planState||failure||showTimeline?undefined
   :report?buildSpecialistDualSummary(text)
   :concluding?(latestStreamingDual??buildSpecialistDualSummary(text,{streaming:true}))
   :undefined;
@@ -391,8 +406,9 @@ export function PilotSpecialistReplyView({
  else if(showTimeline){
   const proseStages=stages.filter((item):item is Extract<CodexActivityItem,{kind:'text'}>=>item.kind==='text'&&!!item.text.trim());
   const latestProseStage=proseStages.at(-1);
+  const visibleProseStages=concluding&&latestProseStage?proseStages.filter(item=>item!==latestProseStage):proseStages;
   if(!initialProseIdsRef.current||initialProseIdsRef.current.binding!==binding){
-   initialProseIdsRef.current={binding,ids:new Set(proseStages.map(item=>item.id))};
+   initialProseIdsRef.current={binding,ids:new Set(visibleProseStages.map(item=>item.id))};
   }
   const trailTitle=!showOpeningStage?(row.worker.task.title.trim()||undefined):undefined;
   body=<div className="ai-card ai-message">
@@ -408,12 +424,13 @@ export function PilotSpecialistReplyView({
     includeUnassigned
     defaultCollapseSubsteps={!hasChecklist}
    /></LiveTrailSlot>}
-   {proseStages.map(item=>{
-    const current=item===latestProseStage;
+   {visibleProseStages.map(item=>{
+    const current=!concluding&&item===latestProseStage;
     const isNewStage=!initialProseIdsRef.current!.ids.has(item.id);
     return <LiveProseStageRow key={item.id} enter={isNewStage}><AssistantMarkdown reveal={proseMotion&&current} animateInitial={false} finishPending={false} paceBursts cursorAvatar={proseMotion&&current&&!showOpeningStage?appearance.icon:undefined}>{item.text}</AssistantMarkdown></LiveProseStageRow>;
    })}
-   {!proseStages.length&&!showOpeningStage&&proseMotion&&<SpecialistReplyCursor avatar={appearance.icon}/>}
+   {concluding&&<LiveProseStageRow key="concluding-pending" enter={!initialConcludingRef.current.wasConcluding}><p className="lake-concise-pending" role="status">正在整理并汇总结论…</p></LiveProseStageRow>}
+   {!visibleProseStages.length&&!concluding&&!showOpeningStage&&proseMotion&&<SpecialistReplyCursor avatar={appearance.icon}/>}
   </div>;
  }
  else if(displayedText)body=<PilotReplyProse text={displayedText} active={proseMotion} settled={!!report}
