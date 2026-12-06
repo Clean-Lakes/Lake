@@ -16,14 +16,14 @@ import {conversationPlanEntry} from './planConversation';
 import {PlanReference,planMarkdown} from './PlanMode';
 import {MessageAttachments} from './MessageAttachments';
 import {SpecialistReplyFlow} from './SpecialistReplyFlow';
-import {CodexActivity} from './CodexActivity';
+import {LakeAgentTrail} from './LakeAgentTrail';
 import {quietCoordination} from './coordinationActivity';
 import {executionCard,nativeControlCard} from './workerExecutionModel';
 import {LakeAIAnswer} from './LakeAIAnswer';
 import {turnStatus} from './turnStatus';
 import {useSpecialistAppearance} from './SuperRoleAvatar';
 import {PilotReplyContent,type PilotReplyContentState} from './PilotReplyContent';
-import {SpecialistReplyCursorTail,specialistInterimText} from './SpecialistReplyCursor';
+import {SpecialistReplyCursor,SpecialistReplyCursorTail,specialistInterimText} from './SpecialistReplyCursor';
 import {useReplyWaitingMotion} from './replyWaitingMotion';
 import {isPreparationLabel,pilotWorkerFailure} from './superPilotActivity';
 import type {LakeAvatarName} from './lakeAvatarCatalog';
@@ -275,11 +275,29 @@ export function PilotSpecialistReplyView({
  if(planState)body=<PlanReference state={planState}/>;
  else if(showTimeline){
   const stages=pilotSpecialistTimelineStages({transcript,writing,awaitingReport,stageEnd});
+  const hasToolStages=stages.some(item=>item.kind!=='text'&&item.kind!=='task');
+  const hasChecklist=!!progress?.steps.length;
+  const proseStages=stages.filter((item):item is Extract<CodexActivityItem,{kind:'text'}>=>item.kind==='text'&&!!item.text.trim());
+  const latestProseStage=proseStages.at(-1);
+  const trailTitle=!showOpeningStage?(row.worker.task.title.trim()||undefined):undefined;
   body=<div className="ai-card ai-message">
    {showOpeningStage&&<OpeningStageProse text={openingStageTitle} cursorAvatar={proseMotion?appearance.icon:undefined}/>}
-   <CodexActivity items={stages} live={proseMotion}
-    animateInitial={!!livePacket||observed} animateOperations={statusMotion} stageSummary
-    cursorAvatar={proseMotion&&!showOpeningStage?appearance.icon:undefined}/>
+   {(hasChecklist||hasToolStages)&&<LakeAgentTrail
+    title={trailTitle}
+    progress={hasChecklist?progress:undefined}
+    activeId={activeStep?.id}
+    activity={stages}
+    nativeCalls={nativeCalls}
+    live={proseMotion}
+    fallbackToActivity
+    includeUnassigned
+    defaultCollapseSubsteps={!hasChecklist}
+   />}
+   {proseStages.map(item=>{
+    const current=item===latestProseStage;
+    return <AssistantMarkdown key={item.id} reveal={proseMotion&&current} animateInitial={current&&(!!livePacket||observed)} finishPending={false} paceBursts cursorAvatar={proseMotion&&current&&!showOpeningStage?appearance.icon:undefined}>{item.text}</AssistantMarkdown>;
+   })}
+   {!proseStages.length&&!showOpeningStage&&proseMotion&&<SpecialistReplyCursor avatar={appearance.icon}/>}
   </div>;
  }
  else if(text)body=<PilotReplyProse text={text} active={proseMotion} finishPending={!!report} animateInitial={livePacket||!!latestSegment&&observed}

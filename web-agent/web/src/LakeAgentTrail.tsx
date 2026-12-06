@@ -1,5 +1,6 @@
+import {useState} from 'react';
 import {toolLabels} from './activity';
-import {callSubstepLabel} from './CodexActivity';
+import {callSubstepLabel, completedStageSummary, runningStageLabel} from './CodexActivity';
 import {AgentTrail, formatDuration, type AgentTrailLabels, type TrailStep, type TrailStepState, type TrailSubstep, type TrailSubstepState} from './components/ui/agent-trail-clean';
 import type {CodexActivityItem} from '../../shared/codex-activity';
 import type {AICard} from '../../shared/contracts';
@@ -89,6 +90,61 @@ function nativeSubstep(card: AICard, live: boolean): TrailSubstep {
   };
 }
 
+function activityOperationGroups(activity: readonly CodexActivityItem[]): OperationItem[][] {
+  const groups: OperationItem[][] = [];
+  let inCallGroup = false;
+  for (const item of activity) {
+    if (item.kind === 'text' || item.kind === 'task') {
+      inCallGroup = false;
+      continue;
+    }
+    if (inCallGroup && groups.length > 0) {
+      groups.at(-1)!.push(item);
+    } else {
+      groups.push([item]);
+      inCallGroup = true;
+    }
+  }
+  return groups;
+}
+
+/** Projects chronological Codex/tool activity into compact affectUI AgentTrail steps. */
+export function buildLakeActivityTrailSteps(
+  activity: readonly CodexActivityItem[],
+  {live = false}: {live?: boolean} = {},
+): TrailStep[] {
+  const groups = activityOperationGroups(activity);
+  if (!groups.length) return [];
+
+  return groups.map((group) => {
+    const runningCall = live ? group.filter((c) => c.status === 'running').at(-1) : undefined;
+    const hasWaiting = live && !runningCall && group.some((c) => c.status === 'unknown');
+    const featured = runningCall ?? group.at(-1)!;
+    const title = runningCall ? runningStageLabel(featured) : completedStageSummary(group);
+    const state: TrailStepState = runningCall
+      ? 'running'
+      : hasWaiting
+        ? 'waiting'
+        : !live && group.every((c) => c.status === 'failed')
+          ? 'failed'
+          : 'done';
+    const starts = group.map((c) => parseTimestampMs(c.at)).filter((ms): ms is number => ms !== undefined);
+    const startedAt = state === 'running' && starts.length ? Math.min(...starts) : undefined;
+    const duration = state === 'done' ? stepDurationMs(group, []) : undefined;
+    const substeps = group.map((c) => callSubstep(c, live));
+    return {
+      id: group[0]!.id,
+      title,
+      state,
+      ...(hasWaiting ? {gate: true} : {}),
+      ...(state === 'running' ? {status: '执行中'} : {}),
+      ...(startedAt !== undefined ? {startedAt} : {}),
+      ...(duration !== undefined ? {duration} : {}),
+      substeps,
+    };
+  });
+}
+
 /** Projects Lake specialist steps and their linked activity/cards into affectUI AgentTrail steps. */
 export function buildLakeTrailSteps(
   progress: SpecialistSteps | undefined,
@@ -97,17 +153,20 @@ export function buildLakeTrailSteps(
     activity = [],
     nativeCalls = [],
     live = false,
+    includeUnassigned = false,
   }: {
     activeId?: string;
     activity?: readonly CodexActivityItem[];
     nativeCalls?: readonly AICard[];
     live?: boolean;
+    includeUnassigned?: boolean;
   } = {},
 ): TrailStep[] {
   const steps = progress?.steps ?? [];
   if (!steps.length) return [];
 
-  return steps.map((step) => {
+  const stepIds = new Set(steps.map((s) => s.id));
+  const projected: TrailStep[] = steps.map((step) => {
     const calls = activity.filter((item): item is OperationItem => item.kind !== 'text' && item.stepId === step.id);
     const cards = nativeCalls.filter((card) => (card.data as {stepId?: string} | undefined)?.stepId === step.id);
     const substeps: TrailSubstep[] = [
@@ -158,26 +217,52 @@ export function buildLakeTrailSteps(
       ...(substeps.length ? {substeps} : {}),
     };
   });
+
+  if (includeUnassigned) {
+    const unassignedOps = activity.filter((item) => item.kind !== 'text' && item.kind !== 'task' && (!item.stepId || !stepIds.has(item.stepId)));
+    if (unassignedOps.length) {
+      projected.push(...buildLakeActivityTrailSteps(unassignedOps, {live}));
+    }
+  }
+
+  return projected;
 }
 
 export function LakeAgentTrail({
+  title,
   progress,
   activeId,
   activity,
   nativeCalls,
   live = false,
+  fallbackToActivity = false,
+  includeUnassigned = false,
+  defaultCollapseSubsteps = false,
 }: {
+  title?: string;
   progress?: SpecialistSteps;
   activeId?: string;
   activity?: readonly CodexActivityItem[];
   nativeCalls?: readonly AICard[];
   live?: boolean;
+  fallbackToActivity?: boolean;
+  includeUnassigned?: boolean;
+  defaultCollapseSubsteps?: boolean;
 }) {
-  const steps = buildLakeTrailSteps(progress, {activeId, activity, nativeCalls, live});
+  const [expanded, setExpanded] = useState<string[]>([]);
+  const steps = progress?.steps.length
+    ? buildLakeTrailSteps(progress, {activeId, activity, nativeCalls, live, includeUnassigned})
+    : fallbackToActivity
+      ? buildLakeActivityTrailSteps(activity ?? [], {live})
+      : [];
+  if (!steps.length) return null;
   return (
     <AgentTrail
       className="lake-agent-trail"
+      title={title}
       steps={steps}
+      expanded={defaultCollapseSubsteps ? expanded : undefined}
+      onExpandedChange={defaultCollapseSubsteps ? setExpanded : undefined}
       labels={lakeTrailLabels}
       inlineStyles={false}
     />

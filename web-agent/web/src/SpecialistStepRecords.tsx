@@ -10,14 +10,21 @@ export function SpecialistStepRecords({progress,activeId,activity,nativeCalls=[]
 }){
  const steps=progress?.steps??[];
  const stepIds=new Set(steps.map(step=>step.id));
- const other=chronological?[]:activity.filter(item=>item.kind==='text'
+ const hasOperations=activity.some(item=>item.kind!=='text'&&item.kind!=='task');
+ const showActivityTrail=steps.length===0&&hasOperations;
+ const showTrail=steps.length>0||showActivityTrail;
+ const other=chronological||showActivityTrail?[]:activity.filter(item=>item.kind==='text'
   ?!!item.text.trim()&&item.text.trim()!==reportText?.trim()
   :!item.stepId||!stepIds.has(item.stepId));
  return <>
-  {chronological&&<CodexActivity items={activity} reportText={reportText} stageSummary/>}
+  {chronological&&!showTrail&&<CodexActivity items={activity} reportText={reportText} stageSummary/>}
   {steps.length>0&&<section className="specialist-step-records" aria-label="任务步骤">
    <div className="specialist-step-heading">任务步骤</div>
    <LakeAgentTrail progress={progress} activeId={activeId} activity={activity} nativeCalls={nativeCalls} live={live}/>
+  </section>}
+  {showActivityTrail&&<section className="specialist-step-records" aria-label="任务步骤">
+   <div className="specialist-step-heading">执行步骤</div>
+   <LakeAgentTrail activity={activity} nativeCalls={nativeCalls} live={live} fallbackToActivity defaultCollapseSubsteps/>
   </section>}
   {other.length>0&&(steps.length>0
    ?<details className="reply-coordination-records"><DisclosureSummary>其他执行记录</DisclosureSummary><CodexActivity items={other} reportText={reportText}/></details>

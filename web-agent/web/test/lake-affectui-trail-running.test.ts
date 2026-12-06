@@ -6,7 +6,7 @@ import {renderToStaticMarkup} from 'react-dom/server';
 import type {CodexActivityItem} from '../../shared/codex-activity';
 import type {AICard, SessionSnapshot, SuperWorkspace} from '../../shared/contracts';
 import type {SpecialistSteps} from '../../shared/specialist-steps';
-import {buildLakeTrailSteps, LakeAgentTrail} from '../src/LakeAgentTrail';
+import {buildLakeActivityTrailSteps, buildLakeTrailSteps, LakeAgentTrail} from '../src/LakeAgentTrail';
 import {buildLakeRunningTasks, LakeRunningNow} from '../src/LakeRunningNow';
 import {SpecialistStepRecords} from '../src/SpecialistStepRecords';
 
@@ -242,4 +242,46 @@ test('buildLakeRunningTasks and LakeRunningNow map project workers accurately wi
 
   const layoutJs = readFileSync(new URL('../src/workbenchLayout.js', import.meta.url), 'utf8');
   assert.match(layoutJs, /\.conversation-directory-trigger,\s*\.ui-rnc__trigger\b/);
+});
+
+test('buildLakeActivityTrailSteps and activity-fallback LakeAgentTrail project ad-hoc runs safely', () => {
+  const activity: CodexActivityItem[] = [
+    {kind: 'read', id: 'op1', text: '/etc/secret/hosts.conf', status: 'completed', at: at(0), endedAt: at(2)},
+    {kind: 'integration', id: 'op2', text: 'get_metrics', status: 'completed', at: at(2), endedAt: at(5)},
+    {kind: 'text', id: 'prose1', text: '正在采集中。'},
+    {kind: 'command', id: 'op3', text: 'vmstat 1 3', status: 'running', at: at(6)},
+  ];
+
+  const liveSteps = buildLakeActivityTrailSteps(activity, {live: true});
+  assert.equal(liveSteps.length, 2);
+  assert.equal(liveSteps[0]?.title, '读取了文件，已查询信息');
+  assert.equal(liveSteps[0]?.state, 'done');
+  assert.equal(liveSteps[0]?.duration, 5000);
+  assert.equal(liveSteps[0]?.substeps?.length, 2);
+  assert.equal(liveSteps[1]?.title, '正在运行 vmstat 1 3');
+  assert.equal(liveSteps[1]?.state, 'running');
+  assert.equal(liveSteps[1]?.substeps?.[0]?.title, '正在运行 vmstat 1 3');
+
+  const liveHtml = renderToStaticMarkup(
+    createElement(LakeAgentTrail, {
+      title: '京东云服务器内存复测',
+      activity,
+      live: true,
+      fallbackToActivity: true,
+      defaultCollapseSubsteps: true,
+    }),
+  );
+  assert.match(liveHtml, /class="ui-atrc lake-agent-trail"/);
+  assert.ok(liveHtml.includes('京东云服务器内存复测'));
+  assert.ok(liveHtml.includes('读取了文件，已查询信息') && liveHtml.includes('5s'));
+  assert.ok(liveHtml.includes('正在运行 vmstat 1 3'));
+  assert.match(liveHtml, /aria-expanded="false"/);
+  assert.doesNotMatch(liveHtml, /hosts\.conf|get_metrics/);
+
+  const coldRecordsHtml = renderToStaticMarkup(
+    createElement(SpecialistStepRecords, {activity, live: false, chronological: true}),
+  );
+  assert.match(coldRecordsHtml, /class="ui-atrc lake-agent-trail"/);
+  assert.match(coldRecordsHtml, /执行步骤/);
+  assert.ok(!coldRecordsHtml.includes('ui-atrc__live'));
 });

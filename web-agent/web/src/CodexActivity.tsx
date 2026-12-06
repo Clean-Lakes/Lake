@@ -54,7 +54,7 @@ function liveCallLabel(call:Call){
 
 export function callSubstepLabel(call: Call, live: boolean): string {
   if (call.status === 'completed') return completedCallPhrase(call);
-  return live ? liveCallLabel(call) : completedCallPhrase(call);
+  return live && call.status === 'running' ? runningStageLabel(call) : completedCallPhrase(call);
 }
 
 function groupLabel(calls:Call[],live:boolean){
@@ -89,7 +89,7 @@ function externalIntegrationName(raw:string){
     ??/^([A-Za-z0-9_.-]+)\s+\/\s+/.exec(raw)?.[1];
 }
 
-function completedCallPhrase(call:Call):string{
+export function completedCallPhrase(call:Call):string{
   if(call.kind==='command')return '运行了命令';
   if(call.kind==='read')return '读取了文件';
   if(call.kind==='edit')return '编辑了文件';
@@ -106,7 +106,7 @@ function completedCallPhrase(call:Call):string{
   return `已${actionFor(call).stage}`;
 }
 
-function completedStageSummary(calls:Call[]):string{
+export function completedStageSummary(calls:Call[]):string{
   const phrases:string[]=[];
   for(const call of calls){
     const phrase=completedCallPhrase(call);
@@ -127,7 +127,7 @@ function completedStageSummary(calls:Call[]):string{
   return text||'运行了命令';
 }
 
-function runningStageLabel(call:Call):string{
+export function runningStageLabel(call:Call):string{
   if(call.kind==='command'){
     const cmd=call.text.trim().split(/\r?\n/,1)[0]?.trim()??'';
     if(cmd&&!['内容已隐藏','运行命令','Bash','shell','terminal_execute_command'].includes(cmd))return `正在运行 ${cmd}`;
