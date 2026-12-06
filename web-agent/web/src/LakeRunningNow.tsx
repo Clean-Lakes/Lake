@@ -26,7 +26,7 @@ export const lakeRunningNowLabels: Partial<RunningNowLabels> = {
   idle: '暂无运行任务',
 };
 
-const finishedTaskStates = new Set<SuperWorker['task']['state']>(['completed', 'failed', 'cancelled']);
+const inactiveTaskStates = new Set<SuperWorker['task']['state']>(['completed', 'failed', 'cancelled', 'paused']);
 
 const fallbackPhaseLabels: Record<NonNullable<SuperWorker['activity']>['phase'], string> = {
   waiting_approval: '等待确认',
@@ -52,10 +52,6 @@ function workerStepCounts(worker: SuperWorker, workerSnapshots?: ReadonlyMap<str
 
 function workerStepSummary(worker: SuperWorker): string {
   const activity = worker.activity;
-  if (worker.task.state === 'paused') {
-    const raw = activity?.label?.trim();
-    return raw && raw !== '准备处理' ? `${worker.roleName} · ${raw}` : worker.roleName;
-  }
   if (!activity) return worker.roleName;
   if (activity.phase === 'waiting_input') return `${worker.roleName} · 等待你补充信息`;
   if (activity.phase === 'waiting_approval') return `${worker.roleName} · ${activity.label?.trim() || '等待操作授权'}`;
@@ -64,7 +60,7 @@ function workerStepSummary(worker: SuperWorker): string {
   return `${worker.roleName} · ${detail}`;
 }
 
-/** Projects active/waiting/paused project workers into affectUI RunningNow items. */
+/** Projects active/waiting project workers into affectUI RunningNow items (excluding historical paused tasks). */
 export function buildLakeRunningTasks(
   workspace: SuperWorkspace | null | undefined,
   {
@@ -81,16 +77,13 @@ export function buildLakeRunningTasks(
     if (worker.assignmentState === 'archived' || worker.assignmentState === 'stopped') return false;
     if (worker.task.sessionId !== worker.sessionId) return false;
     if (projectId && worker.task.projectId && worker.task.projectId !== projectId) return false;
-    if (worker.task.state === 'paused') return true;
-    return !!worker.activity && !finishedTaskStates.has(worker.task.state);
+    return !!worker.activity && !inactiveTaskStates.has(worker.task.state);
   });
 
   return workers.map((worker) => {
-    const state: RunningTaskState = worker.task.state === 'paused'
-      ? 'paused'
-      : worker.activity && ['waiting_approval', 'waiting_input'].includes(worker.activity.phase)
-        ? 'needs-you'
-        : 'running';
+    const state: RunningTaskState = worker.activity && ['waiting_approval', 'waiting_input'].includes(worker.activity.phase)
+      ? 'needs-you'
+      : 'running';
     const {done, total} = workerStepCounts(worker, workerSnapshots);
     return {
       id: worker.id,

@@ -29,6 +29,9 @@
 
 .ui-rnc.lake-running-now .ui-rnc__trigger,
 .conversation-directory-trigger.is-running-now.ui-rnc.lake-running-now {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
   height: 28px;
   min-height: 28px;
   gap: 8px;
@@ -88,7 +91,12 @@
 }
 
 .ui-rnc.lake-running-now .ui-rnc__row {
+  min-width: 0;
   padding-right: 4px;
+}
+
+.ui-rnc.lake-running-now .ui-rnc__text {
+  grid-template-columns: minmax(0, 1fr);
 }
 
 .ui-rnc.lake-running-now .ui-rnc__label,

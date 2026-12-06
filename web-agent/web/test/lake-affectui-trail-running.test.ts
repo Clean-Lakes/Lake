@@ -218,7 +218,6 @@ test('buildLakeRunningTasks and LakeRunningNow map project workers accurately wi
   assert.deepEqual(tasks, [
     {id: 'w-run', title: '京东云服务器内存复测', step: '服务器运维排查专员 · 采集主机内存指标', done: 2, total: 4, state: 'running'},
     {id: 'w-wait', title: 'PostgreSQL 探针修复', step: '数据库专员 · 等待重载 pg_hba.conf', done: 0, total: 0, state: 'needs-you'},
-    {id: 'w-paused', title: '集群节点巡检', step: 'K8s 巡检专员', done: 0, total: 0, state: 'paused'},
   ]);
 
   const html = renderToStaticMarkup(
@@ -244,6 +243,10 @@ test('buildLakeRunningTasks and LakeRunningNow map project workers accurately wi
 
   const layoutJs = readFileSync(new URL('../src/workbenchLayout.js', import.meta.url), 'utf8');
   assert.match(layoutJs, /\.conversation-directory-trigger,\s*\.ui-rnc__trigger\b/);
+
+  const runningNowCss = readFileSync(new URL('../src/lakeRunningNow.css', import.meta.url), 'utf8');
+  assert.match(runningNowCss, /\.conversation-directory-trigger\.is-running-now\.ui-rnc\.lake-running-now\s*\{[^}]*display:\s*inline-flex;/);
+  assert.match(runningNowCss, /\.ui-rnc\.lake-running-now \.ui-rnc__text\s*\{[^}]*grid-template-columns:\s*minmax\(0,\s*1fr\);/);
 });
 
 test('buildLakeActivityTrailSteps and activity-fallback LakeAgentTrail project ad-hoc runs safely', () => {
@@ -408,7 +411,7 @@ test('ConversationDirectory merges Running Now and Directory into a single top-r
       ],
       onJump() {},
       onLatest() {},
-      runningNow: {workspace: {...pausedWorkspace, workers: []}, projectId: 'proj-merge'},
+      runningNow: {workspace: {...pausedWorkspace, workers: [pausedWorkspace.workers[1]!]}, projectId: 'proj-merge'},
     }),
   );
   assert.equal((idleMergedHtml.match(/<button\b/g) ?? []).length, 1);
