@@ -1,6 +1,7 @@
 // components/ui/running-now-clean.tsx
 "use client";
 
+import type * as React from "react";
 import { useEffect, useId, useLayoutEffect, useRef, useState, type CSSProperties, type FocusEvent, type KeyboardEvent, type ReactNode } from "react";
 
 /*
@@ -105,6 +106,98 @@ const progressColor = (t: RunningTask, value: number) =>
 
 /* ---------- Component ---------- */
 
+export function resolveRunningNowLabels(labelsProp?: Partial<RunningNowLabels>): RunningNowLabels {
+  // A custom needsYou without its singular is used for one task too, so the words never mix
+  return { ...defaults, ...(labelsProp?.needsYou && !labelsProp.needsYouOne ? { needsYouOne: labelsProp.needsYou } : null), ...labelsProp };
+}
+
+export function RunningNowTriggerContent({ tasks, labels: labelsProp }: { tasks: RunningTask[]; labels?: Partial<RunningNowLabels> }) {
+  const labels = resolveRunningNowLabels(labelsProp);
+  const list = (Array.isArray(tasks) ? tasks : []).filter((t): t is RunningTask => !!t && typeof t === "object" && !!t.id);
+  const running = list.filter((t) => t.state === "running").length;
+  const waiting = list.filter((t) => t.state === "needs-you").length;
+  const waitingWord = waiting === 1 ? labels.needsYouOne : labels.needsYou;
+  const paused = list.filter((t) => t.state === "paused").length;
+  return (
+    <>
+      {running || waiting ? (
+        <>
+          {running > 0 && (
+            <span className="ui-rnc__part">
+              <span className="ui-rnc__ring" aria-hidden="true" />
+              <Swap className="ui-rnc__n" value={num.format(running)} />
+              <span className="ui-rnc__word">{labels.running}</span>
+            </span>
+          )}
+          {running > 0 && waiting > 0 && (
+            <span className="ui-rnc__sep" aria-hidden="true">
+              ·
+            </span>
+          )}
+          {waiting > 0 && (
+            <span className="ui-rnc__part">
+              <span className="ui-rnc__dot" aria-hidden="true" />
+              <Swap className="ui-rnc__n" value={num.format(waiting)} />
+              <span className="ui-rnc__word">{waitingWord}</span>
+            </span>
+          )}
+        </>
+      ) : paused > 0 ? (
+        <span className="ui-rnc__part">
+          <span className="ui-rnc__ring" data-idle="" aria-hidden="true" />
+          <Swap className="ui-rnc__n" value={num.format(paused)} />
+          <span className="ui-rnc__word">{labels.pausedCount}</span>
+        </span>
+      ) : (
+        <span className="ui-rnc__part">
+          <span className="ui-rnc__ring" data-idle="" aria-hidden="true" />
+          <span className="ui-rnc__word">{labels.idle}</span>
+        </span>
+      )}
+      <ChevronDown />
+    </>
+  );
+}
+
+export function RunningNowList({
+  tasks,
+  labels: labelsProp,
+  onPause,
+  onResume,
+  onOpen,
+  onOpenAll,
+  listRef,
+}: Pick<RunningNowProps, "tasks" | "labels" | "onPause" | "onResume" | "onOpen" | "onOpenAll"> & {
+  listRef?: React.RefObject<HTMLUListElement | null>;
+}) {
+  const labels = resolveRunningNowLabels(labelsProp);
+  const list = (Array.isArray(tasks) ? tasks : []).filter((t): t is RunningTask => !!t && typeof t === "object" && !!t.id);
+  return (
+    <>
+      <div className="ui-rnc__body">
+        {list.length ? (
+          <ul ref={listRef} className="ui-rnc__list">
+            {list.map((t) => (
+              <Row key={t.id} task={t} labels={labels} onPause={onPause} onResume={onResume} onOpen={onOpen} />
+            ))}
+          </ul>
+        ) : (
+          <p className="ui-rnc__empty">{labels.empty}</p>
+        )}
+      </div>
+      {onOpenAll && (
+        <div className="ui-rnc__foot">
+          <button type="button" className="ui-rnc__all" onClick={onOpenAll}>
+            <TasksIcon />
+            <span>{labels.openAll}</span>
+            <ChevronRight />
+          </button>
+        </div>
+      )}
+    </>
+  );
+}
+
 export function RunningNow({
   tasks,
   onPause,
@@ -119,8 +212,7 @@ export function RunningNow({
   inlineStyles = true,
   className,
 }: RunningNowProps) {
-  // A custom needsYou without its singular is used for one task too, so the words never mix
-  const labels: RunningNowLabels = { ...defaults, ...(labelsProp?.needsYou && !labelsProp.needsYouOne ? { needsYouOne: labelsProp.needsYou } : null), ...labelsProp };
+  const labels = resolveRunningNowLabels(labelsProp);
   const list = (Array.isArray(tasks) ? tasks : []).filter((t): t is RunningTask => !!t && typeof t === "object" && !!t.id);
   const [openState, setOpenState] = useState(defaultOpen);
   const open = openProp ?? openState;
@@ -287,41 +379,7 @@ export function RunningNow({
           }}
           onKeyDown={onTriggerKey}
         >
-          {running || waiting ? (
-            <>
-              {running > 0 && (
-                <span className="ui-rnc__part">
-                  <span className="ui-rnc__ring" aria-hidden="true" />
-                  <Swap className="ui-rnc__n" value={num.format(running)} />
-                  <span className="ui-rnc__word">{labels.running}</span>
-                </span>
-              )}
-              {running > 0 && waiting > 0 && (
-                <span className="ui-rnc__sep" aria-hidden="true">
-                  ·
-                </span>
-              )}
-              {waiting > 0 && (
-                <span className="ui-rnc__part">
-                  <span className="ui-rnc__dot" aria-hidden="true" />
-                  <Swap className="ui-rnc__n" value={num.format(waiting)} />
-                  <span className="ui-rnc__word">{waitingWord}</span>
-                </span>
-              )}
-            </>
-          ) : paused > 0 ? (
-            <span className="ui-rnc__part">
-              <span className="ui-rnc__ring" data-idle="" aria-hidden="true" />
-              <Swap className="ui-rnc__n" value={num.format(paused)} />
-              <span className="ui-rnc__word">{labels.pausedCount}</span>
-            </span>
-          ) : (
-            <span className="ui-rnc__part">
-              <span className="ui-rnc__ring" data-idle="" aria-hidden="true" />
-              <span className="ui-rnc__word">{labels.idle}</span>
-            </span>
-          )}
-          <ChevronDown />
+          <RunningNowTriggerContent tasks={list} labels={labels} />
         </button>
 
         <div ref={panelRef} id={panelId} className="ui-rnc__panel" style={shift ? { translate: `${shift}px 0` } : undefined} role="dialog" aria-label={labels.title} tabIndex={-1} hidden={!open} onKeyDown={onPanelKey} onFocus={onPanelFocus}>
@@ -329,26 +387,7 @@ export function RunningNow({
             <span className="ui-rnc__label">{labels.title}</span>
             <span className="ui-rnc__count">{num.format(list.length)}</span>
           </div>
-          <div className="ui-rnc__body">
-            {list.length ? (
-              <ul ref={listRef} className="ui-rnc__list">
-                {list.map((t) => (
-                  <Row key={t.id} task={t} labels={labels} onPause={onPause} onResume={onResume} onOpen={onOpen} />
-                ))}
-              </ul>
-            ) : (
-              <p className="ui-rnc__empty">{labels.empty}</p>
-            )}
-          </div>
-          {onOpenAll && (
-            <div className="ui-rnc__foot">
-              <button type="button" className="ui-rnc__all" onClick={onOpenAll}>
-                <TasksIcon />
-                <span>{labels.openAll}</span>
-                <ChevronRight />
-              </button>
-            </div>
-          )}
+          <RunningNowList tasks={list} labels={labels} onPause={onPause} onResume={onResume} onOpen={onOpen} onOpenAll={onOpenAll} listRef={listRef} />
         </div>
 
         <span className="ui-rnc__sr" role="status" aria-live="polite">

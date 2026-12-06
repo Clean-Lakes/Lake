@@ -1,8 +1,15 @@
 import {useEffect, useState} from 'react';
-import {RunningNow, type RunningNowLabels, type RunningTask, type RunningTaskState} from './components/ui/running-now-clean';
+import {
+  RunningNow,
+  RunningNowList,
+  RunningNowTriggerContent,
+  type RunningNowLabels,
+  type RunningTask,
+  type RunningTaskState,
+} from './components/ui/running-now-clean';
 import type {SessionSnapshot, SuperWorker, SuperWorkspace} from '../../shared/contracts';
 
-const lakeRunningNowLabels: Partial<RunningNowLabels> = {
+export const lakeRunningNowLabels: Partial<RunningNowLabels> = {
   title: '后台任务',
   running: '运行中',
   needsYou: '待确认',
@@ -94,6 +101,38 @@ export function buildLakeRunningTasks(
       state,
     };
   });
+}
+
+export type LakeRunningNowData = {
+  workspace?: SuperWorkspace | null;
+  projectId?: string;
+  workerSnapshots?: ReadonlyMap<string, SessionSnapshot>;
+  onOpenTask?: (workerId: string) => void;
+};
+
+export function LakeRunningNowTriggerContent({tasks}: {tasks: RunningTask[]}) {
+  return <RunningNowTriggerContent tasks={tasks} labels={lakeRunningNowLabels} />;
+}
+
+export function LakeRunningNowEmbedded({
+  tasks,
+  onOpenTask,
+  onOpenAll,
+}: {
+  tasks: RunningTask[];
+  onOpenTask?: (workerId: string) => void;
+  onOpenAll?: () => void;
+}) {
+  return (
+    <div className="ui-rnc lake-running-now lake-running-now-embedded">
+      <RunningNowList
+        tasks={tasks}
+        labels={lakeRunningNowLabels}
+        onOpen={onOpenTask}
+        onOpenAll={onOpenAll}
+      />
+    </div>
+  );
 }
 
 export function LakeRunningNow({

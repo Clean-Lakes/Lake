@@ -27,11 +27,55 @@
   font-family: var(--font-ui);
 }
 
-.ui-rnc.lake-running-now .ui-rnc__trigger {
+.ui-rnc.lake-running-now .ui-rnc__trigger,
+.conversation-directory-trigger.is-running-now.ui-rnc.lake-running-now {
+  height: 28px;
   min-height: 28px;
+  gap: 8px;
+  padding: 0 8px 0 10px;
   border-radius: var(--radius-settings-control);
   corner-shape: var(--corner-window);
+  background: var(--surface);
   box-shadow: 0 0 0 1px var(--border);
+  font-size: 12px;
+  line-height: 16px;
+  color: var(--text-secondary);
+  white-space: nowrap;
+  transition: background-color 140ms ease, color 140ms ease;
+}
+
+.conversation-directory-trigger.is-running-now.ui-rnc.lake-running-now:hover,
+.conversation-directory-trigger.is-running-now.ui-rnc.lake-running-now[aria-expanded="true"] {
+  background: var(--surface-hover);
+  color: var(--foreground);
+}
+
+.conversation-directory-trigger.is-running-now > .ui-rnc__chev {
+  width: 12px;
+  height: 12px;
+  margin-left: -2px;
+  color: var(--text-secondary);
+  transition: rotate 200ms var(--ui-rnc-ease);
+}
+
+.conversation-directory-trigger.is-running-now[aria-expanded="true"] > .ui-rnc__chev {
+  rotate: 180deg;
+}
+
+.ui-rnc.lake-running-now.lake-running-now-embedded {
+  display: flex;
+  flex-direction: column;
+  width: 100%;
+  min-height: 0;
+}
+
+.ui-rnc.lake-running-now.lake-running-now-embedded .ui-rnc__body {
+  min-height: 0;
+}
+
+.ui-rnc.lake-running-now.lake-running-now-embedded .ui-rnc__foot {
+  margin: 6px -4px -4px;
+  padding: 6px 4px 0;
 }
 
 .ui-rnc.lake-running-now .ui-rnc__panel {

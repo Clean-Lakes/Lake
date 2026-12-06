@@ -7,6 +7,7 @@ import type {CodexActivityItem} from '../../shared/codex-activity';
 import type {AICard, SessionSnapshot, SuperWorkspace} from '../../shared/contracts';
 import type {SpecialistSteps} from '../../shared/specialist-steps';
 import {AgentTrail} from '../src/components/ui/agent-trail-clean';
+import {ConversationDirectory} from '../src/ConversationDirectory';
 import {buildLakeActivityTrailSteps, buildLakeTrailSteps, LakeAgentTrail} from '../src/LakeAgentTrail';
 import {buildLakeRunningTasks, LakeRunningNow} from '../src/LakeRunningNow';
 import {SpecialistStepRecords} from '../src/SpecialistStepRecords';
@@ -333,4 +334,84 @@ test('AgentTrail never renders +0 earlier when start === 0 and buildLakeTrailSte
   assert.equal(deduped[0]?.substeps?.length, 3);
   assert.equal(deduped[0]?.substeps?.[2]?.id, 'n-wait');
   assert.equal(deduped[0]?.state, 'waiting');
+});
+
+test('ConversationDirectory merges Running Now and Directory into a single top-right trigger with idle fallback', () => {
+  const pausedWorkspace: SuperWorkspace = {
+    active: true,
+    project: {projectId: 'proj-merge', routerSessionId: 'pilot-merge', version: 1},
+    conversations: [],
+    workers: [
+      {
+        id: 'w-1',
+        roleId: 'role-ops',
+        roleName: '服务器运维排查专员',
+        sessionId: 'sw-1',
+        assignmentState: 'active',
+        task: {
+          taskId: 't-1',
+          sessionId: 'sw-1',
+          projectId: 'proj-merge',
+          title: '复测内存水位',
+          state: 'running',
+          acceptanceState: 'not_evaluated',
+          revision: 1,
+          originRootTurnId: 'root-1',
+          deadlineAt: at(60),
+        },
+        activity: {phase: 'tool', label: '正在执行命令', updatedAt: at(10), sourceSessionId: 'pilot-merge', sourceMessageId: 'u1'},
+      },
+      {
+        id: 'w-2',
+        roleId: 'role-ops',
+        roleName: '服务器运维排查专员',
+        sessionId: 'sw-2',
+        assignmentState: 'active',
+        task: {
+          taskId: 't-2',
+          sessionId: 'sw-2',
+          projectId: 'proj-merge',
+          title: '核对历史基线',
+          state: 'paused',
+          acceptanceState: 'not_evaluated',
+          revision: 1,
+          originRootTurnId: 'root-2',
+          deadlineAt: at(60),
+        },
+      },
+    ],
+  };
+
+  const mergedHtml = renderToStaticMarkup(
+    createElement(ConversationDirectory, {
+      sessionId: 'pilot-merge',
+      items: [
+        {id: 'u1', number: 1, label: '第一轮提问'},
+        {id: 'u2', number: 2, label: '第二轮提问'},
+      ],
+      onJump() {},
+      onLatest() {},
+      runningNow: {workspace: pausedWorkspace, projectId: 'proj-merge'},
+    }),
+  );
+  assert.equal((mergedHtml.match(/<button\b/g) ?? []).length, 1, 'merged bar renders exactly one trigger button when closed');
+  assert.match(mergedHtml, /class="conversation-directory-trigger is-running-now ui-rnc lake-running-now"/);
+  assert.match(mergedHtml, /aria-label="会话目录"/);
+  assert.ok(mergedHtml.includes('运行中') && !mergedHtml.includes('>目录<'));
+
+  const idleMergedHtml = renderToStaticMarkup(
+    createElement(ConversationDirectory, {
+      sessionId: 'pilot-merge',
+      items: [
+        {id: 'u1', number: 1, label: '第一轮提问'},
+        {id: 'u2', number: 2, label: '第二轮提问'},
+      ],
+      onJump() {},
+      onLatest() {},
+      runningNow: {workspace: {...pausedWorkspace, workers: []}, projectId: 'proj-merge'},
+    }),
+  );
+  assert.equal((idleMergedHtml.match(/<button\b/g) ?? []).length, 1);
+  assert.doesNotMatch(idleMergedHtml, /is-running-now/);
+  assert.ok(idleMergedHtml.includes('>目录<'));
 });
