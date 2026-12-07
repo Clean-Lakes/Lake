@@ -5,6 +5,7 @@ import {conversationActivity,conversationAvatarMotion,type AvatarMotion} from '.
 import {ReplyIdentity,type AssistantIdentity} from './ReplyIdentity';
 import type {SpecialistReplyAuthor,SuperTask,SuperWorkspace} from '../../shared/contracts';
 import {PilotSpecialistConversation} from './PilotSpecialistConversation';
+import {LakeUnifiedSpecialistReply} from './LakeUnifiedSpecialistReply';
 import {pilotWorkerFailure} from './superPilotActivity';
 import type {SubscribePilotWorkerEvents} from './PilotWorkspace';
 import {PilotReportGroup} from './PilotReportGroup';
@@ -528,12 +529,30 @@ function AITranscriptContent({ history,proseInChannel=false,pilotWorkspace,pilot
         (!onPilotReportsPresented||turnDispatchRows.every(row=>row.finalReport&&presentedPilotReports?.has(row.finalReport.id)));
       const lastMessage=reports.at(-1)??visibleGroups.filter(group=>!taskSummaryIds.has(group.entries[0]!.id)).at(-1)?.entries.at(-1)?.message;
       const footerReport=lastMessage?.role==='assistant'&&snapshot.session.projectId&&hasTaskProcess(lastMessage.author)?lastMessage:undefined;
-      const specialistReplies=(turnDispatchRows.length>0||savedReports.length>0)&&
+      const jointConclusionSlot=taskSummaries.find(slot=>slot.final?.jointReport?.kind!=='notice');
+      const jointConclusionText=jointConclusionSlot?.final?.text??jointConclusionSlot?.round?.summary?.preview?.text;
+      const jointSummarizing=taskSummaries.some(slot=>!slot.final&&slot.round?.state==='summarizing');
+      const unifiedLiveTurn=mode==='conversation'&&assistantIdentity?.pilot&&turnDispatchRows.length>=2;
+      const unifiedSavedTurn=mode==='conversation'&&assistantIdentity?.pilot&&!unifiedLiveTurn&&savedReports.length>=2&&!singleSpecialist&&taskSummaries.length===0;
+      const archivedFoldGroup=savedReports.length>0?(
         <PilotReportGroup members={participants} count={reports.length} fold={fold} connected={pilotConnected&&connected}>
-          <PilotSpecialistConversation rows={turnDispatchRows} arriving={arrivingSpecialists} onSpecialist={onSpecialist} connected={pilotConnected} subscribeWorkerEvents={subscribeWorkerEvents} workerSnapshots={workerSnapshots} onObservedTurn={onObservedTurn} onReportPresented={onPilotReportsPresented?onReportPresented:undefined} reportArrives={replyArrives} taskLabels={taskLabels} onInspectProcess={onInspect}/>
           {savedReports.map(message=><TranscriptMessage key={message.id} message={message} sessionId={snapshot.session.id} arrive={replyArrives(message.id)} assistantIdentity={assistantIdentity} onSpecialist={onSpecialist} hideIdentity={hideReplyIdentity} taskLabel={taskLabels.get(message.author!.workerId)}
             foldSpecialistProcess={foldSpecialistProcess} onInspectProcess={onInspect}/>)}
-        </PilotReportGroup>;
+        </PilotReportGroup>
+      ):undefined;
+      const specialistReplies=unifiedLiveTurn
+        ?<LakeUnifiedSpecialistReply rows={turnDispatchRows} savedReports={savedReports} jointSummaryText={jointConclusionText} jointSummarizing={jointSummarizing}
+            sessionId={snapshot.session.id} connected={pilotConnected&&connected} subscribeWorkerEvents={subscribeWorkerEvents} workerSnapshots={workerSnapshots}
+            onObservedTurn={onObservedTurn} onReportPresented={onPilotReportsPresented?onReportPresented:undefined} onSpecialist={onSpecialist} onInspectProcess={onInspect} taskLabels={taskLabels}/>
+        :unifiedSavedTurn
+          ?<LakeUnifiedSpecialistReply rows={[]} savedReports={savedReports} sessionId={snapshot.session.id} connected={pilotConnected&&connected}
+              onSpecialist={onSpecialist} onInspectProcess={onInspect} taskLabels={taskLabels} archivedReportsNode={archivedFoldGroup}/>
+          :(turnDispatchRows.length>0||savedReports.length>0)&&
+            <PilotReportGroup members={participants} count={reports.length} fold={fold} connected={pilotConnected&&connected}>
+              <PilotSpecialistConversation rows={turnDispatchRows} arriving={arrivingSpecialists} onSpecialist={onSpecialist} connected={pilotConnected} subscribeWorkerEvents={subscribeWorkerEvents} workerSnapshots={workerSnapshots} onObservedTurn={onObservedTurn} onReportPresented={onPilotReportsPresented?onReportPresented:undefined} reportArrives={replyArrives} taskLabels={taskLabels} onInspectProcess={onInspect}/>
+              {savedReports.map(message=><TranscriptMessage key={message.id} message={message} sessionId={snapshot.session.id} arrive={replyArrives(message.id)} assistantIdentity={assistantIdentity} onSpecialist={onSpecialist} hideIdentity={hideReplyIdentity} taskLabel={taskLabels.get(message.author!.workerId)}
+                foldSpecialistProcess={foldSpecialistProcess} onInspectProcess={onInspect}/>)}
+            </PilotReportGroup>;
       const collaboration=turnConversations.length?(footer:ReactNode)=>turnConversations.map((round,index)=>{
         const messages=dialogueReplies.get(round.id)??[];
         const summaryDelivered=summarySlots.some(slot=>slot.final?.conversation?.id===round.id);
@@ -585,7 +604,10 @@ function AITranscriptContent({ history,proseInChannel=false,pilotWorkspace,pilot
         return [mode==='conversation'&&group.entries.every(isAssistantProse)?<SettledReply key={entryId} roleBreak={roleBreaks.has(entryId)} continued={continuations.has(entryId)}>{renderGroup(group,settledReply)}</SettledReply>:renderGroup(group)];
       });
       for(const slot of dialogueSummaries)if(!placedSummaries.has(slot.id))replyContent.push(renderSummary(slot));
-      const conclusions=taskSummaries.filter(slot=>slot.final||specialistRowsSettled).map(slot=>
+      const conclusions=taskSummaries
+        .filter(slot=>!unifiedLiveTurn||slot.final?.jointReport?.kind==='notice')
+        .filter(slot=>slot.final||specialistRowsSettled)
+        .map(slot=>
         <PilotTaskConclusion key={slot.id} slot={slot} connected={connected&&pilotConnected} subscribe={subscribeWorkerEvents}
           arrive={!!slot.final&&replyArrives(slot.final.id)} renderReply={(body,working)=>
             <SettledReply roleBreak={!!(specialistReplies||collaboration)}>

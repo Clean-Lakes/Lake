@@ -1,0 +1,340 @@
+import type {AICard, Message, SpecialistReplyAuthor} from '../../shared/contracts';
+import type {CodexActivityItem} from '../../shared/codex-activity';
+import type {SpecialistSteps} from '../../shared/specialist-steps';
+import {specialistReportMarkdown} from './assistantProse';
+import type {CitedSegment, CitedSource} from './components/ui/cited-answer-clean';
+import {planMarkdown} from './PlanMode';
+import {specialistElapsed} from './replyDurationState';
+import {buildSpecialistDualSummary} from './specialistReportSummary';
+import {specialistInterimText} from './SpecialistReplyCursor';
+
+export type UnifiedSpecialistSourceInput = {
+  id: string;
+  workerId: string;
+  name: string;
+  roleId?: string;
+  avatarId?: string;
+  execution?: SpecialistReplyAuthor['execution'];
+  taskTitle?: string;
+  durationMs?: number;
+  text: string;
+  createdAt?: string;
+  message?: Message;
+  steps?: SpecialistSteps;
+  activity?: readonly CodexActivityItem[];
+};
+
+export type UnifiedLiveSpecialistInput = {
+  id: string;
+  workerId: string;
+  name: string;
+  roleId?: string;
+  avatarId?: string;
+  execution?: SpecialistReplyAuthor['execution'];
+  taskTitle: string;
+  status: 'thinking' | 'running' | 'waiting' | 'done' | 'failed';
+  statusLabel: string;
+  doneSteps: number;
+  totalSteps: number;
+  activeStepId?: string;
+  steps?: SpecialistSteps;
+  activity: readonly CodexActivityItem[];
+  nativeCalls: readonly AICard[];
+  concluding?: boolean;
+  findingText?: string;
+  findingSeverity?: 'normal' | 'warning' | 'critical';
+  elapsedMs?: number;
+  updatedAt?: string;
+  settled: boolean;
+};
+
+export type UnifiedLifecycleStage = 'thinking' | 'executing' | 'synthesizing' | 'settled';
+
+export type UnifiedLiveFinding = {
+  id: string;
+  workerId: string;
+  name: string;
+  severity: 'normal' | 'warning' | 'critical';
+  badge: string;
+  text: string;
+};
+
+export type UnifiedCitedReportModel = {
+  sources: CitedSource[];
+  conciseSegments: CitedSegment[];
+  detailedSegments: CitedSegment[];
+  hasDualView: boolean;
+  totalDurationMs?: number;
+  copyText: {concise: string; detailed: string};
+};
+
+function executionLabel(execution?: SpecialistReplyAuthor['execution']): string | undefined {
+  if (!execution) return undefined;
+  if (execution.kind === 'acp') {
+    if (execution.agent === 'claude-code') return 'Claude Code';
+    if (execution.agent === 'codex') return 'Codex';
+    return execution.agent;
+  }
+  return undefined;
+}
+
+function cleanPlainMarkdown(markdown: string): string {
+  return markdown
+    .replace(/\r\n?/g, '\n')
+    .replace(/^#{1,6}\s+/gm, '')
+    .replace(/\*\*(.+?)\*\*/g, '$1')
+    .replace(/`([^`]+)`/g, '$1')
+    .trim();
+}
+
+function trimLeadSentences(text: string, maxSentences = 2, maxChars = 190): string {
+  const clean = cleanPlainMarkdown(text);
+  if (!clean) return '';
+  if (clean.length <= maxChars) return clean;
+  const ends = [...clean.matchAll(/[。！？.!?]+[”’」』】）)]*(?=\s|$)/gu)];
+  for (let i = 0; i < ends.length; i += 1) {
+    const endOffset = ends[i]!.index! + ends[i]![0].length;
+    if (i + 1 >= maxSentences || endOffset >= maxChars * 0.72) {
+      if (endOffset <= maxChars + 40) return clean.slice(0, endOffset).trim();
+      break;
+    }
+  }
+  return `${clean.slice(0, maxChars).trimEnd()}…`;
+}
+
+function extractHighlights(text: string): string[] {
+  const tokens = text.match(/\b\d+(?:\.\d+)?(?:\s*(?:GiB|MiB|KiB|GB|MB|KB|ms|s|%)|(?:\s*[-–]\s*\d+(?:\.\d+)?%?)?)|\b[a-z][a-z0-9_/-]{3,}\b/giu) ?? [];
+  const seen = new Set<string>();
+  const out: string[] = [];
+  for (const token of tokens) {
+    const clean = token.trim();
+    if (!clean || seen.has(clean.toLowerCase())) continue;
+    seen.add(clean.toLowerCase());
+    out.push(clean);
+    if (out.length >= 6) break;
+  }
+  return out;
+}
+
+function matchSourcesForSentence(
+  sentence: string,
+  sources: readonly {id: string; name: string; title: string; tokens: Set<string>}[],
+): string[] {
+  const matched: string[] = [];
+  const lower = sentence.toLowerCase();
+  for (const src of sources) {
+    if (src.name && sentence.includes(src.name)) {
+      matched.push(src.id);
+      continue;
+    }
+    let hits = 0;
+    for (const token of src.tokens) {
+      if (token.length >= 3 && lower.includes(token)) hits += 1;
+    }
+    if (hits >= 1) matched.push(src.id);
+  }
+  return matched.length ? matched : sources.map((s) => s.id);
+}
+
+/** Combines multiple settled specialist reports (or a Pilot joint summary) into one CitedAnswer model. */
+export function buildUnifiedCitedReport(
+  inputs: readonly UnifiedSpecialistSourceInput[],
+  options?: {jointSummaryText?: string},
+): UnifiedCitedReportModel {
+  const cleanedInputs = inputs.map((item) => {
+    const clean = specialistReportMarkdown(planMarkdown(item.text || '')).trim();
+    const dual = clean ? buildSpecialistDualSummary(clean) : undefined;
+    const concise = dual ? cleanPlainMarkdown(dual.concise) : trimLeadSentences(clean, 2, 190);
+    const plain = cleanPlainMarkdown(clean);
+    const backend = executionLabel(item.execution);
+    const duration = specialistElapsed(item.durationMs);
+    const metaParts = [backend, duration ? `用时 ${duration}` : undefined].filter(Boolean);
+    const title = item.taskTitle?.trim() || (backend ? `${backend} 专项核查` : '专项核查结论');
+    const highlights = extractHighlights(plain);
+    const quote = plain.length > 900 ? `${plain.slice(0, 900).trimEnd()}…` : plain;
+    const tokens = new Set(
+      [...(plain.toLowerCase().match(/[a-z0-9_./-]{3,}|\d+(?:\.\d+)?%?/g) ?? [])],
+    );
+
+    return {
+      item,
+      clean,
+      concise: concise || plain || '已完成核查并交付结论。',
+      detailed: plain || concise || '已完成核查并交付结论。',
+      source: {
+        id: item.id,
+        site: item.name,
+        title,
+        date: metaParts.length ? metaParts.join(' · ') : undefined,
+        quote: quote || undefined,
+        highlight: highlights.length ? highlights : undefined,
+      } satisfies CitedSource,
+      tokens,
+    };
+  });
+
+  const sources: CitedSource[] = cleanedInputs.map((entry) => entry.source);
+  const matcherEntries = cleanedInputs.map((entry) => ({
+    id: entry.source.id,
+    name: entry.source.site,
+    title: entry.source.title,
+    tokens: entry.tokens,
+  }));
+
+  const joint = options?.jointSummaryText?.trim()
+    ? cleanPlainMarkdown(specialistReportMarkdown(planMarkdown(options.jointSummaryText)))
+    : '';
+
+  const conciseSegments: CitedSegment[] = [];
+  const detailedSegments: CitedSegment[] = [];
+
+  if (joint) {
+    const paras = joint.split(/\n{2,}/).map((p) => p.trim()).filter(Boolean);
+    for (let pIdx = 0; pIdx < paras.length; pIdx += 1) {
+      const sentences = paras[pIdx]!
+        .split(/(?<=[。！？.!?])\s*/u)
+        .map((s) => s.trim())
+        .filter(Boolean);
+      for (let sIdx = 0; sIdx < sentences.length; sIdx += 1) {
+        const sentence = sentences[sIdx]!;
+        const prefix = sIdx === 0 ? '' : ' ';
+        conciseSegments.push({
+          text: `${prefix}${sentence}`,
+          cite: matchSourcesForSentence(sentence, matcherEntries),
+          paragraph: sIdx === 0 && pIdx > 0,
+        });
+      }
+    }
+    if (cleanedInputs.length) {
+      for (let pIdx = 0; pIdx < paras.length; pIdx += 1) {
+        detailedSegments.push({
+          text: paras[pIdx]!,
+          cite: matchSourcesForSentence(paras[pIdx]!, matcherEntries),
+          paragraph: pIdx > 0,
+        });
+      }
+      for (const [idx, entry] of cleanedInputs.entries()) {
+        detailedSegments.push({
+          text: `${idx + 1}. ${entry.source.site}：${entry.detailed}`,
+          cite: [entry.source.id],
+          paragraph: true,
+        });
+      }
+    }
+  } else {
+    for (const [idx, entry] of cleanedInputs.entries()) {
+      conciseSegments.push({
+        text: `${cleanedInputs.length > 1 ? `${entry.source.site}：` : ''}${entry.concise}`,
+        cite: [entry.source.id],
+        paragraph: idx > 0,
+      });
+      detailedSegments.push({
+        text: `${idx + 1}. ${entry.source.site}（${entry.source.title}）：\n${entry.detailed}`,
+        cite: [entry.source.id],
+        paragraph: idx > 0,
+      });
+    }
+  }
+
+  const durations = inputs
+    .map((i) => i.durationMs)
+    .filter((ms): ms is number => typeof ms === 'number' && Number.isFinite(ms) && ms >= 0);
+  const totalDurationMs = durations.length ? Math.max(...durations) : undefined;
+
+  const conciseCopy = conciseSegments.map((s) => `${s.paragraph ? '\n\n' : ''}${s.text}`).join('').trim();
+  const detailedCopy = detailedSegments.map((s) => `${s.paragraph ? '\n\n' : ''}${s.text}`).join('').trim();
+
+  return {
+    sources,
+    conciseSegments,
+    detailedSegments,
+    hasDualView: detailedCopy.length > conciseCopy.length + 24 || !!joint,
+    totalDurationMs,
+    copyText: {concise: conciseCopy, detailed: detailedCopy},
+  };
+}
+
+/** Extracts a single factual live finding from an active specialist row without inventing facts. */
+export function deriveLiveSpecialistFinding(input: UnifiedLiveSpecialistInput): UnifiedLiveFinding | undefined {
+  if (input.status === 'waiting') {
+    return {
+      id: `${input.workerId}:waiting`,
+      workerId: input.workerId,
+      name: input.name,
+      severity: 'warning',
+      badge: '待确认',
+      text: input.statusLabel || '等待确认后继续执行',
+    };
+  }
+  if (input.status === 'failed') {
+    return {
+      id: `${input.workerId}:failed`,
+      workerId: input.workerId,
+      name: input.name,
+      severity: 'critical',
+      badge: '未完成',
+      text: input.statusLabel || '执行未完成',
+    };
+  }
+
+  const rawText = input.findingText?.trim();
+  if (rawText) {
+    const clean = cleanPlainMarkdown(specialistInterimText(rawText));
+    const lead = trimLeadSentences(clean, 1, 120);
+    if (lead) {
+      const warnRe = /警告|告警|异常|瓶颈|阻塞|锁等待|超时|不足|failed|error/i;
+      const severity: UnifiedLiveFinding['severity'] = input.findingSeverity
+        ?? (warnRe.test(lead) ? 'warning' : 'normal');
+      const badge = severity === 'critical' ? '定位' : severity === 'warning' ? '提示' : input.settled ? '已完成' : '进展';
+      return {
+        id: `${input.workerId}:finding:${lead}`,
+        workerId: input.workerId,
+        name: input.name,
+        severity,
+        badge,
+        text: lead,
+      };
+    }
+  }
+
+  const lastDoneOp = [...input.activity].reverse().find((item) => item.kind !== 'text' && item.kind !== 'task' && item.status === 'completed');
+  if (input.settled && !lastDoneOp) {
+    return {
+      id: `${input.workerId}:settled`,
+      workerId: input.workerId,
+      name: input.name,
+      severity: 'normal',
+      badge: '已完成',
+      text: input.taskTitle || '已完成核查',
+    };
+  }
+
+  return undefined;
+}
+
+/** Determines the shared 4-stage lifecycle phase for a unified multi-specialist turn. */
+export function computeUnifiedLifecycleStage(
+  items: readonly UnifiedLiveSpecialistInput[],
+  options?: {hasJointConclusion?: boolean; jointSummarizing?: boolean},
+): UnifiedLifecycleStage {
+  if (!items.length) return 'thinking';
+  const allSettled = items.every((item) => item.settled || item.status === 'failed');
+  if (allSettled && !options?.jointSummarizing) {
+    return 'settled';
+  }
+  const allReadyToSynthesize = items.every(
+    (item) => item.settled || item.concluding || (item.status === 'done'),
+  );
+  if (options?.jointSummarizing || allReadyToSynthesize) {
+    return 'synthesizing';
+  }
+  const hasAnyExecutionSignal = items.some(
+    (item) =>
+      item.status !== 'thinking'
+      || item.totalSteps > 0
+      || item.activity.some((act) => act.kind !== 'text' && act.kind !== 'task')
+      || item.nativeCalls.length > 0
+      || !!item.findingText?.trim(),
+  );
+  return hasAnyExecutionSignal ? 'executing' : 'thinking';
+}

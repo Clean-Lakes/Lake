@@ -1,0 +1,297 @@
+import assert from 'node:assert/strict';
+import {readFileSync} from 'node:fs';
+import test from 'node:test';
+import {createElement} from 'react';
+import {renderToStaticMarkup} from 'react-dom/server';
+import type {Message, SessionSnapshot, SuperWorker} from '../../shared/contracts';
+import {LakeUnifiedSpecialistReply} from '../src/LakeUnifiedSpecialistReply';
+import {PilotSpecialistConversation} from '../src/PilotSpecialistConversation';
+import type {PilotSpecialistRow} from '../src/pilotSpecialistReplies';
+import {
+  buildUnifiedCitedReport,
+  computeUnifiedLifecycleStage,
+  deriveLiveSpecialistFinding,
+  type UnifiedLiveSpecialistInput,
+} from '../src/unifiedSpecialistModel';
+
+const at = (sec: number) => new Date(Date.UTC(2026, 11, 7, 1, 0, sec)).toISOString();
+
+function makeRow(id: string, name: string, phase: 'thinking' | 'tool' = 'thinking', taskState: SuperWorker['task']['state'] = 'running'): PilotSpecialistRow {
+  const worker: SuperWorker = {
+    id: `w-${id}`,
+    roleId: `role-${id}`,
+    roleName: name,
+    sessionId: `sw-${id}`,
+    assignmentState: 'active',
+    task: {
+      taskId: `task-${id}`,
+      executionGoalId: `goal-${id}`,
+      sessionId: `sw-${id}`,
+      projectId: 'proj-1',
+      title: `${name}专项排查`,
+      state: taskState,
+      acceptanceState: 'not_evaluated',
+      revision: 1,
+      originRootTurnId: `root-${id}`,
+      deadlineAt: at(120),
+    },
+    activity: {
+      phase,
+      label: phase === 'thinking' ? '正在分析' : '运行工具中',
+      updatedAt: at(5),
+      sourceSessionId: 'pilot-1',
+      sourceMessageId: 'u-1',
+    },
+  };
+  return {
+    projectId: 'proj-1',
+    routerSessionId: 'pilot-1',
+    worker,
+    activity: worker.activity!,
+    sourceMessageId: 'u-1',
+    sourceCreatedAt: at(0),
+    author: {
+      kind: 'specialist',
+      name,
+      roleId: `role-${id}`,
+      workerId: worker.id,
+      sessionId: worker.sessionId,
+      taskId: worker.task.taskId,
+      execution: {kind: 'acp', agent: id === 'db' ? 'codex' : 'claude-code'},
+    },
+    reportedTurns: [],
+  };
+}
+
+test('unifiedSpecialistModel builds CitedAnswer segments, findings, and 4 lifecycle stages deterministically', () => {
+  const model = buildUnifiedCitedReport([
+    {
+      id: 'ops',
+      workerId: 'w-ops',
+      name: '服务器运维排查专员',
+      taskTitle: '复测主机内存水位',
+      durationMs: 8000,
+      execution: {kind: 'acp', agent: 'claude-code'},
+      text: 'jdy-4c8g-host 当前 MemAvailable 为 2.09 GiB (27.67%)。\n\n| 指标 | 值 |\n| --- | --- |\n| si/so | 0/0 |\n\n结论：无内存压力，无需处置。',
+    },
+    {
+      id: 'db',
+      workerId: 'w-db',
+      name: '数据库专员',
+      taskTitle: '定位慢查询锁等待',
+      durationMs: 10000,
+      execution: {kind: 'acp', agent: 'codex'},
+      text: 'InnoDB buffer pool 命中率 99.2%，orders_pending 缺少复合索引触发 920ms 行锁等待。\n\n结论：补充 (tenant_id, status) 联合索引。',
+    },
+  ]);
+
+  assert.equal(model.sources.length, 2);
+  assert.equal(model.sources[0]!.site, '服务器运维排查专员');
+  assert.equal(model.sources[1]!.site, '数据库专员');
+  assert.equal(model.totalDurationMs, 10000);
+  assert.equal(model.hasDualView, true);
+  assert.deepEqual(model.conciseSegments[0]!.cite, ['ops']);
+  assert.deepEqual(model.conciseSegments[1]!.cite, ['db']);
+  assert.ok(model.conciseSegments[0]!.text.includes('结论：无内存压力'));
+  assert.ok(model.detailedSegments[1]!.text.includes('920ms 行锁等待'));
+
+  const withJoint = buildUnifiedCitedReport(
+    [
+      {id: 'ops', workerId: 'w-ops', name: '服务器专员', text: 'jdy-4c8g-host 可用内存 2.09 GiB。'},
+      {id: 'db', workerId: 'w-db', name: '数据库专员', text: 'orders_pending 缺少联合索引，锁等待 920ms。'},
+    ],
+    {jointSummaryText: '主机 jdy-4c8g-host 内存充足。慢查询源自 orders_pending 缺少联合索引。'},
+  );
+  assert.deepEqual(withJoint.conciseSegments[0]!.cite, ['ops']);
+  assert.deepEqual(withJoint.conciseSegments[1]!.cite, ['db']);
+
+  const baseLive: UnifiedLiveSpecialistInput = {
+    id: 'b1',
+    workerId: 'w-ops',
+    name: '服务器专员',
+    taskTitle: '排查内存',
+    status: 'thinking',
+    statusLabel: '正在分析',
+    doneSteps: 0,
+    totalSteps: 0,
+    activity: [],
+    nativeCalls: [],
+    settled: false,
+  };
+  assert.equal(computeUnifiedLifecycleStage([baseLive, {...baseLive, workerId: 'w-db', id: 'b2'}]), 'thinking');
+  assert.equal(
+    computeUnifiedLifecycleStage([
+      {...baseLive, status: 'running', totalSteps: 2, doneSteps: 1},
+      {...baseLive, workerId: 'w-db', id: 'b2', status: 'thinking'},
+    ]),
+    'executing',
+  );
+  assert.equal(
+    computeUnifiedLifecycleStage([
+      {...baseLive, status: 'done', totalSteps: 2, doneSteps: 2, settled: true},
+      {...baseLive, workerId: 'w-db', id: 'b2', status: 'done', totalSteps: 2, doneSteps: 2, settled: false},
+    ]),
+    'synthesizing',
+  );
+  assert.equal(
+    computeUnifiedLifecycleStage([
+      {...baseLive, status: 'done', settled: true},
+      {...baseLive, workerId: 'w-db', id: 'b2', status: 'done', settled: true},
+    ]),
+    'settled',
+  );
+
+  const warnFinding = deriveLiveSpecialistFinding({
+    ...baseLive,
+    findingText: '发现 orders_pending 出现 920ms 行锁等待警告',
+  });
+  assert.equal(warnFinding?.severity, 'warning');
+});
+
+test('LakeUnifiedSpecialistReply renders all 4 stages into a single slot cleanly and leaves single-specialist turns unchanged', () => {
+  const opsRow = makeRow('ops', '服务器运维排查专员', 'thinking');
+  const dbRow = makeRow('db', '数据库专员', 'thinking');
+
+  // Stage 1: thinking
+  const stage1Html = renderToStaticMarkup(
+    createElement(LakeUnifiedSpecialistReply, {
+      rows: [opsRow, dbRow],
+      sessionId: 'pilot-1',
+      connected: true,
+    }),
+  );
+  assert.match(stage1Html, /data-unified-stage="thinking"/);
+  assert.match(stage1Html, /class="lake-unified-card"/);
+  assert.match(stage1Html, /思考并拆解协同排查路径/);
+  assert.doesNotMatch(stage1Html, /class="ui-seg lake-summary-switch"/);
+
+  // Stage 2: executing with steps + live finding
+  const snapOps: SessionSnapshot = {
+    session: {id: 'sw-ops', projectId: 'proj-1'},
+    messages: [],
+    resources: [],
+    actions: [],
+    cursor: 1,
+    superagent: {roleId: 'role-ops', task: opsRow.worker.task},
+    ai: {
+      session: 'sw-ops',
+      status: 'running',
+      rootTurnId: 'root-ops',
+      turnStartedAt: at(0),
+      totalCards: 1,
+      cardsOffset: 0,
+      specialistSteps: {
+        taskId: 'goal-ops',
+        rootTurnId: 'root-ops',
+        source: 'checklist',
+        steps: [
+          {id: 's1', title: '确认主机资源', status: 'completed'},
+          {id: 's2', title: '只读采样内存指标', status: 'in_progress'},
+        ],
+      },
+      cards: [{
+        id: 'run-ops',
+        type: 'operation',
+        status: 'running',
+        at: at(1),
+        data: {
+          source: 'external_agent',
+          external_agent: 'claude-code',
+          external_run_id: 'run-ops',
+          taskId: 'goal-ops',
+          root_turn_id: 'root-ops',
+          codex_activity: [
+            {kind: 'command', id: 'c1', text: 'free -m', status: 'completed', at: at(2)},
+            {kind: 'text', id: 't1', text: 'MemAvailable 为 2.09 GiB，继续采样回收计数器'},
+          ],
+        },
+      }],
+    },
+  };
+  const stage2Html = renderToStaticMarkup(
+    createElement(LakeUnifiedSpecialistReply, {
+      rows: [makeRow('ops', '服务器运维排查专员', 'tool'), makeRow('db', '数据库专员', 'tool')],
+      sessionId: 'pilot-1',
+      connected: true,
+      workerSnapshots: new Map([['sw-ops', snapOps]]),
+    }),
+  );
+  assert.match(stage2Html, /data-unified-stage="executing"/);
+  assert.match(stage2Html, /class="lake-unified-finding"/);
+  assert.match(stage2Html, /MemAvailable 为 2\.09 GiB/);
+  assert.doesNotMatch(stage2Html, /class="lake-concise-pending"/);
+
+  // Stage 3: synthesizing (all tasks done, awaiting finalReport -> keep unified card + shimmer, zero black conclusion text)
+  const stage3Html = renderToStaticMarkup(
+    createElement(LakeUnifiedSpecialistReply, {
+      rows: [
+        makeRow('ops', '服务器运维排查专员', 'thinking', 'completed'),
+        makeRow('db', '数据库专员', 'thinking', 'completed'),
+      ],
+      sessionId: 'pilot-1',
+      connected: true,
+      workerSnapshots: new Map([['sw-ops', snapOps]]),
+    }),
+  );
+  assert.match(stage3Html, /data-unified-stage="synthesizing"/);
+  assert.match(stage3Html, /class="lake-unified-card"/);
+  assert.match(stage3Html, /class="lake-concise-pending"[^>]*>正在合并 2 位专员证据并汇总结论…/);
+  assert.doesNotMatch(stage3Html, /class="ui-cac/);
+
+  // Stage 4: settled -> CitedAnswer (frameless, zero card box around prose) + style 1 underline switch
+  const rOps: Message = {
+    id: 'rep-ops',
+    sessionId: 'pilot-1',
+    role: 'assistant',
+    createdAt: at(10),
+    replyToMessageId: 'u-1',
+    text: 'jdy-4c8g-host 可用内存 2.09 GiB (27.67%)。\n\n| 维度 | 值 |\n| --- | --- |\n| si/so | 0/0 |\n\n结论：主机无内存压力。',
+    author: {...opsRow.author, rootTurnId: 'root-ops', durationMs: 8000},
+  };
+  const rDb: Message = {
+    id: 'rep-db',
+    sessionId: 'pilot-1',
+    role: 'assistant',
+    createdAt: at(12),
+    replyToMessageId: 'u-1',
+    text: 'InnoDB 命中率 99.2%，orders_pending 缺索引引发 920ms 锁等待。\n\n结论：补充联合索引。',
+    author: {...dbRow.author, rootTurnId: 'root-db', durationMs: 10000},
+  };
+  const stage4Html = renderToStaticMarkup(
+    createElement(LakeUnifiedSpecialistReply, {
+      rows: [
+        {...makeRow('ops', '服务器运维排查专员', 'thinking', 'completed'), finalReport: rOps},
+        {...makeRow('db', '数据库专员', 'thinking', 'completed'), finalReport: rDb},
+      ],
+      sessionId: 'pilot-1',
+      connected: true,
+    }),
+  );
+  assert.match(stage4Html, /data-unified-stage="settled"/);
+  assert.match(stage4Html, /class="ui-cac lake-cited-answer"/);
+  assert.match(stage4Html, /data-frameless=""/);
+  assert.match(stage4Html, /class="ui-seg lake-summary-switch"/);
+  assert.match(stage4Html, /2 位专员 · 用时 10秒/);
+  assert.doesNotMatch(stage4Html, /<style\b|class="lake-unified-card"|class="lake-concise-pending"/);
+
+  // Single-specialist stays untouched via PilotSpecialistConversation (uses pilot-specialist-opening-stage, not lake-unified-card)
+  const singleHtml = renderToStaticMarkup(
+    createElement(PilotSpecialistConversation, {
+      rows: [makeRow('ops', '服务器运维排查专员', 'thinking')],
+      onSpecialist() {},
+      connected: true,
+    }),
+  );
+  assert.match(singleHtml, /pilot-specialist-opening-stage/);
+  assert.doesNotMatch(singleHtml, /lake-unified-card/);
+
+  // External CSS & registration checks
+  const cacCss = readFileSync(new URL('../src/components/ui/cited-answer-clean.css', import.meta.url), 'utf8');
+  assert.match(cacCss, /\.ui-cac\[data-frameless\]/);
+  const unifiedCss = readFileSync(new URL('../src/lakeUnifiedSpecialist.css', import.meta.url), 'utf8');
+  assert.match(unifiedCss, /\.lake-unified-card/);
+  assert.match(unifiedCss, /\.ui-cac\.lake-cited-answer/);
+  const convStyles = readFileSync(new URL('../src/conversationStyles.ts', import.meta.url), 'utf8');
+  assert.match(convStyles, /cited-answer-clean\.css/);
+  assert.match(convStyles, /lakeUnifiedSpecialist\.css/);
+});

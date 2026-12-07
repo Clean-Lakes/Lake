@@ -1,0 +1,329 @@
+/* Lake Unified Multi-Specialist Reply: 0.5px micro-shadow Findings Card + frameless Cited Answer */
+
+.ui-cac.lake-cited-answer {
+  --ui-cac-card: var(--surface);
+  --ui-cac-ink: var(--foreground);
+  --ui-cac-strong: var(--foreground);
+  --ui-cac-text: var(--text-secondary);
+  --ui-cac-muted: var(--text-muted);
+  --ui-cac-faint: var(--text-disabled);
+  --ui-cac-icon: var(--text-muted);
+  --ui-cac-line: color-mix(in srgb, var(--foreground) 10%, transparent);
+  --ui-cac-fill: color-mix(in srgb, var(--foreground) 5%, transparent);
+  --ui-cac-fill-strong: color-mix(in srgb, var(--foreground) 10%, transparent);
+  --ui-cac-wash: color-mix(in srgb, var(--foreground) 3.5%, transparent);
+  --ui-cac-hl: var(--info-soft);
+  --ui-cac-mark: color-mix(in srgb, var(--warning) 22%, transparent);
+  --ui-cac-ok: var(--success);
+  --ui-cac-focus: var(--focus-outline);
+  --ui-cac-shadow: 0 0 0 0.5px color-mix(in srgb, var(--foreground) 8%, transparent), 0 1px 1px -1px color-mix(in srgb, var(--foreground) 11%, transparent), 0 1px 2px 0 color-mix(in srgb, var(--foreground) 5%, transparent);
+  font-family: var(--font-ui);
+}
+
+.ui-cac.lake-cited-answer[data-frameless] .ui-cac__p {
+  font-size: var(--font-size-reading, 14px);
+  line-height: 22px;
+}
+
+.ui-cac.lake-cited-answer .ui-cac__preview {
+  border-radius: var(--radius-settings-panel, 14px);
+  corner-shape: var(--corner-window);
+}
+
+.ui-cac.lake-cited-answer .ui-cac__chip,
+.ui-cac.lake-cited-answer .ui-cac__more {
+  border-radius: var(--radius-settings-control, 10px);
+  corner-shape: var(--corner-window);
+}
+
+.ui-cac.lake-cited-answer .ui-cac__marker,
+.ui-cac.lake-cited-answer .ui-cac__pv-num {
+  border-radius: var(--radius-settings-badge, 5px);
+}
+
+:root[data-theme="dark"] .ui-cac.lake-cited-answer {
+  --ui-cac-card: var(--surface);
+  --ui-cac-ink: var(--foreground);
+  --ui-cac-strong: var(--foreground);
+  --ui-cac-text: var(--text-secondary);
+  --ui-cac-muted: var(--text-muted);
+  --ui-cac-faint: var(--text-disabled);
+  --ui-cac-icon: var(--text-muted);
+  --ui-cac-line: color-mix(in srgb, var(--foreground) 12%, transparent);
+  --ui-cac-fill: color-mix(in srgb, var(--foreground) 7%, transparent);
+  --ui-cac-fill-strong: color-mix(in srgb, var(--foreground) 13%, transparent);
+  --ui-cac-wash: color-mix(in srgb, var(--foreground) 5%, transparent);
+  --ui-cac-hl: var(--info-soft);
+  --ui-cac-mark: color-mix(in srgb, var(--warning) 26%, transparent);
+  --ui-cac-ok: var(--success);
+  --ui-cac-shadow: 0 0 0 0.5px color-mix(in srgb, var(--foreground) 11%, transparent), 0 1px 2px 0 rgba(0, 0, 0, 0.4);
+}
+
+/* Single unified process card matching lakeAgentTrail.css */
+.lake-unified-card {
+  width: 100%;
+  max-width: 440px;
+  margin: 4px 0 10px;
+  padding: 4px 8px 10px;
+  border-radius: var(--radius-settings-panel, 14px);
+  corner-shape: var(--corner-window);
+  background: var(--surface);
+  box-shadow: 0 0 0 0.5px color-mix(in srgb, var(--foreground) 8%, transparent), 0 1px 1px -1px color-mix(in srgb, var(--foreground) 11%, transparent), 0 1px 2px 0 color-mix(in srgb, var(--foreground) 5%, transparent);
+  font-family: var(--font-ui);
+  font-size: var(--font-size-ui, 13px);
+  line-height: 20px;
+  color: var(--foreground);
+  text-align: start;
+}
+
+:root[data-theme="dark"] .lake-unified-card {
+  box-shadow: 0 0 0 0.5px color-mix(in srgb, var(--foreground) 11%, transparent), 0 1px 2px 0 rgba(0, 0, 0, 0.4);
+}
+
+.lake-unified-card__head {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  height: 36px;
+  margin: 0 -8px;
+  padding: 0 16px;
+}
+
+.lake-unified-card__title {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  font-weight: 500;
+  color: var(--foreground);
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.lake-unified-card__count {
+  flex: none;
+  font-size: 12px;
+  line-height: 16px;
+  color: var(--text-muted);
+  font-variant-numeric: tabular-nums;
+}
+
+.lake-unified-card__rows {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.lake-unified-specialist-row {
+  border-radius: var(--radius-settings-control, 10px);
+  corner-shape: var(--corner-window);
+}
+
+.lake-unified-specialist-btn {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  min-height: 32px;
+  padding: 0 8px;
+  border: 0;
+  border-radius: 8px;
+  background: none;
+  font: inherit;
+  color: inherit;
+  text-align: start;
+  cursor: pointer;
+  transition: background-color 140ms ease;
+}
+
+.lake-unified-specialist-btn:hover {
+  background: color-mix(in srgb, var(--foreground) 3.5%, transparent);
+}
+
+.lake-unified-specialist-name {
+  flex: none;
+  font-weight: 500;
+  color: var(--foreground);
+  white-space: nowrap;
+}
+
+.lake-unified-specialist-status {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  font-size: 12px;
+  line-height: 16px;
+  color: var(--text-muted);
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.lake-unified-specialist-meta {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12px;
+  line-height: 16px;
+  color: var(--text-muted);
+  font-variant-numeric: tabular-nums;
+}
+
+.lake-unified-mark {
+  position: relative;
+  display: grid;
+  flex: none;
+  place-items: center;
+  width: 16px;
+  height: 16px;
+  border-radius: 50%;
+}
+
+.lake-unified-mark[data-state="done"] {
+  background: var(--info-soft);
+  color: var(--info);
+}
+
+.lake-unified-mark[data-state="waiting"] {
+  background: var(--warning-soft);
+  border: 1.5px dashed var(--warning);
+}
+
+.lake-unified-mark[data-state="failed"] {
+  background: var(--danger-soft);
+  color: var(--danger);
+}
+
+.lake-unified-mark__track {
+  fill: none;
+  stroke: var(--info-soft);
+  stroke-width: 1.5;
+}
+
+.lake-unified-mark__arc {
+  fill: none;
+  stroke: var(--info);
+  stroke-width: 1.5;
+  stroke-linecap: round;
+  stroke-dasharray: 12 28;
+  transform-origin: 8px 8px;
+  animation: ui-atrc-spin 900ms linear infinite;
+}
+
+.lake-unified-subtrail {
+  padding: 4px 4px 6px 24px;
+}
+
+.lake-unified-subtrail .ui-atrc.lake-agent-trail {
+  box-shadow: none;
+  background: var(--surface-subtle, var(--surface));
+  padding: 2px 6px 6px;
+  margin: 0;
+}
+
+.lake-unified-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  padding: 4px 8px 6px 28px;
+}
+
+.lake-unified-chip {
+  display: inline-flex;
+  align-items: center;
+  height: 22px;
+  padding: 0 7px;
+  border-radius: var(--radius-settings-badge, 5px);
+  background: var(--surface-subtle);
+  box-shadow: inset 0 0 0 0.5px color-mix(in srgb, var(--foreground) 10%, transparent);
+  font-size: 12px;
+  line-height: 16px;
+  color: var(--foreground);
+}
+
+.lake-unified-findings {
+  margin: 8px 8px 0;
+  padding-top: 8px;
+  border-top: 0.5px solid color-mix(in srgb, var(--foreground) 7%, transparent);
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.lake-unified-findings__label {
+  font-size: 12px;
+  line-height: 16px;
+  color: var(--text-muted);
+}
+
+.lake-unified-finding {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  font-size: 12px;
+  line-height: 18px;
+  animation: lake-unified-finding-in 260ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+@keyframes lake-unified-finding-in {
+  from {
+    opacity: 0;
+    transform: translateY(-4px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+.lake-unified-badge {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  height: 18px;
+  padding: 0 6px;
+  border-radius: var(--radius-settings-badge, 5px);
+  font-size: 12px;
+  font-weight: 500;
+  line-height: 16px;
+  white-space: nowrap;
+}
+
+.lake-unified-badge[data-tone="normal"] {
+  background: var(--success-soft);
+  color: var(--success);
+}
+
+.lake-unified-badge[data-tone="warning"] {
+  background: var(--warning-soft);
+  color: var(--warning);
+}
+
+.lake-unified-badge[data-tone="critical"] {
+  background: var(--danger-soft);
+  color: var(--danger);
+}
+
+.lake-unified-finding__text {
+  min-width: 0;
+  color: var(--text-secondary);
+  overflow-wrap: anywhere;
+}
+
+.lake-unified-finding__text strong {
+  color: var(--foreground);
+  font-weight: 500;
+}
+
+.lake-unified-archive {
+  margin-bottom: 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .lake-unified-mark__arc,
+  .lake-unified-finding {
+    animation: none !important;
+  }
+}

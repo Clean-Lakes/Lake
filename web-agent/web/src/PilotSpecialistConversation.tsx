@@ -44,7 +44,7 @@ export function shouldSubscribePilotReply(row:PilotSpecialistRow){
   row.observedRootTurnId&&row.reportedTurns.includes(row.observedRootTurnId)));
 }
 
-function useSpecialistReply(row:PilotSpecialistRow,connected:boolean,visible:boolean,subscribeWorkerEvents?:SubscribePilotWorkerEvents){
+export function useSpecialistReply(row:PilotSpecialistRow,connected:boolean,visible:boolean,subscribeWorkerEvents?:SubscribePilotWorkerEvents){
  const binding=pilotSpecialistBinding(row),subscribe=shouldSubscribePilotReply(row);
  const [state,setState]=useState<{binding:string;snapshot?:SessionSnapshot;failed:boolean;livePacket?:boolean}>();
  useEffect(()=>{
