@@ -252,14 +252,16 @@ test('a delivered report folds its own process independently of other active wor
  assert.match(renderedReport([releaseReport],'completed',workspace([settling])),collapsedExecution);
 });
 
-test('multiple saved reports have independent closed execution details',()=>{
+test('multiple saved reports combine into one unified settled reply with closed process disclosure',()=>{
  const second:Message={...releaseReport,id:'report-database',text:'数据库核对完成。',files:[],
   author:{...releaseReport.author!,name:'数据库专员',roleId:'database',workerId:'database',sessionId:'worker-database',taskId:'task-database'},
   codexActivity:[{kind:'integration',id:'db-read',text:'读取数据库样例',status:'completed',at}],
  };
  const html=renderedReport([releaseReport,second]);
- assert.match(html,/2 份专员报告/);
- assert.match(html,/aria-label="查看发布专员的执行过程"[^>]*aria-expanded="false"[\s\S]*发布记录核对完成。/);
- assert.match(html,/aria-label="查看数据库专员的执行过程"[^>]*aria-expanded="false"[\s\S]*数据库核对完成。/);
- assert.equal(html.match(new RegExp(hiddenExecution.source,'g'))?.length,2);
+ assert.doesNotMatch(html,/2 份专员报告/);
+ assert.match(html,/data-unified-stage="settled"/);
+ assert.match(html,/aria-label="查看 2 位专员的执行过程"[^>]*aria-expanded="false"/);
+ assert.match(html,/发布记录核对完成。[\s\S]*数据库核对完成。/);
+ assert.match(html,/ui-cac__chip[^>]*aria-label="1: 发布专员/);
+ assert.match(html,/ui-cac__chip[^>]*aria-label="2: 数据库专员/);
 });

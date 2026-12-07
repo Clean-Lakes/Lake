@@ -176,7 +176,17 @@ export function splitResourceNicknameParts(text: string, resolver: ResourceNickn
     if (hit.start > cursor) {
       parts.push({kind: 'text', text: text.slice(cursor, hit.start)});
     }
-    parts.push({kind: 'resource', resource: hit.resource});
+    const lastPart = parts.at(-1);
+    const prevResource = lastPart?.kind === 'resource'
+      ? lastPart
+      : lastPart?.kind === 'text' && /^[\s/·\-:：]+$/.test(lastPart.text) && parts.at(-2)?.kind === 'resource'
+        ? (parts.at(-2) as Extract<ResourceNicknamePart, {kind: 'resource'}>)
+        : undefined;
+    if (prevResource && prevResource.resource.id === hit.resource.id) {
+      if (lastPart?.kind === 'text') parts.pop();
+    } else {
+      parts.push({kind: 'resource', resource: hit.resource});
+    }
     let nextCursor = hit.end;
     if (hit.resource.name) {
       const dupParenRe = new RegExp(`^\\s*[（(]\\s*${escapePattern(hit.resource.name)}\\s*[）)]`);

@@ -1,10 +1,10 @@
-import {Fragment,useCallback,useId,useLayoutEffect,useMemo,useRef,useState,type ReactNode,type RefObject} from 'react';
+import {Fragment,useCallback,useEffect,useId,useLayoutEffect,useMemo,useRef,useState,type ReactNode,type RefObject} from 'react';
 import type {CodexActivityItem} from '../../shared/codex-activity';
 import type {Message,Resource,SessionSnapshot,SpecialistReplyAuthor} from '../../shared/contracts';
 import {currentSpecialistStep,specialistReplyPhaseForTurn,specialistStepsForTurn,type SpecialistSteps} from '../../shared/specialist-steps';
 import {BlurCrossfade} from './components/ui/blur-crossfade';
 import {CitedAnswer,type CitedAnswerLabels} from './components/ui/cited-answer-clean';
-import {ResourceIcon} from './Icons';
+import {Glyph,ResourceIcon} from './Icons';
 import {LakeAgentTrail} from './LakeAgentTrail';
 import {LakeAIAnswer} from './LakeAIAnswer';
 import {continuePilotSpecialistTimeline,pilotSpecialistBinding,pilotSpecialistTimeline,pilotWorkerInvocation,specialistSnapshotMatches,type PilotSpecialistRow} from './pilotSpecialistReplies';
@@ -120,6 +120,12 @@ function useSmoothHeightGlide(boxRef:RefObject<HTMLDivElement|null>,innerRef:Ref
   const measure=()=>{
    const nextH=Math.ceil(inner.offsetHeight);
    if(nextH<=0)return;
+   if(inner.querySelector('.lake-unified-fold[data-animating="true"]')){
+    window.clearTimeout(timer);
+    box.style.height='';
+    prevH.current=nextH;
+    return;
+   }
    const oldH=prevH.current;
    if(oldH<=0){
     prevH.current=nextH;
@@ -158,8 +164,54 @@ function useSmoothHeightGlide(boxRef:RefObject<HTMLDivElement|null>,innerRef:Ref
 }
 
 function UnifiedFold({open,keepMounted=false,children}:{open:boolean;keepMounted?:boolean;children:ReactNode}){
- if(!keepMounted&&!open)return null;
- return <div className="lake-unified-fold" data-open={open?'true':undefined} inert={!open||undefined}>
+ const foldRef=useRef<HTMLDivElement>(null);
+ const [rendered,setRendered]=useState(()=>keepMounted||open);
+ const [shown,setShown]=useState(()=>open);
+ const [animating,setAnimating]=useState(false);
+
+ useEffect(()=>{
+  const reduced=typeof window!=='undefined'&&!!window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
+  if(reduced){
+   setRendered(keepMounted||open);
+   setShown(open);
+   setAnimating(false);
+   return;
+  }
+  if(open){
+   setAnimating(true);
+   setRendered(true);
+   let raf1=0;
+   let raf2=0;
+   let doneTimer=0;
+   raf1=window.requestAnimationFrame(()=>{
+    void foldRef.current?.offsetHeight;
+    raf2=window.requestAnimationFrame(()=>{
+     setShown(true);
+     doneTimer=window.setTimeout(()=>setAnimating(false),300);
+    });
+   });
+   return ()=>{
+    window.cancelAnimationFrame(raf1);
+    window.cancelAnimationFrame(raf2);
+    window.clearTimeout(doneTimer);
+   };
+  }
+  if(!rendered){
+   setShown(false);
+   setAnimating(false);
+   return;
+  }
+  setAnimating(true);
+  setShown(false);
+  const closeTimer=window.setTimeout(()=>{
+   setAnimating(false);
+   if(!keepMounted)setRendered(false);
+  },280);
+  return ()=>window.clearTimeout(closeTimer);
+ },[open,keepMounted,rendered]);
+
+ if(!rendered)return null;
+ return <div ref={foldRef} className="lake-unified-fold" data-open={shown?'true':undefined} data-animating={animating?'true':undefined} inert={!shown||undefined}>
   <div className="lake-unified-fold__clip">{children}</div>
  </div>;
 }
@@ -350,7 +402,6 @@ export function LakeUnifiedSpecialistReply({
  onSpecialist,
  onInspectProcess,
  taskLabels,
- archivedReportsNode,
 }:{
  rows:readonly PilotSpecialistRow[];
  savedReports?:readonly Message[];
@@ -370,7 +421,6 @@ export function LakeUnifiedSpecialistReply({
  onSpecialist?:(author:SpecialistReplyAuthor)=>void;
  onInspectProcess?:()=>void;
  taskLabels?:ReadonlyMap<string,string>;
- archivedReportsNode?:ReactNode;
 }){
  const visible=usePageVisible();
  const descId=useId();
@@ -603,11 +653,16 @@ export function LakeUnifiedSpecialistReply({
    motion={stage!=='settled'?'working':'idle'}
    nameMotion={stage!=='settled'?connected:false}
    metadata={stage==='settled'
-    ?settledToggle
+    ?<div className="lake-unified-settled-bar">
+     {settledToggle}
+     {citedModel?.hasDualView&&(
+      <>
+       <span className="lake-unified-settled-sep" aria-hidden="true"/>
+       <SpecialistSummarySwitch value={summaryView} onChange={handleSummaryViewChange}/>
+      </>
+     )}
+    </div>
     :<span>{stage==='thinking'?'准备并行核查':stage==='synthesizing'?'正在汇总结论':`正在协同 ${allLiveItems.length} 位专员核查`}</span>}
-   trailing={stage==='settled'&&citedModel?.hasDualView
-    ?<SpecialistSummarySwitch value={summaryView} onChange={handleSummaryViewChange}/>
-    :undefined}
   />
  );
 
@@ -670,6 +725,7 @@ export function LakeUnifiedSpecialistReply({
               {item.status==='waiting'
                ?<span className="lake-unified-badge" data-tone="warning">待确认</span>
                :<span>{item.totalSteps>0?`${item.doneSteps}/${item.totalSteps}`:item.status==='done'?'已完成':'执行中'}</span>}
+              {hasDetails&&<Glyph name="next" size={11} className="lake-unified-row-chevron"/>}
              </span>
             </button>
             <UnifiedFold open={expanded&&hasDetails}>
@@ -712,7 +768,10 @@ export function LakeUnifiedSpecialistReply({
         <div className="lake-unified-settled-bar">
          {settledToggle}
          {citedModel?.hasDualView&&(
-          <SpecialistSummarySwitch value={summaryView} onChange={handleSummaryViewChange}/>
+          <>
+           <span className="lake-unified-settled-sep" aria-hidden="true"/>
+           <SpecialistSummarySwitch value={summaryView} onChange={handleSummaryViewChange}/>
+          </>
          )}
         </div>
        )}
@@ -720,8 +779,14 @@ export function LakeUnifiedSpecialistReply({
         <UnifiedFold open={showArchivedProcess}>
          <div className="lake-unified-archive">
           {sourceInputs.map(src=>(
-           <div key={src.id} className="lake-unified-subtrail">
-            <SpecialistStepRecords progress={mapStepNicknames(src.steps,resolver)} activity={[...(src.activity??[])]} reportText={formatNickname(src.text)} chronological/>
+           <div key={src.id} className="lake-unified-archive__item">
+            <div className="lake-unified-archive__head">
+             <SuperRoleAvatar name={src.name} roleId={src.roleId} avatarId={src.avatarId} size={16} motion="still"/>
+             <span>{src.name}</span>
+            </div>
+            <div className="lake-unified-subtrail">
+             <SpecialistStepRecords progress={mapStepNicknames(src.steps,resolver)} activity={[...(src.activity??[])]} reportText={formatNickname(src.text)} chronological/>
+            </div>
            </div>
           ))}
          </div>
@@ -749,6 +814,5 @@ export function LakeUnifiedSpecialistReply({
     </BlurCrossfade>
    </div>
   </div>
-  {archivedReportsNode}
  </section>;
 }

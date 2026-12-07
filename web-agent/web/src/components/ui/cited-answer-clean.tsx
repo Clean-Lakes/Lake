@@ -29,6 +29,8 @@ import { splitRevealTokens, type RevealToken } from "../../answerRevealTokens";
  */
 
 export type CitedSegment = {
+  /** Optional inline speaker or label rendered before the segment body */
+  lead?: string;
   /** A sentence or part of one. Spaces at the start or end are kept outside the highlight */
   text: string;
   /** Ids of the sources this text relies on – one marker each, in this order */
@@ -309,6 +311,7 @@ const Segment = memo(function Segment({
       <span>
         {revealTokens.lead}
         <span className="ui-cac__seg" data-hl={state === "hl" ? "" : undefined} data-dim={state === "dim" ? "" : undefined}>
+          {seg.lead && (visibleCount > 0 || caretOnEmpty) && <strong className="ui-cac__lead ui-cac__w">{seg.lead}</strong>}
           {caretOnEmpty && <span className="ui-cac__caret" aria-hidden="true" />}
           {revealTokens.tokens.slice(0, visibleCount).map((tok, ti) => {
             const isTail = showCaret && ti === visibleCount - 1 && !doneSeg;
@@ -333,6 +336,7 @@ const Segment = memo(function Segment({
     <span>
       {lead}
       <span className="ui-cac__seg" data-hl={state === "hl" ? "" : undefined} data-dim={state === "dim" ? "" : undefined}>
+        {seg.lead && <strong className="ui-cac__lead">{seg.lead}</strong>}
         {body.slice(0, cut)}
         <span className="ui-cac__keep">
           {body.slice(cut)}

@@ -102,6 +102,7 @@
   animation: ui-cac-pulse 1s ease-in-out infinite;
 }
 .ui-cac__seg { margin: 0 -2px; padding: 2px 2px; border-radius: 4px; -webkit-box-decoration-break: clone; box-decoration-break: clone; transition: background-color 200ms ease, color 200ms ease; }
+.ui-cac__lead { font-weight: 500; color: var(--ui-cac-strong); }
 .ui-cac__seg[data-hl] { background: var(--ui-cac-hl); color: var(--ui-cac-strong); }
 .ui-cac__seg[data-dim] { color: var(--ui-cac-faint); }
 

@@ -136,6 +136,18 @@ function matchSourcesForSentence(
   return matched.length ? matched : sources.map((s) => s.id);
 }
 
+function formatConciseTakeaway(concise: string): {paused: boolean; text: string} {
+  const blocks = concise
+    .split(/\n{2,}/)
+    .map((b) => b.trim())
+    .filter(Boolean);
+  if (!blocks.length) return {paused: false, text: ''};
+  if (/^这次检查还没完成[，,]?\s*已暂停[。.]?$/u.test(blocks[0]!) && blocks.length > 1) {
+    return {paused: true, text: blocks.slice(1).join(' ')};
+  }
+  return {paused: false, text: blocks.join(' ')};
+}
+
 /** Combines multiple settled specialist reports (or a Pilot joint summary) into one CitedAnswer model. */
 export function buildUnifiedCitedReport(
   inputs: readonly UnifiedSpecialistSourceInput[],
@@ -225,13 +237,23 @@ export function buildUnifiedCitedReport(
     }
   } else {
     for (const [idx, entry] of cleanedInputs.entries()) {
+      const {paused, text: takeaway} = formatConciseTakeaway(entry.concise);
       conciseSegments.push({
-        text: `${cleanedInputs.length > 1 ? `${entry.source.site}：` : ''}${entry.concise}`,
+        lead: cleanedInputs.length > 1
+          ? `${entry.source.site}${paused ? '（已暂停）' : ''}：`
+          : paused
+            ? '（已暂停）'
+            : undefined,
+        text: takeaway,
         cite: [entry.source.id],
         paragraph: idx > 0,
       });
+      const titleSuffix = entry.source.title && entry.source.title !== entry.source.site
+        ? `（${entry.source.title}）`
+        : '';
       detailedSegments.push({
-        text: `${idx + 1}. ${entry.source.site}（${entry.source.title}）：\n${entry.detailed}`,
+        lead: `${idx + 1}. ${entry.source.site}${titleSuffix}：`,
+        text: `\n${entry.detailed}`,
         cite: [entry.source.id],
         paragraph: idx > 0,
       });
@@ -243,8 +265,8 @@ export function buildUnifiedCitedReport(
     .filter((ms): ms is number => typeof ms === 'number' && Number.isFinite(ms) && ms >= 0);
   const totalDurationMs = durations.length ? Math.max(...durations) : undefined;
 
-  const conciseCopy = conciseSegments.map((s) => `${s.paragraph ? '\n\n' : ''}${s.text}`).join('').trim();
-  const detailedCopy = detailedSegments.map((s) => `${s.paragraph ? '\n\n' : ''}${s.text}`).join('').trim();
+  const conciseCopy = conciseSegments.map((s) => `${s.paragraph ? '\n\n' : ''}${s.lead ?? ''}${s.text}`).join('').trim();
+  const detailedCopy = detailedSegments.map((s) => `${s.paragraph ? '\n\n' : ''}${s.lead ?? ''}${s.text}`).join('').trim();
 
   return {
     sources,

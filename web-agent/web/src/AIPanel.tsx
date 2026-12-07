@@ -543,12 +543,6 @@ function AITranscriptContent({ history,proseInChannel=false,pilotWorkspace,pilot
       const dispatchText=finalEntry?.message?.text??finalEntry?.card?.content;
       const hasLakeReplyBody=!hideReplyIdentity&&(dialogueSummaries.length>0||replyGroups.some(({entries:[entry]})=>
         entry&&isAssistantProse(entry)&&!continuations.has(entry.id)));
-      const archivedFoldGroup=savedReports.length>0?(
-        <PilotReportGroup members={participants} count={reports.length} fold={fold} connected={pilotConnected&&connected}>
-          {savedReports.map(message=><TranscriptMessage key={message.id} message={message} sessionId={snapshot.session.id} arrive={replyArrives(message.id)} assistantIdentity={assistantIdentity} onSpecialist={onSpecialist} hideIdentity={hideReplyIdentity} taskLabel={taskLabels.get(message.author!.workerId)}
-            foldSpecialistProcess={foldSpecialistProcess} onInspectProcess={onInspect}/>)}
-        </PilotReportGroup>
-      ):undefined;
       const specialistReplies=unifiedLiveTurn
         ?<LakeUnifiedSpecialistReply rows={turnDispatchRows} savedReports={savedReports} jointSummaryText={jointConclusionText} jointSummarizing={jointSummarizing}
             embeddedInLakeReply={hasLakeReplyBody} assistantIdentity={assistantIdentity} resources={projectResources} sessionMessages={snapshot.messages} dispatchText={dispatchText}
@@ -558,7 +552,7 @@ function AITranscriptContent({ history,proseInChannel=false,pilotWorkspace,pilot
           ?<LakeUnifiedSpecialistReply rows={[]} savedReports={savedReports}
               embeddedInLakeReply={hasLakeReplyBody} assistantIdentity={assistantIdentity} resources={projectResources} sessionMessages={snapshot.messages} dispatchText={dispatchText}
               sessionId={snapshot.session.id} connected={pilotConnected&&connected}
-              onSpecialist={onSpecialist} onInspectProcess={onInspect} taskLabels={taskLabels} archivedReportsNode={archivedFoldGroup}/>
+              onSpecialist={onSpecialist} onInspectProcess={onInspect} taskLabels={taskLabels}/>
           :(turnDispatchRows.length>0||savedReports.length>0)&&
             <PilotReportGroup members={participants} count={reports.length} fold={fold} connected={pilotConnected&&connected}>
               <PilotSpecialistConversation rows={turnDispatchRows} arriving={arrivingSpecialists} onSpecialist={onSpecialist} connected={pilotConnected} subscribeWorkerEvents={subscribeWorkerEvents} workerSnapshots={workerSnapshots} onObservedTurn={onObservedTurn} onReportPresented={onPilotReportsPresented?onReportPresented:undefined} reportArrives={replyArrives} taskLabels={taskLabels} onInspectProcess={onInspect}/>

@@ -425,4 +425,119 @@ test('resourceDisplay maps raw hostnames and asset IDs to Lake resource nickname
   assert.doesNotMatch(embeddedHtml, /Pilot 联合专员/);
   assert.match(plain, /确认 京东云服务器 资源与配置/);
   assert.doesNotMatch(plain, /jdy-4c8g-host/);
+
+  // Adjacent hits for the same resource collapse to one chip instead of duplicating "[京东云服务器] [京东云服务器]"
+  assert.equal(
+    resolveResourceNicknamesText('定位 京东云服务器 jdy-4c8g-host 资源并获取配置版本', resolver),
+    '定位 京东云服务器 资源并获取配置版本',
+  );
+  assert.equal(
+    resolveResourceNicknamesText('核对 京东云服务器 / jdy-4c8g-host 端口状态', resolver),
+    '核对 京东云服务器 端口状态',
+  );
+});
+
+test('unified model and settled UI keep paused notices clean, left-align summary switch, and wire fold/chevron animations', () => {
+  const opsRow = makeRow('ops', '服务器运维排查专员', 'tool');
+  const linuxRow = makeRow('linux', 'linux专家', 'tool');
+
+  const model = buildUnifiedCitedReport([
+    {
+      id: 'ops',
+      workerId: 'w-ops',
+      name: '服务器运维排查专员',
+      durationMs: 12000,
+      text: '这次检查还没完成，已暂停。\n\n可用内存 2.09 GiB。\n\n| 指标 | 值 |\n| --- | --- |\n| swap | 0 |\n\n结论：这一轮实测 MemAvailable 在 2.0987-2.1420 GiB，无内存压力。',
+    },
+    {
+      id: 'linux',
+      workerId: 'w-linux',
+      name: 'linux专家',
+      durationMs: 15000,
+      text: '这次检查还没完成，已暂停。\n\n71 秒窗口无 OOM。\n\n| 指标 | 值 |\n| --- | --- |\n| oom | 0 |\n\n结论：本次 71 秒窗口内没有新增 OOM。',
+    },
+  ]);
+
+  assert.equal(model.conciseSegments[0]?.lead, '服务器运维排查专员（已暂停）：');
+  assert.equal(model.conciseSegments[1]?.lead, 'linux专家（已暂停）：');
+  assert.doesNotMatch(model.conciseSegments[0]!.text, /这次检查还没完成|\n\n/);
+  assert.doesNotMatch(model.conciseSegments[1]!.text, /这次检查还没完成|\n\n/);
+  assert.ok(model.conciseSegments[0]!.text.includes('结论：'));
+  assert.ok(model.copyText.concise.includes('服务器运维排查专员（已暂停）：'));
+
+  // Stage 2 expandable row renders a rotating chevron cue
+  const snapOps: SessionSnapshot = {
+    session: {id: 'sw-ops', projectId: 'proj-1'},
+    messages: [],
+    resources: [],
+    actions: [],
+    cursor: 1,
+    superagent: {roleId: 'role-ops', task: opsRow.worker.task},
+    ai: {
+      session: 'sw-ops',
+      status: 'running',
+      rootTurnId: 'root-ops',
+      turnStartedAt: at(0),
+      totalCards: 0,
+      cardsOffset: 0,
+      cards: [],
+      specialistSteps: {
+        taskId: 'goal-ops',
+        rootTurnId: 'root-ops',
+        source: 'checklist',
+        steps: [{id: 's1', title: '确认资源配置', status: 'in_progress'}],
+      },
+    },
+  };
+  const stage2Html = renderToStaticMarkup(
+    createElement(LakeUnifiedSpecialistReply, {
+      rows: [opsRow, linuxRow],
+      sessionId: 'pilot-1',
+      connected: true,
+      workerSnapshots: new Map([['sw-ops', snapOps]]),
+    }),
+  );
+  assert.match(stage2Html, /class="[^"]*lake-unified-row-chevron/);
+
+  // Stage 4 settled bar renders inline separator & never renders duplicate "2 份专员报告"
+  const rOps: Message = {
+    id: 'rep-ops',
+    sessionId: 'pilot-1',
+    role: 'assistant',
+    createdAt: at(10),
+    replyToMessageId: 'u-1',
+    text: '这次检查还没完成，已暂停。\n\n可用内存 2.09 GiB。\n\n| 维度 | 值 |\n| --- | --- |\n| swap | 0 |\n\n结论：主机无内存压力。',
+    author: {...opsRow.author, rootTurnId: 'root-ops', durationMs: 8000},
+  };
+  const rLinux: Message = {
+    id: 'rep-linux',
+    sessionId: 'pilot-1',
+    role: 'assistant',
+    createdAt: at(12),
+    replyToMessageId: 'u-1',
+    text: '这次检查还没完成，已暂停。\n\n采样窗口正常。\n\n| 维度 | 值 |\n| --- | --- |\n| oom | 0 |\n\n结论：无新增 OOM。',
+    author: {...linuxRow.author, rootTurnId: 'root-linux', durationMs: 10000},
+  };
+  const stage4EmbeddedHtml = renderToStaticMarkup(
+    createElement(LakeUnifiedSpecialistReply, {
+      rows: [],
+      savedReports: [rOps, rLinux],
+      embeddedInLakeReply: true,
+      sessionId: 'pilot-1',
+      connected: true,
+    }),
+  );
+  assert.match(stage4EmbeddedHtml, /class="lake-unified-settled-bar"/);
+  assert.match(stage4EmbeddedHtml, /class="lake-unified-settled-sep"/);
+  assert.match(stage4EmbeddedHtml, /class="ui-cac__lead"[^>]*>服务器运维排查专员（已暂停）：<\/strong>/);
+  assert.doesNotMatch(stage4EmbeddedHtml, /2 份专员报告/);
+
+  // Check CSS animations & left-aligned settled bar tokens
+  const unifiedCss = readFileSync(new URL('../src/lakeUnifiedSpecialist.css', import.meta.url), 'utf8');
+  assert.match(unifiedCss, /\.lake-unified-row-chevron/);
+  assert.match(unifiedCss, /\.lake-unified-settled-bar \.ui-seg\.lake-summary-switch[\s\S]*margin-inline-start:\s*0/);
+  assert.match(unifiedCss, /\.lake-unified-fold__clip > \*/);
+  const tsxSrc = readFileSync(new URL('../src/LakeUnifiedSpecialistReply.tsx', import.meta.url), 'utf8');
+  assert.match(tsxSrc, /data-animating=\{animating\?'true':undefined\}/);
+  assert.match(tsxSrc, /lake-unified-fold\[data-animating="true"\]/);
 });

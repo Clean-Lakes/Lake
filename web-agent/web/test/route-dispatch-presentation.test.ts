@@ -288,7 +288,10 @@ test('a finished Ops handoff archives the pre-check narration through the exact 
  assert.doesNotMatch(mainReply(html),new RegExp(preface));
  assert.match(html,/data-conversation-entry="before" class="turn-process-prose/);
  assert.match(html,new RegExp(`class="turn-process-prose[^>]*>[\\s\\S]*${acknowledgement}`));
- assert.match(mainReply(html),/2 份专员报告/);
+ assert.match(mainReply(html),/data-unified-stage="settled"/);
+ assert.doesNotMatch(mainReply(html),/2 份专员报告/);
+ assert.match(mainReply(html),/aria-label="查看 2 位专员的执行过程"[^>]*aria-expanded="false"/);
+ assert.match(mainReply(html).replace(/<[^>]*>/g,''),/样例 1 已核对。[\s\S]*样例 2 已核对。/);
  assert.equal(JSON.stringify(snapshot),original);
  assert.doesNotMatch(mainReply(handoffHTML({...snapshot,ai:{...snapshot.ai!,status:'running'}})),new RegExp(`${preface}|${acknowledgement}`));
  assert.match(mainReply(handoffHTML({...snapshot,ai:{...snapshot.ai!,cards:[cards[0]!,cards[1]!,{...cards[2]!,status:'running'}]}})),new RegExp(preface));
