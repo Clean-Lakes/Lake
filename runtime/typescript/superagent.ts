@@ -3614,9 +3614,11 @@ export class LakeSuperagent implements AgentHost {
   }
   private deliverReports() {
     if (this.closed) return;
+    const settledJointTaskIds = new Set<string>();
     for (const pending of this.store.list<PendingReport>("superPendingReports")) {
       const goal = pending.snapshot, worker = this.store.require<Worker>("superWorkers", goal.workerId);
       if (!worker.inline&&this.active.has(worker.id)) continue;
+      if (goal.sharedTaskId) settledJointTaskIds.add(goal.sharedTaskId);
       const key = digest([worker.taskId, pending.revision]);
       if(worker.inline){this.store.transaction(()=>{this.recordGatewayTaskReport(worker,pending,goal.summary??'');this.store.put("superReports",key,{key,workerId:worker.id,goalRevision:goal.revision,deliveredAt:now(),inline:true});this.store.delete("superPendingReports",digest([pending.taskId,pending.revision]));});continue;}
     if (!this.store.get("superReports", key)) {
@@ -3686,6 +3688,51 @@ export class LakeSuperagent implements AgentHost {
       });
       for(const target of targets)this.notify(target,"message");
       for(const member of members)this.agents.memory?.captureTask(member.id);
+    }
+    for (const taskId of settledJointTaskIds) {
+      const joint = this.ledger.jointTask(taskId);
+      if (!joint || joint.memberIds.length <= 1) continue;
+      const members = joint.memberIds.map(id => this.ledger.get(id));
+      if (members.some(member => this.active.has(member.workerId))) continue;
+      if (members.some(member => !["completed", "paused"].includes(member.status))) continue;
+      if (!members.some(member => member.status === "paused")) continue;
+      const pilot = this.groupOfSource(members[0]?.sourceEventId) ?? this.store.require<SuperProject>("superProjects", joint.projectId).routerSessionId;
+      const originals = members.map(member => this.store.get<Message>("messages", specialistReportMessageId(digest([member.id, member.revision]), pilot)));
+      const sourceMessageId = originals[0]?.replyToMessageId;
+      const exactReports = !!sourceMessageId && originals.every((message, index) =>
+        message?.author?.workerId === members[index]!.workerId &&
+        message.author.taskId === joint.id &&
+        message.sessionId === pilot &&
+        message.replyToMessageId === sourceMessageId &&
+        !!message.text.trim(),
+      );
+      const source = exactReports
+        ? this.store.list<InputEvent>("superInputs").find(event =>
+            event.projectId === joint.projectId &&
+            event.sessionId === pilot &&
+            event.messageId === sourceMessageId &&
+            event.disposition === "routed" &&
+            !event.external,
+          )
+        : undefined;
+      if (!source) continue;
+      const settledReportId = digest(["joint_settled_report", joint.id, joint.revision, originals.map(message => message!.id)]);
+      this.conversations.queueTaskSummary({
+        eventId: source.id,
+        projectId: joint.projectId,
+        sessionId: pilot,
+        sourceMessageId: source.messageId,
+        quote: this.agents.redact(source.payload),
+        title: joint.title,
+        taskSummary: {
+          taskId: joint.id,
+          reportId: settledReportId,
+          reports: originals.map((message, index) => ({
+            messageId: message!.id,
+            outcome: members[index]!.reportedOutcome ?? "partial",
+          })),
+        },
+      });
     }
   }
 

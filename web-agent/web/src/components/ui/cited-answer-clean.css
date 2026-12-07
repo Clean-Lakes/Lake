@@ -114,6 +114,9 @@
 .ui-cac__marker:hover, .ui-cac__marker[data-lit], .ui-cac__marker[aria-expanded="true"] { background: var(--ui-cac-fill-strong); color: var(--ui-cac-ink); }
 .ui-cac[data-revealing] .ui-cac__marker { animation: ui-cac-chip 380ms var(--ui-cac-ease) both; }
 
+.ui-cac__chips-row { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; margin-top: 14px; min-width: 0; }
+.ui-cac__chips-row .ui-cac__chips { margin-top: 0; flex: 0 1 auto; }
+.ui-cac__chips-trailing { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; min-width: 0; }
 .ui-cac__chips { display: flex; gap: 4px; margin-top: 14px; min-width: 0; }
 .ui-cac__chips[data-all] { flex-wrap: wrap; }
 .ui-cac__chip-item { display: flex; flex: none; min-width: 0; max-width: 100%; }

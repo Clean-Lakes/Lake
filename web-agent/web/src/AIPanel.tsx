@@ -34,7 +34,7 @@ import {workerTranscriptCards,workerConversationTurns,isDeliveredWorkerInterim} 
 import {completedTurnInterimIds,isAssistantProse,trailingTurnReplyId} from './completedTurnProse';
 import {SettledReply} from './SettledReply';
 import {pilotReplyContinuations,replyRoleBreaks} from './replyGrouping';
-import {isTaskConclusion,pilotDelegationPresentation,pilotHandoffInterimIds,pilotSummarySlots,recoveredRouteFailures,type PilotSummarySlot} from './routeDispatchPresentation';
+import {isTaskConclusion,pilotDelegationPresentation,pilotHandoffInterimIds,pilotSummarySlots,recoveredRouteFailures,taskAcknowledgements,type PilotSummarySlot} from './routeDispatchPresentation';
 import {OperationOutcomes} from './OperationOutcomes';
 import {MessageText} from './MessageText';
 import {specialistReportMarkdown} from './assistantProse';
@@ -382,6 +382,25 @@ function AITranscriptContent({ history,proseInChannel=false,pilotWorkspace,pilot
       const dialogueSummaries=summarySlots.filter(slot=>!isTaskConclusion(slot));
       const taskSummaries=summarySlots.filter(isTaskConclusion);
       const taskSummaryIds=new Set(taskSummaries.map(slot=>slot.id));
+      const jointSummarizing=taskSummaries.some(slot=>!slot.final&&slot.round?.state==='summarizing');
+      const specialistRowsSettled=turnDispatchRows.every(row=>row.finalReport&&(['completed','failed','cancelled'].includes(row.worker.task.state)||pilotWorkerFailure(row.worker))&&
+        row.worker.pilotReport?.executionSettled!==false);
+      const sourceUser=turn[0]?.message?.role==='user'?turn[0]!.id:undefined;
+      const knownSpecialists: PilotSpecialistParticipant[]=[
+        ...(sourceUser?dispatchesBySource.get(sourceUser)??[]:[]),
+        ...turnDispatchRows.map(row=>row.author),
+      ];
+      for(const {message} of turn){
+        if(message?.author?.kind==='specialist')knownSpecialists.push(message.author);
+      }
+      for(const round of turnConversations){
+        for(const member of round.members)knownSpecialists.push({roleId:member.roleId,workerId:member.id});
+      }
+      const singleSpecialist=!!sourceUser&&pilotSpecialistCount(knownSpecialists)===1;
+      const turnSpecialistReports=mode==='conversation'&&assistantIdentity?.pilot&&turn.some(entry=>entry.message?.role==='user')
+        ?turn.flatMap(entry=>entry.message?.role==='assistant'&&entry.message.author?.kind==='specialist'&&entry.message.conversation?.kind!=='reply'?[entry.message]:[]):[];
+      const hasSettledMultiSpecialist=!singleSpecialist&&!jointSummarizing&&
+        (turnDispatchRows.length>=2?specialistRowsSettled:turnSpecialistReports.length>=2);
       const summaryById=new Map(dialogueSummaries.map(slot=>[slot.id,slot]));
       const summaryByAnchor=new Map(dialogueSummaries.flatMap(slot=>slot.acknowledgement?[[slot.acknowledgement.id,slot] as const]:[]));
       const presentedReply=mode==='conversation'?trailingTurnReplyId(turn):undefined;
@@ -390,8 +409,22 @@ function AITranscriptContent({ history,proseInChannel=false,pilotWorkspace,pilot
         ?completedTurnInterimIds(turn,completed==='completed',presentedReply,executionEnded):new Set<string>();
       for(const id of handoffInterim)interimProse.add(id);
       for(const id of delegation?.acknowledgements??[])interimProse.add(id);
-      for(const slot of taskSummaries)if(slot.acknowledgement)interimProse.add(slot.acknowledgement.id);
+      let retiredUnifiedAck=false;
+      for(const slot of taskSummaries)if(slot.acknowledgement){interimProse.add(slot.acknowledgement.id);if(hasSettledMultiSpecialist)retiredUnifiedAck=true;}
       for(const slot of summarySlots)for(const card of slot.acknowledgements?.slice(0,-1)??[])interimProse.add(card.id);
+      const hasMismatchedForwards=turn.some(entry=>!!entry.message?.dispatch)&&!delegation?.roots.size;
+      if(canFoldPilotProcess&&hasSettledMultiSpecialist&&!hasMismatchedForwards){
+        const settledTaskIds=new Set([
+          ...turnDispatchRows.flatMap(row=>row.finalReport?.author?.taskId?[row.finalReport.author.taskId]:[]),
+          ...turnSpecialistReports.flatMap(msg=>msg.author?.taskId?[msg.author.taskId]:[]),
+        ]);
+        for(const taskId of settledTaskIds){
+          for(const card of taskAcknowledgements(turn,taskId)??[]){
+            interimProse.add(card.id);
+            retiredUnifiedAck=true;
+          }
+        }
+      }
       for(const entry of turn)if(isDeliveredWorkerInterim(entry,projected.reported))interimProse.add(entry.id);
       const fallbackDiagnostic=turn.find(isCompactionFallbackEntry);
       const compactionDiagnostics=turn.flatMap(entry=>entry.card?.type==='error'&&isContextCompactionFailure(entry.card.content||'')?[<details className="compaction-diagnostic" key={`diagnostic-${entry.id}`}><DisclosureSummary>整理请求诊断</DisclosureSummary><pre>{entry.card.content}</pre></details>]:[]);
@@ -414,20 +447,6 @@ function AITranscriptContent({ history,proseInChannel=false,pilotWorkspace,pilot
       const pilotTurnStatus=turn===currentTurn?turnStatus(timingProps.timing,timingProps.view,timingProps.cards,timingProps.latestUserAt,Date.now()):undefined;
       const pilotTurnLive=!!pilotTurnStatus?.live;
       const collaborationLive=turnConversations.some(round=>['queued','running','summarizing'].includes(round.state));
-      const specialistRowsSettled=turnDispatchRows.every(row=>row.finalReport&&(['completed','failed','cancelled'].includes(row.worker.task.state)||pilotWorkerFailure(row.worker))&&
-        row.worker.pilotReport?.executionSettled!==false);
-      const sourceUser=turn[0]?.message?.role==='user'?turn[0]!.id:undefined;
-      const knownSpecialists: PilotSpecialistParticipant[]=[
-        ...(sourceUser?dispatchesBySource.get(sourceUser)??[]:[]),
-        ...turnDispatchRows.map(row=>row.author),
-      ];
-      for(const {message} of turn){
-        if(message?.author?.kind==='specialist')knownSpecialists.push(message.author);
-      }
-      for(const round of turnConversations){
-        for(const member of round.members)knownSpecialists.push({roleId:member.roleId,workerId:member.id});
-      }
-      const singleSpecialist=!!sourceUser&&pilotSpecialistCount(knownSpecialists)===1;
       const miniStartedAt=timingProps.timing?.startedAt||timingProps.latestUserAt||turn[0]!.at;
       const miniEndedAt=timingProps.timing?(timingProps.timing.finishedAt||undefined):turns[index+1]?.find(entry=>entry.message?.role==='user')?.at;
       const miniScope={session:snapshot.session.id,taskId:snapshot.superagent?.task.executionGoalId??snapshot.superagent?.task.taskId,executions:snapshot.commandExecutions,terminals:snapshot.terminals??[],startedAt:miniStartedAt,endedAt:miniEndedAt,live:turn===currentTurn&&liveConversation,waiting:snapshot.ai?.status==='waiting_approval',connected:!disabled,multiResource:hasMultipleMiniResources(processGroups)};
@@ -533,9 +552,8 @@ function AITranscriptContent({ history,proseInChannel=false,pilotWorkspace,pilot
       const footerReport=lastMessage?.role==='assistant'&&snapshot.session.projectId&&hasTaskProcess(lastMessage.author)?lastMessage:undefined;
       const jointConclusionSlot=taskSummaries.find(slot=>slot.final?.jointReport?.kind!=='notice');
       const jointConclusionText=jointConclusionSlot?.final?.text??jointConclusionSlot?.round?.summary?.preview?.text;
-      const jointSummarizing=taskSummaries.some(slot=>!slot.final&&slot.round?.state==='summarizing');
       const unifiedLiveTurn=mode==='conversation'&&assistantIdentity?.pilot&&turnDispatchRows.length>=2;
-      const unifiedSavedTurn=mode==='conversation'&&assistantIdentity?.pilot&&!unifiedLiveTurn&&savedReports.length>=2&&!singleSpecialist&&taskSummaries.length===0;
+      const unifiedSavedTurn=mode==='conversation'&&assistantIdentity?.pilot&&!unifiedLiveTurn&&savedReports.length>=2&&!singleSpecialist;
       const unifiedTurn=unifiedLiveTurn||unifiedSavedTurn;
       const projectResources=(snapshot.resources??[]).filter(resource=>!resource.projectId||resource.projectId===snapshot.session.projectId);
       const replyGroups=visibleGroups.filter(group=>!dialogueGroups.has(group)&&!groupedReports.includes(group)&&!taskSummaryIds.has(group.entries[0]!.id));
@@ -545,11 +563,13 @@ function AITranscriptContent({ history,proseInChannel=false,pilotWorkspace,pilot
         entry&&isAssistantProse(entry)&&!continuations.has(entry.id)));
       const specialistReplies=unifiedLiveTurn
         ?<LakeUnifiedSpecialistReply rows={turnDispatchRows} savedReports={savedReports} jointSummaryText={jointConclusionText} jointSummarizing={jointSummarizing}
+            conclusionEntryId={jointConclusionSlot?.final?.id} footerReportId={footerReport?.id}
             embeddedInLakeReply={hasLakeReplyBody} assistantIdentity={assistantIdentity} resources={projectResources} sessionMessages={snapshot.messages} dispatchText={dispatchText}
             sessionId={snapshot.session.id} connected={pilotConnected&&connected} subscribeWorkerEvents={subscribeWorkerEvents} workerSnapshots={workerSnapshots}
             onObservedTurn={onObservedTurn} onReportPresented={onPilotReportsPresented?onReportPresented:undefined} onSpecialist={onSpecialist} onInspectProcess={onInspect} taskLabels={taskLabels}/>
         :unifiedSavedTurn
-          ?<LakeUnifiedSpecialistReply rows={[]} savedReports={savedReports}
+          ?<LakeUnifiedSpecialistReply rows={[]} savedReports={savedReports} jointSummaryText={jointConclusionText} jointSummarizing={jointSummarizing}
+              conclusionEntryId={jointConclusionSlot?.final?.id} footerReportId={footerReport?.id}
               embeddedInLakeReply={hasLakeReplyBody} assistantIdentity={assistantIdentity} resources={projectResources} sessionMessages={snapshot.messages} dispatchText={dispatchText}
               sessionId={snapshot.session.id} connected={pilotConnected&&connected}
               onSpecialist={onSpecialist} onInspectProcess={onInspect} taskLabels={taskLabels}/>
@@ -573,7 +593,7 @@ function AITranscriptContent({ history,proseInChannel=false,pilotWorkspace,pilot
       const replyHeaderId=headerSlot?.acknowledgement?.id??headerSlot?.id??finalEntry?.id;
       const pilotRoot=timingProps.view?.rootTurnId;
       const delegated=pilotRoot?delegation?.roots.has(pilotRoot):!pilotTurnLive&&!!delegation?.roots.size;
-      const dispatchOnly=!!delegated&&!replyHeaderId;
+      const dispatchOnly=!!(delegated||retiredUnifiedAck)&&!replyHeaderId;
       const pilotNeedsAttention=pilotTurnStatus?.waiting||
         pilotTurnStatus?.phase==='settled'&&pilotTurnStatus.state&&pilotTurnStatus.state!=='回复结束';
       const hideDelegationStatus=dispatchOnly&&!pilotNeedsAttention&&
@@ -607,7 +627,7 @@ function AITranscriptContent({ history,proseInChannel=false,pilotWorkspace,pilot
       });
       for(const slot of dialogueSummaries)if(!placedSummaries.has(slot.id))replyContent.push(renderSummary(slot));
       const conclusions=taskSummaries
-        .filter(slot=>!unifiedLiveTurn||slot.final?.jointReport?.kind==='notice')
+        .filter(slot=>!unifiedTurn||slot.final?.jointReport?.kind==='notice')
         .filter(slot=>slot.final||specialistRowsSettled)
         .map(slot=>
         <PilotTaskConclusion key={slot.id} slot={slot} connected={connected&&pilotConnected} subscribe={subscribeWorkerEvents}

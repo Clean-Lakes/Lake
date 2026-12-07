@@ -31,7 +31,10 @@
   corner-shape: var(--corner-window);
 }
 
-.ui-cac.lake-cited-answer .ui-cac__chips { margin-top: 12px; gap: 6px; }
+.ui-cac.lake-cited-answer .ui-cac__chips-row { margin-top: 12px; gap: 6px 10px; }
+.ui-cac.lake-cited-answer .ui-cac__chips { margin-top: 0; gap: 6px; flex: 0 1 auto; }
+.ui-cac.lake-cited-answer .ui-cac__chips-trailing { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; }
+.ui-cac.lake-cited-answer .ui-cac__chips-trailing .ui-seg.lake-summary-switch { margin-inline-start: 0; }
 .ui-cac.lake-cited-answer :is(.ui-cac__chip,.ui-cac__more) {
   height: 26px;
   padding-inline: 6px 8px;
@@ -400,6 +403,12 @@
   background: color-mix(in srgb, var(--foreground) 12%, transparent);
 }
 
+.lake-unified-paused-tag {
+  font-size: var(--font-size-toolbar, 11px);
+  line-height: 16px;
+  color: var(--text-muted);
+}
+
 .lake-unified-settled-bar .ui-seg.lake-summary-switch,
 .lake-unified-specialist-reply .response-identity .ui-seg.lake-summary-switch {
   margin-inline-start: 0;
@@ -408,7 +417,8 @@
 .lake-unified-specialist-reply .reply-footer { --inline-task-avatar-size: 16px; }
 
 .lake-unified-archive {
-  margin-bottom: 12px;
+  margin-top: 10px;
+  margin-bottom: 6px;
   display: flex;
   flex-direction: column;
   gap: 10px;

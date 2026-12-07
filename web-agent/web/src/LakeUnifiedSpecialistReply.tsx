@@ -12,14 +12,13 @@ import {useSpecialistReply} from './PilotSpecialistConversation';
 import type {SubscribePilotWorkerEvents} from './PilotWorkspace';
 import {specialistElapsed} from './replyDurationState';
 import {ReplyIdentity,type AssistantIdentity} from './ReplyIdentity';
-import {ReplyFooter} from './ReplyFooter';
+import {PilotCoordinationRecords,ReplyFooter} from './ReplyFooter';
 import {buildResourceNicknameResolver,resolveResourceNicknamesText,splitResourceNicknameParts,type ResourceNicknameResolver} from './resourceDisplay';
 import {SpecialistStepRecords} from './SpecialistStepRecords';
 import {SpecialistSummarySwitch} from './SpecialistSummarySwitch';
 import {buildSpecialistDualSummary,type SpecialistSummaryView} from './specialistReportSummary';
 import {pilotWorkerFailure} from './superPilotActivity';
 import {SuperRoleAvatar} from './SuperRoleAvatar';
-import {TaskSpecialistAvatars} from './TaskSpecialistAvatars';
 import {turnStatus} from './turnStatus';
 import {buildUnifiedCitedReport,computeUnifiedLifecycleStage,deriveLiveSpecialistFinding,type UnifiedLiveSpecialistInput,type UnifiedSpecialistSourceInput} from './unifiedSpecialistModel';
 import {usePageVisible} from './usePageVisible';
@@ -382,12 +381,14 @@ function UnifiedWorkerObserver({
  return null;
 }
 
-/** Single unified reply host for multi-specialist turns (Scheme 1 Lake header + single 600px hairline card -> BlurCrossfade -> frameless CitedAnswer). */
+/** Single unified reply host for multi-specialist turns (live Scheme 1 card -> BlurCrossfade -> Scheme A frameless CitedAnswer + unified bottom bar). */
 export function LakeUnifiedSpecialistReply({
  rows,
  savedReports=[],
  jointSummaryText,
  jointSummarizing=false,
+ conclusionEntryId,
+ footerReportId,
  embeddedInLakeReply=false,
  assistantIdentity,
  resources=[],
@@ -407,6 +408,8 @@ export function LakeUnifiedSpecialistReply({
  savedReports?:readonly Message[];
  jointSummaryText?:string;
  jointSummarizing?:boolean;
+ conclusionEntryId?:string;
+ footerReportId?:string;
  embeddedInLakeReply?:boolean;
  assistantIdentity?:AssistantIdentity;
  resources?:readonly Resource[];
@@ -423,7 +426,6 @@ export function LakeUnifiedSpecialistReply({
  taskLabels?:ReadonlyMap<string,string>;
 }){
  const visible=usePageVisible();
- const descId=useId();
  const archiveId=useId();
  const glideBoxRef=useRef<HTMLDivElement>(null);
  const glideInnerRef=useRef<HTMLDivElement>(null);
@@ -608,13 +610,6 @@ export function LakeUnifiedSpecialistReply({
   .filter((f):f is NonNullable<typeof f>=>!!f)
   .slice(-4);
 
- const members=allLiveItems.map(item=>({
-  key:item.workerId||item.id,
-  roleId:item.roleId,
-  name:item.name,
-  moving:stage!=='settled'&&item.status!=='done'&&item.status!=='failed',
- }));
-
  const durationText=specialistElapsed(citedModel?.totalDurationMs);
  const totalDoneSteps=allLiveItems.reduce((sum,item)=>sum+(item.totalSteps>0?item.doneSteps:item.status==='done'?1:0),0);
  const totalPlannedSteps=allLiveItems.reduce((sum,item)=>sum+(item.totalSteps>0?item.totalSteps:0),0);
@@ -626,6 +621,8 @@ export function LakeUnifiedSpecialistReply({
   ?(summaryView==='concise'?citedModel.copyText.concise:citedModel.copyText.detailed)
   :'';
  const firstReport=sourceInputs[0]?.message;
+ const lastReport=sourceInputs.at(-1)?.message;
+ const coordinationReportId=footerReportId??lastReport?.id??firstReport?.id;
 
  const targetResourceName=resolver.fallbackResource?.name;
  const cardTitleText=stage==='synthesizing'
@@ -639,30 +636,31 @@ export function LakeUnifiedSpecialistReply({
 
  const specialistCount=`${allLiveItems.length} 位专员`;
  const settledToggle=<ReplyFooter inline duration={durationText}
-  leading={<>
-   <TaskSpecialistAvatars members={members} descriptionId={descId} connected={connected} inline/>
-   {durationText&&<span>{specialistCount} ·</span>}
-  </>}
+  leading={durationText?<span>{specialistCount} ·</span>:undefined}
   action={{text:specialistCount,label:`查看 ${specialistCount}的执行过程`,controls:archiveId,expanded:showArchivedProcess,
    onClick:()=>{if(!showArchivedProcess)onInspectProcess?.();setShowArchivedProcess(v=>!v);}}}/>;
 
- const standaloneIdentity=!embeddedInLakeReply&&(
+ const bottomControls=stage==='settled'?(
+  <>
+   <span className="lake-unified-settled-sep" aria-hidden="true"/>
+   {settledToggle}
+   {citedModel?.anyPaused&&<span className="lake-unified-paused-tag">部分已暂停</span>}
+   {citedModel?.hasDualView&&(
+    <>
+     <span className="lake-unified-settled-sep" aria-hidden="true"/>
+     <SpecialistSummarySwitch value={summaryView} onChange={handleSummaryViewChange}/>
+    </>
+   )}
+  </>
+ ):undefined;
+
+ const standaloneIdentity=!embeddedInLakeReply&&stage!=='settled'&&(
   <ReplyIdentity
    identity={assistantIdentity??{name:'Lake',pilot:true}}
    compact
-   motion={stage!=='settled'?'working':'idle'}
-   nameMotion={stage!=='settled'?connected:false}
-   metadata={stage==='settled'
-    ?<div className="lake-unified-settled-bar">
-     {settledToggle}
-     {citedModel?.hasDualView&&(
-      <>
-       <span className="lake-unified-settled-sep" aria-hidden="true"/>
-       <SpecialistSummarySwitch value={summaryView} onChange={handleSummaryViewChange}/>
-      </>
-     )}
-    </div>
-    :<span>{stage==='thinking'?'准备并行核查':stage==='synthesizing'?'正在汇总结论':`正在协同 ${allLiveItems.length} 位专员核查`}</span>}
+   motion="working"
+   nameMotion={connected}
+   metadata={<span>{stage==='thinking'?'准备并行核查':stage==='synthesizing'?'正在汇总结论':`正在协同 ${allLiveItems.length} 位专员核查`}</span>}
   />
  );
 
@@ -763,53 +761,51 @@ export function LakeUnifiedSpecialistReply({
        </div>
       </div>
      ):(
-      <LakeAIAnswer sessionId={sessionId} id={firstReport?.id} text={activeCopyText} createdAt={firstReport?.createdAt} streaming={shouldAnimateReveal&&!revealDone} animate={wasWorkingRef.current} showActions>
-       {embeddedInLakeReply&&(
-        <div className="lake-unified-settled-bar">
-         {settledToggle}
-         {citedModel?.hasDualView&&(
-          <>
-           <span className="lake-unified-settled-sep" aria-hidden="true"/>
-           <SpecialistSummarySwitch value={summaryView} onChange={handleSummaryViewChange}/>
-          </>
-         )}
+      <div data-conversation-entry={conclusionEntryId} className="lake-unified-settled-wrap">
+       <LakeAIAnswer sessionId={sessionId} id={conclusionEntryId??lastReport?.id??firstReport?.id} text={activeCopyText} createdAt={lastReport?.createdAt??firstReport?.createdAt} streaming={shouldAnimateReveal&&!revealDone} animate={wasWorkingRef.current} showActions>
+        {citedModel&&(
+         <CitedAnswer
+          inlineStyles={false}
+          frameless
+          hideHead
+          animate={shouldAnimateReveal}
+          onRevealChange={handleRevealChange}
+          className="lake-cited-answer"
+          segments={summaryView==='concise'?citedModel.conciseSegments:citedModel.detailedSegments}
+          sources={citedSources}
+          chipsTrailing={bottomControls}
+          labels={lakeCitedLabels}
+          onOpenSource={src=>{
+           const match=sourceById.get(src.id);
+           if(match?.message?.author)onSpecialist?.(match.message.author);
+          }}
+         />
+        )}
+        <div id={archiveId}>
+         <UnifiedFold open={showArchivedProcess}>
+          <div className="lake-unified-archive">
+           {sourceInputs.map(src=>(
+            <div key={src.id} className="lake-unified-archive__item">
+             <div className="lake-unified-archive__head">
+              <SuperRoleAvatar name={src.name} roleId={src.roleId} avatarId={src.avatarId} size={16} motion="still"/>
+              <span>{src.name}</span>
+             </div>
+             <div className="lake-unified-subtrail">
+              <SpecialistStepRecords progress={mapStepNicknames(src.steps,resolver)} activity={[...(src.activity??[])]} reportText={formatNickname(src.text)} chronological/>
+             </div>
+            </div>
+           ))}
+           {coordinationReportId&&<PilotCoordinationRecords reportId={coordinationReportId}/>}
+          </div>
+         </UnifiedFold>
         </div>
-       )}
-       <div id={archiveId}>
-        <UnifiedFold open={showArchivedProcess}>
-         <div className="lake-unified-archive">
-          {sourceInputs.map(src=>(
-           <div key={src.id} className="lake-unified-archive__item">
-            <div className="lake-unified-archive__head">
-             <SuperRoleAvatar name={src.name} roleId={src.roleId} avatarId={src.avatarId} size={16} motion="still"/>
-             <span>{src.name}</span>
-            </div>
-            <div className="lake-unified-subtrail">
-             <SpecialistStepRecords progress={mapStepNicknames(src.steps,resolver)} activity={[...(src.activity??[])]} reportText={formatNickname(src.text)} chronological/>
-            </div>
-           </div>
-          ))}
+        {!showArchivedProcess&&coordinationReportId&&(
+         <div className="turn-execution-details" aria-hidden="true" inert hidden>
+          <PilotCoordinationRecords reportId={coordinationReportId}/>
          </div>
-        </UnifiedFold>
-       </div>
-       {citedModel&&(
-        <CitedAnswer
-         inlineStyles={false}
-         frameless
-         hideHead
-         animate={shouldAnimateReveal}
-         onRevealChange={handleRevealChange}
-         className="lake-cited-answer"
-         segments={summaryView==='concise'?citedModel.conciseSegments:citedModel.detailedSegments}
-         sources={citedSources}
-         labels={lakeCitedLabels}
-         onOpenSource={src=>{
-          const match=sourceById.get(src.id);
-          if(match?.message?.author)onSpecialist?.(match.message.author);
-         }}
-        />
-       )}
-      </LakeAIAnswer>
+        )}
+       </LakeAIAnswer>
+      </div>
      )}
     </BlurCrossfade>
    </div>

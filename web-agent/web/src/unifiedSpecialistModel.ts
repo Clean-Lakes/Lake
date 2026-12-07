@@ -64,6 +64,7 @@ export type UnifiedCitedReportModel = {
   conciseSegments: CitedSegment[];
   detailedSegments: CitedSegment[];
   hasDualView: boolean;
+  anyPaused: boolean;
   totalDurationMs?: number;
   copyText: {concise: string; detailed: string};
 };
@@ -136,16 +137,21 @@ function matchSourcesForSentence(
   return matched.length ? matched : sources.map((s) => s.id);
 }
 
-function formatConciseTakeaway(concise: string): {paused: boolean; text: string} {
+function formatConciseTakeaway(concise: string, stripConclusionPrefix = false): {paused: boolean; text: string} {
   const blocks = concise
     .split(/\n{2,}/)
     .map((b) => b.trim())
     .filter(Boolean);
   if (!blocks.length) return {paused: false, text: ''};
-  if (/^这次检查还没完成[，,]?\s*已暂停[。.]?$/u.test(blocks[0]!) && blocks.length > 1) {
-    return {paused: true, text: blocks.slice(1).join(' ')};
+  const paused = /^这次检查还没完成[，,]?\s*已暂停[。.]?$/u.test(blocks[0]!) && blocks.length > 1;
+  const rest = paused ? blocks.slice(1) : blocks;
+  const nonTable = stripConclusionPrefix ? rest.filter((b) => !b.startsWith('|')) : rest;
+  const selected = nonTable.length ? nonTable : rest;
+  let body = selected.join(' ').trim();
+  if (stripConclusionPrefix) {
+    body = body.replace(/(?:^|\s+)(?:最终结论|综合结论|核心结论|总结|结论|小结)[：:]\s*/gu, (m) => (/^\s/.test(m) ? ' ' : ''));
   }
-  return {paused: false, text: blocks.join(' ')};
+  return {paused, text: body};
 }
 
 /** Combines multiple settled specialist reports (or a Pilot joint summary) into one CitedAnswer model. */
@@ -201,6 +207,12 @@ export function buildUnifiedCitedReport(
 
   const conciseSegments: CitedSegment[] = [];
   const detailedSegments: CitedSegment[] = [];
+  const merged = cleanedInputs.length > 1;
+  let anyPaused = false;
+
+  for (const entry of cleanedInputs) {
+    if (formatConciseTakeaway(entry.concise, false).paused) anyPaused = true;
+  }
 
   if (joint) {
     const paras = joint.split(/\n{2,}/).map((p) => p.trim()).filter(Boolean);
@@ -228,8 +240,12 @@ export function buildUnifiedCitedReport(
         });
       }
       for (const [idx, entry] of cleanedInputs.entries()) {
+        const titleSuffix = entry.source.title && entry.source.title !== entry.source.site
+          ? `（${entry.source.title}）`
+          : '';
         detailedSegments.push({
-          text: `${idx + 1}. ${entry.source.site}：${entry.detailed}`,
+          lead: `${idx + 1}. ${entry.source.site}${titleSuffix}：`,
+          text: `\n${entry.detailed}`,
           cite: [entry.source.id],
           paragraph: true,
         });
@@ -237,16 +253,12 @@ export function buildUnifiedCitedReport(
     }
   } else {
     for (const [idx, entry] of cleanedInputs.entries()) {
-      const {paused, text: takeaway} = formatConciseTakeaway(entry.concise);
+      const {paused, text: takeaway} = formatConciseTakeaway(entry.concise, merged);
       conciseSegments.push({
-        lead: cleanedInputs.length > 1
-          ? `${entry.source.site}${paused ? '（已暂停）' : ''}：`
-          : paused
-            ? '（已暂停）'
-            : undefined,
-        text: takeaway,
+        lead: !merged && paused ? '（已暂停）' : undefined,
+        text: `${merged && idx > 0 ? ' ' : ''}${takeaway}`,
         cite: [entry.source.id],
-        paragraph: idx > 0,
+        paragraph: false,
       });
       const titleSuffix = entry.source.title && entry.source.title !== entry.source.site
         ? `（${entry.source.title}）`
@@ -273,6 +285,7 @@ export function buildUnifiedCitedReport(
     conciseSegments,
     detailedSegments,
     hasDualView: detailedCopy.length > conciseCopy.length + 24 || !!joint,
+    anyPaused,
     totalDurationMs,
     copyText: {concise: conciseCopy, detailed: detailedCopy},
   };

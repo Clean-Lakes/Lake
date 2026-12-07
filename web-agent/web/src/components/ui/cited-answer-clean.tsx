@@ -100,6 +100,8 @@ export type CitedAnswerProps = {
   speed?: number;
   /** Notified when animated reveal starts or settles */
   onRevealChange?: (revealing: boolean) => void;
+  /** Optional inline controls placed cleanly on the same bottom row after source chips */
+  chipsTrailing?: ReactNode;
   labels?: Partial<CitedAnswerLabels>;
   className?: string;
 };
@@ -367,6 +369,7 @@ export function CitedAnswer({
   animate = false,
   speed = 48,
   onRevealChange,
+  chipsTrailing,
   labels: labelsProp,
   className,
 }: CitedAnswerProps) {
@@ -726,64 +729,67 @@ export function CitedAnswer({
 
         {sources.length > 0 && (
           <>
-            <div
-              className="ui-cac__chips"
-              data-all={allChips ? "" : undefined}
-              ref={chipsRef}
-              role="list"
-              aria-label={labels.sourcesAria}
-              onPointerLeave={() => setHot(null)}
-            >
-              {sources.slice(0, visible).map((s, i) => {
-                const lit = focusSource === s.id;
-                return (
+            <div className="ui-cac__chips-row">
+              <div
+                className="ui-cac__chips"
+                data-all={allChips ? "" : undefined}
+                ref={chipsRef}
+                role="list"
+                aria-label={labels.sourcesAria}
+                onPointerLeave={() => setHot(null)}
+              >
+                {sources.slice(0, visible).map((s, i) => {
+                  const lit = focusSource === s.id;
+                  return (
+                    <span
+                      role="listitem"
+                      key={s.id}
+                      className="ui-cac__chip-item"
+                      style={animate ? { animationDelay: `${60 + i * CHIP_STAGGER_MS}ms` } : undefined}
+                    >
+                      <button
+                        type="button"
+                        className="ui-cac__chip"
+                        data-source={s.id}
+                        data-lit={lit ? "" : undefined}
+                        data-dim={focusSource && !lit ? "" : undefined}
+                        aria-expanded={open === s.id}
+                        aria-controls={previewId}
+                        aria-label={`${i + 1}: ${s.site} – ${s.title}`}
+                        onPointerEnter={(e) => e.pointerType === "mouse" && setHot({ source: s.id })}
+                        onFocus={() => setHot({ source: s.id })}
+                        onBlur={() => setHot(null)}
+                        onKeyDown={onChipKey}
+                        onClick={() => toggle(s.id)}
+                      >
+                        <SourceGlyph source={s} />
+                        <span className="ui-cac__chip-name" dir="auto" title={s.site}>
+                          {s.site}
+                        </span>
+                        <span className="ui-cac__chip-num">{fmt.format(i + 1)}</span>
+                      </button>
+                    </span>
+                  );
+                })}
+                {hidden > 0 && (
                   <span
                     role="listitem"
-                    key={s.id}
                     className="ui-cac__chip-item"
-                    style={animate ? { animationDelay: `${60 + i * CHIP_STAGGER_MS}ms` } : undefined}
+                    style={animate ? { animationDelay: `${60 + visible * CHIP_STAGGER_MS}ms` } : undefined}
                   >
                     <button
                       type="button"
-                      className="ui-cac__chip"
-                      data-source={s.id}
-                      data-lit={lit ? "" : undefined}
-                      data-dim={focusSource && !lit ? "" : undefined}
-                      aria-expanded={open === s.id}
-                      aria-controls={previewId}
-                      aria-label={`${i + 1}: ${s.site} – ${s.title}`}
-                      onPointerEnter={(e) => e.pointerType === "mouse" && setHot({ source: s.id })}
-                      onFocus={() => setHot({ source: s.id })}
-                      onBlur={() => setHot(null)}
+                      className="ui-cac__more"
+                      aria-label={labels.showMore(hidden)}
                       onKeyDown={onChipKey}
-                      onClick={() => toggle(s.id)}
+                      onClick={() => setAllChips(true)}
                     >
-                      <SourceGlyph source={s} />
-                      <span className="ui-cac__chip-name" dir="auto" title={s.site}>
-                        {s.site}
-                      </span>
-                      <span className="ui-cac__chip-num">{fmt.format(i + 1)}</span>
+                      +{hidden}
                     </button>
                   </span>
-                );
-              })}
-              {hidden > 0 && (
-                <span
-                  role="listitem"
-                  className="ui-cac__chip-item"
-                  style={animate ? { animationDelay: `${60 + visible * CHIP_STAGGER_MS}ms` } : undefined}
-                >
-                  <button
-                    type="button"
-                    className="ui-cac__more"
-                    aria-label={labels.showMore(hidden)}
-                    onKeyDown={onChipKey}
-                    onClick={() => setAllChips(true)}
-                  >
-                    +{hidden}
-                  </button>
-                </span>
-              )}
+                )}
+              </div>
+              {chipsTrailing && <div className="ui-cac__chips-trailing">{chipsTrailing}</div>}
             </div>
             <div className="ui-cac__ruler" ref={measureRef} aria-hidden="true">
               {sources.map((s, i) => (

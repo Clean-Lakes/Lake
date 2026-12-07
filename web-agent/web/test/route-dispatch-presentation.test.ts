@@ -307,10 +307,10 @@ test('a finished Ops handoff archives the pre-check narration through the exact 
  assert.doesNotMatch(main,new RegExp(acknowledgement));
  assert.equal((result.match(/两个样例均完成核对。/g)??[]).length,1);
  assert.ok(result.indexOf('两个样例均完成核对。')<result.indexOf('另一项检查'));
- const reports=main.match(/class="pilot-report-toggle" aria-expanded="false" aria-controls="([^"]+)"/);
+ const reports=main.match(/<button[^>]*class="turn-duration-disclosure"[^>]*aria-label="查看 2 位专员的执行过程"[^>]*aria-controls="([^"]+)"[^>]*aria-expanded="false"/);
  assert.ok(reports);
- assert.ok(result.includes(`id="${reports[1]}" class="pilot-report-body" aria-hidden="true" inert=""`));
- assert.ok(main.indexOf('2 份专员报告')<main.indexOf('两个样例均完成核对。'));
+ assert.ok(result.includes(`<div id="${reports[1]}">`));
+ assert.doesNotMatch(main,/2 份专员报告/);
  assert.ok(result.includes(acknowledgement));
 });
 

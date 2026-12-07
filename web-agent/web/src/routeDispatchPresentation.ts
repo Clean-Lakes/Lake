@@ -47,7 +47,7 @@ function dialogueAcknowledgements(turn:readonly TranscriptEntry[],user:Message,r
  return invocation.slice(invitationIndex+1).filter(card=>['message','text'].includes(card.type)&&card.content?.trim());
 }
 
-function taskAcknowledgements(turn:readonly TranscriptEntry[],taskId:string) {
+export function taskAcknowledgements(turn:readonly TranscriptEntry[],taskId:string) {
  const routes=turn.filter(({card})=>{
   const receipt=card&&rootOf(card)&&confirmedRouteReceipt(card);
   return receipt&&receipt.taskId===taskId&&Array.isArray(receipt.assignments)&&receipt.assignments.length>1;
