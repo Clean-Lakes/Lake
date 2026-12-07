@@ -1,8 +1,10 @@
 import assert from 'node:assert/strict';
+import {readFileSync} from 'node:fs';
 import test from 'node:test';
 import {createElement} from 'react';
 import {renderToStaticMarkup} from 'react-dom/server';
 import type {AgentRun, Resource} from '../../shared/contracts';
+import {splitRevealTokens} from '../src/answerRevealTokens';
 import {AssistantMarkdown, ObjectReferencesProvider} from '../src/AssistantMarkdown';
 import type {FileChange} from '../src/file-changes-model';
 import {extractAnswerSources, LakeAIAnswer} from '../src/LakeAIAnswer';
@@ -112,4 +114,61 @@ test('LakeAIAnswer renders affectUI Clean shell without source cards by default,
     }),
   );
   assert.ok(optedInHtml.includes('class="ui-ansc__sources"') && optedInHtml.includes('aria-label="参考来源"'));
+
+  const animatedHtml = renderToStaticMarkup(
+    createElement(ObjectReferencesProvider, {
+      resources: [sshResource],
+      files,
+      children: createElement(LakeAIAnswer, {
+        sessionId: 'sess-1',
+        id: 'msg-1c',
+        text: markdown,
+        animate: true,
+        showSources: true,
+        children: createElement(AssistantMarkdown, {children: markdown}),
+      }),
+    }),
+  );
+  assert.ok(animatedHtml.includes('data-animate=""'));
+  assert.ok(animatedHtml.includes('animation-delay:120ms'));
+});
+
+test('splitRevealTokens is lossless for CJK, mixed metrics, emoji ZWJ clusters, punctuation and newlines', () => {
+  const samples = [
+    '主机 jdy-4c8g-host 当前 MemAvailable 为 2.09 GiB (27.67%)，si/so 0/0。',
+    'InnoDB buffer pool 命中率 99.2%，orders_pending 触发 920ms 行锁等待。\n\n结论：补充 (tenant_id, status) 联合索引！',
+    '中文👩🏽‍💻 e\u0301 🇨🇳 测试完成。',
+  ];
+  for (const sample of samples) {
+    const tokens = splitRevealTokens(sample);
+    assert.ok(tokens.length > 0);
+    assert.equal(tokens.map((t) => t.text).join(''), sample);
+    for (const tok of tokens) {
+      assert.equal(sample.slice(tok.start, tok.end), tok.text);
+    }
+  }
+  const metricTokens = splitRevealTokens('jdy-4c8g-host 2.09 GiB 99.2% 920ms，已完成。').map((t) => t.text.trim());
+  assert.ok(metricTokens.includes('jdy-4c8g-host'));
+  assert.ok(metricTokens.includes('2.09'));
+  assert.ok(metricTokens.includes('99.2%'));
+  assert.ok(metricTokens.includes('920ms，'));
+  assert.ok(metricTokens.includes('已完'));
+  assert.ok(metricTokens.includes('成。'));
+  assert.equal(splitRevealTokens('').length, 0);
+});
+
+test('ai-answer-clean and assistantProse expose height glide, card stagger and blur-fade animations', () => {
+  const aiAnswerTsx = readFileSync(new URL('../src/components/ui/ai-answer-clean.tsx', import.meta.url), 'utf8');
+  assert.match(aiAnswerTsx, /smoothHeight\s*=\s*true/);
+  assert.match(aiAnswerTsx, /ResizeObserver/);
+  assert.match(aiAnswerTsx, /closest\("\[data-busy\]"\)/);
+
+  const aiAnswerCss = readFileSync(new URL('../src/components/ui/ai-answer-clean.css', import.meta.url), 'utf8');
+  assert.match(aiAnswerCss, /\.ui-ansc\[data-animate\]\s+\.ui-ansc__source/);
+  assert.match(aiAnswerCss, /ui-ansc-card/);
+
+  const proseCss = readFileSync(new URL('../src/assistantProse.css', import.meta.url), 'utf8');
+  assert.match(proseCss, /\.lake-reveal-word/);
+  assert.match(proseCss, /@keyframes\s+lake-answer-word-in/);
+  assert.match(proseCss, /blur\(3px\)/);
 });

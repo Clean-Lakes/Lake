@@ -1,8 +1,9 @@
-import {createContext,useContext,useLayoutEffect,useMemo,useRef,type ReactNode} from 'react';
+import {Fragment,createContext,useContext,useEffect,useLayoutEffect,useMemo,useRef,useState,type ReactNode} from 'react';
 import type {ExtraProps} from 'react-markdown';
+import {splitRevealTokens} from './answerRevealTokens';
 import {isLakeAvatarName,type LakeAvatarName} from './lakeAvatarCatalog';
 import {SpecialistReplyCursor,SpecialistReplyCursorTail} from './SpecialistReplyCursor';
-import {firstGrapheme} from './textReveal';
+import {firstGrapheme,lastGrapheme} from './textReveal';
 import {useSmoothText} from './useSmoothText';
 
 export type MarkdownRevealOptions = {active: boolean; animateInitial?: boolean; finishPending?: boolean; paceBursts?: boolean};
@@ -19,6 +20,7 @@ const textContainers = new Set(['root','paragraph','heading','blockquote','list'
 const inlineContainers = new Set(['paragraph','heading','strong','emphasis','delete']);
 const invisibleTailNodes = new Set(['definition','html','break']);
 const VisibleOffset = createContext<number | undefined>(undefined);
+const RevealHydrated = createContext<{hydrated: boolean; baseline: number}>({hydrated: false, baseline: Infinity});
 
 function wrapRevealText(node:ProseNode,start?:number) {
   node.type='lakeRevealText';
@@ -108,13 +110,17 @@ export function remarkSpecialistReplyCursor(avatar: LakeAvatarName) {
 
 export function MarkdownReveal({source,active,animateInitial,finishPending,paceBursts,render}: MarkdownRevealOptions & {source: string; render: (paintedThrough?:number)=>ReactNode}) {
   const visible = useSmoothText(source,active,{animateInitial,finishPending,paceBursts});
+  const [hydrated,setHydrated] = useState(false);
+  useEffect(()=>{setHydrated(true);},[]);
+  const baselineRef = useRef(visible.length);
+  const revealCtx = useMemo(()=>({hydrated,baseline:baselineRef.current}),[hydrated]);
   // Completion with the same source leaves the parsed text nodes mounted,
   // even if references change and the Markdown needs to be parsed again.
   const packet=useRef({source,paintedThrough:visible.length});
   const paintedThrough=packet.current.source===source?packet.current.paintedThrough:visible.length;
   useLayoutEffect(()=>{packet.current={source,paintedThrough};},[source,paintedThrough]);
   const prose=useMemo(()=>render(paintedThrough<source.length?paintedThrough:undefined),[source,render,paintedThrough]);
-  return <VisibleOffset.Provider value={visible.length}>{prose}</VisibleOffset.Provider>;
+  return <RevealHydrated.Provider value={revealCtx}><VisibleOffset.Provider value={visible.length}>{prose}</VisibleOffset.Provider></RevealHydrated.Provider>;
 }
 
 function cursorAvatar(node: ExtraProps['node'],offset:number|undefined) {
@@ -127,12 +133,34 @@ function cursorAvatar(node: ExtraProps['node'],offset:number|undefined) {
 export const markdownRevealComponents = {
   'lake-reveal-text': function RevealText({node}: ExtraProps) {
     const offset = useContext(VisibleOffset);
+    const {hydrated, baseline} = useContext(RevealHydrated);
     const start = node?.properties?.['data-reveal-start'];
     const minimum = node?.properties?.['data-cursor-minimum'];
     const text = node?.children.map(child=>child.type==='text'?child.value:'').join('')??'';
     const shown = offset === undefined || typeof start !== 'number' ? text : text.slice(0,Math.max(typeof minimum==='number'?minimum:0,offset-start));
     const avatar = cursorAvatar(node,offset);
-    return avatar ? <SpecialistReplyCursorTail avatar={avatar}>{shown}</SpecialistReplyCursorTail> : shown;
+    const reduced = typeof window !== 'undefined' && !!window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
+    if (!hydrated || offset === undefined || typeof start !== 'number' || !shown || reduced) {
+      return avatar ? <SpecialistReplyCursorTail avatar={avatar}>{shown}</SpecialistReplyCursorTail> : shown;
+    }
+    const tokens = splitRevealTokens(text);
+    const endTrimmed = shown.trimEnd().length;
+    const last = avatar ? lastGrapheme(shown.slice(0, endTrimmed)) : undefined;
+    return <>
+      {tokens.map(tok => {
+        if (tok.start >= shown.length) return null;
+        const visEnd = Math.min(tok.end, shown.length);
+        const isNew = start + tok.start >= baseline;
+        if (avatar && last && tok.start <= last.index && last.index < visEnd) {
+          const pre = shown.slice(tok.start, last.index);
+          const afterCursor = shown.slice(last.index + last.segment.length, visEnd);
+          const inner = <>{pre}<span className="specialist-reply-cursor-tail">{last.segment}<SpecialistReplyCursor avatar={avatar}/></span>{afterCursor}</>;
+          return isNew ? <span key={tok.start} className="lake-reveal-word">{inner}</span> : <Fragment key={tok.start}>{inner}</Fragment>;
+        }
+        const slice = shown.slice(tok.start, visEnd);
+        return isNew ? <span key={tok.start} className="lake-reveal-word">{slice}</span> : <Fragment key={tok.start}>{slice}</Fragment>;
+      })}
+    </>;
   },
   'lake-specialist-cursor': function InlineCursor({node}: ExtraProps) {
     const avatar = cursorAvatar(node,useContext(VisibleOffset));

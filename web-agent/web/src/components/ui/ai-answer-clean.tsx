@@ -108,6 +108,8 @@ export type AIAnswerProps = {
   afterAnswer?: ReactNode;
   /** Inject component CSS inline via React 19 hoisted `<style>` (disable when imported via bundler stylesheet) */
   inlineStyles?: boolean;
+  /** Smoothly glide container height when answer content grows or toggles */
+  smoothHeight?: boolean;
   /** More text is still coming from your model, keep the cursor going */
   streaming?: boolean;
   /** Stream the text in; false shows it at once */
@@ -248,6 +250,7 @@ export function AIAnswer({
   labels: labelOverrides,
   afterAnswer,
   inlineStyles = true,
+  smoothHeight = true,
   streaming = false,
   animate = true,
   speed = 38,
@@ -346,18 +349,52 @@ export function AIAnswer({
     return () => cancelAnimationFrame(frame);
   }, [phase, total, streaming, rate, renderAnswer]);
 
-  // The card glides to its new height instead of jumping
+  // The card glides to its new height instead of jumping (works for both default and custom renderAnswer prose)
+  const prevHeightRef = useRef<number>(0);
   useLayoutEffect(() => {
-    if (renderAnswer) return;
     const card = cardRef.current;
     const inner = innerRef.current;
     if (!card || !inner || typeof ResizeObserver === "undefined") return;
-    const set = () => (card.style.height = `${inner.offsetHeight}px`);
-    set();
-    const ro = new ResizeObserver(set);
+    let clearTimer = 0;
+    const measure = () => {
+      const nextH = Math.ceil(inner.offsetHeight);
+      if (nextH <= 0) return;
+      const prevH = prevHeightRef.current;
+      if (prevH <= 0) {
+        prevHeightRef.current = nextH;
+        return;
+      }
+      if (!smoothHeight || reducedMotion() || Math.abs(nextH - prevH) < 2) {
+        prevHeightRef.current = nextH;
+        return;
+      }
+      // Yield to an active outer BlurCrossfade height morph so two height transitions never fight.
+      if (card.closest("[data-busy]")) {
+        prevHeightRef.current = nextH;
+        return;
+      }
+      const fromH = Math.ceil(card.getBoundingClientRect().height) || prevH;
+      prevHeightRef.current = nextH;
+      window.clearTimeout(clearTimer);
+      card.style.transition = "none";
+      card.style.height = `${fromH}px`;
+      void card.offsetHeight;
+      card.style.transition = "";
+      card.style.height = `${nextH}px`;
+      clearTimer = window.setTimeout(() => {
+        card.style.height = "";
+      }, 380);
+    };
+    measure();
+    const ro = new ResizeObserver(measure);
     ro.observe(inner);
-    return () => ro.disconnect();
-  }, [renderAnswer]);
+    return () => {
+      ro.disconnect();
+      window.clearTimeout(clearTimer);
+      card.style.height = "";
+      card.style.transition = "";
+    };
+  }, [smoothHeight]);
 
   useEffect(() => {
     if (!copied || typeof window === "undefined") return;
@@ -463,6 +500,7 @@ export function AIAnswer({
       ref={rootRef}
       className={["ui-ansc", className].filter(Boolean).join(" ")}
       data-phase={phase}
+      data-animate={!instant ? "" : undefined}
       data-framed={framed || undefined}
       data-actions-active={footActive || undefined}
       onMouseLeave={() => setHoverSource(null)}

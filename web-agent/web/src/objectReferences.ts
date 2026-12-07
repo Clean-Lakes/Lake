@@ -50,8 +50,12 @@ export function objectCatalog(resources: readonly Resource[] = [], files: readon
     const reference: ObjectReference = {key: `resource:${resource.id}`, kind: 'resource', label: resource.name, icon: resource.kind === 'ssh' ? 'server' : resource.kind, description: `${resourceNames[resource.kind]} · ${resource.name}`, resource};
     addAlias(aliases, resource.name, reference);
     if (resource.id.length >= 8) addAlias(aliases, resource.id, reference);
-    const host = resource.ssh?.host ?? resource.settings?.host;
-    if (typeof host === 'string' && host.length >= 3 && /[.:]/.test(host)) addAlias(aliases, host, reference);
+    const host = resource.ssh?.host ?? resource.settings?.host ?? resource.settings?.hostname;
+    const looksLikeHost = typeof host === 'string' && host.length >= 3 && (
+      /[.:]/.test(host) ||
+      (host.includes('-') && /^[a-z0-9][a-z0-9._:-]+$/i.test(host) && (/\d/.test(host) || host.split('-').length >= 3))
+    );
+    if (looksLikeHost) addAlias(aliases, host, reference);
   }
   for (const file of files) {
     const reference: ObjectReference = {key: `file:${file.id}`, kind: 'file', label: file.path, icon: 'document', description: `会话文件 · ${file.path}`, file};

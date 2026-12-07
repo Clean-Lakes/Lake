@@ -1058,6 +1058,10 @@ function superReply(request, mode, home) {
       assert.match(reports[1].reply,/已复核乙目录/);
       return {content:'甲、乙两个目录均已完成本次核对。'};
     }
+    if(mode==='super-joint-paused'){
+      assert.deepEqual(reports.map(r=>r.outcome),['partial','partial']);
+      return {content:'两位专员均已完成阶段采样（部分暂停），综合结论：两目录当前只读正常。'};
+    }
     return {content:reports.map(report=>report.reply).join('\n')};
   }
   if (mode.startsWith("super-memory-recheck")) {
@@ -1098,7 +1102,7 @@ function superReply(request, mode, home) {
     if(!called.includes('route_work'))return call('route_work',{event_id:event.id,part_key:'inspect',action:'create',role_key:'random-checker',title:'检查项目工作区',quote:event.text,reason:'用户请求检查工作区'},'assign-random-role');
     return {content:'已派发给巡检专员。'};
   }
-  if (mode === "super-joint-contribution") {
+  if (mode === "super-joint-contribution" || mode === "super-joint-paused") {
     if (router) {
       const start = request.messages.findLastIndex(m => m.role === "user" && content(m).startsWith("[LAKE ADMITTED HUMAN EVENTS"));
       const event = JSON.parse(content(request.messages[start]).split("\n")[1])[0];
@@ -1117,6 +1121,9 @@ function superReply(request, mode, home) {
     }
     const assignment = JSON.parse(content(request.messages.findLast(m=>m.role==="user" && content(m).includes('"assignedDeliverable"'))));
     const second = assignment.assignedDeliverable === "复核乙目录";
+    if (mode === "super-joint-paused") {
+      return {content: second ? "乙目录本次已采样。" : "甲目录本次已采样。"};
+    }
     if (!names.includes("list_project_files")) return call("list_project_files", {path:second?"乙":"甲"}, "inspect");
     if (second && !names.includes("ask_user_question")) return call("ask_user_question", {questions:[{id:"review",title:"提交复核结果？"}]});
     if (!names.includes("work_finish")) return finish(second ? "已复核乙目录。" : "已检查甲目录。", "finish");
@@ -1585,6 +1592,20 @@ test("two specialist channels share one task, retain their own evidence and rece
   assert.deepEqual(pilotHistory.filter(m=>m.jointReport&&!m.jointReport.kind).map(m=>m.jointReport.reportId),[receipt]);
   assert.deepEqual(pilotHistory.filter(m=>m.jointReport?.kind==='summary').map(m=>m.id),[conclusion.id]);
   assert.deepEqual(new Set(pilotHistory.filter(m=>m.author?.taskId===a.task.taskId).map(m=>m.author.roleId)),new Set([a.roleId,b.roleId]));
+});
+
+test("paused multi-specialist joint task still queues task-summary with partial outcome and no fabricated acceptance", async t => {
+  const f = await fixture(t, "super-joint-paused"), api = f.api, path = "/api/projects/" + f.project.id + "/superagent";
+  const { routerSessionId: pilot } = await api(path, "POST", {});
+  await api("/api/sessions/" + pilot + "/messages", "POST", { text: "让两位专员并行做一轮只读复测。" }, 202);
+  await until(() => api(path), s => s.workers.length === 2 && s.workers.every(w => w.assignmentState === "parked" && w.task.state === "paused"));
+  const finalized = await until(() => api("/api/sessions/" + pilot + "/snapshot"), snapshot => snapshot.messages.some(m => m.jointReport?.kind === "summary"));
+  const conclusion = finalized.messages.find(m => m.jointReport?.kind === "summary");
+  assert.match(conclusion.text, /两位专员均已完成阶段采样/);
+  assert.equal(f.app.store.list("superAcceptance").length, 0);
+  const summaryRound = f.app.store.list("superConversations").find(r => r.kind === "task-summary");
+  assert.ok(summaryRound);
+  assert.deepEqual(summaryRound.taskSummary.reports.map(r => r.outcome), ["partial", "partial"]);
 });
 
 test("application defaults apply to saved and new projects without overwriting Memory or Watchdog records", async t => {
