@@ -3,11 +3,12 @@ import {readFileSync} from 'node:fs';
 import test from 'node:test';
 import {createElement} from 'react';
 import {renderToStaticMarkup} from 'react-dom/server';
-import type {Message, SessionSnapshot, SuperWorker} from '../../shared/contracts';
+import type {Message,Resource,SessionSnapshot,SuperWorker} from '../../shared/contracts';
 import {CitedAnswer} from '../src/components/ui/cited-answer-clean';
 import {LakeUnifiedSpecialistReply} from '../src/LakeUnifiedSpecialistReply';
 import {PilotSpecialistConversation} from '../src/PilotSpecialistConversation';
 import type {PilotSpecialistRow} from '../src/pilotSpecialistReplies';
+import {buildResourceNicknameResolver,resolveResourceNicknamesText} from '../src/resourceDisplay';
 import {
   buildUnifiedCitedReport,
   computeUnifiedLifecycleStage,
@@ -147,13 +148,23 @@ test('unifiedSpecialistModel builds CitedAnswer segments, findings, and 4 lifecy
     findingText: '发现 orders_pending 出现 920ms 行锁等待警告',
   });
   assert.equal(warnFinding?.severity, 'warning');
+  assert.equal(warnFinding?.id, 'w-ops');
+
+  // Updating finding text must keep a stable per-worker key so rows never unmount/flicker.
+  const nextFinding = deriveLiveSpecialistFinding({
+    ...baseLive,
+    status: 'done',
+    settled: true,
+    findingText: '最终结论：无内存压力。',
+  });
+  assert.equal(nextFinding?.id, 'w-ops');
 });
 
 test('LakeUnifiedSpecialistReply renders all 4 stages into a single slot cleanly and leaves single-specialist turns unchanged', () => {
   const opsRow = makeRow('ops', '服务器运维排查专员', 'thinking');
   const dbRow = makeRow('db', '数据库专员', 'thinking');
 
-  // Stage 1: thinking
+  // Stage 1: thinking -> compact 38px pill without fake planning boilerplate
   const stage1Html = renderToStaticMarkup(
     createElement(LakeUnifiedSpecialistReply, {
       rows: [opsRow, dbRow],
@@ -162,9 +173,9 @@ test('LakeUnifiedSpecialistReply renders all 4 stages into a single slot cleanly
     }),
   );
   assert.match(stage1Html, /data-unified-stage="thinking"/);
-  assert.match(stage1Html, /class="lake-unified-card"/);
-  assert.match(stage1Html, /思考并拆解协同排查路径/);
-  assert.doesNotMatch(stage1Html, /class="ui-seg lake-summary-switch"/);
+  assert.match(stage1Html, /class="lake-unified-pill"/);
+  assert.match(stage1Html, /准备并行处理/);
+  assert.doesNotMatch(stage1Html, /思考并拆解协同排查路径|Pilot 联合专员|class="ui-seg lake-summary-switch"/);
 
   // Stage 2: executing with steps + live finding
   const snapOps: SessionSnapshot = {
@@ -218,11 +229,12 @@ test('LakeUnifiedSpecialistReply renders all 4 stages into a single slot cleanly
     }),
   );
   assert.match(stage2Html, /data-unified-stage="executing"/);
+  assert.match(stage2Html, /class="lake-unified-findings-inline"/);
   assert.match(stage2Html, /class="lake-unified-finding"/);
   assert.match(stage2Html, /MemAvailable 为 2\.09 GiB/);
   assert.doesNotMatch(stage2Html, /class="lake-concise-pending"/);
 
-  // Stage 3: synthesizing (all tasks done, awaiting finalReport -> keep unified card + shimmer, zero black conclusion text)
+  // Stage 3: synthesizing (all tasks done, awaiting finalReport -> keep compact pill + sparkle shimmer, zero black conclusion text)
   const stage3Html = renderToStaticMarkup(
     createElement(LakeUnifiedSpecialistReply, {
       rows: [
@@ -235,7 +247,7 @@ test('LakeUnifiedSpecialistReply renders all 4 stages into a single slot cleanly
     }),
   );
   assert.match(stage3Html, /data-unified-stage="synthesizing"/);
-  assert.match(stage3Html, /class="lake-unified-card"/);
+  assert.match(stage3Html, /class="lake-unified-pill"/);
   assert.match(stage3Html, /class="lake-unified-sparkle"/);
   assert.match(stage3Html, /class="lake-concise-pending"[^>]*>正在合并 2 位专员证据并汇总结论…/);
   assert.doesNotMatch(stage3Html, /class="ui-cac/);
@@ -274,7 +286,7 @@ test('LakeUnifiedSpecialistReply renders all 4 stages into a single slot cleanly
   assert.match(stage4Html, /data-frameless=""/);
   assert.match(stage4Html, /class="ui-seg lake-summary-switch"/);
   assert.match(stage4Html, /2 位专员 · 用时 10秒/);
-  assert.doesNotMatch(stage4Html, /<style\b|class="lake-unified-card"|class="lake-concise-pending"/);
+  assert.doesNotMatch(stage4Html, /<style\b|class="lake-unified-pill"|class="lake-concise-pending"/);
 
   // Single-specialist stays untouched via PilotSpecialistConversation (uses pilot-specialist-opening-stage, not lake-unified-card)
   const singleHtml = renderToStaticMarkup(
@@ -319,10 +331,91 @@ test('LakeUnifiedSpecialistReply renders all 4 stages into a single slot cleanly
   assert.match(cacCss, /@keyframes\s+ui-cac-card/);
   assert.match(cacCss, /\.ui-cac__caret/);
   const unifiedCss = readFileSync(new URL('../src/lakeUnifiedSpecialist.css', import.meta.url), 'utf8');
-  assert.match(unifiedCss, /\.lake-unified-card/);
+  assert.match(unifiedCss, /\.lake-unified-pill/);
+  assert.match(unifiedCss, /\.lake-unified-height-glide/);
+  assert.match(unifiedCss, /\.lake-unified-drawer/);
   assert.match(unifiedCss, /\.ui-cac\.lake-cited-answer/);
   assert.match(unifiedCss, /\.lake-unified-fold/);
   const convStyles = readFileSync(new URL('../src/conversationStyles.ts', import.meta.url), 'utf8');
   assert.match(convStyles, /cited-answer-clean\.css/);
   assert.match(convStyles, /lakeUnifiedSpecialist\.css/);
+});
+
+test('resourceDisplay maps raw hostnames and asset IDs to Lake resource nicknames cleanly and safely', () => {
+  const jdy: Resource = {
+    id: '37ba131d-99aa-4000-b000-112233445566',
+    projectId: 'proj-1',
+    kind: 'ssh',
+    name: '京东云服务器',
+    description: '',
+    status: 'available',
+    ssh: {host: 'jdy-4c8g-host', port: 22, username: 'root'},
+  };
+  const resolver = buildResourceNicknameResolver({
+    resources: [jdy],
+    dispatchText: '已安排专员对 京东云服务器 做只读复测。',
+  });
+  assert.equal(resolveResourceNicknamesText('确认 jdy-4c8g-host 资源与配置', resolver), '确认 京东云服务器 资源与配置');
+  assert.equal(resolveResourceNicknamesText('目标 37ba131d 已就绪', resolver), '目标 京东云服务器 已就绪');
+
+  // Session observation fallback when ssh.host is an IP instead of the VM hostname
+  const ipHost: Resource = {...jdy, ssh: {host: '192.0.2.10', port: 22, username: 'root'}};
+  const observedResolver = buildResourceNicknameResolver({
+    resources: [ipHost],
+    messages: [{
+      id: 'm-1',
+      sessionId: 'pilot-1',
+      role: 'assistant',
+      createdAt: at(1),
+      text: '目标 jdy-4c8g-host（资源 37ba131d...）只读采集完成。',
+    }],
+  });
+  assert.equal(resolveResourceNicknamesText('查找 jdy-4c8g-host 资源并确认连接配置', observedResolver), '查找 京东云服务器 资源并确认连接配置');
+
+  // Multiple ambiguous resources with shared IP / no context never guess arbitrarily
+  const r2: Resource = {...ipHost, id: 'aaaa1111-0000-0000-0000-000000000000', name: '备机'};
+  const ambiguous = buildResourceNicknameResolver({resources: [ipHost, r2]});
+  assert.equal(resolveResourceNicknamesText('确认 jdy-4c8g-host 资源与 192.0.2.10', ambiguous), '确认 jdy-4c8g-host 资源与 192.0.2.10');
+
+  // Verify LakeUnifiedSpecialistReply renders resource nickname instead of raw jdy-4c8g-host in embedded turn
+  const opsRow = makeRow('ops', '服务器运维排查专员', 'tool');
+  const dbRow = makeRow('linux', 'linux专家', 'tool');
+  const snapOps: SessionSnapshot = {
+    session: {id: 'sw-ops', projectId: 'proj-1'},
+    messages: [],
+    resources: [jdy],
+    actions: [],
+    cursor: 1,
+    superagent: {roleId: 'role-ops', task: opsRow.worker.task},
+    ai: {
+      session: 'sw-ops',
+      status: 'running',
+      rootTurnId: 'root-ops',
+      turnStartedAt: at(0),
+      totalCards: 0,
+      cardsOffset: 0,
+      cards: [],
+      specialistSteps: {
+        taskId: 'goal-ops',
+        rootTurnId: 'root-ops',
+        source: 'checklist',
+        steps: [{id: 's1', title: '确认 jdy-4c8g-host 资源与配置', status: 'in_progress'}],
+      },
+    },
+  };
+  const embeddedHtml = renderToStaticMarkup(
+    createElement(LakeUnifiedSpecialistReply, {
+      rows: [opsRow, dbRow],
+      embeddedInLakeReply: true,
+      resources: [jdy],
+      sessionId: 'pilot-1',
+      connected: true,
+      workerSnapshots: new Map([['sw-ops', snapOps]]),
+    }),
+  );
+  const plain = embeddedHtml.replace(/<[^>]*>/g, '');
+  assert.match(embeddedHtml, /data-embedded=""/);
+  assert.doesNotMatch(embeddedHtml, /Pilot 联合专员/);
+  assert.match(plain, /确认 京东云服务器 资源与配置/);
+  assert.doesNotMatch(plain, /jdy-4c8g-host/);
 });

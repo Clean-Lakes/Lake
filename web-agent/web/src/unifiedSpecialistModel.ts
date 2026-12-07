@@ -139,17 +139,19 @@ function matchSourcesForSentence(
 /** Combines multiple settled specialist reports (or a Pilot joint summary) into one CitedAnswer model. */
 export function buildUnifiedCitedReport(
   inputs: readonly UnifiedSpecialistSourceInput[],
-  options?: {jointSummaryText?: string},
+  options?: {jointSummaryText?: string; formatText?: (text: string) => string},
 ): UnifiedCitedReportModel {
+  const fmt = options?.formatText ?? ((value: string) => value);
   const cleanedInputs = inputs.map((item) => {
-    const clean = specialistReportMarkdown(planMarkdown(item.text || '')).trim();
+    const rawClean = specialistReportMarkdown(planMarkdown(item.text || '')).trim();
+    const clean = fmt(rawClean);
     const dual = clean ? buildSpecialistDualSummary(clean) : undefined;
     const concise = dual ? cleanPlainMarkdown(dual.concise) : trimLeadSentences(clean, 2, 190);
     const plain = cleanPlainMarkdown(clean);
     const backend = executionLabel(item.execution);
     const duration = specialistElapsed(item.durationMs);
     const metaParts = [backend, duration ? `用时 ${duration}` : undefined].filter(Boolean);
-    const title = item.taskTitle?.trim() || (backend ? `${backend} 专项核查` : '专项核查结论');
+    const title = fmt(item.taskTitle?.trim() || '') || (backend ? `${backend} 专项核查` : '专项核查结论');
     const highlights = extractHighlights(plain);
     const quote = plain.length > 900 ? `${plain.slice(0, 900).trimEnd()}…` : plain;
     const tokens = new Set(
@@ -182,7 +184,7 @@ export function buildUnifiedCitedReport(
   }));
 
   const joint = options?.jointSummaryText?.trim()
-    ? cleanPlainMarkdown(specialistReportMarkdown(planMarkdown(options.jointSummaryText)))
+    ? fmt(cleanPlainMarkdown(specialistReportMarkdown(planMarkdown(options.jointSummaryText))))
     : '';
 
   const conciseSegments: CitedSegment[] = [];
@@ -258,7 +260,7 @@ export function buildUnifiedCitedReport(
 export function deriveLiveSpecialistFinding(input: UnifiedLiveSpecialistInput): UnifiedLiveFinding | undefined {
   if (input.status === 'waiting') {
     return {
-      id: `${input.workerId}:waiting`,
+      id: input.workerId,
       workerId: input.workerId,
       name: input.name,
       severity: 'warning',
@@ -268,7 +270,7 @@ export function deriveLiveSpecialistFinding(input: UnifiedLiveSpecialistInput): 
   }
   if (input.status === 'failed') {
     return {
-      id: `${input.workerId}:failed`,
+      id: input.workerId,
       workerId: input.workerId,
       name: input.name,
       severity: 'critical',
@@ -287,7 +289,7 @@ export function deriveLiveSpecialistFinding(input: UnifiedLiveSpecialistInput): 
         ?? (warnRe.test(lead) ? 'warning' : 'normal');
       const badge = severity === 'critical' ? '定位' : severity === 'warning' ? '提示' : input.settled ? '已完成' : '进展';
       return {
-        id: `${input.workerId}:finding:${lead}`,
+        id: input.workerId,
         workerId: input.workerId,
         name: input.name,
         severity,
@@ -300,7 +302,7 @@ export function deriveLiveSpecialistFinding(input: UnifiedLiveSpecialistInput): 
   const lastDoneOp = [...input.activity].reverse().find((item) => item.kind !== 'text' && item.kind !== 'task' && item.status === 'completed');
   if (input.settled && !lastDoneOp) {
     return {
-      id: `${input.workerId}:settled`,
+      id: input.workerId,
       workerId: input.workerId,
       name: input.name,
       severity: 'normal',

@@ -1,10 +1,10 @@
-import {useCallback,useId,useLayoutEffect,useRef,useState,type ReactNode} from 'react';
+import {Fragment,useCallback,useId,useLayoutEffect,useMemo,useRef,useState,type ReactNode,type RefObject} from 'react';
 import type {CodexActivityItem} from '../../shared/codex-activity';
-import type {Message,SessionSnapshot,SpecialistReplyAuthor} from '../../shared/contracts';
-import {currentSpecialistStep,specialistReplyPhaseForTurn,specialistStepsForTurn} from '../../shared/specialist-steps';
+import type {Message,Resource,SessionSnapshot,SpecialistReplyAuthor} from '../../shared/contracts';
+import {currentSpecialistStep,specialistReplyPhaseForTurn,specialistStepsForTurn,type SpecialistSteps} from '../../shared/specialist-steps';
 import {BlurCrossfade} from './components/ui/blur-crossfade';
 import {CitedAnswer,type CitedAnswerLabels} from './components/ui/cited-answer-clean';
-import {Glyph} from './Icons';
+import {Glyph,ResourceIcon} from './Icons';
 import {LakeAgentTrail} from './LakeAgentTrail';
 import {LakeAIAnswer} from './LakeAIAnswer';
 import {LiveTextMotionLabel} from './liveTextMotion';
@@ -12,10 +12,12 @@ import {continuePilotSpecialistTimeline,pilotSpecialistBinding,pilotSpecialistTi
 import {useSpecialistReply} from './PilotSpecialistConversation';
 import type {SubscribePilotWorkerEvents} from './PilotWorkspace';
 import {specialistElapsed} from './replyDurationState';
+import {buildResourceNicknameResolver,resolveResourceNicknamesText,splitResourceNicknameParts,type ResourceNicknameResolver} from './resourceDisplay';
 import {SpecialistStepRecords} from './SpecialistStepRecords';
 import {SpecialistSummarySwitch} from './SpecialistSummarySwitch';
 import {buildSpecialistDualSummary,type SpecialistSummaryView} from './specialistReportSummary';
 import {pilotWorkerFailure} from './superPilotActivity';
+import {SuperRoleAvatar} from './SuperRoleAvatar';
 import {TaskSpecialistAvatars} from './TaskSpecialistAvatars';
 import {turnStatus} from './turnStatus';
 import {buildUnifiedCitedReport,computeUnifiedLifecycleStage,deriveLiveSpecialistFinding,type UnifiedLiveSpecialistInput,type UnifiedSpecialistSourceInput} from './unifiedSpecialistModel';
@@ -41,26 +43,47 @@ const lakeCitedLabels:Partial<CitedAnswerLabels>={
  writingAnswer:'正在输出联合结论',
 };
 
+function runtimeLabel(execution?:SpecialistReplyAuthor['execution']):string|undefined{
+ if(!execution)return undefined;
+ if(execution.kind==='acp'){
+  if(execution.agent==='claude-code')return 'Claude Code';
+  if(execution.agent==='codex')return 'Codex';
+  return execution.agent;
+ }
+ return undefined;
+}
+
+function ResourceNicknameText({text,resolver}:{text:string;resolver:ResourceNicknameResolver}){
+ const parts=splitResourceNicknameParts(text,resolver);
+ return <>
+  {parts.map((part,idx)=>part.kind==='resource'?(
+   <span key={idx} className="lake-resource-nickname" data-resource-id={part.resource.id} title={part.resource.description||part.resource.name}>
+    <ResourceIcon kind={part.resource.jumpServer?'jumpserver':part.resource.kind} size={11}/>
+    <span>{part.resource.name}</span>
+   </span>
+  ):(
+   <Fragment key={idx}>{part.text}</Fragment>
+  ))}
+ </>;
+}
+
+function mapStepNicknames(steps:SpecialistSteps|undefined,resolver:ResourceNicknameResolver):SpecialistSteps|undefined{
+ if(!steps)return undefined;
+ let changed=false;
+ const mapped=steps.steps.map(step=>{
+  const nextTitle=resolveResourceNicknamesText(step.title,resolver);
+  if(nextTitle===step.title)return step;
+  changed=true;
+  return {...step,title:nextTitle};
+ });
+ return changed?{...steps,steps:mapped}:steps;
+}
+
 function UnifiedSparkle(){
  return <svg viewBox="0 0 16 16" className="lake-unified-sparkle" aria-hidden="true">
   <path className="lake-unified-sparkle__big" d="M6.5 2.2c.2 0 .36.14.4.33.53 2.6 1.4 3.48 4 4.02a.4.4 0 0 1 0 .79c-2.6.53-3.47 1.4-4 4a.4.4 0 0 1-.8 0c-.53-2.6-1.4-3.47-4-4a.4.4 0 0 1 0-.79c2.6-.54 3.47-1.42 4-4.02a.4.4 0 0 1 .4-.33Z"/>
   <path className="lake-unified-sparkle__small" d="M12 9.6c.12 0 .22.08.25.2.28 1.3.72 1.75 2.03 2.03a.25.25 0 0 1 0 .49c-1.31.28-1.75.72-2.03 2.03a.25.25 0 0 1-.5 0c-.28-1.31-.72-1.75-2.03-2.03a.25.25 0 0 1 0-.49c1.31-.28 1.75-.73 2.03-2.03a.25.25 0 0 1 .25-.2Z"/>
  </svg>;
-}
-
-function UnifiedFold({open,children}:{open:boolean;children:ReactNode}){
- const [settledOpen,setSettledOpen]=useState(false);
- useLayoutEffect(()=>{
-  if(!open){setSettledOpen(false);return;}
-  if(typeof window==='undefined'||window.matchMedia?.('(prefers-reduced-motion: reduce)').matches){
-   setSettledOpen(true);
-   return;
-  }
-  const raf=requestAnimationFrame(()=>setSettledOpen(true));
-  return ()=>cancelAnimationFrame(raf);
- },[open]);
- if(!open)return null;
- return <div className="lake-unified-fold" data-open={settledOpen||undefined}><div className="lake-unified-fold__clip">{children}</div></div>;
 }
 
 function SpecialistRowMark({status}:{status:UnifiedLiveSpecialistInput['status']}){
@@ -78,11 +101,66 @@ function SpecialistRowMark({status}:{status:UnifiedLiveSpecialistInput['status']
   </span>;
  }
  return <span className="lake-unified-mark" data-state={status} aria-hidden="true">
-  <svg viewBox="0 0 16 16" width="16" height="16">
-   <circle className="lake-unified-mark__track" cx="8" cy="8" r="6"/>
-   <circle className="lake-unified-mark__arc" cx="8" cy="8" r="6"/>
+  <svg viewBox="0 0 16 16" width="14" height="14">
+   <circle className="lake-unified-mark__track" cx="8" cy="8" r="5.8"/>
+   <circle className="lake-unified-mark__arc" cx="8" cy="8" r="5.8"/>
   </svg>
  </span>;
+}
+
+function useSmoothHeightGlide(boxRef:RefObject<HTMLDivElement|null>,innerRef:RefObject<HTMLDivElement|null>){
+ const prevH=useRef(0);
+ useLayoutEffect(()=>{
+  const box=boxRef.current;
+  const inner=innerRef.current;
+  if(!box||!inner||typeof ResizeObserver==='undefined')return;
+  let timer=0;
+  const reduced=()=>typeof window!=='undefined'&&!!window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
+  const measure=()=>{
+   const nextH=Math.ceil(inner.offsetHeight);
+   if(nextH<=0)return;
+   const oldH=prevH.current;
+   if(oldH<=0){
+    prevH.current=nextH;
+    return;
+   }
+   if(reduced()||Math.abs(nextH-oldH)<2){
+    prevH.current=nextH;
+    return;
+   }
+   if(box.closest('[data-busy]')){
+    prevH.current=nextH;
+    return;
+   }
+   const fromH=Math.ceil(box.getBoundingClientRect().height)||oldH;
+   prevH.current=nextH;
+   window.clearTimeout(timer);
+   box.style.transition='none';
+   box.style.height=`${fromH}px`;
+   void box.offsetHeight;
+   box.style.transition='';
+   box.style.height=`${nextH}px`;
+   timer=window.setTimeout(()=>{
+    box.style.height='';
+   },300);
+  };
+  measure();
+  const ro=new ResizeObserver(measure);
+  ro.observe(inner);
+  return ()=>{
+   ro.disconnect();
+   window.clearTimeout(timer);
+   box.style.height='';
+   box.style.transition='';
+  };
+ },[boxRef,innerRef]);
+}
+
+function UnifiedFold({open,keepMounted=false,children}:{open:boolean;keepMounted?:boolean;children:ReactNode}){
+ if(!keepMounted&&!open)return null;
+ return <div className="lake-unified-fold" data-open={open?'true':undefined} inert={!open||undefined}>
+  <div className="lake-unified-fold__clip">{children}</div>
+ </div>;
 }
 
 type ObservedWorkerState={
@@ -100,6 +178,7 @@ function useUnifiedRowState(
  externalSnapshot?:SessionSnapshot,
  onObservedTurn?:(row:PilotSpecialistRow,root:string)=>void,
  onReportPresented?:(id:string)=>void,
+ allowTaskFallback=true,
 ):ObservedWorkerState{
  const subscribed=useSpecialistReply(row,connected&&!externalSnapshot,visible,subscribeWorkerEvents);
  const snapshot=externalSnapshot??subscribed?.snapshot;
@@ -156,10 +235,12 @@ function useUnifiedRowState(
   :waiting?'waiting'
   :!available||row.activity.phase==='tool'||activity.some(i=>i.kind!=='text'&&i.kind!=='task')||totalSteps>0?'running'
   :'thinking';
+ const idleLabel=allowTaskFallback&&row.worker.task.title.trim()?row.worker.task.title.trim()
+  :(row.activity.label&&row.activity.label!=='思考中'?row.activity.label:'正在接入只读通道');
  const statusLabel=failure??(taskDone?'已完成'
   :waiting?(turn?.state??row.activity.label??'等待确认')
   :concluding?'正在整理结论'
-  :activeStep?.title.trim()||row.worker.task.title.trim()||row.activity.label||'正在分析');
+  :activeStep?.title.trim()||idleLabel);
  const startMs=Date.parse(row.sourceCreatedAt),nowMs=Date.now();
  const elapsedMs=report?.author?.durationMs??(Number.isFinite(startMs)&&nowMs>=startMs?nowMs-startMs:undefined);
  const author=report?.author??(root?{...row.author,rootTurnId:root}:row.author);
@@ -207,7 +288,7 @@ function useUnifiedRowState(
 }
 
 function UnifiedWorkerObserver({
- row,connected,visible,subscribeWorkerEvents,externalSnapshot,onObservedTurn,onReportPresented,onState,
+ row,connected,visible,subscribeWorkerEvents,externalSnapshot,onObservedTurn,onReportPresented,onState,allowTaskFallback,
 }:{
  row:PilotSpecialistRow;
  connected:boolean;
@@ -217,8 +298,9 @@ function UnifiedWorkerObserver({
  onObservedTurn?:(row:PilotSpecialistRow,root:string)=>void;
  onReportPresented?:(id:string)=>void;
  onState?:(workerId:string,state:ObservedWorkerState)=>void;
+ allowTaskFallback:boolean;
 }){
- const state=useUnifiedRowState(row,connected,visible,subscribeWorkerEvents,externalSnapshot,onObservedTurn,onReportPresented);
+ const state=useUnifiedRowState(row,connected,visible,subscribeWorkerEvents,externalSnapshot,onObservedTurn,onReportPresented,allowTaskFallback);
  const lastAct=state.live.activity.at(-1);
  const signature=JSON.stringify([
   state.observedRoot,
@@ -247,12 +329,16 @@ function UnifiedWorkerObserver({
  return null;
 }
 
-/** Single unified reply host for multi-specialist turns (stages 1-3 card -> BlurCrossfade -> frameless CitedAnswer). */
+/** Single unified reply host for multi-specialist turns (Scheme 2 compact pill -> BlurCrossfade -> frameless CitedAnswer). */
 export function LakeUnifiedSpecialistReply({
  rows,
  savedReports=[],
  jointSummaryText,
  jointSummarizing=false,
+ embeddedInLakeReply=false,
+ resources=[],
+ sessionMessages=[],
+ dispatchText,
  sessionId,
  connected=true,
  subscribeWorkerEvents,
@@ -263,11 +349,15 @@ export function LakeUnifiedSpecialistReply({
  onInspectProcess,
  taskLabels,
  archivedReportsNode,
-}: {
+}:{
  rows:readonly PilotSpecialistRow[];
  savedReports?:readonly Message[];
  jointSummaryText?:string;
  jointSummarizing?:boolean;
+ embeddedInLakeReply?:boolean;
+ resources?:readonly Resource[];
+ sessionMessages?:readonly Message[];
+ dispatchText?:string;
  sessionId:string;
  connected?:boolean;
  subscribeWorkerEvents?:SubscribePilotWorkerEvents;
@@ -281,10 +371,26 @@ export function LakeUnifiedSpecialistReply({
 }){
  const visible=usePageVisible();
  const descId=useId();
+ const glideBoxRef=useRef<HTMLDivElement>(null);
+ const glideInnerRef=useRef<HTMLDivElement>(null);
+ useSmoothHeightGlide(glideBoxRef,glideInnerRef);
+
  const [liveStates,setLiveStates]=useState<ReadonlyMap<string,ObservedWorkerState>>(()=>new Map());
+ const [pillOpen,setPillOpen]=useState(false);
  const [expandedWorkerId,setExpandedWorkerId]=useState<string|null>(null);
  const [showArchivedProcess,setShowArchivedProcess]=useState(false);
  const [summaryView,setSummaryView]=useState<SpecialistSummaryView>('concise');
+
+ const distinctTaskCount=new Set(rows.map(r=>r.worker.task.title.trim()).filter(Boolean)).size;
+ const allowTaskFallback=distinctTaskCount>1;
+
+ const targetResourceIds=useMemo(()=>rows.flatMap(r=>(r.worker.task.resources??[]).flatMap(res=>res.assetRef?[res.assetRef]:[])),[rows]);
+ const resolver=useMemo(()=>buildResourceNicknameResolver({
+  resources,
+  messages:sessionMessages,
+  targetResourceIds,
+  dispatchText,
+ }),[resources,sessionMessages,targetResourceIds,dispatchText]);
 
  const handleWorkerState=useCallback((workerId:string,next:ObservedWorkerState)=>{
   setLiveStates(prev=>{
@@ -319,6 +425,10 @@ export function LakeUnifiedSpecialistReply({
    :waiting?'waiting'
    :totalSteps>0||activity.some(i=>i.kind!=='text'&&i.kind!=='task')||row.activity.phase==='tool'?'running'
    :'thinking';
+  const activeTitle=currentSpecialistStep(steps)?.title?.trim();
+  const fallbackIdle=allowTaskFallback&&row.worker.task.title.trim()
+   ?row.worker.task.title.trim()
+   :(row.activity.label&&row.activity.label!=='思考中'?row.activity.label:'正在接入只读通道');
   return {
    id:pilotSpecialistBinding(row),
    workerId:row.worker.id,
@@ -328,7 +438,7 @@ export function LakeUnifiedSpecialistReply({
    execution:row.author.execution,
    taskTitle:taskLabels?.get(row.worker.id)||row.worker.task.title.trim()||row.author.name,
    status,
-   statusLabel:failure??(done?'已完成':waiting?row.activity.label:(currentSpecialistStep(steps)?.title||row.worker.task.title.trim()||row.activity.label||'正在分析')),
+   statusLabel:failure??(done?'已完成':waiting?(row.activity.label||'等待确认'):(activeTitle||fallbackIdle)),
    doneSteps,
    totalSteps,
    activeStepId:currentSpecialistStep(steps)?.id,
@@ -430,8 +540,9 @@ export function LakeUnifiedSpecialistReply({
    })),
  ];
 
+ const formatNickname=useCallback((text:string)=>resolveResourceNicknamesText(text,resolver),[resolver]);
  const citedModel=stage==='settled'&&sourceInputs.length
-  ?buildUnifiedCitedReport(sourceInputs,{jointSummaryText})
+  ?buildUnifiedCitedReport(sourceInputs,{jointSummaryText,formatText:formatNickname})
   :undefined;
  const findings=allLiveItems
   .map(deriveLiveSpecialistFinding)
@@ -447,7 +558,8 @@ export function LakeUnifiedSpecialistReply({
 
  const durationText=specialistElapsed(citedModel?.totalDurationMs);
  const totalDoneSteps=allLiveItems.reduce((sum,item)=>sum+(item.totalSteps>0?item.doneSteps:item.status==='done'?1:0),0);
- const totalPlannedSteps=allLiveItems.reduce((sum,item)=>sum+(item.totalSteps>0?item.totalSteps:1),0);
+ const totalPlannedSteps=allLiveItems.reduce((sum,item)=>sum+(item.totalSteps>0?item.totalSteps:0),0);
+ const hasAnyRealSteps=totalPlannedSteps>0;
  const crossfadeId=stage==='settled'
   ?(summaryView==='detailed'&&citedModel?.hasDualView?'answer:detailed':'answer')
   :'working';
@@ -456,8 +568,52 @@ export function LakeUnifiedSpecialistReply({
   :'';
  const firstReport=sourceInputs[0]?.message;
 
- return <section className="ai-chat-message ai-role-assistant pilot-specialist-reply lake-unified-specialist-reply"
-  data-unified-stage={stage} aria-label={`Pilot 协同 ${allLiveItems.length} 位专员的联合回复`}>
+ const hasWaiting=allLiveItems.some(i=>i.status==='waiting');
+ const drawerOpen=pillOpen||hasWaiting;
+ const targetResourceName=resolver.fallbackResource?.name;
+ const activeRunningItem=allLiveItems.find(i=>i.status==='waiting')
+  ??allLiveItems.find(i=>i.status==='running'&&i.totalSteps>0)
+  ??allLiveItems.find(i=>i.status==='running');
+ const pillSummaryText=stage==='synthesizing'
+  ?`正在合并 ${allLiveItems.length} 位专员证据并汇总结论…`
+  :stage==='thinking'
+   ?(targetResourceName?`${allLiveItems.length} 位专员已就位 · 准备并行核查 ${targetResourceName}`:`${allLiveItems.length} 位专员已就位 · 准备并行处理`)
+   :(activeRunningItem
+    ?`${activeRunningItem.name} · ${activeRunningItem.statusLabel}`
+    :(targetResourceName?`正在并行核查 ${targetResourceName}`:`${allLiveItems.length} 位专员并行核查中`));
+ const pillCountText=hasAnyRealSteps
+  ?`${totalDoneSteps}/${totalPlannedSteps}`
+  :`${allLiveItems.length} 位专员`;
+
+ const settledBar=<div className="lake-unified-settled-bar">
+  <button type="button" className="turn-duration-toggle" aria-expanded={showArchivedProcess}
+   onClick={()=>{if(!showArchivedProcess)onInspectProcess?.();setShowArchivedProcess(v=>!v);}}>
+   <TaskSpecialistAvatars members={members} descriptionId={descId} connected={connected} inline/>
+   <span>{`${allLiveItems.length} 位专员${durationText?` · 用时 ${durationText}`:''}`}</span>
+   <Glyph name="next" size={12} className="turn-duration-chevron"/>
+  </button>
+  {citedModel?.hasDualView&&(
+   <SpecialistSummarySwitch value={summaryView} onChange={handleSummaryViewChange}/>
+  )}
+ </div>;
+
+ const standaloneHeader=!embeddedInLakeReply&&stage!=='settled'&&(
+  <div className="response-identity">
+   <TaskSpecialistAvatars members={members} descriptionId={descId} connected={connected} inline/>
+   <strong>
+    <LiveTextMotionLabel active={connected} glow leading className="reply-author-name-motion">{allLiveItems.map(i=>i.name).join(' · ')}</LiveTextMotionLabel>
+   </strong>
+   <span className="reply-timing-meta">
+    <span>{stage==='thinking'?'准备就绪':stage==='synthesizing'?'正在汇总结论':`${allLiveItems.length} 位专员并行核查中`}</span>
+   </span>
+  </div>
+ );
+
+ return <section
+  className="ai-chat-message ai-role-assistant pilot-specialist-reply lake-unified-specialist-reply"
+  data-unified-stage={stage}
+  data-embedded={embeddedInLakeReply?'':undefined}
+  aria-label={`Lake 协同 ${allLiveItems.length} 位专员的联合回复`}>
   {rows.map(row=><UnifiedWorkerObserver
    key={row.worker.id}
    row={row}
@@ -468,98 +624,121 @@ export function LakeUnifiedSpecialistReply({
    onObservedTurn={onObservedTurn}
    onReportPresented={onReportPresented}
    onState={handleWorkerState}
+   allowTaskFallback={allowTaskFallback}
   />)}
 
-  <div className="response-identity">
-   <TaskSpecialistAvatars members={members} descriptionId={descId} connected={connected} inline/>
-   <strong>
-    {stage!=='settled'
-     ?<LiveTextMotionLabel active={connected} glow leading className="reply-author-name-motion">Pilot 联合专员</LiveTextMotionLabel>
-     :'Pilot 联合专员'}
-   </strong>
-   <span className="reply-timing-meta">
-    {stage==='settled'
-     ?<button type="button" className="turn-duration-toggle" aria-expanded={showArchivedProcess}
-       onClick={()=>{if(!showArchivedProcess)onInspectProcess?.();setShowArchivedProcess(v=>!v);}}>
-       <span>{`${allLiveItems.length} 位专员${durationText?` · 用时 ${durationText}`:''}`}</span>
-       <Glyph name="next" size={12} className="turn-duration-chevron"/>
-      </button>
-     :<span>{stage==='thinking'?`正在拆解 ${allLiveItems.length} 项专项任务`:stage==='synthesizing'?`正在汇总 ${allLiveItems.length} 位专员结果`:`协同 ${allLiveItems.length} 位专员并行排查`}</span>}
-   </span>
-   {stage==='settled'&&citedModel?.hasDualView&&(
-    <SpecialistSummarySwitch value={summaryView} onChange={handleSummaryViewChange}/>
-   )}
-  </div>
+  {standaloneHeader}
 
   <div className="pilot-specialist-reply-content">
    <div className="pilot-specialist-reply-body">
     <BlurCrossfade id={crossfadeId} morph="height" inlineStyles={false} disabled={!connected} className="lake-reply-crossfade">
      {stage!=='settled'?(
-      <div className="ai-card ai-message">
-       <div className="lake-unified-card">
-        <div className="lake-unified-card__head">
-         <span className="lake-unified-card__title">
-          {stage==='thinking'?'思考并拆解协同排查路径':`协同排查 · ${allLiveItems.length} 位专员`}
-         </span>
-         <span className="lake-unified-card__count">{totalDoneSteps}/{totalPlannedSteps}</span>
-        </div>
+      <div ref={glideBoxRef} className="lake-unified-height-glide">
+       <div ref={glideInnerRef} className="lake-unified-height-inner">
+        <div className="lake-unified-pill-wrap">
+         <button
+          type="button"
+          className="lake-unified-pill"
+          aria-expanded={drawerOpen}
+          onClick={()=>{
+           if(!drawerOpen)onInspectProcess?.();
+           setPillOpen(v=>!v);
+          }}>
+          <TaskSpecialistAvatars members={members} descriptionId={descId} connected={connected} inline/>
+          {stage==='synthesizing'
+           ?<UnifiedSparkle/>
+           :<SpecialistRowMark status={hasWaiting?'waiting':'running'}/>}
+          <span className="lake-unified-pill__summary">
+           {stage==='synthesizing'
+            ?<span className="lake-concise-pending" role="status">{pillSummaryText}</span>
+            :<ResourceNicknameText text={pillSummaryText} resolver={resolver}/>}
+          </span>
+          <span className="lake-unified-pill__meta">
+           <span className="lake-unified-pill__count">{pillCountText}</span>
+           <Glyph name="next" size={12} className="lake-unified-pill__chevron"/>
+          </span>
+         </button>
 
-        <div className="lake-unified-card__rows">
-         {allLiveItems.map(item=>{
-          const expanded=expandedWorkerId===item.workerId||item.status==='waiting';
-          const hasDetails=item.totalSteps>0||item.activity.some(a=>a.kind!=='text'&&a.kind!=='task');
-          return <div key={item.id} className="lake-unified-specialist-row" data-worker-id={item.workerId} data-state={item.status}>
-           <button type="button" className="lake-unified-specialist-btn" aria-expanded={expanded}
-            onClick={()=>{
-             if(!expanded)onInspectProcess?.();
-             setExpandedWorkerId(cur=>cur===item.workerId?null:item.workerId);
-            }}>
-            <SpecialistRowMark status={item.status}/>
-            <strong className="lake-unified-specialist-name">{item.name}</strong>
-            <span className="lake-unified-specialist-status">{item.statusLabel}</span>
-            <span className="lake-unified-specialist-meta">
-             {item.status==='waiting'
-              ?<span className="lake-unified-badge" data-tone="warning">待确认</span>
-              :<span>{item.totalSteps>0?`${item.doneSteps}/${item.totalSteps}`:item.status==='done'?'已完成':'执行中'}</span>}
-            </span>
-           </button>
-           <UnifiedFold open={expanded&&hasDetails}>
-            <div className="lake-unified-subtrail">
-             <LakeAgentTrail progress={item.steps} activeId={item.activeStepId} activity={item.activity}
-              nativeCalls={item.nativeCalls} live={connected&&item.status==='running'} fallbackToActivity defaultCollapseSubsteps={!item.totalSteps}/>
+         {!drawerOpen&&findings.length>0&&stage!=='synthesizing'&&(
+          <div className="lake-unified-findings-inline">
+           {findings.map(finding=>(
+            <div key={finding.workerId} className="lake-unified-finding" data-worker-finding={finding.workerId}>
+             <span className="lake-unified-badge" data-tone={finding.severity}>{finding.badge}</span>
+             <span className="lake-unified-finding__text">
+              <strong>{finding.name}：</strong>
+              <ResourceNicknameText text={finding.text} resolver={resolver}/>
+             </span>
             </div>
-           </UnifiedFold>
-          </div>;
-         })}
-        </div>
+           ))}
+          </div>
+         )}
 
-        {findings.length>0&&(
-         <div className="lake-unified-findings">
-          <div className="lake-unified-findings__label">实时汇总线索</div>
-          {findings.map(finding=>(
-           <div key={finding.id} className="lake-unified-finding">
-            <span className="lake-unified-badge" data-tone={finding.severity}>{finding.badge}</span>
-            <span className="lake-unified-finding__text"><strong>{finding.name}：</strong>{finding.text}</span>
+         <UnifiedFold open={drawerOpen} keepMounted>
+          <div className="lake-unified-drawer">
+           <div className="lake-unified-card__rows">
+            {allLiveItems.map(item=>{
+             const expanded=expandedWorkerId===item.workerId||item.status==='waiting';
+             const hasDetails=item.totalSteps>0||item.activity.some(a=>a.kind!=='text'&&a.kind!=='task');
+             const mappedSteps=mapStepNicknames(item.steps,resolver);
+             const rt=runtimeLabel(item.execution);
+             return <div key={item.id} className="lake-unified-specialist-row" data-worker-id={item.workerId} data-state={item.status}>
+              <button type="button" className="lake-unified-specialist-btn" aria-expanded={expanded}
+               onClick={()=>{
+                if(!expanded)onInspectProcess?.();
+                setExpandedWorkerId(cur=>cur===item.workerId?null:item.workerId);
+               }}>
+               <span className="lake-unified-row-avatar" aria-hidden="true">
+                <SuperRoleAvatar roleId={item.roleId} name={item.name} motion={connected&&item.status!=='done'&&item.status!=='failed'?'working':'still'}/>
+               </span>
+               <strong className="lake-unified-specialist-name">{item.name}</strong>
+               {rt&&<span className="lake-unified-runtime-tag">{rt}</span>}
+               <span className="lake-unified-specialist-status">
+                <ResourceNicknameText text={item.statusLabel} resolver={resolver}/>
+               </span>
+               <span className="lake-unified-specialist-meta">
+                <SpecialistRowMark status={item.status}/>
+                {item.status==='waiting'
+                 ?<span className="lake-unified-badge" data-tone="warning">待确认</span>
+                 :<span>{item.totalSteps>0?`${item.doneSteps}/${item.totalSteps}`:item.status==='done'?'已完成':'执行中'}</span>}
+               </span>
+              </button>
+              <UnifiedFold open={expanded&&hasDetails}>
+               <div className="lake-unified-subtrail">
+                <LakeAgentTrail progress={mappedSteps} activeId={item.activeStepId} activity={item.activity}
+                 nativeCalls={item.nativeCalls} live={connected&&item.status==='running'} fallbackToActivity defaultCollapseSubsteps={!item.totalSteps}/>
+               </div>
+              </UnifiedFold>
+             </div>;
+            })}
            </div>
-          ))}
-         </div>
-        )}
-       </div>
 
-       {stage==='synthesizing'&&(
-        <div className="lake-concise-pending-row">
-         <UnifiedSparkle/>
-         <p className="lake-concise-pending" role="status">正在合并 {allLiveItems.length} 位专员证据并汇总结论…</p>
+           {findings.length>0&&(
+            <div className="lake-unified-findings">
+             <div className="lake-unified-findings__label">实时汇总线索</div>
+             {findings.map(finding=>(
+              <div key={finding.workerId} className="lake-unified-finding" data-worker-finding={finding.workerId}>
+               <span className="lake-unified-badge" data-tone={finding.severity}>{finding.badge}</span>
+               <span className="lake-unified-finding__text">
+                <strong>{finding.name}：</strong>
+                <ResourceNicknameText text={finding.text} resolver={resolver}/>
+               </span>
+              </div>
+             ))}
+            </div>
+           )}
+          </div>
+         </UnifiedFold>
         </div>
-       )}
+       </div>
       </div>
      ):(
       <LakeAIAnswer sessionId={sessionId} id={firstReport?.id} text={activeCopyText} createdAt={firstReport?.createdAt} streaming={shouldAnimateReveal&&!revealDone} animate={wasWorkingRef.current} showActions>
+       {settledBar}
        <UnifiedFold open={showArchivedProcess}>
         <div className="lake-unified-archive">
          {sourceInputs.map(src=>(
           <div key={src.id} className="lake-unified-subtrail">
-           <SpecialistStepRecords progress={src.steps} activity={[...(src.activity??[])]} reportText={src.text} chronological/>
+           <SpecialistStepRecords progress={mapStepNicknames(src.steps,resolver)} activity={[...(src.activity??[])]} reportText={formatNickname(src.text)} chronological/>
           </div>
          ))}
         </div>

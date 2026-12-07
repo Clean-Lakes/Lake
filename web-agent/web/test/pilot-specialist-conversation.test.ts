@@ -16,7 +16,7 @@ const workspace=(workers=[worker()]):SuperWorkspace=>({active:true,project:{proj
  channels:workers.map(item=>({id:`channel-${item.id}`,roleId:item.roleId,roleName:item.roleName,sessionId:`channel-session-${item.id}`,projectId:'project',revision:1,createdAt:at}))});
 const render=(value:SuperWorkspace,connected=true)=>renderToStaticMarkup(createElement(PilotSpecialistConversation,{rows:pilotDispatchRows(value,'pilot',[user]),onSpecialist(){},connected}));
 
-test('Pilot combines multiple dispatched workers into a single unified card below the source reply',()=>{
+test('Pilot combines multiple dispatched workers into a single unified pill inside Lake reply without splitting actions',()=>{
  const a=worker(),b={...worker('database'),roleName:'数据库专员'},state=workspace([a,b]);
  const rows=pilotDispatchRows(state,'pilot',[user]);
  assert.equal(rows.length,2);assert.deepEqual(rows.map(row=>row.author.channelSessionId),['channel-session-host','channel-session-database']);
@@ -27,10 +27,11 @@ test('Pilot combines multiple dispatched workers into a single unified card belo
  assert.ok(html.indexOf('我会检查这两项。')<html.indexOf('pilot-specialist-reply'));
  assert.doesNotMatch(html,/pilot-specialist-reply reply-arrival/,'already visible on restore');
  assert.equal((html.match(/lake-unified-specialist-reply/g)??[]).length,1,'multiple specialists share one unified reply container');
- assert.equal((html.match(/class="lake-unified-card"/g)??[]).length,1,'multiple specialists share one unified progress card');
+ assert.match(html,/data-embedded=""/,'unified pill embeds inside the single Lake reply without a second header');
+ assert.doesNotMatch(html,/Pilot 联合专员/,'no secondary Pilot persona header inside Lake reply');
+ assert.doesNotMatch(html,/aria-label="回复操作"/,'no intermediate action bar between Lake prose and specialist pill');
+ assert.equal((html.match(/class="lake-unified-pill"/g)??[]).length,1,'multiple specialists share one compact 38px pill trigger');
  assert.equal((html.match(/data-worker-id=/g)??[]).length,2);
- assert.equal((html.match(/data-live-motion="active"/g)??[]).length,1);
- assert.equal((html.match(/data-live-glow="active"/g)??[]).length,1);
  assert.doesNotMatch(html,/animal-thinking-bubble|animal-thinking-character|pilot-specialist-thinking-label|turn-activity-mark|status-text--active/);
  const names=[...html.matchAll(/<strong[^>]*>([\s\S]*?)<\/strong>/g)].map(match=>match[1].replace(/<[^>]*>/g,''));
  assert.ok(names.includes('服务器专员')&&names.includes('数据库专员'));

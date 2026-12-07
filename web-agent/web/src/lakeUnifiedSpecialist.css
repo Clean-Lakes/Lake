@@ -1,4 +1,4 @@
-/* Lake Unified Multi-Specialist Reply: 0.5px micro-shadow Findings Card + frameless Cited Answer */
+/* Lake Unified Multi-Specialist Reply: Scheme B (Compact 38px Expandable Pill + Smooth Auto-Height + Resource Nicknames) */
 
 .ui-cac.lake-cited-answer {
   --ui-cac-card: var(--surface);
@@ -63,12 +63,110 @@
   --ui-cac-shadow: 0 0 0 0.5px color-mix(in srgb, var(--foreground) 11%, transparent), 0 1px 2px 0 rgba(0, 0, 0, 0.4);
 }
 
-/* Single unified process card matching lakeAgentTrail.css */
-.lake-unified-card {
+/* Single unbroken Lake continuation alignment when embedded under Lake's dispatch prose */
+.lake-unified-specialist-reply[data-embedded] {
+  margin-block-start: calc(6px - var(--turn-entry-gap, 12px));
+}
+
+.lake-unified-height-glide {
+  overflow: visible clip;
+  margin: -3px 0;
+  transition: height 280ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.lake-unified-height-inner {
+  display: flow-root;
+  padding: 3px 0;
+}
+
+.lake-unified-pill-wrap {
   width: 100%;
-  max-width: 440px;
-  margin: 4px 0 10px;
-  padding: 4px 8px 10px;
+  max-width: 600px;
+}
+
+/* Compact 38px hairline pill strip */
+.lake-unified-pill {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  min-height: 38px;
+  padding: 6px 12px;
+  border: 0;
+  border-radius: 12px;
+  corner-shape: var(--corner-window);
+  background: var(--surface);
+  box-shadow: 0 0 0 0.5px color-mix(in srgb, var(--foreground) 9%, transparent), 0 1px 1px -1px color-mix(in srgb, var(--foreground) 11%, transparent), 0 1px 2px 0 color-mix(in srgb, var(--foreground) 5%, transparent);
+  font-family: var(--font-ui);
+  font-size: 13px;
+  line-height: 18px;
+  color: var(--foreground);
+  text-align: start;
+  cursor: pointer;
+  transition: background-color 140ms ease, box-shadow 140ms ease;
+}
+
+.lake-unified-pill:hover {
+  background: color-mix(in srgb, var(--foreground) 2.5%, var(--surface));
+}
+
+.lake-unified-pill:focus-visible {
+  outline: 2px solid var(--focus-outline);
+  outline-offset: 2px;
+}
+
+:root[data-theme="dark"] .lake-unified-pill {
+  box-shadow: 0 0 0 0.5px color-mix(in srgb, var(--foreground) 12%, transparent), 0 1px 2px 0 rgba(0, 0, 0, 0.4);
+}
+
+.lake-unified-pill__summary {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  color: var(--foreground);
+}
+
+.lake-unified-pill__summary .lake-concise-pending {
+  margin: 0;
+}
+
+.lake-unified-pill__meta {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12px;
+  line-height: 16px;
+  color: var(--text-muted);
+  font-variant-numeric: tabular-nums;
+}
+
+.lake-unified-pill__chevron {
+  color: var(--text-muted);
+  transition: transform 180ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.lake-unified-pill[aria-expanded="true"] .lake-unified-pill__chevron {
+  transform: rotate(90deg);
+}
+
+/* Unboxed live findings rail directly beneath the pill */
+.lake-unified-findings-inline {
+  margin: 8px 0 0 12px;
+  padding-inline-start: 12px;
+  border-inline-start: 1.5px solid color-mix(in srgb, var(--foreground) 10%, transparent);
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+
+/* Expandable drawer card (Scheme B details view) */
+.lake-unified-drawer {
+  width: 100%;
+  margin-top: 8px;
+  padding: 6px 8px 10px;
   border-radius: var(--radius-settings-panel, 14px);
   corner-shape: var(--corner-window);
   background: var(--surface);
@@ -80,35 +178,8 @@
   text-align: start;
 }
 
-:root[data-theme="dark"] .lake-unified-card {
+:root[data-theme="dark"] .lake-unified-drawer {
   box-shadow: 0 0 0 0.5px color-mix(in srgb, var(--foreground) 11%, transparent), 0 1px 2px 0 rgba(0, 0, 0, 0.4);
-}
-
-.lake-unified-card__head {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  height: 36px;
-  margin: 0 -8px;
-  padding: 0 16px;
-}
-
-.lake-unified-card__title {
-  flex: 1;
-  min-width: 0;
-  overflow: hidden;
-  font-weight: 500;
-  color: var(--foreground);
-  white-space: nowrap;
-  text-overflow: ellipsis;
-}
-
-.lake-unified-card__count {
-  flex: none;
-  font-size: 12px;
-  line-height: 16px;
-  color: var(--text-muted);
-  font-variant-numeric: tabular-nums;
 }
 
 .lake-unified-card__rows {
@@ -127,10 +198,10 @@
   align-items: center;
   gap: 8px;
   width: 100%;
-  min-height: 32px;
-  padding: 0 8px;
+  min-height: 36px;
+  padding: 2px 8px;
   border: 0;
-  border-radius: 8px;
+  border-radius: var(--radius-settings-control, 10px);
   background: none;
   font: inherit;
   color: inherit;
@@ -143,10 +214,38 @@
   background: color-mix(in srgb, var(--foreground) 3.5%, transparent);
 }
 
+.lake-unified-row-avatar {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: none;
+  width: 20px;
+  height: 20px;
+}
+
+.lake-unified-row-avatar .super-role-avatar {
+  width: 20px;
+  height: 20px;
+}
+
 .lake-unified-specialist-name {
   flex: none;
   font-weight: 500;
   color: var(--foreground);
+  white-space: nowrap;
+}
+
+.lake-unified-runtime-tag {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  height: 18px;
+  padding: 0 5px;
+  border-radius: var(--radius-settings-badge, 5px);
+  background: color-mix(in srgb, var(--foreground) 5%, transparent);
+  font-size: 11px;
+  line-height: 16px;
+  color: var(--text-muted);
   white-space: nowrap;
 }
 
@@ -155,7 +254,7 @@
   min-width: 0;
   overflow: hidden;
   font-size: 12px;
-  line-height: 16px;
+  line-height: 18px;
   color: var(--text-muted);
   white-space: nowrap;
   text-overflow: ellipsis;
@@ -172,13 +271,28 @@
   font-variant-numeric: tabular-nums;
 }
 
+.lake-resource-nickname {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  padding: 0 5px;
+  margin: 0 2px;
+  border-radius: 6px;
+  background: color-mix(in srgb, var(--info) 10%, transparent);
+  color: var(--info);
+  font-weight: 500;
+  font-size: 12px;
+  line-height: 18px;
+  vertical-align: baseline;
+}
+
 .lake-unified-mark {
   position: relative;
   display: grid;
   flex: none;
   place-items: center;
-  width: 16px;
-  height: 16px;
+  width: 15px;
+  height: 15px;
   border-radius: 50%;
 }
 
@@ -200,21 +314,21 @@
 .lake-unified-mark__track {
   fill: none;
   stroke: var(--info-soft);
-  stroke-width: 1.5;
+  stroke-width: 1.6;
 }
 
 .lake-unified-mark__arc {
   fill: none;
   stroke: var(--info);
-  stroke-width: 1.5;
+  stroke-width: 1.6;
   stroke-linecap: round;
-  stroke-dasharray: 12 28;
+  stroke-dasharray: 11 26;
   transform-origin: 8px 8px;
   animation: ui-atrc-spin 900ms linear infinite;
 }
 
 .lake-unified-subtrail {
-  padding: 4px 4px 6px 24px;
+  padding: 4px 4px 6px 26px;
 }
 
 .lake-unified-subtrail .ui-atrc.lake-agent-trail {
@@ -222,26 +336,6 @@
   background: var(--surface-subtle, var(--surface));
   padding: 2px 6px 6px;
   margin: 0;
-}
-
-.lake-unified-chips {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 6px;
-  padding: 4px 8px 6px 28px;
-}
-
-.lake-unified-chip {
-  display: inline-flex;
-  align-items: center;
-  height: 22px;
-  padding: 0 7px;
-  border-radius: var(--radius-settings-badge, 5px);
-  background: var(--surface-subtle);
-  box-shadow: inset 0 0 0 0.5px color-mix(in srgb, var(--foreground) 10%, transparent);
-  font-size: 12px;
-  line-height: 16px;
-  color: var(--foreground);
 }
 
 .lake-unified-findings {
@@ -265,18 +359,6 @@
   gap: 8px;
   font-size: 12px;
   line-height: 18px;
-  animation: lake-unified-finding-in 260ms cubic-bezier(0.22, 1, 0.36, 1) both;
-}
-
-@keyframes lake-unified-finding-in {
-  from {
-    opacity: 0;
-    transform: translateY(-4px);
-  }
-  to {
-    opacity: 1;
-    transform: translateY(0);
-  }
 }
 
 .lake-unified-badge {
@@ -318,6 +400,20 @@
   font-weight: 500;
 }
 
+.lake-unified-settled-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin-bottom: 10px;
+}
+
+.lake-unified-settled-bar .turn-duration-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
 .lake-unified-archive {
   margin-bottom: 12px;
   display: flex;
@@ -340,16 +436,8 @@
 .lake-unified-fold__clip {
   min-height: 0;
   overflow: hidden;
-}
-
-.lake-concise-pending-row {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-}
-
-.lake-concise-pending-row .lake-concise-pending {
-  margin: 0;
+  padding: 1px;
+  margin: -1px;
 }
 
 .lake-unified-sparkle {
@@ -384,12 +472,14 @@
 
 @media (prefers-reduced-motion: reduce) {
   .lake-unified-mark__arc,
-  .lake-unified-finding,
   .lake-unified-sparkle__big,
   .lake-unified-sparkle__small {
     animation: none !important;
   }
-  .lake-unified-fold {
+  .lake-unified-height-glide,
+  .lake-unified-fold,
+  .lake-unified-pill,
+  .lake-unified-pill__chevron {
     transition: none !important;
   }
 }
