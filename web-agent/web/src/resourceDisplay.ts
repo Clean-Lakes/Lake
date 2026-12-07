@@ -84,6 +84,18 @@ export function buildResourceNicknameResolver(options: {
         addAlias(aliases, host, matched[0]!, 3);
       }
     }
+    for (const resource of resources) {
+      if (!resource.name) continue;
+      const escName = escapePattern(resource.name);
+      const nameAfterHostRe = new RegExp(`\\b([a-z0-9][a-z0-9._-]{2,63})\\s*[（(]\\s*${escName}\\s*[）)]`, 'gi');
+      for (const m of text.matchAll(nameAfterHostRe)) {
+        addAlias(aliases, m[1]!, resource, 3);
+      }
+      const hostAfterNameRe = new RegExp(`${escName}\\s*[（(]\\s*([a-z0-9][a-z0-9._-]{2,63})\\s*[）)]`, 'gi');
+      for (const m of text.matchAll(hostAfterNameRe)) {
+        addAlias(aliases, m[1]!, resource, 3);
+      }
+    }
   }
 
   // Also allow matching canonical resource.name so splitResourceNicknameParts can style chips consistently.
@@ -115,7 +127,7 @@ export function buildResourceNicknameResolver(options: {
 }
 
 const HYPHEN_HOST_WITH_CONTEXT_RE =
-  /(?:(确认|检查|核对|查找|排查|读取|采集|目标|主机|服务器)\s+([a-z][a-z0-9]*(?:-[a-z0-9]+)+)(?=\s*(?:资源|主机|服务器|节点|与|的|[（(,，。]|$))|\b([a-z][a-z0-9]*(?:-[a-z0-9]+)+)\s*(?=资源|主机|服务器|节点))/gi;
+  /(?:(定位|确认|检查|核对|查找|排查|读取|采集|目标|主机|服务器)\s+([a-z][a-z0-9]*(?:-[a-z0-9]+)+)(?=\s*(?:对应|的|所在|当前)?\s*(?:资源|主机|服务器|节点|与|上|中|配置|连接|[（(,，。]|$))|\b([a-z][a-z0-9]*(?:-[a-z0-9]+)+)\s*(?=(?:对应|的|所在|当前)?\s*(?:资源|主机|服务器|节点)))/gi;
 
 function isLikelyHostToken(token: string): boolean {
   const lower = token.toLowerCase();
@@ -165,7 +177,15 @@ export function splitResourceNicknameParts(text: string, resolver: ResourceNickn
       parts.push({kind: 'text', text: text.slice(cursor, hit.start)});
     }
     parts.push({kind: 'resource', resource: hit.resource});
-    cursor = hit.end;
+    let nextCursor = hit.end;
+    if (hit.resource.name) {
+      const dupParenRe = new RegExp(`^\\s*[（(]\\s*${escapePattern(hit.resource.name)}\\s*[）)]`);
+      const dupMatch = text.slice(nextCursor).match(dupParenRe);
+      if (dupMatch) {
+        nextCursor += dupMatch[0].length;
+      }
+    }
+    cursor = nextCursor;
   }
   if (cursor < text.length) {
     parts.push({kind: 'text', text: text.slice(cursor)});

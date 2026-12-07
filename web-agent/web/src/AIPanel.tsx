@@ -549,12 +549,12 @@ function AITranscriptContent({ history,proseInChannel=false,pilotWorkspace,pilot
       ):undefined;
       const specialistReplies=unifiedLiveTurn
         ?<LakeUnifiedSpecialistReply rows={turnDispatchRows} savedReports={savedReports} jointSummaryText={jointConclusionText} jointSummarizing={jointSummarizing}
-            embeddedInLakeReply={!!hasPilotReplyAvatar} resources={projectResources} sessionMessages={snapshot.messages} dispatchText={dispatchText}
+            embeddedInLakeReply={!!hasPilotReplyAvatar} assistantIdentity={assistantIdentity} resources={projectResources} sessionMessages={snapshot.messages} dispatchText={dispatchText}
             sessionId={snapshot.session.id} connected={pilotConnected&&connected} subscribeWorkerEvents={subscribeWorkerEvents} workerSnapshots={workerSnapshots}
             onObservedTurn={onObservedTurn} onReportPresented={onPilotReportsPresented?onReportPresented:undefined} onSpecialist={onSpecialist} onInspectProcess={onInspect} taskLabels={taskLabels}/>
         :unifiedSavedTurn
           ?<LakeUnifiedSpecialistReply rows={[]} savedReports={savedReports}
-              embeddedInLakeReply={!!hasPilotReplyAvatar} resources={projectResources} sessionMessages={snapshot.messages} dispatchText={dispatchText}
+              embeddedInLakeReply={!!hasPilotReplyAvatar} assistantIdentity={assistantIdentity} resources={projectResources} sessionMessages={snapshot.messages} dispatchText={dispatchText}
               sessionId={snapshot.session.id} connected={pilotConnected&&connected}
               onSpecialist={onSpecialist} onInspectProcess={onInspect} taskLabels={taskLabels} archivedReportsNode={archivedFoldGroup}/>
           :(turnDispatchRows.length>0||savedReports.length>0)&&

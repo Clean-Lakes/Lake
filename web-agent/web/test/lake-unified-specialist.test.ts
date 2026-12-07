@@ -164,7 +164,7 @@ test('LakeUnifiedSpecialistReply renders all 4 stages into a single slot cleanly
   const opsRow = makeRow('ops', '服务器运维排查专员', 'thinking');
   const dbRow = makeRow('db', '数据库专员', 'thinking');
 
-  // Stage 1: thinking -> compact 38px pill without fake planning boilerplate
+  // Stage 1: thinking -> Scheme 1 unified 600px hairline card without fake planning boilerplate
   const stage1Html = renderToStaticMarkup(
     createElement(LakeUnifiedSpecialistReply, {
       rows: [opsRow, dbRow],
@@ -173,9 +173,9 @@ test('LakeUnifiedSpecialistReply renders all 4 stages into a single slot cleanly
     }),
   );
   assert.match(stage1Html, /data-unified-stage="thinking"/);
-  assert.match(stage1Html, /class="lake-unified-pill"/);
-  assert.match(stage1Html, /准备并行处理/);
-  assert.doesNotMatch(stage1Html, /思考并拆解协同排查路径|Pilot 联合专员|class="ui-seg lake-summary-switch"/);
+  assert.match(stage1Html, /class="lake-unified-card"/);
+  assert.match(stage1Html, /并行排查 · 2 位专员/);
+  assert.doesNotMatch(stage1Html, /思考并拆解协同排查路径|Pilot 联合专员|class="lake-unified-pill"|class="ui-seg lake-summary-switch"/);
 
   // Stage 2: executing with steps + live finding
   const snapOps: SessionSnapshot = {
@@ -229,12 +229,13 @@ test('LakeUnifiedSpecialistReply renders all 4 stages into a single slot cleanly
     }),
   );
   assert.match(stage2Html, /data-unified-stage="executing"/);
-  assert.match(stage2Html, /class="lake-unified-findings-inline"/);
+  assert.match(stage2Html, /class="lake-unified-card"/);
+  assert.match(stage2Html, /class="lake-unified-findings"/);
   assert.match(stage2Html, /class="lake-unified-finding"/);
   assert.match(stage2Html, /MemAvailable 为 2\.09 GiB/);
-  assert.doesNotMatch(stage2Html, /class="lake-concise-pending"/);
+  assert.doesNotMatch(stage2Html, /class="lake-concise-pending"|class="lake-unified-pill"/);
 
-  // Stage 3: synthesizing (all tasks done, awaiting finalReport -> keep compact pill + sparkle shimmer, zero black conclusion text)
+  // Stage 3: synthesizing (all tasks done, awaiting finalReport -> keep unified card + sparkle shimmer, zero black conclusion text)
   const stage3Html = renderToStaticMarkup(
     createElement(LakeUnifiedSpecialistReply, {
       rows: [
@@ -247,7 +248,7 @@ test('LakeUnifiedSpecialistReply renders all 4 stages into a single slot cleanly
     }),
   );
   assert.match(stage3Html, /data-unified-stage="synthesizing"/);
-  assert.match(stage3Html, /class="lake-unified-pill"/);
+  assert.match(stage3Html, /class="lake-unified-card"/);
   assert.match(stage3Html, /class="lake-unified-sparkle"/);
   assert.match(stage3Html, /class="lake-concise-pending"[^>]*>正在合并 2 位专员证据并汇总结论…/);
   assert.doesNotMatch(stage3Html, /class="ui-cac/);
@@ -286,7 +287,7 @@ test('LakeUnifiedSpecialistReply renders all 4 stages into a single slot cleanly
   assert.match(stage4Html, /data-frameless=""/);
   assert.match(stage4Html, /class="ui-seg lake-summary-switch"/);
   assert.match(stage4Html, /2 位专员 · 用时 10秒/);
-  assert.doesNotMatch(stage4Html, /<style\b|class="lake-unified-pill"|class="lake-concise-pending"/);
+  assert.doesNotMatch(stage4Html, /<style\b|class="lake-unified-card"|class="lake-concise-pending"/);
 
   // Single-specialist stays untouched via PilotSpecialistConversation (uses pilot-specialist-opening-stage, not lake-unified-card)
   const singleHtml = renderToStaticMarkup(
@@ -331,9 +332,9 @@ test('LakeUnifiedSpecialistReply renders all 4 stages into a single slot cleanly
   assert.match(cacCss, /@keyframes\s+ui-cac-card/);
   assert.match(cacCss, /\.ui-cac__caret/);
   const unifiedCss = readFileSync(new URL('../src/lakeUnifiedSpecialist.css', import.meta.url), 'utf8');
-  assert.match(unifiedCss, /\.lake-unified-pill/);
+  assert.match(unifiedCss, /\.lake-unified-card/);
   assert.match(unifiedCss, /\.lake-unified-height-glide/);
-  assert.match(unifiedCss, /\.lake-unified-drawer/);
+  assert.match(unifiedCss, /\.lake-unified-row-avatar/);
   assert.match(unifiedCss, /\.ui-cac\.lake-cited-answer/);
   assert.match(unifiedCss, /\.lake-unified-fold/);
   const convStyles = readFileSync(new URL('../src/conversationStyles.ts', import.meta.url), 'utf8');
@@ -371,6 +372,8 @@ test('resourceDisplay maps raw hostnames and asset IDs to Lake resource nickname
     }],
   });
   assert.equal(resolveResourceNicknamesText('查找 jdy-4c8g-host 资源并确认连接配置', observedResolver), '查找 京东云服务器 资源并确认连接配置');
+  assert.equal(resolveResourceNicknamesText('在项目资源中定位 jdy-4c8g-host（京东云服务器）', observedResolver), '在项目资源中定位 京东云服务器');
+  assert.equal(resolveResourceNicknamesText('确认 jdy-4c8g-host 对应资源并读取系统概况（uptime、内存）', observedResolver), '确认 京东云服务器 对应资源并读取系统概况（uptime、内存）');
 
   // Multiple ambiguous resources with shared IP / no context never guess arbitrarily
   const r2: Resource = {...ipHost, id: 'aaaa1111-0000-0000-0000-000000000000', name: '备机'};

@@ -1,4 +1,4 @@
-/* Lake Unified Multi-Specialist Reply: Scheme B (Compact 38px Expandable Pill + Smooth Auto-Height + Resource Nicknames) */
+/* Lake Unified Multi-Specialist Reply: Scheme 1 (Single Lake Header + 600px Hairline Card + Smooth Auto-Height + Resource Nicknames) */
 
 .ui-cac.lake-cited-answer {
   --ui-cac-card: var(--surface);
@@ -79,93 +79,11 @@
   padding: 3px 0;
 }
 
-.lake-unified-pill-wrap {
+/* Scheme 1 single unified 0.5px hairline card */
+.lake-unified-card {
   width: 100%;
   max-width: 600px;
-}
-
-/* Compact 38px hairline pill strip */
-.lake-unified-pill {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  width: 100%;
-  min-height: 38px;
-  padding: 6px 12px;
-  border: 0;
-  border-radius: 12px;
-  corner-shape: var(--corner-window);
-  background: var(--surface);
-  box-shadow: 0 0 0 0.5px color-mix(in srgb, var(--foreground) 9%, transparent), 0 1px 1px -1px color-mix(in srgb, var(--foreground) 11%, transparent), 0 1px 2px 0 color-mix(in srgb, var(--foreground) 5%, transparent);
-  font-family: var(--font-ui);
-  font-size: 13px;
-  line-height: 18px;
-  color: var(--foreground);
-  text-align: start;
-  cursor: pointer;
-  transition: background-color 140ms ease, box-shadow 140ms ease;
-}
-
-.lake-unified-pill:hover {
-  background: color-mix(in srgb, var(--foreground) 2.5%, var(--surface));
-}
-
-.lake-unified-pill:focus-visible {
-  outline: 2px solid var(--focus-outline);
-  outline-offset: 2px;
-}
-
-:root[data-theme="dark"] .lake-unified-pill {
-  box-shadow: 0 0 0 0.5px color-mix(in srgb, var(--foreground) 12%, transparent), 0 1px 2px 0 rgba(0, 0, 0, 0.4);
-}
-
-.lake-unified-pill__summary {
-  flex: 1;
-  min-width: 0;
-  overflow: hidden;
-  white-space: nowrap;
-  text-overflow: ellipsis;
-  color: var(--foreground);
-}
-
-.lake-unified-pill__summary .lake-concise-pending {
-  margin: 0;
-}
-
-.lake-unified-pill__meta {
-  flex: none;
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  font-size: 12px;
-  line-height: 16px;
-  color: var(--text-muted);
-  font-variant-numeric: tabular-nums;
-}
-
-.lake-unified-pill__chevron {
-  color: var(--text-muted);
-  transition: transform 180ms cubic-bezier(0.22, 1, 0.36, 1);
-}
-
-.lake-unified-pill[aria-expanded="true"] .lake-unified-pill__chevron {
-  transform: rotate(90deg);
-}
-
-/* Unboxed live findings rail directly beneath the pill */
-.lake-unified-findings-inline {
-  margin: 8px 0 0 12px;
-  padding-inline-start: 12px;
-  border-inline-start: 1.5px solid color-mix(in srgb, var(--foreground) 10%, transparent);
-  display: flex;
-  flex-direction: column;
-  gap: 5px;
-}
-
-/* Expandable drawer card (Scheme B details view) */
-.lake-unified-drawer {
-  width: 100%;
-  margin-top: 8px;
+  margin: 4px 0 8px;
   padding: 6px 8px 10px;
   border-radius: var(--radius-settings-panel, 14px);
   corner-shape: var(--corner-window);
@@ -178,8 +96,35 @@
   text-align: start;
 }
 
-:root[data-theme="dark"] .lake-unified-drawer {
+:root[data-theme="dark"] .lake-unified-card {
   box-shadow: 0 0 0 0.5px color-mix(in srgb, var(--foreground) 11%, transparent), 0 1px 2px 0 rgba(0, 0, 0, 0.4);
+}
+
+.lake-unified-card__head {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  height: 34px;
+  margin: 0 -8px;
+  padding: 0 16px;
+}
+
+.lake-unified-card__title {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  font-weight: 500;
+  color: var(--foreground);
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.lake-unified-card__count {
+  flex: none;
+  font-size: 12px;
+  line-height: 16px;
+  color: var(--text-muted);
+  font-variant-numeric: tabular-nums;
 }
 
 .lake-unified-card__rows {
@@ -440,6 +385,17 @@
   margin: -1px;
 }
 
+.lake-concise-pending-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-top: 2px;
+}
+
+.lake-concise-pending-row .lake-concise-pending {
+  margin: 0;
+}
+
 .lake-unified-sparkle {
   flex: none;
   width: 16px;
@@ -477,9 +433,7 @@
     animation: none !important;
   }
   .lake-unified-height-glide,
-  .lake-unified-fold,
-  .lake-unified-pill,
-  .lake-unified-pill__chevron {
+  .lake-unified-fold {
     transition: none !important;
   }
 }
