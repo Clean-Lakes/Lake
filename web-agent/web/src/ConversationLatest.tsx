@@ -27,5 +27,5 @@ export function ConversationLatest({container,onJump}:{container:RefObject<HTMLE
   schedule();
   return ()=>{resize.disconnect();children.disconnect();box.removeEventListener('scroll',schedule);if(frame!==null)cancelAnimationFrame(frame);};
  },[container]);
- return <button type="button" className="conversation-latest" hidden={!visible} aria-label="回到最新消息" title="回到最新消息" aria-controls="session-view-panel" onClick={()=>{onJump();container.current?.focus({preventScroll:true});}}><Glyph name="down" size={19}/></button>;
+ return <button type="button" className="conversation-latest" hidden={!visible} aria-label="回到最新消息" title="回到最新消息" aria-controls="session-view-panel" onClick={()=>{onJump();container.current?.focus({preventScroll:true});}}><Glyph name="down" size={16}/></button>;
 }

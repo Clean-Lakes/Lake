@@ -4,7 +4,7 @@
   --ui-cac-card: var(--surface);
   --ui-cac-ink: var(--foreground);
   --ui-cac-strong: var(--foreground);
-  --ui-cac-text: var(--text-secondary);
+  --ui-cac-text: var(--reply-meta-ink);
   --ui-cac-muted: var(--text-muted);
   --ui-cac-faint: var(--text-disabled);
   --ui-cac-icon: var(--text-muted);
@@ -23,8 +23,7 @@
 }
 
 .ui-cac.lake-cited-answer[data-frameless] .ui-cac__p {
-  font-size: var(--font-size-reading, 14px);
-  line-height: 22px;
+  font: var(--font-weight-normal) var(--font-size-reading)/var(--line-height-reading) var(--font-prose);
 }
 
 .ui-cac.lake-cited-answer .ui-cac__preview {
@@ -32,22 +31,47 @@
   corner-shape: var(--corner-window);
 }
 
-.ui-cac.lake-cited-answer .ui-cac__chip,
-.ui-cac.lake-cited-answer .ui-cac__more {
-  border-radius: var(--radius-settings-control, 10px);
+.ui-cac.lake-cited-answer .ui-cac__chips { margin-top: 8px; }
+.ui-cac.lake-cited-answer :is(.ui-cac__chip,.ui-cac__more) {
+  height: 24px;
+  padding-inline: 4px 6px;
+  box-shadow: none;
+  border-radius: var(--radius-settings-control);
   corner-shape: var(--corner-window);
+  font-size: var(--font-size-process);
+  font-weight: var(--font-weight-normal);
+}
+.ui-cac.lake-cited-answer .ui-cac__glyph { background: transparent; }
+.ui-cac.lake-cited-answer .ui-cac__chip-num { font-size: var(--font-size-toolbar); color: inherit; }
+
+.ui-cac.lake-cited-answer[data-frameless] .ui-cac__body { padding-bottom: 0; }
+/* Keep the citation and copy announcements available to assistive technology. */
+.ui-cac.lake-cited-answer[data-frameless] .ui-cac__foot:not(:has(.ui-cac__action)) {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  overflow: hidden;
+  clip-path: inset(50%);
+  border: 0;
 }
 
 .ui-cac.lake-cited-answer .ui-cac__marker,
 .ui-cac.lake-cited-answer .ui-cac__pv-num {
   border-radius: var(--radius-settings-badge, 5px);
+  font-size: var(--font-size-toolbar);
+}
+.ui-cac.lake-cited-answer .ui-cac__marker { box-shadow: none; }
+
+@media (pointer: coarse) {
+  .ui-cac.lake-cited-answer :is(.ui-cac__chip,.ui-cac__more) { height: 34px; }
 }
 
 :root[data-theme="dark"] .ui-cac.lake-cited-answer {
   --ui-cac-card: var(--surface);
   --ui-cac-ink: var(--foreground);
   --ui-cac-strong: var(--foreground);
-  --ui-cac-text: var(--text-secondary);
+  --ui-cac-text: var(--reply-meta-ink);
   --ui-cac-muted: var(--text-muted);
   --ui-cac-faint: var(--text-disabled);
   --ui-cac-icon: var(--text-muted);
@@ -348,16 +372,12 @@
 .lake-unified-settled-bar {
   display: flex;
   align-items: center;
-  justify-content: space-between;
-  gap: 12px;
-  margin-bottom: 10px;
+  flex-wrap: wrap;
+  gap: 4px 12px;
+  margin-bottom: 8px;
 }
 
-.lake-unified-settled-bar .turn-duration-toggle {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-}
+.lake-unified-specialist-reply .reply-footer { --inline-task-avatar-size: 16px; }
 
 .lake-unified-archive {
   margin-bottom: 12px;

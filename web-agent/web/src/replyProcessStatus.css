@@ -12,9 +12,8 @@
 .reply-process-status > .status-text { min-width:0; }
 
 .reply-duration.reply-process-text:is(.reply-footer,.specialist-process-link) {
- --reply-process-ink:color-mix(in srgb,var(--text-muted) 82%,var(--foreground));
  display:flex; flex-wrap:wrap; align-items:baseline; gap:0 8px; min-width:0; min-height:22px;
- padding:0; margin:0; border:0; color:var(--text-muted);
+ padding:0; margin:0; border:0; color:var(--reply-meta-ink);
  font:var(--font-weight-normal) var(--font-size-process)/22px var(--font-ui);
  font-variant-numeric:tabular-nums;
 }
@@ -28,8 +27,8 @@
 .ai-role-assistant > .pilot-report-fold > .pilot-report-strip > .reply-footer,
 .reply-duration.reply-process-text.specialist-process-link { margin-block:2px 3px; }
 .reply-duration:is(.reply-footer,.specialist-process-link) > .turn-duration-disclosure {
- width:auto; min-height:22px; gap:5px; white-space:nowrap; color:var(--reply-process-ink);
- --status-text-base:var(--reply-process-ink);
+ width:auto; min-height:22px; gap:5px; white-space:nowrap; color:inherit;
+ --status-text-base:var(--reply-meta-ink);
 }
 .reply-duration:is(.reply-footer,.specialist-process-link) > .turn-duration-disclosure:is(:hover,:focus-visible) {
  color:var(--foreground); --status-text-base:var(--foreground);

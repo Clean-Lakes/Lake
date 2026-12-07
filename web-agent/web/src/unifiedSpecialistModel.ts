@@ -13,7 +13,7 @@ export type UnifiedSpecialistSourceInput = {
   workerId: string;
   name: string;
   roleId?: string;
-  avatarId?: string;
+  avatarId?: SpecialistReplyAuthor['avatarId'];
   execution?: SpecialistReplyAuthor['execution'];
   taskTitle?: string;
   durationMs?: number;

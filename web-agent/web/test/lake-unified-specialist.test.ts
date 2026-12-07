@@ -286,7 +286,11 @@ test('LakeUnifiedSpecialistReply renders all 4 stages into a single slot cleanly
   assert.match(stage4Html, /class="ui-cac lake-cited-answer"/);
   assert.match(stage4Html, /data-frameless=""/);
   assert.match(stage4Html, /class="ui-seg lake-summary-switch"/);
-  assert.match(stage4Html, /2 位专员 · 用时 10秒/);
+  assert.match(stage4Html, /<span>2 位专员 ·<\/span><span class="turn-status-elapsed"[^>]*>用时 10 秒<\/span>/);
+  const process = stage4Html.match(/<button[^>]*class="turn-duration-disclosure"[^>]*aria-controls="([^"]+)"[^>]*>/);
+  assert.ok(process?.[1] && stage4Html.includes(`<div id="${process[1]}">`));
+  const sourceChip = stage4Html.match(/<button[^>]*class="ui-cac__chip"[^>]*>[\s\S]*?<\/button>/)?.[0];
+  assert.ok(sourceChip?.includes('class="super-role-avatar"'));
   assert.doesNotMatch(stage4Html, /<style\b|class="lake-unified-card"|class="lake-concise-pending"/);
 
   // Single-specialist stays untouched via PilotSpecialistConversation (uses pilot-specialist-opening-stage, not lake-unified-card)

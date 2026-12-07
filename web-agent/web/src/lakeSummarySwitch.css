@@ -6,13 +6,13 @@
 
 .ui-seg.lake-summary-switch {
   --ui-seg-ink: var(--foreground);
-  --ui-seg-text: var(--text-secondary);
+  --ui-seg-text: var(--reply-meta-ink);
   --ui-seg-soft: var(--text-muted);
   --ui-seg-line: color-mix(in srgb, var(--foreground) 10%, transparent);
   --ui-seg-focus: var(--focus-outline);
   --ui-seg-h: 22px;
   --ui-seg-px: 1px;
-  --ui-seg-fs: 12px;
+  --ui-seg-fs: var(--font-size-process);
   --ui-seg-gap: 14px;
   flex: none;
   margin-inline-start: auto;
