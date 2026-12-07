@@ -6,6 +6,8 @@ The Go backend uses the pinned modules in repository `go.mod` / `go.sum`: pgx, g
 
 The embedded React frontend uses React (MIT), xterm.js (MIT), react-markdown (MIT), remark-gfm (MIT), jsdiff (BSD-3-Clause), Lucide React (ISC, with MIT-licensed Feather-derived icons) and their locked transitive packages. Exact frontend versions are in `pnpm-lock.yaml`. Node/Vite/TypeScript/pnpm are build tools and are not shipped as runtime dependencies.
 
+Lake adapts [affectUI Pro Assistant Home](https://www.affectui.com/screens/assistant-home) for its chat start page. This component remains subject to the affectUI Pro license.
+
 HexHub 5.4.1 extracted prompt constants and reconstructed contracts are reverse-engineering evidence. The Go implementation is rebuilt Lake source. See `docs/hexhub-ai/provenance.json`.
 
 Provider brand SVGs are vendored from [Lobe Icons](https://github.com/lobehub/lobe-icons), `@lobehub/icons-static-svg` v1.95.1 (MIT). Source paths and hashes are recorded in `web/public/providers/provenance.json`; the upstream license is included as `licenses/lobe-icons-MIT`. Brand names and logos remain the property of their respective owners.
