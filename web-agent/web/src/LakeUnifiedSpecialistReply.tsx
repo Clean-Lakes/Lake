@@ -37,7 +37,31 @@ const lakeCitedLabels:Partial<CitedAnswerLabels>={
  openSource:'查看记录',
  closeSource:'收起',
  showMore:count=>`展开其余 ${count} 位专员`,
+ readingSources:count=>`正在整合 ${count} 位专员依据`,
+ writingAnswer:'正在输出联合结论',
 };
+
+function UnifiedSparkle(){
+ return <svg viewBox="0 0 16 16" className="lake-unified-sparkle" aria-hidden="true">
+  <path className="lake-unified-sparkle__big" d="M6.5 2.2c.2 0 .36.14.4.33.53 2.6 1.4 3.48 4 4.02a.4.4 0 0 1 0 .79c-2.6.53-3.47 1.4-4 4a.4.4 0 0 1-.8 0c-.53-2.6-1.4-3.47-4-4a.4.4 0 0 1 0-.79c2.6-.54 3.47-1.42 4-4.02a.4.4 0 0 1 .4-.33Z"/>
+  <path className="lake-unified-sparkle__small" d="M12 9.6c.12 0 .22.08.25.2.28 1.3.72 1.75 2.03 2.03a.25.25 0 0 1 0 .49c-1.31.28-1.75.72-2.03 2.03a.25.25 0 0 1-.5 0c-.28-1.31-.72-1.75-2.03-2.03a.25.25 0 0 1 0-.49c1.31-.28 1.75-.73 2.03-2.03a.25.25 0 0 1 .25-.2Z"/>
+ </svg>;
+}
+
+function UnifiedFold({open,children}:{open:boolean;children:ReactNode}){
+ const [settledOpen,setSettledOpen]=useState(false);
+ useLayoutEffect(()=>{
+  if(!open){setSettledOpen(false);return;}
+  if(typeof window==='undefined'||window.matchMedia?.('(prefers-reduced-motion: reduce)').matches){
+   setSettledOpen(true);
+   return;
+  }
+  const raf=requestAnimationFrame(()=>setSettledOpen(true));
+  return ()=>cancelAnimationFrame(raf);
+ },[open]);
+ if(!open)return null;
+ return <div className="lake-unified-fold" data-open={settledOpen||undefined}><div className="lake-unified-fold__clip">{children}</div></div>;
+}
 
 function SpecialistRowMark({status}:{status:UnifiedLiveSpecialistInput['status']}){
  if(status==='done'){
@@ -346,6 +370,24 @@ export function LakeUnifiedSpecialistReply({
   hasJointConclusion:!!jointSummaryText?.trim(),
   jointSummarizing,
  });
+ const wasWorkingRef=useRef(stage!=='settled');
+ if(stage!=='settled')wasWorkingRef.current=true;
+ const revealConsumedRef=useRef(false);
+ const [revealDone,setRevealDone]=useState(()=>stage==='settled');
+ const shouldAnimateReveal=stage==='settled'&&wasWorkingRef.current&&connected&&!revealConsumedRef.current;
+ const handleRevealChange=useCallback((revealing:boolean)=>{
+  if(!revealing){
+   revealConsumedRef.current=true;
+   setRevealDone(true);
+  }else{
+   setRevealDone(false);
+  }
+ },[]);
+ const handleSummaryViewChange=useCallback((view:SpecialistSummaryView)=>{
+  revealConsumedRef.current=true;
+  setRevealDone(true);
+  setSummaryView(view);
+ },[]);
 
  const sourceInputs:UnifiedSpecialistSourceInput[]=[
   ...rows.flatMap((row,index)=>{
@@ -445,7 +487,7 @@ export function LakeUnifiedSpecialistReply({
      :<span>{stage==='thinking'?`正在拆解 ${allLiveItems.length} 项专项任务`:stage==='synthesizing'?`正在汇总 ${allLiveItems.length} 位专员结果`:`协同 ${allLiveItems.length} 位专员并行排查`}</span>}
    </span>
    {stage==='settled'&&citedModel?.hasDualView&&(
-    <SpecialistSummarySwitch value={summaryView} onChange={setSummaryView}/>
+    <SpecialistSummarySwitch value={summaryView} onChange={handleSummaryViewChange}/>
    )}
   </div>
 
@@ -481,12 +523,12 @@ export function LakeUnifiedSpecialistReply({
               :<span>{item.totalSteps>0?`${item.doneSteps}/${item.totalSteps}`:item.status==='done'?'已完成':'执行中'}</span>}
             </span>
            </button>
-           {expanded&&hasDetails&&(
+           <UnifiedFold open={expanded&&hasDetails}>
             <div className="lake-unified-subtrail">
              <LakeAgentTrail progress={item.steps} activeId={item.activeStepId} activity={item.activity}
               nativeCalls={item.nativeCalls} live={connected&&item.status==='running'} fallbackToActivity defaultCollapseSubsteps={!item.totalSteps}/>
             </div>
-           )}
+           </UnifiedFold>
           </div>;
          })}
         </div>
@@ -505,12 +547,15 @@ export function LakeUnifiedSpecialistReply({
        </div>
 
        {stage==='synthesizing'&&(
-        <p className="lake-concise-pending" role="status">正在合并 {allLiveItems.length} 位专员证据并汇总结论…</p>
+        <div className="lake-concise-pending-row">
+         <UnifiedSparkle/>
+         <p className="lake-concise-pending" role="status">正在合并 {allLiveItems.length} 位专员证据并汇总结论…</p>
+        </div>
        )}
       </div>
      ):(
-      <LakeAIAnswer sessionId={sessionId} id={firstReport?.id} text={activeCopyText} createdAt={firstReport?.createdAt} streaming={false} showActions>
-       {showArchivedProcess&&(
+      <LakeAIAnswer sessionId={sessionId} id={firstReport?.id} text={activeCopyText} createdAt={firstReport?.createdAt} streaming={shouldAnimateReveal&&!revealDone} animate={wasWorkingRef.current} showActions>
+       <UnifiedFold open={showArchivedProcess}>
         <div className="lake-unified-archive">
          {sourceInputs.map(src=>(
           <div key={src.id} className="lake-unified-subtrail">
@@ -518,12 +563,14 @@ export function LakeUnifiedSpecialistReply({
           </div>
          ))}
         </div>
-       )}
+       </UnifiedFold>
        {citedModel&&(
         <CitedAnswer
          inlineStyles={false}
          frameless
          hideHead
+         animate={shouldAnimateReveal}
+         onRevealChange={handleRevealChange}
          className="lake-cited-answer"
          segments={summaryView==='concise'?citedModel.conciseSegments:citedModel.detailedSegments}
          sources={citedModel.sources}

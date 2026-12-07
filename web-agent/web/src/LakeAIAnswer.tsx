@@ -113,6 +113,8 @@ export function LakeAIAnswer({
   text,
   createdAt,
   streaming = false,
+  animate = false,
+  smoothHeight = true,
   showActions = true,
   showSources = false,
   afterAnswer,
@@ -123,12 +125,16 @@ export function LakeAIAnswer({
   text: string;
   createdAt?: string;
   streaming?: boolean;
+  animate?: boolean;
+  smoothHeight?: boolean;
   showActions?: boolean;
   showSources?: boolean;
   afterAnswer?: ReactNode;
   children: ReactNode;
 }) {
   const {catalog, open} = useObjectReferences();
+  const liveSeenRef = useRef(streaming);
+  if (streaming) liveSeenRef.current = true;
   const sources = useMemo(
     () => (showSources ? extractAnswerSources(text, catalog, open) : []),
     [showSources, text, catalog, open],
@@ -277,7 +283,8 @@ export function LakeAIAnswer({
       sources={sources}
       answer={text}
       streaming={streaming}
-      animate={false}
+      animate={animate || liveSeenRef.current}
+      smoothHeight={smoothHeight}
       hideLabel
       hideFooter={!showActions || !text.trim()}
       highlightedSourceId={hoveredRefId}

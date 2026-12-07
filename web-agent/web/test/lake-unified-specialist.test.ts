@@ -4,6 +4,7 @@ import test from 'node:test';
 import {createElement} from 'react';
 import {renderToStaticMarkup} from 'react-dom/server';
 import type {Message, SessionSnapshot, SuperWorker} from '../../shared/contracts';
+import {CitedAnswer} from '../src/components/ui/cited-answer-clean';
 import {LakeUnifiedSpecialistReply} from '../src/LakeUnifiedSpecialistReply';
 import {PilotSpecialistConversation} from '../src/PilotSpecialistConversation';
 import type {PilotSpecialistRow} from '../src/pilotSpecialistReplies';
@@ -235,6 +236,7 @@ test('LakeUnifiedSpecialistReply renders all 4 stages into a single slot cleanly
   );
   assert.match(stage3Html, /data-unified-stage="synthesizing"/);
   assert.match(stage3Html, /class="lake-unified-card"/);
+  assert.match(stage3Html, /class="lake-unified-sparkle"/);
   assert.match(stage3Html, /class="lake-concise-pending"[^>]*>正在合并 2 位专员证据并汇总结论…/);
   assert.doesNotMatch(stage3Html, /class="ui-cac/);
 
@@ -285,12 +287,41 @@ test('LakeUnifiedSpecialistReply renders all 4 stages into a single slot cleanly
   assert.match(singleHtml, /pilot-specialist-opening-stage/);
   assert.doesNotMatch(singleHtml, /lake-unified-card/);
 
+  // CitedAnswer animate=true on SSR still renders complete text without inline <style>, keeping data-animate=""
+  const citedAnimatedHtml = renderToStaticMarkup(
+    createElement(CitedAnswer, {
+      inlineStyles: false,
+      frameless: true,
+      hideHead: true,
+      animate: true,
+      segments: [
+        {text: '主机可用内存为 2.09 GiB，无 swap 压力。', cite: ['ops']},
+        {text: '数据库缓冲池命中率 99.2%。', cite: ['db'], paragraph: true},
+      ],
+      sources: [
+        {id: 'ops', site: '服务器运维排查专员', title: '内存核查'},
+        {id: 'db', site: '数据库专员', title: '慢查询核查'},
+      ],
+    }),
+  );
+  assert.match(citedAnimatedHtml, /data-animate=""/);
+  assert.match(citedAnimatedHtml, /主机可用内存为 2\.09 GiB/);
+  const citedPlain = citedAnimatedHtml.replace(/<[^>]*>/g, '');
+  assert.match(citedPlain, /数据库缓冲池命中率 99\.2%/);
+  assert.match(citedAnimatedHtml, /animation-delay:60ms/);
+  assert.doesNotMatch(citedAnimatedHtml, /<style\b/);
+
   // External CSS & registration checks
   const cacCss = readFileSync(new URL('../src/components/ui/cited-answer-clean.css', import.meta.url), 'utf8');
   assert.match(cacCss, /\.ui-cac\[data-frameless\]/);
+  assert.match(cacCss, /@keyframes\s+ui-cac-word/);
+  assert.match(cacCss, /@keyframes\s+ui-cac-chip/);
+  assert.match(cacCss, /@keyframes\s+ui-cac-card/);
+  assert.match(cacCss, /\.ui-cac__caret/);
   const unifiedCss = readFileSync(new URL('../src/lakeUnifiedSpecialist.css', import.meta.url), 'utf8');
   assert.match(unifiedCss, /\.lake-unified-card/);
   assert.match(unifiedCss, /\.ui-cac\.lake-cited-answer/);
+  assert.match(unifiedCss, /\.lake-unified-fold/);
   const convStyles = readFileSync(new URL('../src/conversationStyles.ts', import.meta.url), 'utf8');
   assert.match(convStyles, /cited-answer-clean\.css/);
   assert.match(convStyles, /lakeUnifiedSpecialist\.css/);

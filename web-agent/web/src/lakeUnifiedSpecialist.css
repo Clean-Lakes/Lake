@@ -15,6 +15,8 @@
   --ui-cac-hl: var(--info-soft);
   --ui-cac-mark: color-mix(in srgb, var(--warning) 22%, transparent);
   --ui-cac-ok: var(--success);
+  --ui-cac-accent: var(--info);
+  --ui-cac-shine: var(--surface);
   --ui-cac-focus: var(--focus-outline);
   --ui-cac-shadow: 0 0 0 0.5px color-mix(in srgb, var(--foreground) 8%, transparent), 0 1px 1px -1px color-mix(in srgb, var(--foreground) 11%, transparent), 0 1px 2px 0 color-mix(in srgb, var(--foreground) 5%, transparent);
   font-family: var(--font-ui);
@@ -56,6 +58,8 @@
   --ui-cac-hl: var(--info-soft);
   --ui-cac-mark: color-mix(in srgb, var(--warning) 26%, transparent);
   --ui-cac-ok: var(--success);
+  --ui-cac-accent: var(--info);
+  --ui-cac-shine: var(--foreground);
   --ui-cac-shadow: 0 0 0 0.5px color-mix(in srgb, var(--foreground) 11%, transparent), 0 1px 2px 0 rgba(0, 0, 0, 0.4);
 }
 
@@ -321,9 +325,71 @@
   gap: 8px;
 }
 
+.lake-unified-fold {
+  display: grid;
+  grid-template-rows: 0fr;
+  opacity: 0;
+  transition: grid-template-rows 280ms cubic-bezier(0.22, 1, 0.36, 1), opacity 200ms ease;
+}
+
+.lake-unified-fold[data-open] {
+  grid-template-rows: 1fr;
+  opacity: 1;
+}
+
+.lake-unified-fold__clip {
+  min-height: 0;
+  overflow: hidden;
+}
+
+.lake-concise-pending-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.lake-concise-pending-row .lake-concise-pending {
+  margin: 0;
+}
+
+.lake-unified-sparkle {
+  flex: none;
+  width: 16px;
+  height: 16px;
+  fill: var(--info);
+  overflow: visible;
+}
+
+.lake-unified-sparkle path {
+  transform-box: fill-box;
+  transform-origin: center;
+}
+
+.lake-unified-sparkle__big {
+  animation: lake-unified-breathe 1.4s ease-in-out infinite;
+}
+
+.lake-unified-sparkle__small {
+  animation: lake-unified-twinkle 1.4s ease-in-out infinite;
+}
+
+@keyframes lake-unified-breathe {
+  50% { transform: scale(0.86); }
+}
+
+@keyframes lake-unified-twinkle {
+  0%, 100% { opacity: 1; transform: none; }
+  50% { opacity: 0.3; transform: scale(0.6) rotate(45deg); }
+}
+
 @media (prefers-reduced-motion: reduce) {
   .lake-unified-mark__arc,
-  .lake-unified-finding {
+  .lake-unified-finding,
+  .lake-unified-sparkle__big,
+  .lake-unified-sparkle__small {
     animation: none !important;
+  }
+  .lake-unified-fold {
+    transition: none !important;
   }
 }

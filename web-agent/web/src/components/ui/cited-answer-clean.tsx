@@ -13,6 +13,8 @@ import {
   type ReactNode,
 } from "react";
 
+import { splitRevealTokens, type RevealToken } from "../../answerRevealTokens";
+
 /*
  * Cited Answer (Clean) – an AI answer whose sentences and sources are wired to each other, in one self-contained file.
  * Clean style: no tray – one white card with hairline shadows, gray tab chips and quiet gray type (or frameless inline prose).
@@ -67,6 +69,8 @@ export type CitedAnswerLabels = {
   openSource: string;
   closeSource: string;
   showMore: (count: number) => string;
+  readingSources: (count: number) => string;
+  writingAnswer: string;
 };
 
 export type CitedAnswerProps = {
@@ -88,6 +92,12 @@ export type CitedAnswerProps = {
   hideHead?: boolean;
   /** When false, omit the inline <style> tag and rely on cited-answer-clean.css */
   inlineStyles?: boolean;
+  /** Play ai-answer style reading -> blurred word-by-word writing -> citation pop-in reveal */
+  animate?: boolean;
+  /** Base token rate (tokens per second) when animate is enabled */
+  speed?: number;
+  /** Notified when animated reveal starts or settles */
+  onRevealChange?: (revealing: boolean) => void;
   labels?: Partial<CitedAnswerLabels>;
   className?: string;
 };
@@ -108,7 +118,16 @@ const defaultLabels: CitedAnswerLabels = {
   openSource: "Open source",
   closeSource: "Close source",
   showMore: (count) => `Show ${count} more ${count === 1 ? "source" : "sources"}`,
+  readingSources: (count) => `Reading ${fmt.format(count)} ${count === 1 ? "source" : "sources"}`,
+  writingAnswer: "Writing",
 };
+
+const reducedMotion = () =>
+  typeof window !== "undefined" && window.matchMedia?.("(prefers-reduced-motion: reduce)").matches;
+const nowMs = () => (typeof performance !== "undefined" ? performance.now() : Date.now());
+const READ_STAGE_MS = 200;
+const CHIP_STAGGER_MS = 90;
+const SETTLE_GRACE_MS = 450;
 
 /* ---------- Helpers ---------- */
 
@@ -200,6 +219,15 @@ const icons = {
   arrow: "M3.5 8h9M8.75 4.25 12.5 8l-3.75 3.75",
 };
 
+function SparkleMark() {
+  return (
+    <svg viewBox="0 0 16 16" className="ui-cac__sparkle" aria-hidden="true">
+      <path className="ui-cac__sparkle-big" d="M6.5 2.2c.2 0 .36.14.4.33.53 2.6 1.4 3.48 4 4.02a.4.4 0 0 1 0 .79c-2.6.53-3.47 1.4-4 4a.4.4 0 0 1-.8 0c-.53-2.6-1.4-3.47-4-4a.4.4 0 0 1 0-.79c2.6-.54 3.47-1.42 4-4.02a.4.4 0 0 1 .4-.33Z" />
+      <path className="ui-cac__sparkle-small" d="M12 9.6c.12 0 .22.08.25.2.28 1.3.72 1.75 2.03 2.03a.25.25 0 0 1 0 .49c-1.31.28-1.75.72-2.03 2.03a.25.25 0 0 1-.5 0c-.28-1.31-.72-1.75-2.03-2.03a.25.25 0 0 1 0-.49c1.31-.28 1.75-.73 2.03-2.03a.25.25 0 0 1 .25-.2Z" />
+    </svg>
+  );
+}
+
 function SourceGlyph({ source }: { source: CitedSource }) {
   const [failed, setFailed] = useState(false);
   return (
@@ -212,6 +240,16 @@ function SourceGlyph({ source }: { source: CitedSource }) {
 type Mark = { id: string; n: number; label: string };
 type SegmentApi = { setHot: (hot: Hot) => void; toggle: (id: string) => void };
 
+type SegTokenPlan = {
+  lead: string;
+  trail: string;
+  tokens: RevealToken[];
+  tokenStart: number;
+  tokenEnd: number;
+};
+
+type RevealPhase = "reading" | "writing" | "done";
+
 const Segment = memo(function Segment({
   seg,
   index,
@@ -221,6 +259,10 @@ const Segment = memo(function Segment({
   openHere,
   previewId,
   api,
+  revealTokens,
+  shownCount,
+  showCaret,
+  hideMarks,
 }: {
   seg: CitedSegment;
   index: number;
@@ -230,6 +272,10 @@ const Segment = memo(function Segment({
   openHere: string | null;
   previewId: string;
   api: { current: SegmentApi };
+  revealTokens?: SegTokenPlan;
+  shownCount?: number;
+  showCaret?: boolean;
+  hideMarks?: boolean;
 }) {
   const [, lead, body, trail] = seg.text.match(/^(\s*)([\s\S]*?)(\s*)$/) ?? ["", "", seg.text, ""];
   const word = marks.length ? Math.max(0, body.search(/\S+$/)) : body.length;
@@ -253,6 +299,36 @@ const Segment = memo(function Segment({
       {fmt.format(m.n)}
     </button>
   );
+
+  if (revealTokens && shownCount !== undefined) {
+    const visibleCount = Math.max(0, Math.min(revealTokens.tokens.length, shownCount - revealTokens.tokenStart));
+    const doneSeg = shownCount >= revealTokens.tokenEnd;
+    const caretOnEmpty = showCaret && visibleCount === 0;
+    const activeMarks = hideMarks || !doneSeg ? [] : marks;
+    return (
+      <span>
+        {revealTokens.lead}
+        <span className="ui-cac__seg" data-hl={state === "hl" ? "" : undefined} data-dim={state === "dim" ? "" : undefined}>
+          {caretOnEmpty && <span className="ui-cac__caret" aria-hidden="true" />}
+          {revealTokens.tokens.slice(0, visibleCount).map((tok, ti) => {
+            const isTail = showCaret && ti === visibleCount - 1 && !doneSeg;
+            return (
+              <span key={tok.start} className="ui-cac__w">
+                {tok.text}
+                {isTail && <span className="ui-cac__caret" aria-hidden="true" />}
+              </span>
+            );
+          })}
+          {activeMarks.map(marker)}
+          {showCaret && doneSeg && marks.length > 0 && shownCount === revealTokens.tokenEnd && (
+            <span className="ui-cac__caret" aria-hidden="true" />
+          )}
+        </span>
+        {doneSeg ? revealTokens.trail : ""}
+      </span>
+    );
+  }
+
   return (
     <span>
       {lead}
@@ -284,11 +360,107 @@ export function CitedAnswer({
   frameless = false,
   hideHead = false,
   inlineStyles = true,
+  animate = false,
+  speed = 48,
+  onRevealChange,
   labels: labelsProp,
   className,
 }: CitedAnswerProps) {
   const labels: CitedAnswerLabels = { ...defaultLabels, ...labelsProp };
   const uid = useId();
+  const canAnimate = typeof window !== "undefined" && animate && !reducedMotion();
+  const tokenPlan = useMemo(() => {
+    let cursor = 0;
+    const plans: SegTokenPlan[] = segments.map((seg) => {
+      const [, lead, body, trail] = seg.text.match(/^(\s*)([\s\S]*?)(\s*)$/) ?? ["", "", seg.text, ""];
+      const tokens = splitRevealTokens(body);
+      const tokenStart = cursor;
+      cursor += tokens.length;
+      return { lead, trail, tokens, tokenStart, tokenEnd: cursor };
+    });
+    return { plans, totalTokens: cursor };
+  }, [segments]);
+
+  const [revealPhase, setRevealPhase] = useState<RevealPhase>(() =>
+    canAnimate ? (sources.length > 0 ? "reading" : "writing") : "done",
+  );
+  const [shownTokens, setShownTokens] = useState<number>(() => (canAnimate ? 0 : tokenPlan.totalTokens));
+  const [settledClean, setSettledClean] = useState<boolean>(() => !canAnimate);
+  const progressRef = useRef(0);
+  const onRevealChangeRef = useRef(onRevealChange);
+  onRevealChangeRef.current = onRevealChange;
+  const lastReportedRevealing = useRef<boolean | null>(null);
+
+  useEffect(() => {
+    if (!canAnimate) {
+      progressRef.current = tokenPlan.totalTokens;
+      setRevealPhase("done");
+      setShownTokens(tokenPlan.totalTokens);
+      setSettledClean(true);
+      if (lastReportedRevealing.current !== false) {
+        lastReportedRevealing.current = false;
+        onRevealChangeRef.current?.(false);
+      }
+      return;
+    }
+
+    progressRef.current = 0;
+    setShownTokens(0);
+    setSettledClean(false);
+    const startPhase: RevealPhase = sources.length > 0 ? "reading" : "writing";
+    setRevealPhase(startPhase);
+    if (lastReportedRevealing.current !== true) {
+      lastReportedRevealing.current = true;
+      onRevealChangeRef.current?.(true);
+    }
+
+    if (startPhase === "reading") {
+      const t = window.setTimeout(() => setRevealPhase("writing"), READ_STAGE_MS);
+      return () => window.clearTimeout(t);
+    }
+  }, [canAnimate, sources.length, tokenPlan.totalTokens]);
+
+  useEffect(() => {
+    if (!canAnimate || revealPhase !== "writing") return;
+    const total = tokenPlan.totalTokens;
+    if (total <= 0) {
+      setRevealPhase("done");
+      setSettledClean(true);
+      if (lastReportedRevealing.current !== false) {
+        lastReportedRevealing.current = false;
+        onRevealChangeRef.current?.(false);
+      }
+      return;
+    }
+    const baseRate = Number.isFinite(speed) && speed > 0 ? speed : 48;
+    const rate = Math.max(baseRate, total / 1.8);
+    let raf = 0;
+    let last = nowMs();
+    const tick = (now: number) => {
+      progressRef.current = Math.min(total, progressRef.current + ((now - last) / 1000) * rate);
+      last = now;
+      const countShown = Math.floor(progressRef.current);
+      setShownTokens(countShown);
+      if (progressRef.current >= total) {
+        setRevealPhase("done");
+        if (lastReportedRevealing.current !== false) {
+          lastReportedRevealing.current = false;
+          onRevealChangeRef.current?.(false);
+        }
+        return;
+      }
+      raf = requestAnimationFrame(tick);
+    };
+    raf = requestAnimationFrame(tick);
+    return () => cancelAnimationFrame(raf);
+  }, [canAnimate, revealPhase, speed, tokenPlan.totalTokens]);
+
+  useEffect(() => {
+    if (!canAnimate || revealPhase !== "done" || settledClean) return;
+    const t = window.setTimeout(() => setSettledClean(true), SETTLE_GRACE_MS);
+    return () => window.clearTimeout(t);
+  }, [canAnimate, revealPhase, settledClean]);
+
   const [hot, setHot] = useState<Hot>(null);
   const [open, setOpen] = useState<string | null>(
     defaultOpen && sources.some((s) => s.id === defaultOpen) ? defaultOpen : null,
@@ -453,6 +625,8 @@ export function CitedAnswer({
       role="group"
       aria-label={labels.answerAria}
       data-frameless={frameless ? "" : undefined}
+      data-animate={animate ? "" : undefined}
+      data-revealing={revealPhase !== "done" ? revealPhase : undefined}
       data-hot={hot ? (hot.segment !== undefined ? "mark" : "source") : undefined}
       onKeyDown={onKeyDown}
     >
@@ -481,31 +655,69 @@ export function CitedAnswer({
           </div>
         )}
 
-        <div className="ui-cac__text" onPointerLeave={() => setHot(null)}>
-          {paragraphs.map((para, p) => (
-            <p key={p} className="ui-cac__p" dir="auto">
-              {para.map(({ seg, index }) => {
-                const marks = marksOf[index];
-                const lit =
-                  hot && (hot.segment === index || (hot.segment === undefined && marks.some((m) => m.id === hot.source)))
-                    ? hot.source
-                    : undefined;
-                return (
-                  <Segment
-                    key={index}
-                    seg={seg}
-                    index={index}
-                    marks={marks}
-                    state={segState(seg, index)}
-                    lit={lit}
-                    openHere={open && marks.some((m) => m.id === open) ? open : null}
-                    previewId={previewId}
-                    api={api}
-                  />
-                );
-              })}
+        {revealPhase !== "done" && (
+          <div className="ui-cac__phase-label" role="status">
+            <SparkleMark />
+            <span
+              key={revealPhase}
+              className="ui-cac__phase-text ui-cac__shimmer"
+              data-text={revealPhase === "reading" ? labels.readingSources(sources.length) : labels.writingAnswer}
+            >
+              {revealPhase === "reading" ? labels.readingSources(sources.length) : labels.writingAnswer}
+            </span>
+          </div>
+        )}
+
+        <div className="ui-cac__text" aria-busy={revealPhase !== "done" || undefined} onPointerLeave={() => setHot(null)}>
+          {revealPhase === "reading" && (
+            <p className="ui-cac__p">
+              <span className="ui-cac__caret" aria-hidden="true" />
             </p>
-          ))}
+          )}
+          {revealPhase !== "reading" && paragraphs.map((para, p) => {
+            if (!settledClean) {
+              const firstPlan = tokenPlan.plans[para[0]!.index];
+              if (firstPlan && firstPlan.tokenStart >= shownTokens && !(revealPhase === "writing" && p === 0 && shownTokens === 0)) {
+                return null;
+              }
+            }
+            return (
+              <p key={p} className="ui-cac__p" dir="auto">
+                {para.map(({ seg, index }) => {
+                  const plan = tokenPlan.plans[index];
+                  if (!settledClean && plan && plan.tokenStart >= shownTokens && !(revealPhase === "writing" && index === 0 && shownTokens === 0)) {
+                    return null;
+                  }
+                  const marks = marksOf[index];
+                  const lit =
+                    hot && (hot.segment === index || (hot.segment === undefined && marks.some((m) => m.id === hot.source)))
+                      ? hot.source
+                      : undefined;
+                  const segHasCaret = revealPhase === "writing" && !!plan && (
+                    (shownTokens === 0 && index === 0) ||
+                    (shownTokens > plan.tokenStart && shownTokens <= plan.tokenEnd)
+                  );
+                  return (
+                    <Segment
+                      key={index}
+                      seg={seg}
+                      index={index}
+                      marks={marks}
+                      state={segState(seg, index)}
+                      lit={lit}
+                      openHere={open && marks.some((m) => m.id === open) ? open : null}
+                      previewId={previewId}
+                      api={api}
+                      revealTokens={settledClean ? undefined : plan}
+                      shownCount={settledClean ? undefined : shownTokens}
+                      showCaret={segHasCaret}
+                      hideMarks={revealPhase === "writing" && !!plan && shownTokens < plan.tokenEnd}
+                    />
+                  );
+                })}
+              </p>
+            );
+          })}
         </div>
 
         {sources.length > 0 && (
@@ -521,7 +733,12 @@ export function CitedAnswer({
               {sources.slice(0, visible).map((s, i) => {
                 const lit = focusSource === s.id;
                 return (
-                  <span role="listitem" key={s.id} className="ui-cac__chip-item">
+                  <span
+                    role="listitem"
+                    key={s.id}
+                    className="ui-cac__chip-item"
+                    style={animate ? { animationDelay: `${60 + i * CHIP_STAGGER_MS}ms` } : undefined}
+                  >
                     <button
                       type="button"
                       className="ui-cac__chip"
@@ -547,7 +764,11 @@ export function CitedAnswer({
                 );
               })}
               {hidden > 0 && (
-                <span role="listitem" className="ui-cac__chip-item">
+                <span
+                  role="listitem"
+                  className="ui-cac__chip-item"
+                  style={animate ? { animationDelay: `${60 + visible * CHIP_STAGGER_MS}ms` } : undefined}
+                >
                   <button
                     type="button"
                     className="ui-cac__more"

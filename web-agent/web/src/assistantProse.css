@@ -89,7 +89,10 @@ div.ai-markdown.assistant-prose:has(> .reply-info-facts) > :is(h1,h2,h3,h4) { fo
 }
 @media (prefers-reduced-motion:reduce) {
  :is(.assistant-prose,.live-text-motion-label)[data-live-motion] .live-text-motion-character { animation-name:none; animation-play-state:paused; top:0; text-shadow:none; }
+ .lake-reveal-word { animation:none !important; }
 }
+.lake-reveal-word { animation:lake-answer-word-in 420ms cubic-bezier(.22,1,.36,1) both; }
+@keyframes lake-answer-word-in { from { opacity:0; filter:blur(3px); } to { opacity:1; filter:none; } }
 @media (max-width: 600px) {
   .ai-markdown.assistant-prose ul,.ai-markdown.assistant-prose ol { padding-inline-start: 1.35em; }
   .ai-markdown.assistant-prose li { padding-inline-start: 2px; }
