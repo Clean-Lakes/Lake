@@ -10,13 +10,16 @@ import {LiveTextMotionLabel} from './liveTextMotion';
 
 export type AssistantIdentity={name:string;roleId?:string;avatarId?:LakeAvatarName;pilot?:boolean;execution?:AgentBackendRef};
 export function showsReplyAvatar(identity?:AssistantIdentity){return !identity||!!identity.pilot;}
-export function ReplyIdentity({identity,author,onSpecialist,hidden=false,continued=false,motion='idle',authorMotion='idle',nameMotion,showBackendName=false,hideBackend=false,metadata,trailing}:{
+export function ReplyIdentity({identity,author,onSpecialist,hidden=false,compact=false,continued=false,motion='idle',authorMotion='idle',nameMotion,showBackendName=false,hideBackend=false,metadata,trailing}:{
  showBackendName?:boolean;hideBackend?:boolean;identity?:AssistantIdentity;author?:SpecialistReplyAuthor;onSpecialist?:(author:SpecialistReplyAuthor)=>void;
- hidden?:boolean;continued?:boolean;motion?:AvatarMotion;authorMotion?:AvatarMotion;nameMotion?:boolean;metadata?:ReactNode;trailing?:ReactNode;
+ hidden?:boolean;compact?:boolean;continued?:boolean;motion?:AvatarMotion;authorMotion?:AvatarMotion;nameMotion?:boolean;metadata?:ReactNode;trailing?:ReactNode;
 }) {
  if(hidden)return null;
  const name=author?.name??identity?.name??'Lake';
  if(continued)return <span className="reply-continued-author">{name}</span>;
+ if(compact&&identity?.pilot&&!author){
+  return metadata||trailing?<div className="response-identity without-avatar">{metadata}{trailing}</div>:null;
+ }
  const avatar=showsReplyAvatar(identity);
  const backend=author?author.execution:identity?.pilot?undefined:identity?.execution;
  const targetLabel=`查看${name}的${author?.channelSessionId || author?.taskId ? '任务记录' : '记录'}${backend?` · Agent 类型：${agentTypeName(backend)}`:''}`;

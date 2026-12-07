@@ -48,18 +48,18 @@ test('Pilot status text and specialist border characters survive initial, empty-
    const snapshot={session:{id:'s'},messages:[{id:'u',sessionId:'s',role:'user',text:'继续',createdAt:start}],resources:[],actions:[],replyTimings:[{...timing,status:'running',finishedAt:''}],ai:{session:'s',status:cards.length?'running':'idle',turnStartedAt:start,cards,cardsOffset:0}} as SessionSnapshot;
    const html=renderToStaticMarkup(createElement(AITranscript,{snapshot,assistantIdentity}));
    if(assistantIdentity.pilot){
-    assert.ok(html.slice(html.indexOf('turn-thinking-avatar')).includes('data-role="coordinator"'));
+    assert.doesNotMatch(html,/turn-thinking-avatar|data-role="coordinator"/);
     assert.ok(html.includes('status-text--active')&&!html.includes('turn-activity-mark')&&!html.includes('animal-thinking-bubble'));
    }else{
     assert.ok(!html.includes('turn-thinking-avatar')&&html.includes('data-reply-avatar="hidden"'));
     assert.ok(html.includes('animal-thinking-bubble')&&html.includes('width="28" height="28"')&&!html.includes('turn-activity-mark'));
    }
-   assert.equal((html.match(/class="response-avatar"/g)||[]).length,assistantIdentity.pilot?1:0,'empty reply placeholders do not add another blank identity bubble');
+   assert.doesNotMatch(html,/class="response-avatar"/);
   }
  }
 });
 
-test('Pilot keeps one avatar when thinking continues after public narration',t=>{
+test('Pilot keeps its status and timing aligned after public narration',t=>{
  t.mock.method(Date,'now',()=>Date.parse(start)+12000);
  const assistantIdentity={name:'Pilot',pilot:true};
  const narration:AICard={id:'narration',type:'message',status:'completed',content:'我先核对检查记录。',at:start};
@@ -69,11 +69,10 @@ test('Pilot keeps one avatar when thinking continues after public narration',t=>
    ai:{session:'s',status:'running',turnStartedAt:start,cards,cardsOffset:0}} as SessionSnapshot;
   return renderToStaticMarkup(createElement(AITranscript,{snapshot,assistantIdentity}));
  };
- assert.match(render([thinking]),/class="turn-thinking-avatar"/);
+ assert.match(render([thinking]),/正在思考…/);
  const withNarration=render([narration,thinking]);
  assert.match(withNarration,/我先核对检查记录。/);
- assert.equal((withNarration.match(/class="response-avatar"/g)??[]).length,1);
- assert.doesNotMatch(withNarration,/class="turn-thinking-avatar"|without-avatar/);
+ assert.doesNotMatch(withNarration,/class="(?:turn-thinking|response)-avatar"/);
  assert.doesNotMatch(withNarration,/turn-activity-mark/);
  assert.match(withNarration,/status-text--active/);
  assert.match(withNarration,/已处理 12秒/);
@@ -304,7 +303,7 @@ test('a stopped Lake reply keeps the elapsed time and outcome together in its ow
    cardsOffset:0,cards:[{id:'route',type:'operation',title:'route_work',status:'completed',at:start,content:'已收到派单回执'}]}} as SessionSnapshot;
  const render=()=>renderToStaticMarkup(createElement(AITranscript,{snapshot,assistantIdentity:{name:'Lake',pilot:true}}));
  const assertHeading=(html:string)=>{
-  assert.match(html,/<strong>Lake<\/strong><div class="reply-duration [^"]+" data-inline="true"[^>]*><button [^>]*aria-expanded="false"[^>]*><span[^>]*>用时 7 秒<\/span>.*<\/button><span>已停止<\/span><\/div><\/div>/);
+  assert.match(html,/<div class="response-identity without-avatar"><div class="reply-duration [^"]+" data-inline="true"[^>]*><button [^>]*aria-expanded="false"[^>]*><span[^>]*>用时 7 秒<\/span>.*<\/button><span>已停止<\/span><\/div><\/div>/);
   assert.equal((html.match(/用时 7 秒/g)??[]).length,1);
   assert.doesNotMatch(html,/<div class="reply-execution"><div class="reply-duration [^"]*reply-footer/);
  };

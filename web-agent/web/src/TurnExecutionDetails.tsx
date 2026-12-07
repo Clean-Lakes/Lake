@@ -9,10 +9,10 @@ import {quietCoordination} from './coordinationActivity';
 import {recoveredRouteFailures} from './routeDispatchPresentation';
 import type {UserMessageProcess} from './UserMessageCopy';
 export const RoutingRecoveryContext=createContext<ReadonlySet<string>>(new Set());
-export function TurnExecutionDetails({details,processNotices,onInspect,presentingReply=false,hideLive=false,hideStatus=false,delegated=false,quietGroupRouting=false,renderUser,children,specialistReplies,collaboration,conclusions,footerReportId,coordinationWorkerId,replyHeaderId,...timing}:{
+export function TurnExecutionDetails({details,processNotices,onInspect,presentingReply=false,hideLive=false,hideStatus=false,delegated=false,quietGroupRouting=false,compactIdentity=false,renderUser,children,specialistReplies,collaboration,conclusions,footerReportId,coordinationWorkerId,replyHeaderId,...timing}:{
  hideStatus?:boolean;hideLive?:boolean;delegated?:boolean;quietGroupRouting?:boolean;renderUser?:(process?:UserMessageProcess)=>ReactNode;
  children?:ReactNode;specialistReplies?:ReactNode;collaboration?:(footer:ReactNode)=>ReactNode;conclusions?:ReactNode;
- footerReportId?:string;coordinationWorkerId?:string;replyHeaderId?:string;details:ReactNode[];processNotices?:readonly {status:string;label:string}[];onInspect?:()=>void;presentingReply?:boolean;
+ footerReportId?:string;coordinationWorkerId?:string;replyHeaderId?:string;details:ReactNode[];processNotices?:readonly {status:string;label:string}[];onInspect?:()=>void;presentingReply?:boolean;compactIdentity?:boolean;
 }&ReplyDurationProps){
  const id=useId();
  const {live,phase,duration,state}=turnStatus(timing.timing,timing.view,timing.cards??[],timing.latestUserAt??'',Date.now());
@@ -60,7 +60,7 @@ export function TurnExecutionDetails({details,processNotices,onInspect,presentin
  const summary=live&&!preview?<ReplyDuration {...timing} latestStep={latestStep} detailNotice={liveNotice} disclosure={disclosure}/>
   :settledFooter&&<ReplyFooter {...settledFooter} inline={showPilotOutcome}/>;
  const standalone=showProcess&&!header&&summary&&<div className={showPilotOutcome?'ai-chat-message ai-role-assistant reply-execution':'reply-execution'}>
-  {showPilotOutcome?<ReplyIdentity identity={timing.assistantIdentity} motion="still" metadata={summary}/>:summary}
+  {showPilotOutcome?<ReplyIdentity identity={timing.assistantIdentity} compact={compactIdentity} motion="still" metadata={summary}/>:summary}
   {executionRecords}
  </div>;
  return <RoutingRecoveryContext.Provider value={recoveredRouting}><ReplyProcessContext.Provider value={{

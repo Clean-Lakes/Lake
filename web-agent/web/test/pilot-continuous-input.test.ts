@@ -84,8 +84,8 @@ test('Pilot SSR keeps the in-flight A reply above B and never duplicates its fin
 test('an unanswered B does not move A thinking indicator, while old snapshots keep their historical fallback',t=>{
  t.mock.method(Date,'now',()=>Date.parse(at(5)));
  const value=snapshot(),html=renderToStaticMarkup(createElement(AITranscript,{snapshot:value,assistantIdentity:{name:'Pilot',pilot:true}}));
- assert.ok(html.includes('turn-thinking-avatar'));
- assert.ok(html.indexOf('turn-thinking-avatar')<html.indexOf('消息 B：新任务与补充要求'));
+ assert.ok(html.includes('正在思考…'));
+ assert.ok(html.indexOf('正在思考…')<html.indexOf('消息 B：新任务与补充要求'));
  value.ai!.sourceMessageIds=undefined;
  assert.equal(replySourceMessageId(value),'user-b');
 });

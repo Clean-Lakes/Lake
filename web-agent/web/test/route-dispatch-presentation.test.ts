@@ -110,7 +110,7 @@ test('confirmed pure delegation retires the preamble only after a real reply, re
   assert.deepEqual([...interim(cards)],['before']);
   assert.ok(!main.includes('我安排重新检查运行时长。'));
   assert.ok(main.includes('已安排重新检查运行时长。'));
-  assert.equal((main.match(/<strong>Pilot<\/strong>/g)??[]).length,1,'surviving reply retains its Pilot identity');
+  assert.doesNotMatch(main,/<strong>Pilot<\/strong>/);
   assert.ok(!main.includes('is-reply-continuation'),'a retired preamble cannot suppress the actual reply identity');
   assert.ok(html.includes('我安排重新检查运行时长。')&&html.includes('data-conversation-entry="dispatch"'),'original preamble and receipt remain inspectable');
   assert.equal(JSON.stringify(cards),original);
@@ -235,13 +235,13 @@ test('a stopped pure followup with unresolved specialist operations keeps the di
  }
 
  snapshot.messages=[snapshot.messages[0]!,{...forward,dispatch:{...dispatch,id:'different-receipt'}},report];
- assert.match(mainReply(handoffHTML(snapshot)),/<strong>Pilot<\/strong>[\s\S]*用时 7 秒/);
+ assert.match(mainReply(handoffHTML(snapshot)),/用时 7 秒/);
 
  snapshot.messages=[snapshot.messages[0]!,forward,report];
  for(const changed of [{...result,handoff:undefined},{...result,eventId:'other-event'},
   {...result,assignments:[{...assignment,dispatch:{state:'needs_input',unresolvedOperations:true}}]}]){
   snapshot.ai.cards=[{...routing,content:JSON.stringify(changed)},thinking];
-  assert.match(mainReply(handoffHTML(snapshot)),/<strong>Pilot<\/strong>[\s\S]*用时 7 秒/);
+  assert.match(mainReply(handoffHTML(snapshot)),/用时 7 秒/);
   assert.doesNotMatch(handoffHTML(snapshot),/aria-label="查看派单记录"/);
  }
 
@@ -422,7 +422,7 @@ test('a host-confirmed parked followup folds Lake dispatch prose and keeps only 
 
  const missingSupplement={...routing,content:JSON.stringify({...result,assignments:[{...assignment,supplement:undefined}]})};
  snapshot.ai.cards=[missingSupplement,acknowledgement];
- assert.match(mainReply(handoffHTML(snapshot)),/<strong>Pilot<\/strong>[\s\S]*已请运维专员再试一次检查。/);
+ assert.match(mainReply(handoffHTML(snapshot)),/已请运维专员再试一次检查。/);
 });
 
 test('a followup dispatch with unresolved specialist operations hides Lake opening prose and source cards, showing Lake only for the conclusion',()=>{
@@ -455,7 +455,7 @@ test('a followup dispatch with unresolved specialist operations hides Lake openi
    jointReport:{taskId:'task',reportId:'result',kind:'summary'}}]};
  const doneHtml=handoffHTML(summarized),doneMain=mainReply(doneHtml);
  assert.doesNotMatch(doneMain,/已请服务器运维排查专员继续只读复测/);
- assert.match(doneMain,/<strong>Pilot<\/strong>[\s\S]*总结：[\s\S]*京东云服务器/);
+ assert.match(doneMain,/总结：[\s\S]*京东云服务器/);
  assert.ok(doneMain.indexOf('未见压力')<doneMain.indexOf('总结：'));
  assert.ok(!doneHtml.includes('class="ui-ansc__sources"'));
 });

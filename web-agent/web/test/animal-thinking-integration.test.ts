@@ -199,7 +199,7 @@ test('Pilot public prose keeps its original specialist entry and execution logo 
 
 test('the original identity retains its native button and exact specialist navigation target',()=>{
  const row=specialistRow();let selected:typeof row.author|undefined;
- const identity=ReplyIdentity({identity:{name:'Pilot',pilot:true},author:row.author,onSpecialist:author=>{selected=author;}})!;
+ const identity=ReplyIdentity({identity:{name:'Pilot',pilot:true},compact:true,author:row.author,onSpecialist:author=>{selected=author;}})!;
  const [button]=Children.toArray(identity.props.children);
  assert.ok(isValidElement<{type:string;disabled?:boolean;tabIndex?:number;onClick:()=>void}>(button));
  assert.equal(button.type,'button');assert.equal(button.props.type,'button');
