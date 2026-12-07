@@ -166,9 +166,10 @@ export function buildUnifiedCitedReport(
     const dual = clean ? buildSpecialistDualSummary(clean) : undefined;
     const concise = dual ? cleanPlainMarkdown(dual.concise) : trimLeadSentences(clean, 2, 190);
     const plain = cleanPlainMarkdown(clean);
+    const {paused} = formatConciseTakeaway(concise || plain, false);
     const backend = executionLabel(item.execution);
     const duration = specialistElapsed(item.durationMs);
-    const metaParts = [backend, duration ? `用时 ${duration}` : undefined].filter(Boolean);
+    const metaParts = [backend, duration ? `用时 ${duration}` : undefined, paused ? '已暂停' : undefined].filter(Boolean);
     const title = fmt(item.taskTitle?.trim() || '') || (backend ? `${backend} 专项核查` : '专项核查结论');
     const highlights = extractHighlights(plain);
     const quote = plain.length > 900 ? `${plain.slice(0, 900).trimEnd()}…` : plain;

@@ -147,6 +147,7 @@
 .ui-cac__pv-title { display: -webkit-box; overflow-wrap: anywhere; text-align: start; margin-top: 6px; overflow: hidden; font-size: 13px; font-weight: 500; line-height: 20px; color: var(--ui-cac-strong); -webkit-line-clamp: 2; -webkit-box-orient: vertical; }
 .ui-cac__quote { margin: 8px 0 0; max-height: 220px; overflow: auto; overscroll-behavior: contain; overflow-wrap: anywhere; white-space: pre-line; text-align: start; padding: 0 0 0 10px; border-left: 2px solid var(--ui-cac-fill); font-size: 12px; line-height: 20px; color: var(--ui-cac-text); }
 .ui-cac__quote mark { margin: 0 -1px; padding: 1px 1px; border-radius: 3px; background: var(--ui-cac-mark); color: var(--ui-cac-ink); -webkit-box-decoration-break: clone; box-decoration-break: clone; }
+.ui-cac__pv-extra { margin-top: 10px; }
 .ui-cac__pv-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-top: 12px; }
 .ui-cac__btn { display: inline-flex; align-items: center; gap: 6px; height: 28px; padding: 0 10px 0 8px; border-radius: calc(var(--aui-radius, 7px) - 1px); font-size: 13px; font-weight: 500; line-height: 20px; color: var(--ui-cac-text); text-decoration: none; white-space: nowrap; transition: background-color 140ms ease, color 140ms ease; }
 .ui-cac__btn .ui-cac__icon { color: var(--ui-cac-icon); transition: color 140ms ease, transform 220ms var(--ui-cac-ease); }

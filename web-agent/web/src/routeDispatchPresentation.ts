@@ -47,13 +47,23 @@ function dialogueAcknowledgements(turn:readonly TranscriptEntry[],user:Message,r
  return invocation.slice(invitationIndex+1).filter(card=>['message','text'].includes(card.type)&&card.content?.trim());
 }
 
-export function taskAcknowledgements(turn:readonly TranscriptEntry[],taskId:string) {
+export function taskAcknowledgements(turn:readonly TranscriptEntry[],taskId:string,options?:{requireMatchingForwards?:boolean}) {
  const routes=turn.filter(({card})=>{
   const receipt=card&&rootOf(card)&&confirmedRouteReceipt(card);
   return receipt&&receipt.taskId===taskId&&Array.isArray(receipt.assignments)&&receipt.assignments.length>1;
  });
  if(routes.length!==1)return;
  const route=routes[0]!,root=rootOf(route.card!);
+ if(options?.requireMatchingForwards){
+  const forwards=turn.flatMap(({message})=>message?.dispatch?[message]:[]);
+  if(forwards.length>0){
+   const user=turn[0]?.message;
+   const receipt=confirmedRouteReceipt(route.card!);
+   if(user?.role!=='user'||!receipt||!Array.isArray(receipt.assignments))return;
+   const matching=forwards.filter(message=>matchesPilotForwarding(message,user,receipt));
+   if(new Set(matching.map(message=>message.dispatch!.workerId)).size!==receipt.assignments.length)return;
+  }
+ }
  const after=turn.slice(turn.indexOf(route)+1).flatMap(({card})=>card&&rootOf(card)===root?[card]:[]);
  if(after.some(card=>!settled.has(card.status)||!['text','message','thinking'].includes(card.type)))return;
  return after.filter(card=>['text','message'].includes(card.type)&&card.content?.trim());

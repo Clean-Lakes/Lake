@@ -54,6 +54,8 @@ export type CitedSource = {
   highlight?: string[];
   /** A favicon or logo, shown at 16px – a letter on a soft color when left out */
   icon?: ReactNode;
+  /** Optional rich content rendered cleanly inside the source preview card below the quote */
+  extra?: ReactNode;
 };
 
 export type CitedAnswerLabels = {
@@ -835,9 +837,11 @@ export function CitedAnswer({
                     <Icon d={icons.close} />
                   </button>
                 </div>
-                <div className="ui-cac__pv-title" dir="auto" title={shown.title}>
-                  {shown.title}
-                </div>
+                {shown.title && shown.title !== shown.site && (
+                  <div className="ui-cac__pv-title" dir="auto" title={shown.title}>
+                    {shown.title}
+                  </div>
+                )}
                 {shown.quote && (
                   <blockquote className="ui-cac__quote" dir="auto">
                     {marked(
@@ -849,6 +853,7 @@ export function CitedAnswer({
                     )}
                   </blockquote>
                 )}
+                {shown.extra && <div className="ui-cac__pv-extra">{shown.extra}</div>}
                 {(shown.url || onOpenSource || shown.quote) && (
                   <div className="ui-cac__pv-actions">
                     {shown.url ? (

@@ -385,6 +385,8 @@ function AITranscriptContent({ history,proseInChannel=false,pilotWorkspace,pilot
       const jointSummarizing=taskSummaries.some(slot=>!slot.final&&slot.round?.state==='summarizing');
       const specialistRowsSettled=turnDispatchRows.every(row=>row.finalReport&&(['completed','failed','cancelled'].includes(row.worker.task.state)||pilotWorkerFailure(row.worker))&&
         row.worker.pilotReport?.executionSettled!==false);
+      const unifiedRowsSettled=turnDispatchRows.every(row=>!!row.finalReport&&(['completed','failed','cancelled','paused'].includes(row.worker.task.state)||!!pilotWorkerFailure(row.worker))&&
+        row.worker.pilotReport?.executionSettled!==false);
       const sourceUser=turn[0]?.message?.role==='user'?turn[0]!.id:undefined;
       const knownSpecialists: PilotSpecialistParticipant[]=[
         ...(sourceUser?dispatchesBySource.get(sourceUser)??[]:[]),
@@ -400,7 +402,7 @@ function AITranscriptContent({ history,proseInChannel=false,pilotWorkspace,pilot
       const turnSpecialistReports=mode==='conversation'&&assistantIdentity?.pilot&&turn.some(entry=>entry.message?.role==='user')
         ?turn.flatMap(entry=>entry.message?.role==='assistant'&&entry.message.author?.kind==='specialist'&&entry.message.conversation?.kind!=='reply'?[entry.message]:[]):[];
       const hasSettledMultiSpecialist=!singleSpecialist&&!jointSummarizing&&
-        (turnDispatchRows.length>=2?specialistRowsSettled:turnSpecialistReports.length>=2);
+        (turnDispatchRows.length>=2?unifiedRowsSettled:turnSpecialistReports.length>=2);
       const summaryById=new Map(dialogueSummaries.map(slot=>[slot.id,slot]));
       const summaryByAnchor=new Map(dialogueSummaries.flatMap(slot=>slot.acknowledgement?[[slot.acknowledgement.id,slot] as const]:[]));
       const presentedReply=mode==='conversation'?trailingTurnReplyId(turn):undefined;
@@ -412,14 +414,13 @@ function AITranscriptContent({ history,proseInChannel=false,pilotWorkspace,pilot
       let retiredUnifiedAck=false;
       for(const slot of taskSummaries)if(slot.acknowledgement){interimProse.add(slot.acknowledgement.id);if(hasSettledMultiSpecialist)retiredUnifiedAck=true;}
       for(const slot of summarySlots)for(const card of slot.acknowledgements?.slice(0,-1)??[])interimProse.add(card.id);
-      const hasMismatchedForwards=turn.some(entry=>!!entry.message?.dispatch)&&!delegation?.roots.size;
-      if(canFoldPilotProcess&&hasSettledMultiSpecialist&&!hasMismatchedForwards){
+      if(canFoldPilotProcess&&hasSettledMultiSpecialist){
         const settledTaskIds=new Set([
           ...turnDispatchRows.flatMap(row=>row.finalReport?.author?.taskId?[row.finalReport.author.taskId]:[]),
           ...turnSpecialistReports.flatMap(msg=>msg.author?.taskId?[msg.author.taskId]:[]),
         ]);
         for(const taskId of settledTaskIds){
-          for(const card of taskAcknowledgements(turn,taskId)??[]){
+          for(const card of taskAcknowledgements(turn,taskId,{requireMatchingForwards:true})??[]){
             interimProse.add(card.id);
             retiredUnifiedAck=true;
           }

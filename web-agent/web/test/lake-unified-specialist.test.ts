@@ -285,18 +285,18 @@ test('LakeUnifiedSpecialistReply renders all 4 stages into a single slot cleanly
       connected: true,
     }),
   );
-  // Build & structure assertions: Stage 4 renders frameless CitedAnswer + unified chips row + style 1 underline switch
+  // Build & structure assertions: Stage 4 renders frameless CitedAnswer + unified chips row + style 1 underline switch (Red Box 1 removed)
   assert.match(stage4Html, /data-unified-stage="settled"/);
   assert.match(stage4Html, /class="ui-cac lake-cited-answer"/);
   assert.match(stage4Html, /data-frameless=""/);
   assert.match(stage4Html, /class="ui-cac__chips-row"/);
   assert.match(stage4Html, /class="ui-cac__chips-trailing"/);
   assert.match(stage4Html, /class="ui-seg lake-summary-switch"/);
-  assert.match(stage4Html, /<span>2 位专员 ·<\/span><span class="turn-status-elapsed"[^>]*>用时 10 秒<\/span>/);
-  const process = stage4Html.match(/<button[^>]*class="turn-duration-disclosure"[^>]*aria-controls="([^"]+)"[^>]*>/);
-  assert.ok(process?.[1] && stage4Html.includes(`<div id="${process[1]}">`));
+  assert.doesNotMatch(stage4Html, /turn-duration-disclosure|查看 2 位专员的执行过程|部分已暂停|lake-unified-archive/);
   const sourceChip = stage4Html.match(/<button[^>]*class="ui-cac__chip"[^>]*>[\s\S]*?<\/button>/)?.[0];
   assert.ok(sourceChip?.includes('class="super-role-avatar"'));
+  assert.match(sourceChip ?? '', /aria-expanded="false"/);
+  assert.match(sourceChip ?? '', /aria-controls="[^"]+-preview"/);
   assert.doesNotMatch(stage4Html, /<style\b|class="lake-unified-card"|class="lake-concise-pending"|class="lake-unified-settled-bar"/);
 
   // Single-specialist stays untouched via PilotSpecialistConversation (uses pilot-specialist-opening-stage, not lake-unified-card)
@@ -311,24 +311,36 @@ test('LakeUnifiedSpecialistReply renders all 4 stages into a single slot cleanly
   assert.doesNotMatch(singleHtml, /lake-unified-card/);
 
   // CitedAnswer animate=true on SSR still renders complete text without inline <style>, keeping data-animate=""
+  // Also verifies defaultOpen preview renders embedded extra steps cleanly without orphan "任务步骤" header
   const citedAnimatedHtml = renderToStaticMarkup(
     createElement(CitedAnswer, {
       inlineStyles: false,
       frameless: true,
       hideHead: true,
       animate: true,
+      defaultOpen: 'ops',
       segments: [
         {text: '主机可用内存为 2.09 GiB，无 swap 压力。', cite: ['ops']},
         {text: '数据库缓冲池命中率 99.2%。', cite: ['db'], paragraph: true},
       ],
       sources: [
-        {id: 'ops', site: '服务器运维排查专员', title: '内存核查'},
+        {
+          id: 'ops',
+          site: '服务器运维排查专员',
+          title: '内存核查',
+          date: 'Claude Code · 用时 1 分 32 秒 · 已暂停',
+          quote: '可用内存为 2.09 GiB',
+          extra: createElement('div', {className: 'lake-cited-steps'}, 'step-trail-body'),
+        },
         {id: 'db', site: '数据库专员', title: '慢查询核查'},
       ],
     }),
   );
   assert.match(citedAnimatedHtml, /data-animate=""/);
   assert.match(citedAnimatedHtml, /主机可用内存为 2\.09 GiB/);
+  assert.match(citedAnimatedHtml, /class="ui-cac__pv-extra"/);
+  assert.match(citedAnimatedHtml, /class="lake-cited-steps"/);
+  assert.doesNotMatch(citedAnimatedHtml, /任务步骤/);
   const citedPlain = citedAnimatedHtml.replace(/<[^>]*>/g, '');
   assert.match(citedPlain, /数据库缓冲池命中率 99\.2%/);
   assert.match(citedAnimatedHtml, /animation-delay:60ms/);
@@ -465,6 +477,8 @@ test('unified model merges multi-specialist concise findings into one answer and
   ]);
 
   assert.equal(model.anyPaused, true);
+  assert.match(model.sources[0]?.date ?? '', /已暂停/);
+  assert.match(model.sources[1]?.date ?? '', /已暂停/);
   assert.equal(model.conciseSegments[0]?.lead, undefined);
   assert.equal(model.conciseSegments[1]?.lead, undefined);
   assert.equal(model.conciseSegments[0]?.paragraph, false);
@@ -509,7 +523,7 @@ test('unified model merges multi-specialist concise findings into one answer and
   );
   assert.match(stage2Html, /class="[^"]*lake-unified-row-chevron/);
 
-  // Stage 4 places chips, paused indicator, duration disclosure, and concise/detailed toggle on ONE bottom row
+  // Stage 4 places specialist chips and concise/detailed toggle on ONE clean bottom row (without Box 1 duration/paused text)
   const rOps: Message = {
     id: 'rep-ops',
     sessionId: 'pilot-1',
@@ -537,10 +551,138 @@ test('unified model merges multi-specialist concise findings into one answer and
       connected: true,
     }),
   );
-  assert.doesNotMatch(stage4EmbeddedHtml, /class="lake-unified-settled-bar"/);
+  assert.doesNotMatch(stage4EmbeddedHtml, /class="lake-unified-settled-bar"|部分已暂停|查看 2 位专员的执行过程|2 位专员 ·/);
   assert.match(stage4EmbeddedHtml, /class="ui-cac__chips-row"/);
-  assert.match(stage4EmbeddedHtml, /class="ui-cac__chips-trailing"[\s\S]*部分已暂停[\s\S]*class="ui-seg lake-summary-switch"/);
+  assert.match(stage4EmbeddedHtml, /class="ui-cac__chips-trailing"[\s\S]*class="ui-seg lake-summary-switch"/);
   assert.doesNotMatch(stage4EmbeddedHtml, /2 份专员报告/);
+
+  // Paused multi-specialist workspace turn with earlier failed route_work + succeeded route_work retires Box 1 ("已安排..." and "用时 30 秒")
+  const pausedOpsWorker: SuperWorker = {
+    ...opsRow.worker,
+    sessionId: 'sw-ops',
+    task: {...opsRow.worker.task, taskId: 'shared-task', state: 'paused'},
+    pilotReport: {messageId: rOps.id, executionSettled: true},
+  };
+  const pausedLinuxWorker: SuperWorker = {
+    ...linuxRow.worker,
+    sessionId: 'sw-linux',
+    task: {...linuxRow.worker.task, taskId: 'shared-task', state: 'paused'},
+    pilotReport: {messageId: rLinux.id, executionSettled: true},
+  };
+  const pausedTranscriptSnapshot: SessionSnapshot = {
+    session: {id: 'pilot-1', projectId: 'proj-1', workspaceRole: 'group'},
+    messages: [
+      {id: 'u-1', sessionId: 'pilot-1', role: 'user', text: '再试试', createdAt: at(0)},
+      {
+        id: 'fwd-ops',
+        sessionId: 'pilot-1',
+        role: 'assistant',
+        text: '',
+        createdAt: at(3),
+        dispatch: {
+          id: 'rcpt-1',
+          sourceMessageId: 'u-1',
+          workerId: 'w-ops',
+          roleId: 'role-ops',
+          sessionId: 'sw-ops',
+          taskId: 'shared-task',
+          roleName: '服务器运维排查专员',
+          channelSessionId: 'ch-ops',
+          instruction: '复测内存',
+          action: 'create',
+        },
+      },
+      {
+        id: 'fwd-linux',
+        sessionId: 'pilot-1',
+        role: 'assistant',
+        text: '',
+        createdAt: at(3),
+        dispatch: {
+          id: 'rcpt-1',
+          sourceMessageId: 'u-1',
+          workerId: 'w-linux',
+          roleId: 'role-linux',
+          sessionId: 'sw-linux',
+          taskId: 'shared-task',
+          roleName: 'linux专家',
+          channelSessionId: 'ch-linux',
+          instruction: '复测OOM',
+          action: 'create',
+        },
+      },
+      {id: 'ack-msg', sessionId: 'pilot-1', role: 'assistant', text: '已安排两位专员再做一轮只读复测。', createdAt: at(4), replyToMessageId: 'u-1'},
+      rOps,
+      rLinux,
+    ],
+    resources: [],
+    actions: [],
+    replyTimings: [{messageId: 'u-1', startedAt: at(0), finishedAt: at(30), status: 'completed'}],
+    ai: {
+      session: 'pilot-1',
+      status: 'completed',
+      rootTurnId: 'turn-root',
+      sourceMessageIds: ['u-1'],
+      totalCards: 3,
+      cardsOffset: 0,
+      cards: [
+        {
+          id: 'route-failed-1',
+          type: 'operation',
+          title: 'route_work',
+          status: 'failed',
+          at: at(1),
+          data: {root_turn_id: 'turn-root'},
+          content: 'Predecessor task not found',
+        },
+        {
+          id: 'route-1',
+          type: 'operation',
+          title: 'route_work',
+          status: 'completed',
+          at: at(2),
+          data: {root_turn_id: 'turn-root', arguments: {event_id: 'ev-1', part_key: 'mem', action: 'create'}},
+          content: JSON.stringify({
+            id: 'rcpt-1',
+            eventId: 'ev-1',
+            partKey: 'mem',
+            taskId: 'shared-task',
+            action: 'create',
+            assignments: [
+              {workerId: 'w-ops', roleId: 'role-ops', sessionId: 'sw-ops', dispatch: {state: 'queued'}},
+              {workerId: 'w-linux', roleId: 'role-linux', sessionId: 'sw-linux', dispatch: {state: 'queued'}},
+            ],
+          }),
+        },
+        {
+          id: 'ack-card',
+          type: 'message',
+          status: 'completed',
+          at: at(4),
+          data: {root_turn_id: 'turn-root'},
+          content: '已安排两位专员再做一轮只读复测。',
+        },
+      ],
+    },
+  };
+  const pausedHtml = renderToStaticMarkup(
+    createElement(AITranscript, {
+      snapshot: pausedTranscriptSnapshot,
+      pilotWorkspace: {
+        active: true,
+        project: {projectId: 'proj-1', routerSessionId: 'pilot-1', version: 1},
+        workers: [pausedOpsWorker, pausedLinuxWorker],
+        channels: [],
+      },
+      assistantIdentity: {name: 'Lake', pilot: true},
+    }),
+  );
+  const pausedMainView = visibleConversationMarkup(pausedHtml);
+  assert.doesNotMatch(pausedMainView, /已安排两位专员再做一轮只读复测。/);
+  assert.doesNotMatch(pausedMainView, /用时 30 秒/);
+  assert.doesNotMatch(pausedMainView, /2 位专员 ·|部分已暂停|查看 2 位专员的执行过程/);
+  assert.match(pausedMainView.replace(/<[^>]*>/g, ''), /主机无内存压力。[\s\S]*无新增 OOM。/);
+  assert.ok(pausedHtml.includes('已安排两位专员再做一轮只读复测。'));
 
   // Settled AITranscript turn retires Box 1 ("已安排...") and "用时 30 秒" out of main view while preserving audit details
   const settledTranscriptSnapshot: SessionSnapshot = {
@@ -605,12 +747,15 @@ test('unified model merges multi-specialist concise findings into one answer and
   assert.match(mainView.replace(/<[^>]*>/g, ''), /无新增 OOM。/);
   assert.ok(transcriptHtml.includes('已安排两位专员再做一轮只读复测。'));
 
-  // Check CSS animations & bottom bar layout tokens
+  // Check CSS animations, bottom bar layout tokens, and clean flush preview step styling
   const unifiedCss = readFileSync(new URL('../src/lakeUnifiedSpecialist.css', import.meta.url), 'utf8');
   assert.match(unifiedCss, /\.lake-unified-row-chevron/);
   assert.match(unifiedCss, /\.ui-cac\.lake-cited-answer \.ui-cac__chips-trailing \.ui-seg\.lake-summary-switch[\s\S]*margin-inline-start:\s*0/);
   assert.match(unifiedCss, /\.lake-unified-fold__clip > \*/);
+  assert.match(unifiedCss, /\.lake-cited-steps \.ui-atrc\.lake-agent-trail[\s\S]*box-shadow:\s*none/);
+  assert.doesNotMatch(unifiedCss, /\.lake-unified-settled-bar|\.lake-unified-paused-tag|\.lake-unified-archive/);
   const tsxSrc = readFileSync(new URL('../src/LakeUnifiedSpecialistReply.tsx', import.meta.url), 'utf8');
   assert.match(tsxSrc, /data-animating=\{animating\?'true':undefined\}/);
   assert.match(tsxSrc, /lake-unified-fold\[data-animating="true"\]/);
+  assert.doesNotMatch(tsxSrc, /lake-unified-archive|部分已暂停/);
 });

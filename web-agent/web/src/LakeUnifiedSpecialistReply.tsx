@@ -1,4 +1,4 @@
-import {Fragment,useCallback,useEffect,useId,useLayoutEffect,useMemo,useRef,useState,type ReactNode,type RefObject} from 'react';
+import {Fragment,useCallback,useEffect,useLayoutEffect,useMemo,useRef,useState,type ReactNode,type RefObject} from 'react';
 import type {CodexActivityItem} from '../../shared/codex-activity';
 import type {Message,Resource,SessionSnapshot,SpecialistReplyAuthor} from '../../shared/contracts';
 import {currentSpecialistStep,specialistReplyPhaseForTurn,specialistStepsForTurn,type SpecialistSteps} from '../../shared/specialist-steps';
@@ -10,11 +10,9 @@ import {LakeAIAnswer} from './LakeAIAnswer';
 import {continuePilotSpecialistTimeline,pilotSpecialistBinding,pilotSpecialistTimeline,pilotWorkerInvocation,specialistSnapshotMatches,type PilotSpecialistRow} from './pilotSpecialistReplies';
 import {useSpecialistReply} from './PilotSpecialistConversation';
 import type {SubscribePilotWorkerEvents} from './PilotWorkspace';
-import {specialistElapsed} from './replyDurationState';
 import {ReplyIdentity,type AssistantIdentity} from './ReplyIdentity';
-import {PilotCoordinationRecords,ReplyFooter} from './ReplyFooter';
+import {PilotCoordinationRecords} from './ReplyFooter';
 import {buildResourceNicknameResolver,resolveResourceNicknamesText,splitResourceNicknameParts,type ResourceNicknameResolver} from './resourceDisplay';
-import {SpecialistStepRecords} from './SpecialistStepRecords';
 import {SpecialistSummarySwitch} from './SpecialistSummarySwitch';
 import {buildSpecialistDualSummary,type SpecialistSummaryView} from './specialistReportSummary';
 import {pilotWorkerFailure} from './superPilotActivity';
@@ -426,14 +424,12 @@ export function LakeUnifiedSpecialistReply({
  taskLabels?:ReadonlyMap<string,string>;
 }){
  const visible=usePageVisible();
- const archiveId=useId();
  const glideBoxRef=useRef<HTMLDivElement>(null);
  const glideInnerRef=useRef<HTMLDivElement>(null);
  useSmoothHeightGlide(glideBoxRef,glideInnerRef);
 
  const [liveStates,setLiveStates]=useState<ReadonlyMap<string,ObservedWorkerState>>(()=>new Map());
  const [expandedWorkerId,setExpandedWorkerId]=useState<string|null>(null);
- const [showArchivedProcess,setShowArchivedProcess]=useState(false);
  const [summaryView,setSummaryView]=useState<SpecialistSummaryView>('concise');
 
  const distinctTaskCount=new Set(rows.map(r=>r.worker.task.title.trim()).filter(Boolean)).size;
@@ -603,14 +599,26 @@ export function LakeUnifiedSpecialistReply({
  const citedSources=citedModel?.sources.map(source=>{
   const input=sourceById.get(source.id);
   if(!input)return source;
-  return {...source,icon:<SuperRoleAvatar name={input.name} roleId={input.roleId} avatarId={input.avatarId} size={16} motion="still"/>};
+  const mappedSteps=mapStepNicknames(input.steps,resolver);
+  const totalStepCount=mappedSteps?.steps.length??0;
+  const doneStepCount=mappedSteps?.steps.filter(s=>s.status==='completed').length??0;
+  const hasOps=!!input.activity?.some(a=>a.kind!=='text'&&a.kind!=='task');
+  const extra=(totalStepCount>0||hasOps)?(
+   <div className="lake-cited-steps">
+    <div className="lake-cited-steps__head">
+     <span className="lake-cited-steps__label">执行步骤</span>
+     {totalStepCount>0&&<span className="lake-cited-steps__count">{doneStepCount}/{totalStepCount}</span>}
+    </div>
+    <LakeAgentTrail progress={mappedSteps} activity={[...(input.activity??[])]} live={false} fallbackToActivity defaultCollapseSubsteps={!totalStepCount}/>
+   </div>
+  ):undefined;
+  return {...source,icon:<SuperRoleAvatar name={input.name} roleId={input.roleId} avatarId={input.avatarId} size={16} motion="still"/>,extra};
  })??[];
  const findings=allLiveItems
   .map(deriveLiveSpecialistFinding)
   .filter((f):f is NonNullable<typeof f>=>!!f)
   .slice(-4);
 
- const durationText=specialistElapsed(citedModel?.totalDurationMs);
  const totalDoneSteps=allLiveItems.reduce((sum,item)=>sum+(item.totalSteps>0?item.doneSteps:item.status==='done'?1:0),0);
  const totalPlannedSteps=allLiveItems.reduce((sum,item)=>sum+(item.totalSteps>0?item.totalSteps:0),0);
  const hasAnyRealSteps=totalPlannedSteps>0;
@@ -634,23 +642,10 @@ export function LakeUnifiedSpecialistReply({
   ?`${totalDoneSteps}/${totalPlannedSteps}`
   :`${allLiveItems.length} 位专员`;
 
- const specialistCount=`${allLiveItems.length} 位专员`;
- const settledToggle=<ReplyFooter inline duration={durationText}
-  leading={durationText?<span>{specialistCount} ·</span>:undefined}
-  action={{text:specialistCount,label:`查看 ${specialistCount}的执行过程`,controls:archiveId,expanded:showArchivedProcess,
-   onClick:()=>{if(!showArchivedProcess)onInspectProcess?.();setShowArchivedProcess(v=>!v);}}}/>;
-
- const bottomControls=stage==='settled'?(
+ const bottomControls=stage==='settled'&&citedModel?.hasDualView?(
   <>
    <span className="lake-unified-settled-sep" aria-hidden="true"/>
-   {settledToggle}
-   {citedModel?.anyPaused&&<span className="lake-unified-paused-tag">部分已暂停</span>}
-   {citedModel?.hasDualView&&(
-    <>
-     <span className="lake-unified-settled-sep" aria-hidden="true"/>
-     <SpecialistSummarySwitch value={summaryView} onChange={handleSummaryViewChange}/>
-    </>
-   )}
+   <SpecialistSummarySwitch value={summaryView} onChange={handleSummaryViewChange}/>
   </>
  ):undefined;
 
@@ -770,6 +765,7 @@ export function LakeUnifiedSpecialistReply({
           hideHead
           animate={shouldAnimateReveal}
           onRevealChange={handleRevealChange}
+          onPreviewChange={id=>{if(id)onInspectProcess?.();}}
           className="lake-cited-answer"
           segments={summaryView==='concise'?citedModel.conciseSegments:citedModel.detailedSegments}
           sources={citedSources}
@@ -781,25 +777,7 @@ export function LakeUnifiedSpecialistReply({
           }}
          />
         )}
-        <div id={archiveId}>
-         <UnifiedFold open={showArchivedProcess}>
-          <div className="lake-unified-archive">
-           {sourceInputs.map(src=>(
-            <div key={src.id} className="lake-unified-archive__item">
-             <div className="lake-unified-archive__head">
-              <SuperRoleAvatar name={src.name} roleId={src.roleId} avatarId={src.avatarId} size={16} motion="still"/>
-              <span>{src.name}</span>
-             </div>
-             <div className="lake-unified-subtrail">
-              <SpecialistStepRecords progress={mapStepNicknames(src.steps,resolver)} activity={[...(src.activity??[])]} reportText={formatNickname(src.text)} chronological/>
-             </div>
-            </div>
-           ))}
-           {coordinationReportId&&<PilotCoordinationRecords reportId={coordinationReportId}/>}
-          </div>
-         </UnifiedFold>
-        </div>
-        {!showArchivedProcess&&coordinationReportId&&(
+        {coordinationReportId&&(
          <div className="turn-execution-details" aria-hidden="true" inert hidden>
           <PilotCoordinationRecords reportId={coordinationReportId}/>
          </div>
