@@ -29,28 +29,27 @@ test('sidebar activity affects only the exact Pilot or specialist source identit
  assert.deepEqual(motions('other-project-channel','running'),['idle','idle','idle']);
  assert.deepEqual(motions('channel-a','idle'),['idle','idle','idle']);
 });
-test('thinking avatar and newest visible sender group animate; historical replies and reports keep idle motion',()=>{
+test('Lake conversation replies group without avatars and specialist reports retain their own motion',()=>{
  const start='2026-11-04T00:00:00Z';
  const snapshot={session:{id:'pilot',title:'Pilot',projectId:'p',status:'investigating'},resources:[],messages:[{id:'u',sessionId:'pilot',role:'user',text:'查询',createdAt:start}],actions:[],evidence:[],ai:view('running',{turnStartedAt:start,cards:[{id:'first',type:'message',status:'completed',content:'先查一下。',at:start},{id:'latest',type:'message',status:'running',content:'正在核对。',at:'2026-11-04T00:00:02Z'}]})} as unknown as SessionSnapshot;
  snapshot.messages.unshift({id:'old-user',sessionId:'pilot',role:'user',text:'旧话题',createdAt:'2026-11-03T00:00:00Z'},{id:'old-reply',sessionId:'pilot',role:'assistant',text:'历史结果。',createdAt:'2026-11-03T00:00:01Z'});
  const render=()=>renderToStaticMarkup(createElement(AITranscript,{snapshot,assistantIdentity:{name:'Pilot',pilot:true}}));
  const html=render();
- assert.equal((html.match(/data-motion="working"/g)||[]).length,1);
- assert.match(html,/data-motion="idle"/);
+ assert.doesNotMatch(html,/class="response-avatar"|class="turn-thinking-avatar"/);
  assert.ok(html.includes('data-conversation-entry="latest" class="ai-response is-reply-continuation"'));
- assert.match(html,/data-conversation-entry="first"[\s\S]*?data-motion="working"/);
+ assert.match(html,/历史结果。[\s\S]*先查一下。[\s\S]*正在核对。/);
  snapshot.ai!.status='completed';
  assert.doesNotMatch(render(),/data-motion="working"/);
  snapshot.ai!.status='waiting_approval';
  assert.doesNotMatch(render(),/data-motion="working"/);
- assert.match(render(),/data-motion="still"/);
+ assert.doesNotMatch(render(),/class="response-avatar"|class="turn-thinking-avatar"/);
  const report=renderToStaticMarkup(createElement(ReplyIdentity,{identity:{name:'Pilot',pilot:true},motion:'working',author:{kind:'specialist',roleId:'a',name:'发布专员',workerId:'worker-a',sessionId:'worker-session',taskId:'task'}}));
  assert.match(report,/data-motion="idle"/);assert.doesNotMatch(report,/data-motion="working"/);
  const thinking=renderToStaticMarkup(createElement(ReplyDuration,{assistantIdentity:{name:'Pilot',pilot:true},view:view('running'),latestUserAt:start}));
  assert.match(thinking,/data-motion="working"/);
 });
 
-test('task synthesis animates Lake only after its first text and in the originating turn',()=>{
+test('task synthesis appears in the originating turn without a Lake author header',()=>{
  const at=(second:number)=>new Date(Date.UTC(2026,10,4,0,0,second)).toISOString();
  const snapshot={session:{id:'pilot',title:'Pilot',projectId:'p',workspaceRole:'router',status:'completed'},resources:[],actions:[],evidence:[],
   messages:[
@@ -80,11 +79,13 @@ test('task synthesis animates Lake only after its first text and in the originat
  };
  for(const kind of ['task-summary',undefined] as const){
   const html=render({kind});
-  assert.equal((html.match(/data-motion="working"/g)??[]).length,1);
-  assert.equal((html.match(/data-live-motion="active"/g)??[]).length,2);
   const entry=kind?'conclusion':'handoff';
-  assert.match(html,new RegExp(`data-conversation-entry="${entry}"[^>]*><div class="response-identity"><span[^>]+><span[^>]+data-motion="working"`));
-  if(kind)assert.ok(html.indexOf('已完成核对。')<html.indexOf('data-conversation-entry="conclusion"'));
+  assert.match(html,new RegExp(`data-conversation-entry="${entry}"`));
+  assert.doesNotMatch(html,/<strong>Pilot<\/strong>|class="turn-thinking-avatar"/);
+  if(kind){
+   assert.match(html,/data-pilot-summary="conclusion"[\s\S]*?data-live-motion="active"/);
+   assert.ok(html.indexOf('已完成核对。')<html.indexOf('data-conversation-entry="conclusion"'));
+  }
  }
  assert.doesNotMatch(render({},true,false),/data-pilot-summary|data-motion="working"/);
  for(const change of [{state:'queued'},{state:'completed'},{state:'failed'},{state:'cancelled'},
@@ -93,7 +94,8 @@ test('task synthesis animates Lake only after its first text and in the originat
  }
  const disconnected=render({},false);
  assert.doesNotMatch(disconnected,/data-motion="working"|data-live-motion="active"/);
- assert.match(disconnected,/data-motion="still"/);
+ assert.doesNotMatch(disconnected,/<strong>Pilot<\/strong>/);
+ assert.match(disconnected,/已从报告核对状态。/);
  snapshot.messages.push({id:'conclusion',sessionId:'pilot',role:'assistant',text:'复测完成。',createdAt:at(6),replyToMessageId:'source',
   jointReport:{taskId:'task',reportId:'joint-report',kind:'summary'}});
  assert.doesNotMatch(render(),/data-motion="working"|data-live-motion="active"/,'the conclusion can arrive ahead of the workspace snapshot');
