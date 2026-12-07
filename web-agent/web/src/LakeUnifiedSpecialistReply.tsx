@@ -591,6 +591,7 @@ export function LakeUnifiedSpecialistReply({
  const standaloneIdentity=!embeddedInLakeReply&&(
   <ReplyIdentity
    identity={assistantIdentity??{name:'Lake',pilot:true}}
+   compact
    motion={stage!=='settled'?'working':'idle'}
    nameMotion={stage!=='settled'?connected:false}
    metadata={stage==='settled'

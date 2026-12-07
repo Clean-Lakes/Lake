@@ -28,7 +28,7 @@ test('Pilot combines multiple dispatched workers into a single unified card insi
  assert.doesNotMatch(html,/pilot-specialist-reply reply-arrival/,'already visible on restore');
  assert.equal((html.match(/lake-unified-specialist-reply/g)??[]).length,1,'multiple specialists share one unified reply container');
  assert.match(html,/data-embedded=""/,'unified card embeds inside the single Lake reply without a second header');
- assert.doesNotMatch(html,/Pilot 联合专员/,'no secondary Pilot persona header inside Lake reply');
+ assert.doesNotMatch(html,/<strong>Pilot<\/strong>|class="response-avatar"/);
  assert.doesNotMatch(html,/aria-label="回复操作"/,'no intermediate action bar between Lake prose and unified card');
  assert.equal((html.match(/class="lake-unified-card"/g)??[]).length,1,'multiple specialists share one unified Scheme 1 hairline card');
  assert.doesNotMatch(html,/class="lake-unified-pill"/,'Scheme 1 omits the outer pill toggle');
@@ -38,6 +38,9 @@ test('Pilot combines multiple dispatched workers into a single unified card insi
  assert.ok(names.includes('服务器专员')&&names.includes('数据库专员'));
  assert.doesNotMatch(html,/pilot-dispatch-progress|专员工作进展/);
  assert.equal(JSON.stringify(snapshot),before,'live progress must never be persisted as a reply or report');
+ const standalone=renderToStaticMarkup(createElement(AITranscript,{snapshot:{...snapshot,messages:[user]},pilotWorkspace:state,assistantIdentity:{name:'Pilot',pilot:true},onSpecialist(){}}));
+ assert.doesNotMatch(standalone,/data-embedded|<strong>Pilot<\/strong>|class="response-avatar"/);
+ assert.match(standalone,/class="response-identity without-avatar"><span>准备并行核查/);
 });
 
 test('queued, human confirmation, questions and external waits stay static; only current work moves',()=>{

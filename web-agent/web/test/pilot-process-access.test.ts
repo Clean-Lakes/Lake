@@ -28,6 +28,18 @@ test('completed specialist consultation keeps the Pilot process entry when recor
  assert.doesNotMatch(markup(empty),/turn-duration-disclosure/,'an empty completed consultation needs no synthetic record');
 });
 
+test('Lake replies align without attribution and keep their recorded duration and process',()=>{
+ const snapshot=pilot();
+ const finishedAt=new Date(Date.parse(at)+30000).toISOString();
+ snapshot.messages.push({id:'lake-answer',sessionId:'pilot',role:'assistant',text:'已核对两份报告。',createdAt:finishedAt,replyToMessageId:user.id});
+ snapshot.replyTimings=[{messageId:user.id,startedAt:at,finishedAt,status:'completed'}];
+ const html=markup(snapshot);
+ assert.match(html,/data-reply-avatar="inline"/);
+ assert.doesNotMatch(html,/<strong>(?:Pilot|Lake)<\/strong>|class="(?:turn-thinking|response)-avatar"/);
+ assert.match(html,/用时 30 秒.*已核对两份报告/s);
+ assert.match(html,/aria-controls="[^"]+"[^>]*aria-expanded="false"|aria-expanded="false"[^>]*aria-controls="[^"]+"/);
+});
+
 test('a Pilot router with its own persistent task can inspect the dispatch for this user turn',()=>{
  const snapshot=pilot();
  snapshot.superagent={roleId:'pilot:project',task:{taskId:'router-main',sessionId:'pilot',projectId:'project',title:'Pilot',state:'running',acceptanceState:'not_evaluated',revision:1,originRootTurnId:'router-root',deadlineAt:at}};
@@ -79,7 +91,9 @@ test('group routing keeps the transcript quiet from submission until there is ac
  snapshot.ai!.cards=[{...route,title:'inspect_host'}];
  assert.match(markup(snapshot),/正在执行工具/);
  snapshot.ai!.cards=[search,{id:'direct',type:'message',status:'running',at,content:'这是 Lake 的实际回复。'}];
- assert.match(markup(snapshot),/<strong>Pilot<\/strong>[\s\S]*这是 Lake 的实际回复。/);
+ const startedReply=markup(snapshot);
+ assert.match(startedReply,/这是 Lake 的实际回复。/);
+ assert.doesNotMatch(startedReply,/<strong>Pilot<\/strong>/);
 });
 
 test('the current Pilot turn keeps a compact live status and preserves task-specific disclosures',t=>{

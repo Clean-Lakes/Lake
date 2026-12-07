@@ -147,14 +147,14 @@ type TranscriptMessageProps = {
  message: SessionSnapshot["messages"][number]; sessionId: string; resources?: SessionSnapshot["resources"];
  arrive?: boolean; pendingImages?: number; assistantIdentity?: AssistantIdentity;
  onSpecialist?: (author: SpecialistReplyAuthor)=>void; onInspectProcess?: ()=>void;
- hideIdentity?: boolean; continued?: boolean; roleBreak?: boolean;
+ hideIdentity?: boolean; compactIdentity?: boolean; continued?: boolean; roleBreak?: boolean;
  motion?: AvatarMotion; nameMotion?: boolean; taskLabel?: string; foldSpecialistProcess?: boolean;
  showReplyActions?:boolean; processHeaderId?:string;
  requestProcess?:UserMessageProcess;
 };
 export function TranscriptMessage({
  message,sessionId,resources,arrive=false,pendingImages,assistantIdentity,onSpecialist,onInspectProcess,
- hideIdentity=false,continued=false,roleBreak=false,motion='idle',nameMotion,taskLabel,foldSpecialistProcess=false,showReplyActions=true,processHeaderId=message.id,requestProcess,
+ hideIdentity=false,compactIdentity=false,continued=false,roleBreak=false,motion='idle',nameMotion,taskLabel,foldSpecialistProcess=false,showReplyActions=true,processHeaderId=message.id,requestProcess,
 }:TranscriptMessageProps) {
  const [animate]=useState(()=>arrive&&message.role==='user'&&!document.hidden&&!window.matchMedia("(prefers-reduced-motion: reduce)").matches);
  // Handoffs belong to execution records, not the human-facing conversation.
@@ -208,7 +208,7 @@ export function TranscriptMessage({
  const renderHeader=(metadata?:ReactNode,mergedBackend=false)=>message.role==='assistant'&&<ReplyProcessHeader id={processHeaderId}
   inline={!message.author&&!hideIdentity&&!continued} renderIdentity={timing=><>
    <ReplyIdentity identity={assistantIdentity} author={message.author} showBackendName={!mergedBackend&&message.codexActivity?.some(item=>item.kind!=='text')} hideBackend={mergedBackend} onSpecialist={onSpecialist}
-    hidden={hideIdentity} continued={continued} motion={motion} nameMotion={nameMotion} metadata={metadata??timing} trailing={summarySwitch}/>
+    hidden={hideIdentity} compact={compactIdentity} continued={continued} motion={motion} nameMotion={nameMotion} metadata={metadata??timing} trailing={summarySwitch}/>
    {taskLabel&&<small className="pilot-specialist-task-label">{taskLabel}</small>}
   </>}/>;
  const specialistHeader=message.role==='assistant'&&message.author?.kind==='specialist'&&!hideIdentity&&!continued?renderHeader:undefined;
@@ -342,9 +342,11 @@ function AITranscriptContent({ history,proseInChannel=false,pilotWorkspace,pilot
     return <div className="ai-transcript evidence-view">{before > 0 && <button type="button" disabled={loading} onClick={() => void loadOlder()}>{loading ? "正在加载…" : "加载更早记录"}</button>}{error && <p role="alert">{error}</p>}{!evidence.length && !reports.length && <div className="record-empty"><h2>暂无已记录证据</h2><p>调查中的图表、图片和取证结果会保留在这里。</p></div>}{reports.map(card => <Card key={card.id} card={card}/>)}{evidence.map(item => <section key={item.id} className="evidence-record"><header><strong>{item.title}</strong><small>{snapshot.resources.find(resource => resource.id===item.resourceId)?.name || "调查证据"}</small></header>{"command" in item && item.command && <pre>{item.command}</pre>}<pre>{item.excerpt}</pre><small>{item.exitCode !== null ? `退出码 ${item.exitCode} · ` : ""}{new Date(item.collectedAt).toLocaleString("zh-CN")}</small></section>)}</div>;
   }
   const hideReplyIdentity=snapshot.session.workspaceRole==='worker'||!!assistantIdentity&&!assistantIdentity.pilot;
+  const compactLakeReplies=mode==='conversation'&&!!assistantIdentity?.pilot;
   const channelBodyIds=new Set(proseInChannel?cards.filter(card=>['message','text'].includes(card.type)).map(card=>card.id):[]);
   const channelBody=(entry:typeof entries[number])=>isAssistantProse(entry)||entry.card?.type==='plan_reference'&&channelBodyIds.has(entry.id);
-  return <div className="ai-transcript" data-transcript-mode={mode} data-reply-avatar={hideReplyIdentity?"hidden":undefined} ref={transcript}>
+  return <div className="ai-transcript" data-transcript-mode={mode}
+    data-reply-avatar={hideReplyIdentity?"hidden":compactLakeReplies?"inline":undefined} ref={transcript}>
     {(snapshot.sre?.tasks.length??0)>=20&&sreCursor!==''&&<button type="button" disabled={loadingSRE} onClick={()=>void loadOlderSRE()}>{loadingSRE?'正在加载…':'加载更早的 SRE 任务'}</button>}
     {mode==='activity'&&mergedSRE.length>1&&<label className="sre-task-filter">任务<AppSelect label="筛选 SRE 任务" value={sreTaskFilter} onChange={event=>setSRETaskFilter(event.target.value)}><option value="">全部任务</option>{mergedSRE.map(task=><option key={task.id} value={task.id}>{task.goal}</option>)}</AppSelect></label>}
     <ConversationDirectory key={snapshot.session.id} sessionId={snapshot.session.id} items={directoryItems} onJump={jumpTo} onLatest={onFollowLatest??(() => jumpTo())} onLoadOlder={history?history.loadOlder:before > 0 ? () => void loadOlder() : undefined} loading={history?.loading??loading}
@@ -463,14 +465,14 @@ function AITranscriptContent({ history,proseInChannel=false,pilotWorkspace,pilot
         }
         if (entry.card && ["thinking", "operation", "shell"].includes(entry.card.type)) return <ThinkingTimeline key={entry.id} cards={group.map(item => item.card!)} live={thinkingVisible && group.at(-1)?.id === visibleEntries.at(-1)?.id} onInspect={onInspect}/>;
         if (entry.message) return entry.message.role==='user'?null:<TranscriptMessage key={entry.id} sessionId={snapshot.session.id} message={entry.message} arrive={entry.message.role==='assistant'&&replyArrives(entry.id)} roleBreak={!!entry.message.author&&roleBreaks.has(entry.id)} assistantIdentity={assistantIdentity} onSpecialist={onSpecialist} hideIdentity={hideReplyIdentity} continued={continuations.has(entry.id)} motion={replyMotion(entry.id)}
-          foldSpecialistProcess={foldSpecialistProcess} onInspectProcess={onInspect} showReplyActions={mode==='conversation'&&!hideActions&&(settledReply||!!entry.message.author)} processHeaderId={entry.id}/>;
+          compactIdentity={compactLakeReplies} foldSpecialistProcess={foldSpecialistProcess} onInspectProcess={onInspect} showReplyActions={mode==='conversation'&&!hideActions&&(settledReply||!!entry.message.author)} processHeaderId={entry.id}/>;
         if (entry.action) return <div key={entry.id}>{renderAction?.(entry.action)}</div>;
         const card=entry.card!;
         const freshText=connected&&turn===currentTurn&&!restoredText.current.has(card.id);
         const arrive=mode==='conversation'&&freshText&&isAssistantProse(entry)&&(completed==='running'||completed==='completed');
         return <ReplyArrival key={entry.id} entryId={entry.id} continued={continuations.has(entry.id)} arrive={false}>
           {['text','message'].includes(card.type)&&<ReplyProcessHeader id={entry.id} inline={!hideReplyIdentity&&!continuations.has(entry.id)}
-            renderIdentity={timing=><ReplyIdentity identity={assistantIdentity} hidden={hideReplyIdentity} continued={continuations.has(entry.id)}
+            renderIdentity={timing=><ReplyIdentity identity={assistantIdentity} hidden={hideReplyIdentity} compact={compactLakeReplies} continued={continuations.has(entry.id)}
               motion={replyMotion(entry.id)} metadata={timing}/>}/>}
           <Card card={card} animateInitial={freshText} arrive={arrive} onOpenPlans={onOpenPlans} onOpenMemory={onOpenMemory}
           replySessionId={settledReply&&!hideActions?snapshot.session.id:undefined} replyAt={settledReply?timing?.finishedAt:undefined}/></ReplyArrival>;
@@ -539,7 +541,7 @@ function AITranscriptContent({ history,proseInChannel=false,pilotWorkspace,pilot
       const replyGroups=visibleGroups.filter(group=>!dialogueGroups.has(group)&&!groupedReports.includes(group)&&!taskSummaryIds.has(group.entries[0]!.id));
       const finalEntry=replyGroups.flatMap(group=>group.entries).filter(isAssistantProse).at(-1);
       const dispatchText=finalEntry?.message?.text??finalEntry?.card?.content;
-      const hasPilotReplyAvatar=assistantIdentity?.pilot&&!hideReplyIdentity&&(dialogueSummaries.length>0||replyGroups.some(({entries:[entry]})=>
+      const hasLakeReplyBody=!hideReplyIdentity&&(dialogueSummaries.length>0||replyGroups.some(({entries:[entry]})=>
         entry&&isAssistantProse(entry)&&!continuations.has(entry.id)));
       const archivedFoldGroup=savedReports.length>0?(
         <PilotReportGroup members={participants} count={reports.length} fold={fold} connected={pilotConnected&&connected}>
@@ -549,12 +551,12 @@ function AITranscriptContent({ history,proseInChannel=false,pilotWorkspace,pilot
       ):undefined;
       const specialistReplies=unifiedLiveTurn
         ?<LakeUnifiedSpecialistReply rows={turnDispatchRows} savedReports={savedReports} jointSummaryText={jointConclusionText} jointSummarizing={jointSummarizing}
-            embeddedInLakeReply={!!hasPilotReplyAvatar} assistantIdentity={assistantIdentity} resources={projectResources} sessionMessages={snapshot.messages} dispatchText={dispatchText}
+            embeddedInLakeReply={hasLakeReplyBody} assistantIdentity={assistantIdentity} resources={projectResources} sessionMessages={snapshot.messages} dispatchText={dispatchText}
             sessionId={snapshot.session.id} connected={pilotConnected&&connected} subscribeWorkerEvents={subscribeWorkerEvents} workerSnapshots={workerSnapshots}
             onObservedTurn={onObservedTurn} onReportPresented={onPilotReportsPresented?onReportPresented:undefined} onSpecialist={onSpecialist} onInspectProcess={onInspect} taskLabels={taskLabels}/>
         :unifiedSavedTurn
           ?<LakeUnifiedSpecialistReply rows={[]} savedReports={savedReports}
-              embeddedInLakeReply={!!hasPilotReplyAvatar} assistantIdentity={assistantIdentity} resources={projectResources} sessionMessages={snapshot.messages} dispatchText={dispatchText}
+              embeddedInLakeReply={hasLakeReplyBody} assistantIdentity={assistantIdentity} resources={projectResources} sessionMessages={snapshot.messages} dispatchText={dispatchText}
               sessionId={snapshot.session.id} connected={pilotConnected&&connected}
               onSpecialist={onSpecialist} onInspectProcess={onInspect} taskLabels={taskLabels} archivedReportsNode={archivedFoldGroup}/>
           :(turnDispatchRows.length>0||savedReports.length>0)&&
@@ -596,7 +598,7 @@ function AITranscriptContent({ history,proseInChannel=false,pilotWorkspace,pilot
         return <SettledReply key={slot.id} continued={continued} roleBreak={roleBreaks.has(anchor)}>
           <ReplyArrival entryId={anchor} arrive={false} continued={continued}>
             <ReplyProcessHeader id={anchor} inline={!hideReplyIdentity&&!continued}
-              renderIdentity={timing=><ReplyIdentity identity={assistantIdentity} hidden={hideReplyIdentity} continued={continued}
+              renderIdentity={timing=><ReplyIdentity identity={assistantIdentity} hidden={hideReplyIdentity} compact={compactLakeReplies} continued={continued}
                 motion={working?'working':summarizing?'still':'idle'} nameMotion={working} metadata={timing}/>}/>
             <PilotSummaryReply slot={slot} connected={connected&&pilotConnected} subscribe={subscribeWorkerEvents} arrive={arrive} showReplyActions={replyHeaderId===anchor}/>
           </ReplyArrival>
@@ -618,7 +620,7 @@ function AITranscriptContent({ history,proseInChannel=false,pilotWorkspace,pilot
           arrive={!!slot.final&&replyArrives(slot.final.id)} renderReply={(body,working)=>
             <SettledReply roleBreak={!!(specialistReplies||collaboration)}>
               <ReplyArrival entryId={slot.id} arrive={false}>
-                <ReplyIdentity identity={assistantIdentity} hidden={hideReplyIdentity}
+                <ReplyIdentity identity={assistantIdentity} hidden={hideReplyIdentity} compact={compactLakeReplies}
                   motion={working?'working':!slot.final&&slot.round?.state==='summarizing'?'still':'idle'} nameMotion={working}/>
                 {body}
               </ReplyArrival>
@@ -630,7 +632,7 @@ function AITranscriptContent({ history,proseInChannel=false,pilotWorkspace,pilot
           key={entry.id} sessionId={snapshot.session.id} message={entry.message!} resources={snapshot.resources} assistantIdentity={assistantIdentity}
           onSpecialist={onSpecialist} hideIdentity={hideReplyIdentity} requestProcess={requestProcess}
           arrive={entry.id===latestUser?.id&&!restoredMessageIds.current.has(entry.id)}/>)}
-        assistantIdentity={assistantIdentity} showThinkingAvatar={!hasPilotReplyAvatar}
+        assistantIdentity={assistantIdentity} compactIdentity={compactLakeReplies} showThinkingAvatar={!compactLakeReplies}
         presentingReply={presentingReply} hideStatus={hideDialogueStatus||hideDelegationStatus} hideLive={turn.some(entry=>entry.sre?.task.pilot)}
         processNotices={pilotLive?undefined:notices} details={pilotLive?[]:executionDetails} onInspect={onInspect}
         footerReportId={footerReport?.id} coordinationWorkerId={hideDelegationStatus&&turnDispatchRows.length===1?turnDispatchRows[0]!.worker.id:undefined}
@@ -642,7 +644,7 @@ function AITranscriptContent({ history,proseInChannel=false,pilotWorkspace,pilot
       {mode==='conversation'&&!(turn===currentTurn&&liveConversation)&&<MiniBoxCompletionNotice notices={snapshot.commandStopNotices??[]} startedAt={miniStartedAt} endedAt={miniEndedAt}/>}
     </div></ReplyReferenceScope>;})}
 
-    {mode==='conversation'&&budgetNotice&&<div className="ai-response" role="status"><ReplyIdentity identity={assistantIdentity} hidden={hideReplyIdentity}/><div className="ai-card ai-message"><AssistantMarkdown>{budgetNotice}</AssistantMarkdown></div></div>}
+    {mode==='conversation'&&budgetNotice&&<div className="ai-response" role="status"><ReplyIdentity identity={assistantIdentity} hidden={hideReplyIdentity} compact={compactLakeReplies}/><div className="ai-card ai-message"><AssistantMarkdown>{budgetNotice}</AssistantMarkdown></div></div>}
     {mode==='conversation'&&pendingUserSupplements(snapshot).map(item=><TranscriptMessage key={`supplement:${item.id}`} sessionId={snapshot.session.id} resources={snapshot.resources} pendingImages={item.images.length} message={{...item,images:[],sessionId:snapshot.session.id,role:'user'}}/>)}
     {mode==='activity'&&mergedSRE.filter(task=>!sreTaskFilter||task.id===sreTaskFilter).map(task=><SREEventHistory key={task.id} task={task}/>)}
   </div>;

@@ -38,7 +38,7 @@ test('the guest snapshot shows a single specialist inline with scoped text and s
  assert.match(html,/-replies" class="pilot-report-body">/);
  assert.doesNotMatch(html,/1 份专员报告|aria-controls="[^"]+-replies"/);
  assert.match(html,/<strong>运维专员<\/strong>/);
- assert.match(html,/<strong>Lake<\/strong>/);
+ assert.doesNotMatch(html,/<strong>Lake<\/strong>/);
  assert.match(html,/你好，我是 Lake。/);
  assert.equal((html.match(/运维专员到！/g)??[]).length,1);
  assert.ok(html.indexOf('运维专员到！')<html.indexOf('另一个问题'));
@@ -166,7 +166,8 @@ test('a dialogue conclusion replaces its acknowledgement in the original Pilot m
  assert.match(body,/data-conversation-entry="acknowledgement".*专员们已经报到。/);
  assert.doesNotMatch(body,/已经请大家逐一回应。/);
  const originalTurn=body.split('id="conversation-turn-pilot-later"')[0]!;
- assert.equal((originalTurn.match(/<strong>Pilot<\/strong>/g)??[]).length,1);
+ assert.equal((originalTurn.match(/专员们已经报到。/g)??[]).length,1);
+ assert.doesNotMatch(originalTurn,/<strong>Pilot<\/strong>/);
  assert.match(html,/turn-process-prose[^]*已经请大家逐一回应。/);
  assert.ok(html.indexOf(summary.text)<html.indexOf(later.text));
  assert.match(html,/这里是独立回答/);
