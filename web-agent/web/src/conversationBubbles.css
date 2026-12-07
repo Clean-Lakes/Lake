@@ -65,7 +65,7 @@
 .reply-continued-author { position:absolute; width:1px; height:1px; padding:0; margin:-1px; overflow:hidden; clip-path:inset(50%); white-space:nowrap; }
 .ai-transcript :is(.ai-chat-message.ai-role-assistant,.ai-card.ai-text,.ai-card.ai-message,.sre-role-body) .ai-markdown.assistant-prose {
   width:100%; min-width:0; max-width:var(--reply-body-width,720px);
-  font-size:var(--font-size-reading); line-height:1.75;
+  font-size:var(--font-size-reading); line-height:var(--line-height-reading);
 }
 .ai-transcript :is(.ai-chat-message.ai-role-assistant,.ai-card.ai-text,.ai-card.ai-message,.sre-role-body) .assistant-prose > p:not(:last-child) { margin-bottom:14px; }
 .ai-transcript[data-transcript-mode=conversation] .ai-role-user { font-size:var(--font-size-reading); line-height:1.55; }
@@ -98,7 +98,7 @@
 
 /* Older specialist report components share the same body geometry. */
 .ai-transcript .sre-role-message { width:100%; max-width:calc(var(--reply-body-width,720px) + 40px); }
-.ai-transcript .sre-role-message .sre-role-body { width:100%; max-width:var(--reply-body-width,720px); padding:0; font-size:var(--font-size-reading); line-height:1.75; }
+.ai-transcript .sre-role-message .sre-role-body { width:100%; max-width:var(--reply-body-width,720px); padding:0; font-size:var(--font-size-reading); line-height:var(--line-height-reading); }
 .ai-transcript .sre-role-conversation .sre-role-content { padding-inline-start:40px; }
 .ai-transcript .sre-role-conversation .sre-role-content > header { padding-inline-start:0; margin-bottom:8px; }
 

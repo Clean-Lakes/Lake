@@ -387,7 +387,7 @@ a { color: inherit; }
 .command-button { align-self: flex-start; white-space: nowrap; background: var(--surface-hover); color: var(--foreground); border: 1px solid var(--border); }
 .command-button:hover:not(:disabled) { background: var(--surface-selected); }
 .composer-dock { position: relative; z-index: 2; flex: 0 0 auto; width: 100%; padding: 8px var(--session-gutter, 24px) var(--workbench-bottom-inset); background: var(--background); }
-.composer-dock::before { content: ""; position: absolute; bottom: 100%; left: 0; right: 0; height: 40px; background: linear-gradient(to bottom, transparent, var(--background)); pointer-events: none; }
+.composer-dock::before { content: ""; position: absolute; bottom: 100%; left: 0; right: 0; height: 12px; background: linear-gradient(to bottom, transparent, var(--background)); pointer-events: none; }
 /* Approval and question surfaces share the composer's responsive content rail. */
 .composer-session-controls { width:min(960px,100%); min-width:0; margin-inline:auto; }
 .composer-session-controls > :is(.attachment-approval,.ai-pending,.agent-question) { width:100%; max-width:none; }
