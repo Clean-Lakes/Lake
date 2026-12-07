@@ -84,7 +84,6 @@
 .ui-cac.lake-cited-answer .ui-cac__chips-row { margin-top: 12px; gap: 6px 10px; }
 .ui-cac.lake-cited-answer .ui-cac__chips { margin-top: 0; gap: 6px; flex: 0 1 auto; }
 .ui-cac.lake-cited-answer .ui-cac__chips-trailing { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; }
-.ui-cac.lake-cited-answer .ui-cac__chips-trailing .ui-seg.lake-summary-switch { margin-inline-start: 0; }
 .ui-cac.lake-cited-answer :is(.ui-cac__chip,.ui-cac__more) {
   height: 26px;
   padding-inline: 6px 8px;
@@ -439,15 +438,101 @@
   font-weight: 500;
 }
 
-.lake-unified-settled-sep {
-  flex: none;
-  width: 1px;
-  height: 12px;
-  background: color-mix(in srgb, var(--foreground) 12%, transparent);
+.lake-unified-timing-head {
+  margin-bottom: 8px;
 }
 
-.lake-unified-specialist-reply .response-identity .ui-seg.lake-summary-switch {
-  margin-inline-start: 0;
+.lake-unified-timing-head .reply-duration {
+  margin: 0;
+}
+
+.lake-unified-markdown {
+  font: var(--font-weight-normal) var(--font-size-reading)/var(--line-height-reading) var(--font-prose);
+  color: var(--foreground);
+}
+
+.lake-unified-markdown > :first-child { margin-top: 0; }
+.lake-unified-markdown > :last-child { margin-bottom: 0; }
+.lake-unified-markdown p { margin: 0 0 10px; }
+
+.lake-unified-markdown h3 {
+  margin: 18px 0 8px;
+  font-size: 15px;
+  font-weight: 600;
+  line-height: 1.45;
+  letter-spacing: -0.01em;
+  color: var(--foreground);
+}
+
+.lake-unified-markdown h4 {
+  margin: 14px 0 6px;
+  font-size: 13.5px;
+  font-weight: 600;
+  line-height: 1.5;
+  color: var(--foreground);
+}
+
+.lake-unified-markdown ul,
+.lake-unified-markdown ol {
+  margin: 6px 0 10px;
+  padding-inline-start: 20px;
+}
+
+.lake-unified-markdown li {
+  margin: 4px 0;
+  line-height: 1.65;
+}
+
+.lake-unified-markdown li::marker {
+  color: var(--text-muted);
+}
+
+.lake-unified-markdown :not(pre) > code {
+  padding: 1px 5px;
+  border-radius: 5px;
+  background: color-mix(in srgb, var(--foreground) 7%, transparent);
+  font-family: var(--font-mono);
+  font-size: 0.88em;
+}
+
+.lake-unified-markdown .markdown-table-scroll {
+  margin: 10px 0 12px;
+  overflow-x: auto;
+}
+
+.lake-unified-markdown table {
+  width: 100%;
+  margin: 0;
+  border-collapse: collapse;
+  font-size: 12.5px;
+  line-height: 1.55;
+  font-variant-numeric: tabular-nums;
+}
+
+.lake-unified-markdown th,
+.lake-unified-markdown td {
+  border: 0;
+  border-bottom: 0.5px solid color-mix(in srgb, var(--foreground) 10%, transparent);
+  padding: 7px 10px;
+  text-align: start;
+  vertical-align: top;
+}
+
+.lake-unified-markdown th {
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--text-muted);
+  border-bottom-color: color-mix(in srgb, var(--foreground) 16%, transparent);
+  white-space: nowrap;
+}
+
+.lake-unified-markdown th:first-child,
+.lake-unified-markdown td:first-child {
+  padding-inline-start: 0;
+}
+
+.lake-unified-markdown tbody tr:last-child td {
+  border-bottom: 0;
 }
 
 .lake-unified-fold {

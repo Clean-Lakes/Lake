@@ -79,6 +79,8 @@ export type CitedAnswerLabels = {
 
 export type CitedAnswerProps = {
   segments: CitedSegment[];
+  /** Optional custom rendered body (e.g. rich Markdown) rendered inside `.ui-cac__text` while keeping source chips and preview fold */
+  body?: ReactNode;
   sources: CitedSource[];
   /** Pages the model read while searching – shown in the head next to the source count */
   pagesRead?: number;
@@ -359,6 +361,7 @@ const CHIP_GAP = 4;
 
 export function CitedAnswer({
   segments,
+  body,
   sources,
   pagesRead,
   defaultOpen,
@@ -678,55 +681,61 @@ export function CitedAnswer({
         )}
 
         <div className="ui-cac__text" aria-busy={revealPhase !== "done" || undefined} onPointerLeave={() => setHot(null)}>
-          {revealPhase === "reading" && (
-            <p className="ui-cac__p">
-              <span className="ui-cac__caret" aria-hidden="true" />
-            </p>
-          )}
-          {revealPhase !== "reading" && paragraphs.map((para, p) => {
-            if (!settledClean) {
-              const firstPlan = tokenPlan.plans[para[0]!.index];
-              if (firstPlan && firstPlan.tokenStart >= shownTokens && !(revealPhase === "writing" && p === 0 && shownTokens === 0)) {
-                return null;
-              }
-            }
-            return (
-              <p key={p} className="ui-cac__p" dir="auto">
-                {para.map(({ seg, index }) => {
-                  const plan = tokenPlan.plans[index];
-                  if (!settledClean && plan && plan.tokenStart >= shownTokens && !(revealPhase === "writing" && index === 0 && shownTokens === 0)) {
+          {body !== undefined ? (
+            body
+          ) : (
+            <>
+              {revealPhase === "reading" && (
+                <p className="ui-cac__p">
+                  <span className="ui-cac__caret" aria-hidden="true" />
+                </p>
+              )}
+              {revealPhase !== "reading" && paragraphs.map((para, p) => {
+                if (!settledClean) {
+                  const firstPlan = tokenPlan.plans[para[0]!.index];
+                  if (firstPlan && firstPlan.tokenStart >= shownTokens && !(revealPhase === "writing" && p === 0 && shownTokens === 0)) {
                     return null;
                   }
-                  const marks = marksOf[index];
-                  const lit =
-                    hot && (hot.segment === index || (hot.segment === undefined && marks.some((m) => m.id === hot.source)))
-                      ? hot.source
-                      : undefined;
-                  const segHasCaret = revealPhase === "writing" && !!plan && (
-                    (shownTokens === 0 && index === 0) ||
-                    (shownTokens > plan.tokenStart && shownTokens <= plan.tokenEnd)
-                  );
-                  return (
-                    <Segment
-                      key={index}
-                      seg={seg}
-                      index={index}
-                      marks={marks}
-                      state={segState(seg, index)}
-                      lit={lit}
-                      openHere={open && marks.some((m) => m.id === open) ? open : null}
-                      previewId={previewId}
-                      api={api}
-                      revealTokens={settledClean ? undefined : plan}
-                      shownCount={settledClean ? undefined : shownTokens}
-                      showCaret={segHasCaret}
-                      hideMarks={revealPhase === "writing" && !!plan && shownTokens < plan.tokenEnd}
-                    />
-                  );
-                })}
-              </p>
-            );
-          })}
+                }
+                return (
+                  <p key={p} className="ui-cac__p" dir="auto">
+                    {para.map(({ seg, index }) => {
+                      const plan = tokenPlan.plans[index];
+                      if (!settledClean && plan && plan.tokenStart >= shownTokens && !(revealPhase === "writing" && index === 0 && shownTokens === 0)) {
+                        return null;
+                      }
+                      const marks = marksOf[index];
+                      const lit =
+                        hot && (hot.segment === index || (hot.segment === undefined && marks.some((m) => m.id === hot.source)))
+                          ? hot.source
+                          : undefined;
+                      const segHasCaret = revealPhase === "writing" && !!plan && (
+                        (shownTokens === 0 && index === 0) ||
+                        (shownTokens > plan.tokenStart && shownTokens <= plan.tokenEnd)
+                      );
+                      return (
+                        <Segment
+                          key={index}
+                          seg={seg}
+                          index={index}
+                          marks={marks}
+                          state={segState(seg, index)}
+                          lit={lit}
+                          openHere={open && marks.some((m) => m.id === open) ? open : null}
+                          previewId={previewId}
+                          api={api}
+                          revealTokens={settledClean ? undefined : plan}
+                          shownCount={settledClean ? undefined : shownTokens}
+                          showCaret={segHasCaret}
+                          hideMarks={revealPhase === "writing" && !!plan && shownTokens < plan.tokenEnd}
+                        />
+                      );
+                    })}
+                  </p>
+                );
+              })}
+            </>
+          )}
         </div>
 
         {sources.length > 0 && (

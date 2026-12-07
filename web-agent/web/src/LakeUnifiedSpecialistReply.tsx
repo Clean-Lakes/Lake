@@ -1,20 +1,22 @@
-import {Fragment,useCallback,useEffect,useLayoutEffect,useMemo,useRef,useState,type ReactNode,type RefObject} from 'react';
+import {Fragment,useCallback,useContext,useEffect,useId,useLayoutEffect,useMemo,useRef,useState,type ReactNode,type RefObject} from 'react';
 import type {CodexActivityItem} from '../../shared/codex-activity';
 import type {Message,Resource,SessionSnapshot,SpecialistReplyAuthor} from '../../shared/contracts';
 import {currentSpecialistStep,specialistReplyPhaseForTurn,specialistStepsForTurn,type SpecialistSteps} from '../../shared/specialist-steps';
+import {AssistantMarkdown} from './AssistantMarkdown';
 import {BlurCrossfade} from './components/ui/blur-crossfade';
 import {CitedAnswer,type CitedAnswerLabels} from './components/ui/cited-answer-clean';
 import {Glyph,ResourceIcon} from './Icons';
+import {InlineExecutionRecords} from './InlineExecutionRecords';
 import {LakeAgentTrail} from './LakeAgentTrail';
 import {LakeAIAnswer} from './LakeAIAnswer';
 import {continuePilotSpecialistTimeline,pilotSpecialistBinding,pilotSpecialistTimeline,pilotWorkerInvocation,specialistSnapshotMatches,type PilotSpecialistRow} from './pilotSpecialistReplies';
 import {useSpecialistReply} from './PilotSpecialistConversation';
 import type {SubscribePilotWorkerEvents} from './PilotWorkspace';
+import {specialistElapsed} from './replyDurationState';
 import {ReplyIdentity,type AssistantIdentity} from './ReplyIdentity';
-import {PilotCoordinationRecords} from './ReplyFooter';
+import {ReplyFooter,ReplyProcessContext} from './ReplyFooter';
 import {buildResourceNicknameResolver,resolveResourceNicknamesText,splitResourceNicknameParts,type ResourceNicknameResolver} from './resourceDisplay';
-import {SpecialistSummarySwitch} from './SpecialistSummarySwitch';
-import {buildSpecialistDualSummary,type SpecialistSummaryView} from './specialistReportSummary';
+import {buildSpecialistDualSummary} from './specialistReportSummary';
 import {pilotWorkerFailure} from './superPilotActivity';
 import {SuperRoleAvatar} from './SuperRoleAvatar';
 import {turnStatus} from './turnStatus';
@@ -424,13 +426,15 @@ export function LakeUnifiedSpecialistReply({
  taskLabels?:ReadonlyMap<string,string>;
 }){
  const visible=usePageVisible();
+ const processId=useId();
  const glideBoxRef=useRef<HTMLDivElement>(null);
  const glideInnerRef=useRef<HTMLDivElement>(null);
  useSmoothHeightGlide(glideBoxRef,glideInnerRef);
 
  const [liveStates,setLiveStates]=useState<ReadonlyMap<string,ObservedWorkerState>>(()=>new Map());
  const [expandedWorkerId,setExpandedWorkerId]=useState<string|null>(null);
- const [summaryView,setSummaryView]=useState<SpecialistSummaryView>('concise');
+ const [showProcess,setShowProcess]=useState(false);
+ const {footer:coordinationFooter}=useContext(ReplyProcessContext);
 
  const distinctTaskCount=new Set(rows.map(r=>r.worker.task.title.trim()).filter(Boolean)).size;
  const allowTaskFallback=distinctTaskCount>1;
@@ -533,22 +537,7 @@ export function LakeUnifiedSpecialistReply({
  });
  const wasWorkingRef=useRef(stage!=='settled');
  if(stage!=='settled')wasWorkingRef.current=true;
- const revealConsumedRef=useRef(false);
- const [revealDone,setRevealDone]=useState(()=>stage==='settled');
- const shouldAnimateReveal=stage==='settled'&&wasWorkingRef.current&&connected&&!revealConsumedRef.current;
- const handleRevealChange=useCallback((revealing:boolean)=>{
-  if(!revealing){
-   revealConsumedRef.current=true;
-   setRevealDone(true);
-  }else{
-   setRevealDone(false);
-  }
- },[]);
- const handleSummaryViewChange=useCallback((view:SpecialistSummaryView)=>{
-  revealConsumedRef.current=true;
-  setRevealDone(true);
-  setSummaryView(view);
- },[]);
+ const shouldAnimateReveal=stage==='settled'&&wasWorkingRef.current&&connected;
 
  const sourceInputs:UnifiedSpecialistSourceInput[]=[
   ...rows.flatMap((row,index)=>{
@@ -612,7 +601,15 @@ export function LakeUnifiedSpecialistReply({
     <LakeAgentTrail progress={mappedSteps} activity={[...(input.activity??[])]} live={false} fallbackToActivity defaultCollapseSubsteps={!totalStepCount}/>
    </div>
   ):undefined;
-  return {...source,icon:<SuperRoleAvatar name={input.name} roleId={input.roleId} avatarId={input.avatarId} size={16} motion="still"/>,extra};
+  return {
+   ...source,
+   title:input.name,
+   date:runtimeLabel(input.execution),
+   quote:undefined,
+   highlight:undefined,
+   icon:<SuperRoleAvatar name={input.name} roleId={input.roleId} avatarId={input.avatarId} size={16} motion="still"/>,
+   extra,
+  };
  })??[];
  const findings=allLiveItems
   .map(deriveLiveSpecialistFinding)
@@ -622,15 +619,15 @@ export function LakeUnifiedSpecialistReply({
  const totalDoneSteps=allLiveItems.reduce((sum,item)=>sum+(item.totalSteps>0?item.doneSteps:item.status==='done'?1:0),0);
  const totalPlannedSteps=allLiveItems.reduce((sum,item)=>sum+(item.totalSteps>0?item.totalSteps:0),0);
  const hasAnyRealSteps=totalPlannedSteps>0;
- const crossfadeId=stage==='settled'
-  ?(summaryView==='detailed'&&citedModel?.hasDualView?'answer:detailed':'answer')
-  :'working';
- const activeCopyText=citedModel
-  ?(summaryView==='concise'?citedModel.copyText.concise:citedModel.copyText.detailed)
-  :'';
+ const crossfadeId=stage==='settled'?'answer':'working';
+ const activeCopyText=citedModel?.markdown??'';
  const firstReport=sourceInputs[0]?.message;
  const lastReport=sourceInputs.at(-1)?.message;
  const coordinationReportId=footerReportId??lastReport?.id??firstReport?.id;
+ const coordinationRecords=coordinationFooter?.records&&coordinationReportId&&coordinationFooter.reportId===coordinationReportId
+  ?coordinationFooter.records
+  :undefined;
+ const durationText=specialistElapsed(citedModel?.totalDurationMs);
 
  const targetResourceName=resolver.fallbackResource?.name;
  const cardTitleText=stage==='synthesizing'
@@ -641,13 +638,6 @@ export function LakeUnifiedSpecialistReply({
  const cardCountText=hasAnyRealSteps
   ?`${totalDoneSteps}/${totalPlannedSteps}`
   :`${allLiveItems.length} 位专员`;
-
- const bottomControls=stage==='settled'&&citedModel?.hasDualView?(
-  <>
-   <span className="lake-unified-settled-sep" aria-hidden="true"/>
-   <SpecialistSummarySwitch value={summaryView} onChange={handleSummaryViewChange}/>
-  </>
- ):undefined;
 
  const standaloneIdentity=!embeddedInLakeReply&&stage!=='settled'&&(
   <ReplyIdentity
@@ -757,30 +747,46 @@ export function LakeUnifiedSpecialistReply({
       </div>
      ):(
       <div data-conversation-entry={conclusionEntryId} className="lake-unified-settled-wrap">
-       <LakeAIAnswer sessionId={sessionId} id={conclusionEntryId??lastReport?.id??firstReport?.id} text={activeCopyText} createdAt={lastReport?.createdAt??firstReport?.createdAt} streaming={shouldAnimateReveal&&!revealDone} animate={wasWorkingRef.current} showActions>
+       {(durationText||coordinationRecords)&&(
+        <div className="lake-unified-timing-head">
+         <ReplyFooter
+          duration={durationText}
+          action={coordinationRecords?{
+           text:'执行过程',
+           label:'查看执行过程',
+           controls:processId,
+           expanded:showProcess,
+           onClick:()=>{
+            if(!showProcess)onInspectProcess?.();
+            setShowProcess(v=>!v);
+           },
+          }:undefined}
+         />
+         {coordinationRecords&&(
+          <InlineExecutionRecords id={processId} open={showProcess}>
+           {coordinationRecords}
+          </InlineExecutionRecords>
+         )}
+        </div>
+       )}
+       <LakeAIAnswer sessionId={sessionId} id={conclusionEntryId??lastReport?.id??firstReport?.id} text={activeCopyText} createdAt={lastReport?.createdAt??firstReport?.createdAt} streaming={false} animate={wasWorkingRef.current} showActions>
         {citedModel&&(
          <CitedAnswer
           inlineStyles={false}
           frameless
           hideHead
-          animate={shouldAnimateReveal}
-          onRevealChange={handleRevealChange}
+          animate={false}
           onPreviewChange={id=>{if(id)onInspectProcess?.();}}
           className="lake-cited-answer"
-          segments={summaryView==='concise'?citedModel.conciseSegments:citedModel.detailedSegments}
+          segments={citedModel.conciseSegments}
+          body={<AssistantMarkdown className="lake-unified-markdown" arrive={shouldAnimateReveal}>{citedModel.markdown}</AssistantMarkdown>}
           sources={citedSources}
-          chipsTrailing={bottomControls}
           labels={lakeCitedLabels}
           onOpenSource={src=>{
            const match=sourceById.get(src.id);
            if(match?.message?.author)onSpecialist?.(match.message.author);
           }}
          />
-        )}
-        {coordinationReportId&&(
-         <div className="turn-execution-details" aria-hidden="true" inert hidden>
-          <PilotCoordinationRecords reportId={coordinationReportId}/>
-         </div>
         )}
        </LakeAIAnswer>
       </div>

@@ -91,9 +91,15 @@ test('unifiedSpecialistModel builds CitedAnswer segments, findings, and 4 lifecy
 
   assert.equal(model.sources.length, 2);
   assert.equal(model.sources[0]!.site, '服务器运维排查专员');
+  assert.equal(model.sources[0]!.date, 'Claude Code');
   assert.equal(model.sources[1]!.site, '数据库专员');
+  assert.equal(model.sources[1]!.date, 'Codex');
   assert.equal(model.totalDurationMs, 10000);
   assert.equal(model.hasDualView, true);
+  assert.match(model.markdown, /### 核查结果/);
+  assert.match(model.markdown, /#### 1\. 服务器运维排查专员/);
+  assert.match(model.markdown, /#### 2\. 数据库专员/);
+  assert.match(model.markdown, /\| 指标 \| 值 \|/);
   assert.deepEqual(model.conciseSegments[0]!.cite, ['ops']);
   assert.deepEqual(model.conciseSegments[1]!.cite, ['db']);
   assert.ok(model.conciseSegments[0]!.text.includes('无内存压力，无需处置'));
@@ -285,14 +291,19 @@ test('LakeUnifiedSpecialistReply renders all 4 stages into a single slot cleanly
       connected: true,
     }),
   );
-  // Build & structure assertions: Stage 4 renders frameless CitedAnswer + unified chips row + style 1 underline switch (Red Box 1 removed)
+  // Build & structure assertions: Stage 4 restores top execution-time row, renders single Antigravity-style Markdown body, removes 简洁/详细 toggle & raw quotes
   assert.match(stage4Html, /data-unified-stage="settled"/);
+  assert.match(stage4Html, /class="lake-unified-timing-head"/);
+  assert.match(stage4Html, /用时 10 秒/);
+  assert.match(stage4Html, /class="ai-markdown assistant-prose lake-unified-markdown"/);
+  assert.ok(stage4Html.indexOf('用时 10 秒') < stage4Html.indexOf('lake-unified-markdown'));
+  assert.match(stage4Html, /<h3>核查结果<\/h3>/);
+  assert.match(stage4Html, /<h4>1\. 服务器运维排查专员<\/h4>/);
+  assert.match(stage4Html, /<table>/);
   assert.match(stage4Html, /class="ui-cac lake-cited-answer"/);
   assert.match(stage4Html, /data-frameless=""/);
   assert.match(stage4Html, /class="ui-cac__chips-row"/);
-  assert.match(stage4Html, /class="ui-cac__chips-trailing"/);
-  assert.match(stage4Html, /class="ui-seg lake-summary-switch"/);
-  assert.doesNotMatch(stage4Html, /turn-duration-disclosure|查看 2 位专员的执行过程|部分已暂停|lake-unified-archive/);
+  assert.doesNotMatch(stage4Html, /lake-summary-switch|简洁|详细|ui-cac__chips-trailing|查看 2 位专员的执行过程|部分已暂停|lake-unified-archive|ui-cac__quote|复制原文依据/);
   const sourceChip = stage4Html.match(/<button[^>]*class="ui-cac__chip"[^>]*>[\s\S]*?<\/button>/)?.[0];
   assert.ok(sourceChip?.includes('class="super-role-avatar"'));
   assert.match(sourceChip ?? '', /aria-expanded="false"/);
@@ -477,8 +488,9 @@ test('unified model merges multi-specialist concise findings into one answer and
   ]);
 
   assert.equal(model.anyPaused, true);
-  assert.match(model.sources[0]?.date ?? '', /已暂停/);
-  assert.match(model.sources[1]?.date ?? '', /已暂停/);
+  assert.equal(model.sources[0]?.date, undefined);
+  assert.equal(model.sources[1]?.date, undefined);
+  assert.doesNotMatch(model.sources[0]?.date ?? '', /用时|已暂停/);
   assert.equal(model.conciseSegments[0]?.lead, undefined);
   assert.equal(model.conciseSegments[1]?.lead, undefined);
   assert.equal(model.conciseSegments[0]?.paragraph, false);
@@ -523,7 +535,7 @@ test('unified model merges multi-specialist concise findings into one answer and
   );
   assert.match(stage2Html, /class="[^"]*lake-unified-row-chevron/);
 
-  // Stage 4 places specialist chips and concise/detailed toggle on ONE clean bottom row (without Box 1 duration/paused text)
+  // Stage 4 places only specialist chips on the bottom row (no concise/detailed toggle, no Box 1 duration/paused text) and puts duration row at the top
   const rOps: Message = {
     id: 'rep-ops',
     sessionId: 'pilot-1',
@@ -551,9 +563,9 @@ test('unified model merges multi-specialist concise findings into one answer and
       connected: true,
     }),
   );
-  assert.doesNotMatch(stage4EmbeddedHtml, /class="lake-unified-settled-bar"|部分已暂停|查看 2 位专员的执行过程|2 位专员 ·/);
+  assert.doesNotMatch(stage4EmbeddedHtml, /class="lake-unified-settled-bar"|部分已暂停|查看 2 位专员的执行过程|2 位专员 ·|lake-summary-switch|简洁|详细|ui-cac__quote/);
+  assert.match(stage4EmbeddedHtml, /class="lake-unified-timing-head"[\s\S]*用时 10 秒/);
   assert.match(stage4EmbeddedHtml, /class="ui-cac__chips-row"/);
-  assert.match(stage4EmbeddedHtml, /class="ui-cac__chips-trailing"[\s\S]*class="ui-seg lake-summary-switch"/);
   assert.doesNotMatch(stage4EmbeddedHtml, /2 份专员报告/);
 
   // Paused multi-specialist workspace turn with earlier failed route_work + succeeded route_work retires Box 1 ("已安排..." and "用时 30 秒")
@@ -680,9 +692,29 @@ test('unified model merges multi-specialist concise findings into one answer and
   const pausedMainView = visibleConversationMarkup(pausedHtml);
   assert.doesNotMatch(pausedMainView, /已安排两位专员再做一轮只读复测。/);
   assert.doesNotMatch(pausedMainView, /用时 30 秒/);
-  assert.doesNotMatch(pausedMainView, /2 位专员 ·|部分已暂停|查看 2 位专员的执行过程/);
+  assert.doesNotMatch(pausedMainView, /2 位专员 ·|部分已暂停|查看 2 位专员的执行过程|lake-summary-switch/);
+  assert.match(pausedMainView, /class="lake-unified-timing-head"[\s\S]*用时 10 秒/);
+  const timingDisclosure = pausedMainView.match(/<button[^>]*class="(?:turn-duration-disclosure|user-message-dispatch)"[^>]*aria-controls="([^"]+)"/);
+  assert.ok(timingDisclosure?.[1] && pausedHtml.includes(`id="${timingDisclosure[1]}" class="turn-execution-details"`));
   assert.match(pausedMainView.replace(/<[^>]*>/g, ''), /主机无内存压力。[\s\S]*无新增 OOM。/);
   assert.ok(pausedHtml.includes('已安排两位专员再做一轮只读复测。'));
+
+  // Non-group workspace turn puts clickable disclosure directly on the opening timing header
+  const routerPausedHtml = renderToStaticMarkup(
+    createElement(AITranscript, {
+      snapshot: {...pausedTranscriptSnapshot, session: {...pausedTranscriptSnapshot.session, workspaceRole: 'router'}},
+      pilotWorkspace: {
+        active: true,
+        project: {projectId: 'proj-1', routerSessionId: 'pilot-1', version: 1},
+        workers: [pausedOpsWorker, pausedLinuxWorker],
+        channels: [],
+      },
+      assistantIdentity: {name: 'Lake', pilot: true},
+    }),
+  );
+  const routerMainView = visibleConversationMarkup(routerPausedHtml);
+  const routerDisclosure = routerMainView.match(/<div class="lake-unified-timing-head">[\s\S]*?<button[^>]*class="turn-duration-disclosure"[^>]*aria-controls="([^"]+)"/);
+  assert.ok(routerDisclosure?.[1] && routerPausedHtml.includes(`id="${routerDisclosure[1]}" class="turn-execution-details"`));
 
   // Settled AITranscript turn retires Box 1 ("已安排...") and "用时 30 秒" out of main view while preserving audit details
   const settledTranscriptSnapshot: SessionSnapshot = {
@@ -747,15 +779,16 @@ test('unified model merges multi-specialist concise findings into one answer and
   assert.match(mainView.replace(/<[^>]*>/g, ''), /无新增 OOM。/);
   assert.ok(transcriptHtml.includes('已安排两位专员再做一轮只读复测。'));
 
-  // Check CSS animations, bottom bar layout tokens, and clean flush preview step styling
+  // Check CSS animations, Antigravity Markdown typography, top timing header, and clean flush preview step styling
   const unifiedCss = readFileSync(new URL('../src/lakeUnifiedSpecialist.css', import.meta.url), 'utf8');
   assert.match(unifiedCss, /\.lake-unified-row-chevron/);
-  assert.match(unifiedCss, /\.ui-cac\.lake-cited-answer \.ui-cac__chips-trailing \.ui-seg\.lake-summary-switch[\s\S]*margin-inline-start:\s*0/);
+  assert.match(unifiedCss, /\.lake-unified-timing-head/);
+  assert.match(unifiedCss, /\.lake-unified-markdown\s+h3/);
   assert.match(unifiedCss, /\.lake-unified-fold__clip > \*/);
   assert.match(unifiedCss, /\.lake-cited-steps \.ui-atrc\.lake-agent-trail[\s\S]*box-shadow:\s*none/);
-  assert.doesNotMatch(unifiedCss, /\.lake-unified-settled-bar|\.lake-unified-paused-tag|\.lake-unified-archive/);
+  assert.doesNotMatch(unifiedCss, /\.lake-unified-settled-bar|\.lake-unified-paused-tag|\.lake-unified-archive|lake-summary-switch/);
   const tsxSrc = readFileSync(new URL('../src/LakeUnifiedSpecialistReply.tsx', import.meta.url), 'utf8');
   assert.match(tsxSrc, /data-animating=\{animating\?'true':undefined\}/);
   assert.match(tsxSrc, /lake-unified-fold\[data-animating="true"\]/);
-  assert.doesNotMatch(tsxSrc, /lake-unified-archive|部分已暂停/);
+  assert.doesNotMatch(tsxSrc, /lake-unified-archive|部分已暂停|SpecialistSummarySwitch/);
 });

@@ -4,7 +4,6 @@ import type {SpecialistSteps} from '../../shared/specialist-steps';
 import {specialistReportMarkdown} from './assistantProse';
 import type {CitedSegment, CitedSource} from './components/ui/cited-answer-clean';
 import {planMarkdown} from './PlanMode';
-import {specialistElapsed} from './replyDurationState';
 import {buildSpecialistDualSummary} from './specialistReportSummary';
 import {specialistInterimText} from './SpecialistReplyCursor';
 
@@ -63,6 +62,7 @@ export type UnifiedCitedReportModel = {
   sources: CitedSource[];
   conciseSegments: CitedSegment[];
   detailedSegments: CitedSegment[];
+  markdown: string;
   hasDualView: boolean;
   anyPaused: boolean;
   totalDurationMs?: number;
@@ -154,6 +154,31 @@ function formatConciseTakeaway(concise: string, stripConclusionPrefix = false): 
   return {paused, text: body};
 }
 
+function stripPausedLead(markdown: string): string {
+  const blocks = markdown
+    .split(/\n{2,}/)
+    .map((b) => b.trim())
+    .filter(Boolean);
+  if (blocks.length >= 2 && /^这次检查还没完成[，,]?\s*已暂停[。.]?$/u.test(blocks[0]!)) {
+    return blocks.slice(1).join('\n\n').trim();
+  }
+  return markdown.trim();
+}
+
+function stripConclusionLeadBlock(markdown: string): string {
+  const blocks = markdown
+    .split(/\n{2,}/)
+    .map((b) => b.trim())
+    .filter(Boolean);
+  if (blocks.length >= 2) {
+    const plainFirst = blocks[0]!.replace(/\*\*(.+?)\*\*/g, '$1').trim();
+    if (/^(?:最终结论|综合结论|核心结论|总结|结论|小结)[：:]/u.test(plainFirst)) {
+      return blocks.slice(1).join('\n\n').trim();
+    }
+  }
+  return markdown.trim();
+}
+
 /** Combines multiple settled specialist reports (or a Pilot joint summary) into one CitedAnswer model. */
 export function buildUnifiedCitedReport(
   inputs: readonly UnifiedSpecialistSourceInput[],
@@ -166,10 +191,10 @@ export function buildUnifiedCitedReport(
     const dual = clean ? buildSpecialistDualSummary(clean) : undefined;
     const concise = dual ? cleanPlainMarkdown(dual.concise) : trimLeadSentences(clean, 2, 190);
     const plain = cleanPlainMarkdown(clean);
-    const {paused} = formatConciseTakeaway(concise || plain, false);
+    const bodyMd = stripPausedLead(clean);
+    const hasRichDetails = /\n{2,}/.test(bodyMd) || /^(?:\s*[-*+] |\s*\d+\. |\| |#{1,6} )/m.test(bodyMd);
     const backend = executionLabel(item.execution);
-    const duration = specialistElapsed(item.durationMs);
-    const metaParts = [backend, duration ? `用时 ${duration}` : undefined, paused ? '已暂停' : undefined].filter(Boolean);
+    const metaParts = [backend].filter(Boolean);
     const title = fmt(item.taskTitle?.trim() || '') || (backend ? `${backend} 专项核查` : '专项核查结论');
     const highlights = extractHighlights(plain);
     const quote = plain.length > 900 ? `${plain.slice(0, 900).trimEnd()}…` : plain;
@@ -180,6 +205,8 @@ export function buildUnifiedCitedReport(
     return {
       item,
       clean,
+      bodyMd,
+      hasRichDetails,
       concise: concise || plain || '已完成核查并交付结论。',
       detailed: plain || concise || '已完成核查并交付结论。',
       source: {
@@ -281,14 +308,31 @@ export function buildUnifiedCitedReport(
   const conciseCopy = conciseSegments.map((s) => `${s.paragraph ? '\n\n' : ''}${s.lead ?? ''}${s.text}`).join('').trim();
   const detailedCopy = detailedSegments.map((s) => `${s.paragraph ? '\n\n' : ''}${s.lead ?? ''}${s.text}`).join('').trim();
 
+  let markdown = '';
+  if (options?.jointSummaryText?.trim()) {
+    markdown = fmt(specialistReportMarkdown(planMarkdown(options.jointSummaryText))).trim();
+  } else {
+    const leadSummary = conciseCopy;
+    if (!cleanedInputs.some((entry) => entry.hasRichDetails)) {
+      markdown = leadSummary;
+    } else {
+      const sections = cleanedInputs.map((entry, idx) => {
+        const detailBody = stripConclusionLeadBlock(entry.bodyMd);
+        return `#### ${idx + 1}. ${entry.source.site}\n\n${detailBody || entry.bodyMd}`;
+      });
+      markdown = [leadSummary, '### 核查结果', ...sections].filter(Boolean).join('\n\n');
+    }
+  }
+
   return {
     sources,
     conciseSegments,
     detailedSegments,
+    markdown,
     hasDualView: detailedCopy.length > conciseCopy.length + 24 || !!joint,
     anyPaused,
     totalDurationMs,
-    copyText: {concise: conciseCopy, detailed: detailedCopy},
+    copyText: {concise: conciseCopy, detailed: markdown || detailedCopy},
   };
 }
 
