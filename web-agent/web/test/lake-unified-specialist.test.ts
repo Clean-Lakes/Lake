@@ -5,6 +5,7 @@ import {createElement} from 'react';
 import {renderToStaticMarkup} from 'react-dom/server';
 import type {Message,Resource,SessionSnapshot,SuperWorker} from '../../shared/contracts';
 import {AITranscript} from '../src/AIPanel';
+import {ObjectReferencesProvider} from '../src/AssistantMarkdown';
 import {CitedAnswer} from '../src/components/ui/cited-answer-clean';
 import {LakeUnifiedSpecialistReply} from '../src/LakeUnifiedSpecialistReply';
 import {visibleConversationMarkup} from './conversationMarkup';
@@ -464,6 +465,53 @@ test('resourceDisplay maps raw hostnames and asset IDs to Lake resource nickname
     resolveResourceNicknamesText('核对 京东云服务器 / jdy-4c8g-host 端口状态', resolver),
     '核对 京东云服务器 端口状态',
   );
+});
+
+test('parallel conclusions show one link for adjacent aliases while distinct resources keep their own links', () => {
+  const primary: Resource = {
+    id: 'primary-test-host',
+    projectId: 'proj-1',
+    kind: 'ssh',
+    name: '测试服务器',
+    description: '',
+    status: 'available',
+    ssh: {host: 'primary.example.test', port: 22, username: 'operator'},
+  };
+  const secondary: Resource = {...primary, id: 'secondary-test-host', ssh: {...primary.ssh!, host: 'secondary.example.test'}};
+  const reports = [makeRow('one', '巡检专员'), makeRow('two', '核验专员')].map((row, index): Message => ({
+    id: `report-${index}`,
+    sessionId: 'pilot-1',
+    role: 'assistant',
+    author: row.author,
+    createdAt: at(index + 1),
+    text: '已核对采样。',
+  }));
+  const render = (resources: Resource[], jointSummaryText: string) => renderToStaticMarkup(
+    createElement(ObjectReferencesProvider, {
+      resources,
+      children: createElement(LakeUnifiedSpecialistReply, {
+        rows: [],
+        savedReports: reports,
+        resources,
+        jointSummaryText,
+        sessionId: 'pilot-1',
+        connected: false,
+      }),
+    }),
+  );
+  const ids = (html: string) => [...html.matchAll(/data-object-id="resource:([^"]+)"/g)].map(match => match[1]);
+  const settled = render([primary], '两份复测结果一致，测试服务器 `primary.example.test` 的本轮采样正常。');
+  assert.deepEqual(ids(settled), [primary.id]);
+  assert.doesNotMatch(settled, /primary\.example\.test/);
+  assert.match(settled, /的本轮采样正常/);
+  assert.deepEqual(ids(render([primary, secondary], '检查 `primary.example.test` 和 `secondary.example.test`。')), [primary.id, secondary.id]);
+
+  const resolver = buildResourceNicknameResolver({resources: [primary]});
+  assert.equal(resolveResourceNicknamesText('检查 测试服务器（`primary.example.test`）状态。', resolver), '检查 测试服务器状态。');
+  assert.equal(resolveResourceNicknamesText('检查 测试服务器 /`primary.example.test` 状态。', resolver), '检查 测试服务器 状态。');
+  assert.equal(resolveResourceNicknamesText('`primary.example.test` 测试服务器已就绪。', resolver), '`测试服务器`已就绪。');
+  assert.equal(resolveResourceNicknamesText('测试服务器正在采样。\n\n测试服务器已结束。', resolver), '测试服务器正在采样。\n\n测试服务器已结束。');
+  assert.equal(resolveResourceNicknamesText('测试服务器\n\n测试服务器', resolver), '测试服务器\n\n测试服务器');
 });
 
 test('unified model merges multi-specialist concise findings into one answer and settles Box 1 out of main view', () => {
