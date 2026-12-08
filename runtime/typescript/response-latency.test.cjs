@@ -89,7 +89,13 @@ for (const specialist of [false, true]) test(`${specialist ? 'specialist' : 'Pil
     if (sessionId === router) stages.push('prepared');
     return send(sessionId, ...args);
   };
-  await api(messageRoute, 'POST', {text: '验证本地首包。', ignoreProjectMemory: true});
+  const accepted = await api(messageRoute, 'POST', {text: '验证本地首包。', ignoreProjectMemory: true});
+  assert.equal(accepted.messageReceipt.message.id, accepted.id);
+  assert.equal(accepted.messageReceipt.message.sessionId, router);
+  assert.equal(accepted.messageReceipt.message.role, 'user');
+  assert.equal(app.store.messages(router).find(message => message.id === accepted.id)?.text, '验证本地首包。');
+  assert.ok(app.store.events(router, accepted.messageReceipt.cursor - 1)
+    .some(event => event.seq === accepted.messageReceipt.cursor && event.type === 'message'));
   let routingResult;
   if (specialist) {
     await until(() => routingHeld, Boolean, 'Pilot did not receive the routing receipt');
