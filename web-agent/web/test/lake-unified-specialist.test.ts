@@ -152,12 +152,16 @@ test('unifiedSpecialistModel builds CitedAnswer segments, findings, and 4 lifecy
     'settled',
   );
 
-  const warnFinding = deriveLiveSpecialistFinding({
+  const progressFinding = deriveLiveSpecialistFinding({
     ...baseLive,
-    findingText: '发现 orders_pending 出现 920ms 行锁等待警告',
+    findingText: '本轮无新增异常',
   });
-  assert.equal(warnFinding?.severity, 'warning');
-  assert.equal(warnFinding?.id, 'w-ops');
+  assert.equal(progressFinding?.tone, 'progress');
+  assert.equal(progressFinding?.id, 'w-ops');
+  assert.equal(deriveLiveSpecialistFinding({...baseLive, status: 'waiting'})?.tone, 'warning');
+  assert.equal(deriveLiveSpecialistFinding({...baseLive, status: 'failed'})?.tone, 'critical');
+  assert.equal(deriveLiveSpecialistFinding({...baseLive, status: 'done', settled: true})?.tone, 'success');
+  assert.equal(deriveLiveSpecialistFinding({...baseLive, status: 'incomplete', statusLabel: '已暂停', settled: true})?.tone, 'neutral');
 
   // Updating finding text must keep a stable per-worker key so rows never unmount/flicker.
   const nextFinding = deriveLiveSpecialistFinding({

@@ -4,6 +4,11 @@
   --lake-report-meta-ink: color-mix(in srgb, var(--text-muted) 55%, var(--foreground));
 }
 
+.lake-unified-working-status {
+  --status-text-base: var(--lake-report-meta-ink);
+  --status-text-highlight: var(--foreground);
+}
+
 .ui-cac.lake-cited-answer {
   --ui-cac-card: var(--surface);
   --ui-cac-ink: var(--foreground);
@@ -269,20 +274,6 @@
   white-space: nowrap;
 }
 
-.lake-unified-runtime-tag {
-  flex: none;
-  display: inline-flex;
-  align-items: center;
-  height: 18px;
-  padding: 0 5px;
-  border-radius: var(--radius-settings-badge, 5px);
-  background: color-mix(in srgb, var(--foreground) 5%, transparent);
-  font-size: 11px;
-  line-height: 16px;
-  color: var(--text-muted);
-  white-space: nowrap;
-}
-
 .lake-unified-specialist-status {
   flex: 1;
   min-width: 0;
@@ -426,7 +417,12 @@
   white-space: nowrap;
 }
 
-.lake-unified-badge[data-tone="normal"] {
+.lake-unified-badge[data-tone="progress"] {
+  background: var(--info-soft);
+  color: var(--info);
+}
+
+.lake-unified-badge[data-tone="success"] {
   background: var(--success-soft);
   color: var(--success);
 }
@@ -439,6 +435,11 @@
 .lake-unified-badge[data-tone="critical"] {
   background: var(--danger-soft);
   color: var(--danger);
+}
+
+.lake-unified-badge[data-tone="neutral"] {
+  background: var(--surface-hover);
+  color: var(--lake-report-meta-ink);
 }
 
 .lake-unified-finding__text {

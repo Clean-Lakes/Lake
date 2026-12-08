@@ -1,5 +1,6 @@
 import {Fragment,useCallback,useContext,useEffect,useId,useLayoutEffect,useMemo,useRef,useState,type ReactNode,type RefObject} from 'react';
 import type {CodexActivityItem} from '../../shared/codex-activity';
+import {AgentBackendLogo} from './AgentBackendLogo';
 import type {Message,Resource,SessionSnapshot,SpecialistReplyAuthor} from '../../shared/contracts';
 import {currentSpecialistStep,specialistReplyPhaseForTurn,specialistStepsForTurn,type SpecialistSteps} from '../../shared/specialist-steps';
 import {AssistantMarkdown} from './AssistantMarkdown';
@@ -19,6 +20,7 @@ import {ReplyFooter,ReplyProcessContext} from './ReplyFooter';
 import {buildResourceNicknameResolver,resolveResourceNicknamesText,splitResourceNicknameParts,type ResourceNicknameResolver} from './resourceDisplay';
 import {buildSpecialistDualSummary} from './specialistReportSummary';
 import {pilotWorkerFailure} from './superPilotActivity';
+import {StatusText} from './StatusText';
 import {SuperRoleAvatar} from './SuperRoleAvatar';
 import {compareTime} from './timeline';
 import {turnStatus} from './turnStatus';
@@ -619,7 +621,6 @@ export function LakeUnifiedSpecialistReply({
   };
  })??[];
  const findings=allLiveItems
-  .filter(item=>!item.settled)
   .map(deriveLiveSpecialistFinding)
   .filter((f):f is NonNullable<typeof f>=>!!f)
   .slice(-4);
@@ -646,13 +647,19 @@ export function LakeUnifiedSpecialistReply({
   :reportCount>0?`${reportCount}/${allLiveItems.length} 份报告`
   :`${allLiveItems.length} 位专员`;
 
+ const workingMotion=connected&&visible&&(jointSummaryProgress==='summarizing'||liveItems.some((item,index)=>{
+  const phase=rows[index]?.activity.phase;
+  return !item.settled&&(item.status==='thinking'||item.status==='running')&&(phase==='thinking'||phase==='tool');
+ }));
  const standaloneIdentity=!embeddedInLakeReply&&stage!=='settled'&&(
   <ReplyIdentity
    identity={assistantIdentity??{name:'Lake',pilot:true}}
    compact
    motion="working"
-   nameMotion={connected}
-   metadata={<span>{stage==='thinking'?'准备并行核查':stage==='synthesizing'?'正在汇总结论':`正在协同 ${allLiveItems.length} 位专员核查`}</span>}
+   nameMotion={workingMotion}
+   metadata={<StatusText className="lake-unified-working-status" active={workingMotion}>
+    {stage==='thinking'?'准备并行核查':stage==='synthesizing'?'正在汇总结论':`正在协同 ${allLiveItems.length} 位专员核查`}
+   </StatusText>}
   />
  );
 
@@ -695,7 +702,6 @@ export function LakeUnifiedSpecialistReply({
            const expanded=expandedWorkerId===item.workerId||item.status==='waiting';
            const hasDetails=item.totalSteps>0||item.activity.some(a=>a.kind!=='text'&&a.kind!=='task');
            const mappedSteps=mapStepNicknames(item.steps,resolver);
-           const rt=runtimeLabel(item.execution);
            return <div key={item.id} className="lake-unified-specialist-row" data-worker-id={item.workerId} data-state={item.status}>
             <button type="button" className="lake-unified-specialist-btn" aria-expanded={expanded}
              onClick={()=>{
@@ -706,7 +712,7 @@ export function LakeUnifiedSpecialistReply({
               <SuperRoleAvatar roleId={item.roleId} name={item.name} motion={connected&&(item.status==='running'||item.status==='thinking')?'working':'still'}/>
              </span>
              <strong className="lake-unified-specialist-name">{item.name}</strong>
-             {rt&&<span className="lake-unified-runtime-tag">{rt}</span>}
+             <AgentBackendLogo backend={item.execution}/>
              <span className="lake-unified-specialist-status">
               <ResourceNicknameText text={item.statusLabel} resolver={resolver}/>
              </span>
@@ -734,7 +740,7 @@ export function LakeUnifiedSpecialistReply({
            <div className="lake-unified-findings__label">实时汇总线索</div>
            {findings.map(finding=>(
             <div key={finding.workerId} className="lake-unified-finding" data-worker-finding={finding.workerId}>
-             <span className="lake-unified-badge" data-tone={finding.severity}>{finding.badge}</span>
+             <span className="lake-unified-badge" data-tone={finding.tone}>{finding.badge}</span>
              <span className="lake-unified-finding__text">
               <strong>{finding.name}：</strong>
               <ResourceNicknameText text={finding.text} resolver={resolver}/>

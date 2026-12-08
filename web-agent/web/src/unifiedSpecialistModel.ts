@@ -41,7 +41,6 @@ export type UnifiedLiveSpecialistInput = {
   nativeCalls: readonly AICard[];
   concluding?: boolean;
   findingText?: string;
-  findingSeverity?: 'normal' | 'warning' | 'critical';
   elapsedMs?: number;
   updatedAt?: string;
   settled: boolean;
@@ -74,7 +73,7 @@ export type UnifiedLiveFinding = {
   id: string;
   workerId: string;
   name: string;
-  severity: 'normal' | 'warning' | 'critical';
+  tone: 'progress' | 'success' | 'warning' | 'critical' | 'neutral';
   badge: string;
   text: string;
 };
@@ -359,60 +358,22 @@ export function buildUnifiedCitedReport(
 
 /** Extracts a single factual live finding from an active specialist row without inventing facts. */
 export function deriveLiveSpecialistFinding(input: UnifiedLiveSpecialistInput): UnifiedLiveFinding | undefined {
+  const identity = {id: input.workerId, workerId: input.workerId, name: input.name};
   if (input.status === 'waiting') {
-    return {
-      id: input.workerId,
-      workerId: input.workerId,
-      name: input.name,
-      severity: 'warning',
-      badge: '待确认',
-      text: input.statusLabel || '等待确认后继续执行',
-    };
+    return {...identity, tone: 'warning', badge: '待确认', text: input.statusLabel || '等待确认后继续执行'};
   }
   if (input.status === 'failed') {
-    return {
-      id: input.workerId,
-      workerId: input.workerId,
-      name: input.name,
-      severity: 'critical',
-      badge: '未完成',
-      text: input.statusLabel || '执行未完成',
-    };
+    return {...identity, tone: 'critical', badge: '执行失败', text: input.statusLabel || '执行未完成'};
   }
 
-  const rawText = input.findingText?.trim();
-  if (rawText) {
-    const clean = cleanPlainMarkdown(specialistInterimText(rawText));
-    const lead = trimLeadSentences(clean, 1, 120);
-    if (lead) {
-      const warnRe = /警告|告警|异常|瓶颈|阻塞|锁等待|超时|不足|failed|error/i;
-      const severity: UnifiedLiveFinding['severity'] = input.findingSeverity
-        ?? (warnRe.test(lead) ? 'warning' : 'normal');
-      const badge = severity === 'critical' ? '定位' : severity === 'warning' ? '提示' : input.settled ? '已完成' : '进展';
-      return {
-        id: input.workerId,
-        workerId: input.workerId,
-        name: input.name,
-        severity,
-        badge,
-        text: lead,
-      };
-    }
+  if (input.status === 'done') {
+    return {...identity, tone: 'success', badge: '已完成', text: input.taskTitle};
   }
-
-  const lastDoneOp = [...input.activity].reverse().find((item) => item.kind !== 'text' && item.kind !== 'task' && item.status === 'completed');
-  if (input.settled && !lastDoneOp) {
-    return {
-      id: input.workerId,
-      workerId: input.workerId,
-      name: input.name,
-      severity: 'normal',
-      badge: '已完成',
-      text: input.taskTitle || '已完成核查',
-    };
+  if (input.status === 'reported' || input.status === 'incomplete') {
+    return {...identity, tone: 'neutral', badge: input.statusLabel, text: input.taskTitle};
   }
-
-  return undefined;
+  const text=input.findingText?trimLeadSentences(cleanPlainMarkdown(specialistInterimText(input.findingText)),1,120):'';
+  if (text) return {...identity, tone: 'progress', badge: '进展', text};
 }
 
 /** Determines the shared 4-stage lifecycle phase for a unified multi-specialist turn. */

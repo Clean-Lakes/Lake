@@ -40,7 +40,7 @@ test('Pilot combines multiple dispatched workers into a single unified card insi
  assert.equal(JSON.stringify(snapshot),before,'live progress must never be persisted as a reply or report');
  const standalone=renderToStaticMarkup(createElement(AITranscript,{snapshot:{...snapshot,messages:[user]},pilotWorkspace:state,assistantIdentity:{name:'Pilot',pilot:true},onSpecialist(){}}));
  assert.doesNotMatch(standalone,/data-embedded|<strong>Pilot<\/strong>|class="response-avatar"/);
- assert.match(standalone,/class="response-identity without-avatar"><span>准备并行核查/);
+ assert.match(standalone,/class="response-identity without-avatar"><span class="status-text status-text--active lake-unified-working-status">准备并行核查/);
 });
 
 test('queued, human confirmation, questions and external waits stay static; only current work moves',()=>{
