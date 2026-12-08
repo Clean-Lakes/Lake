@@ -15,7 +15,7 @@ import type {SubscribePilotWorkerEvents} from './PilotWorkspace';
 import {specialistElapsed} from './replyDurationState';
 import {ReplyIdentity,type AssistantIdentity} from './ReplyIdentity';
 import {ReplyFooter,ReplyProcessContext} from './ReplyFooter';
-import {buildResourceNicknameResolver,resolveResourceNicknamesText,splitResourceNicknameParts,type ResourceNicknameResolver} from './resourceDisplay';
+import {buildResourceNicknameResolver,resolveResourceNicknamesText,splitResourceNicknameParts,type ResourceNicknameLookup,type ResourceNicknameResolver} from './resourceDisplay';
 import {buildSpecialistDualSummary} from './specialistReportSummary';
 import {pilotWorkerFailure} from './superPilotActivity';
 import {SuperRoleAvatar} from './SuperRoleAvatar';
@@ -391,8 +391,8 @@ export function LakeUnifiedSpecialistReply({
  footerReportId,
  embeddedInLakeReply=false,
  assistantIdentity,
- resources=[],
- sessionMessages=[],
+ resources,
+ resourceNicknames,
  dispatchText,
  sessionId,
  connected=true,
@@ -413,7 +413,7 @@ export function LakeUnifiedSpecialistReply({
  embeddedInLakeReply?:boolean;
  assistantIdentity?:AssistantIdentity;
  resources?:readonly Resource[];
- sessionMessages?:readonly Message[];
+ resourceNicknames?:ResourceNicknameLookup;
  dispatchText?:string;
  sessionId:string;
  connected?:boolean;
@@ -440,12 +440,9 @@ export function LakeUnifiedSpecialistReply({
  const allowTaskFallback=distinctTaskCount>1;
 
  const targetResourceIds=useMemo(()=>rows.flatMap(r=>(r.worker.task.resources??[]).flatMap(res=>res.assetRef?[res.assetRef]:[])),[rows]);
- const resolver=useMemo(()=>buildResourceNicknameResolver({
-  resources,
-  messages:sessionMessages,
-  targetResourceIds,
-  dispatchText,
- }),[resources,sessionMessages,targetResourceIds,dispatchText]);
+ const resolver=useMemo(()=>resourceNicknames?.({targetResourceIds,dispatchText})
+  ??buildResourceNicknameResolver({resources,targetResourceIds,dispatchText}),
+  [resourceNicknames,resources,targetResourceIds,dispatchText]);
 
  const handleWorkerState=useCallback((workerId:string,next:ObservedWorkerState)=>{
   setLiveStates(prev=>{

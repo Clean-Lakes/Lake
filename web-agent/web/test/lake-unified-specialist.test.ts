@@ -10,7 +10,7 @@ import {LakeUnifiedSpecialistReply} from '../src/LakeUnifiedSpecialistReply';
 import {visibleConversationMarkup} from './conversationMarkup';
 import {PilotSpecialistConversation} from '../src/PilotSpecialistConversation';
 import type {PilotSpecialistRow} from '../src/pilotSpecialistReplies';
-import {buildResourceNicknameResolver,resolveResourceNicknamesText} from '../src/resourceDisplay';
+import {buildResourceNicknameResolver,prepareResourceNicknameResolver,resolveResourceNicknamesText} from '../src/resourceDisplay';
 import {
   buildUnifiedCitedReport,
   computeUnifiedLifecycleStage,
@@ -373,6 +373,38 @@ test('LakeUnifiedSpecialistReply renders all 4 stages into a single slot cleanly
   const convStyles = readFileSync(new URL('../src/conversationStyles.ts', import.meta.url), 'utf8');
   assert.match(convStyles, /cited-answer-clean\.css/);
   assert.match(convStyles, /lakeUnifiedSpecialist\.css/);
+});
+
+test('one conversation scan serves multiple replies with independent resource scopes', () => {
+  const primary: Resource = {
+    id: '37ba131d-99aa-4000-b000-112233445566',
+    projectId: 'proj-1',
+    kind: 'ssh',
+    name: '主机',
+    description: '',
+    status: 'available',
+  };
+  const secondary: Resource = {...primary, id: 'aaaa1111-0000-0000-0000-000000000000', name: '备机'};
+  let historyReads = 0;
+  const lookup = prepareResourceNicknameResolver([primary, secondary], [{
+    id: 'observed', sessionId: 'pilot-1', role: 'assistant', createdAt: at(1),
+    get text() {
+      historyReads += 1;
+      return 'observed-host（资源 37ba131d...）已检查。';
+    },
+  }]);
+  const first = lookup({targetResourceIds: [primary.id]});
+  const second = lookup({dispatchText: 'observed-host（备机）与 new-host（备机）已检查。'});
+  const third = lookup({});
+  assert.equal(historyReads, 1);
+  assert.equal(first.fallbackResource, primary);
+  assert.equal(second.fallbackResource, secondary);
+  assert.equal(resolveResourceNicknamesText('observed-host', first), '主机');
+  assert.equal(resolveResourceNicknamesText('observed-host', second), 'observed-host');
+  assert.equal(resolveResourceNicknamesText('new-host', second), '备机');
+  assert.equal(resolveResourceNicknamesText('new-host', third), 'new-host');
+  assert.equal(resolveResourceNicknamesText('observed-host', third), '主机');
+  assert.equal(third.pattern, first.pattern);
 });
 
 test('resourceDisplay maps raw hostnames and asset IDs to Lake resource nicknames cleanly and safely', () => {

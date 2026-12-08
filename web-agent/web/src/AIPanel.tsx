@@ -6,6 +6,7 @@ import {ReplyIdentity,type AssistantIdentity} from './ReplyIdentity';
 import type {SpecialistReplyAuthor,SuperTask,SuperWorkspace} from '../../shared/contracts';
 import {PilotSpecialistConversation} from './PilotSpecialistConversation';
 import {LakeUnifiedSpecialistReply} from './LakeUnifiedSpecialistReply';
+import {prepareResourceNicknameResolver,type ResourceNicknameLookup} from './resourceDisplay';
 import {pilotWorkerFailure} from './superPilotActivity';
 import type {SubscribePilotWorkerEvents} from './PilotWorkspace';
 import {PilotReportGroup} from './PilotReportGroup';
@@ -246,16 +247,19 @@ type TranscriptProps = {connected?:boolean;history?:{loadOlder?:()=>void;loading
 export function AITranscript(props: TranscriptProps) {
   const {snapshot} = props;
   const resources = useMemo(() => (snapshot.resources ?? []).filter(resource => !resource.projectId || resource.projectId === snapshot.session.projectId), [snapshot.resources, snapshot.session.projectId]);
+  const isPilotConversation=props.assistantIdentity?.pilot&&(!props.mode||props.mode==='conversation');
+  const resourceNicknames=useMemo(()=>isPilotConversation?prepareResourceNicknameResolver(resources,snapshot.messages):undefined,
+    [isPilotConversation,resources,snapshot.messages]);
   return <ObjectReferencesProvider key={snapshot.session.id} resources={resources} tasks={snapshot.ai?.agentRuns}>
     <ReplyExecutionSource.Provider value={{
       projectId:snapshot.session.projectId,connected:props.connected??!props.disabled,
       workspace:props.pilotWorkspace,workerSnapshots:props.workerSnapshots
     }}>
-      <PilotReportFoldScope><AITranscriptContent {...props}/></PilotReportFoldScope>
+      <PilotReportFoldScope><AITranscriptContent {...props} resourceNicknames={resourceNicknames}/></PilotReportFoldScope>
     </ReplyExecutionSource.Provider>
   </ObjectReferencesProvider>;
 }
-function AITranscriptContent({ history,proseInChannel=false,pilotWorkspace,pilotTaskDirectory,subscribeWorkerEvents,workerSnapshots,presentedPilotReports,onPilotReportsPresented,superTask,onSpecialist,assistantIdentity,onOpenMemory,snapshot, renderAction, onInspect, onFollowLatest, onStopTurn, stopping = false, disabled = false, connected = !disabled, pilotConnected = connected, mode = "conversation", refresh, onOpenPlans }: TranscriptProps) {
+function AITranscriptContent({ history,proseInChannel=false,pilotWorkspace,pilotTaskDirectory,subscribeWorkerEvents,workerSnapshots,presentedPilotReports,onPilotReportsPresented,superTask,onSpecialist,assistantIdentity,onOpenMemory,snapshot, renderAction, onInspect, onFollowLatest, onStopTurn, stopping = false, disabled = false, connected = !disabled, pilotConnected = connected, mode = "conversation", refresh, onOpenPlans,resourceNicknames }: TranscriptProps&{resourceNicknames?:ResourceNicknameLookup}) {
   const {rows:dispatchRows,arriving:arrivingSpecialists,onObservedTurn}=usePilotSpecialistRows(
     mode==='conversation'&&assistantIdentity?.pilot?pilotWorkspace:undefined,snapshot.session.id,snapshot.messages,connected&&pilotConnected);
   const dispatchesBySource=new Map<string,PilotSpecialistParticipant[]>();
@@ -556,7 +560,6 @@ function AITranscriptContent({ history,proseInChannel=false,pilotWorkspace,pilot
       const unifiedLiveTurn=mode==='conversation'&&assistantIdentity?.pilot&&turnDispatchRows.length>=2;
       const unifiedSavedTurn=mode==='conversation'&&assistantIdentity?.pilot&&!unifiedLiveTurn&&savedReports.length>=2&&!singleSpecialist;
       const unifiedTurn=unifiedLiveTurn||unifiedSavedTurn;
-      const projectResources=(snapshot.resources??[]).filter(resource=>!resource.projectId||resource.projectId===snapshot.session.projectId);
       const replyGroups=visibleGroups.filter(group=>!dialogueGroups.has(group)&&!groupedReports.includes(group)&&!taskSummaryIds.has(group.entries[0]!.id));
       const finalEntry=replyGroups.flatMap(group=>group.entries).filter(isAssistantProse).at(-1);
       const dispatchText=finalEntry?.message?.text??finalEntry?.card?.content;
@@ -565,13 +568,13 @@ function AITranscriptContent({ history,proseInChannel=false,pilotWorkspace,pilot
       const specialistReplies=unifiedLiveTurn
         ?<LakeUnifiedSpecialistReply rows={turnDispatchRows} savedReports={savedReports} jointSummaryText={jointConclusionText} jointSummarizing={jointSummarizing}
             conclusionEntryId={jointConclusionSlot?.final?.id} footerReportId={footerReport?.id}
-            embeddedInLakeReply={hasLakeReplyBody} assistantIdentity={assistantIdentity} resources={projectResources} sessionMessages={snapshot.messages} dispatchText={dispatchText}
+            embeddedInLakeReply={hasLakeReplyBody} assistantIdentity={assistantIdentity} resourceNicknames={resourceNicknames} dispatchText={dispatchText}
             sessionId={snapshot.session.id} connected={pilotConnected&&connected} subscribeWorkerEvents={subscribeWorkerEvents} workerSnapshots={workerSnapshots}
             onObservedTurn={onObservedTurn} onReportPresented={onPilotReportsPresented?onReportPresented:undefined} onSpecialist={onSpecialist} onInspectProcess={onInspect} taskLabels={taskLabels}/>
         :unifiedSavedTurn
           ?<LakeUnifiedSpecialistReply rows={[]} savedReports={savedReports} jointSummaryText={jointConclusionText} jointSummarizing={jointSummarizing}
               conclusionEntryId={jointConclusionSlot?.final?.id} footerReportId={footerReport?.id}
-              embeddedInLakeReply={hasLakeReplyBody} assistantIdentity={assistantIdentity} resources={projectResources} sessionMessages={snapshot.messages} dispatchText={dispatchText}
+              embeddedInLakeReply={hasLakeReplyBody} assistantIdentity={assistantIdentity} resourceNicknames={resourceNicknames} dispatchText={dispatchText}
               sessionId={snapshot.session.id} connected={pilotConnected&&connected}
               onSpecialist={onSpecialist} onInspectProcess={onInspect} taskLabels={taskLabels}/>
           :(turnDispatchRows.length>0||savedReports.length>0)&&

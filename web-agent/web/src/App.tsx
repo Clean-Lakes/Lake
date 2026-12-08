@@ -661,6 +661,7 @@ function AppContent() {
     let requestedReplyRoot:string|undefined;
     let pilotRoutingCursor=0;
     let terminalRefreshTimer: ReturnType<typeof setTimeout> | null = null;
+    let streamGraceTimer: ReturnType<typeof setTimeout> | undefined;
     let pollTimer: ReturnType<typeof setInterval> | null = null;
     const requests = new AbortController();
     const fetchSnapshot = () => api.snapshot(sessionId, AbortSignal.any([requests.signal, AbortSignal.timeout(12000)]));
@@ -761,9 +762,15 @@ function AppContent() {
         }, delay);
       } catch { /* Keep the current snapshot if an unrelated SSE frame arrives. */ }
     };
-    const stopPolling = () => { if (pollTimer) clearInterval(pollTimer); pollTimer = null; };
+    const stopPolling = () => {
+      clearTimeout(streamGraceTimer);
+      streamGraceTimer = undefined;
+      if (pollTimer) clearInterval(pollTimer);
+      pollTimer = null;
+    };
     const startPolling = () => {
       if (disposed || document.hidden || pollTimer) return;
+      stopPolling();
       queuedRevision = true;
       void refresh();
       pollTimer = setInterval(() => { queuedRevision = true; void refresh(); }, 2000);
@@ -815,8 +822,11 @@ function AppContent() {
         streamCursor.current = first.cursor;
         setCatalog(current => current ? { ...current, sessions: current.sessions.map(session => session.id === first.session.id ? first.session : session) } : current);
         ready = true;
-        startPolling();
-        connectStream();
+        if (!document.hidden) {
+          // Let the stream catch up from the fresh snapshot before polling again.
+          streamGraceTimer = setTimeout(startPolling, 2000);
+          connectStream();
+        }
       } catch (error) {
         if (disposed) return;
         setStreamState("disconnected");
