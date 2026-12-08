@@ -5,6 +5,7 @@ import {currentSpecialistStep,specialistReplyPhaseForTurn,specialistStepsForTurn
 import {AssistantMarkdown} from './AssistantMarkdown';
 import {BlurCrossfade} from './components/ui/blur-crossfade';
 import {CitedAnswer,type CitedAnswerLabels} from './components/ui/cited-answer-clean';
+import {revealConversationPreview} from './followScroll';
 import {Glyph,ResourceIcon} from './Icons';
 import {InlineExecutionRecords} from './InlineExecutionRecords';
 import {LakeAgentTrail} from './LakeAgentTrail';
@@ -431,6 +432,9 @@ export function LakeUnifiedSpecialistReply({
  const processId=useId();
  const glideBoxRef=useRef<HTMLDivElement>(null);
  const glideInnerRef=useRef<HTMLDivElement>(null);
+ const reportPreviewRef=useRef<HTMLDivElement>(null);
+ const cancelPreviewReveal=useRef<(()=>void)|undefined>(undefined);
+ useEffect(()=>()=>cancelPreviewReveal.current?.(),[]);
  useSmoothHeightGlide(glideBoxRef,glideInnerRef);
 
  const [liveStates,setLiveStates]=useState<ReadonlyMap<string,ObservedWorkerState>>(()=>new Map());
@@ -780,7 +784,15 @@ export function LakeUnifiedSpecialistReply({
           frameless
           hideHead
           animate={false}
-          onPreviewChange={id=>{if(id)onInspectProcess?.();}}
+          previewRef={reportPreviewRef}
+          onPreviewChange={id=>{
+           cancelPreviewReveal.current?.();
+           cancelPreviewReveal.current=undefined;
+           if(!id)return;
+           onInspectProcess?.();
+           const panel=reportPreviewRef.current;
+           if(panel)cancelPreviewReveal.current=revealConversationPreview(panel);
+          }}
           className="lake-cited-answer"
           segments={hasJointConclusion?citedModel.conciseSegments:[]}
           body={hasJointConclusion&&<AssistantMarkdown className="lake-unified-markdown" arrive={shouldAnimateReveal}>{citedModel.markdown}</AssistantMarkdown>}
