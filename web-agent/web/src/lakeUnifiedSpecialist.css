@@ -1,5 +1,9 @@
 /* Lake Unified Multi-Specialist Reply: Scheme 1 (Single Lake Header + 600px Hairline Card + Smooth Auto-Height + Resource Nicknames) */
 
+.lake-unified-specialist-reply {
+  --lake-report-meta-ink: color-mix(in srgb, var(--text-muted) 55%, var(--foreground));
+}
+
 .ui-cac.lake-cited-answer {
   --ui-cac-card: var(--surface);
   --ui-cac-ink: var(--foreground);
@@ -85,6 +89,7 @@
 .ui-cac.lake-cited-answer .ui-cac__chips { margin-top: 0; gap: 6px; flex: 0 1 auto; }
 .ui-cac.lake-cited-answer .ui-cac__chips-trailing { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; }
 .ui-cac.lake-cited-answer :is(.ui-cac__chip,.ui-cac__more) {
+  --ui-cac-text: var(--lake-report-meta-ink);
   height: 26px;
   padding-inline: 6px 8px;
   background: color-mix(in srgb, var(--foreground) 3%, transparent);
@@ -92,10 +97,14 @@
   border-radius: var(--radius-settings-control);
   corner-shape: var(--corner-window);
   font-size: var(--font-size-process);
-  font-weight: var(--font-weight-normal);
+  font-weight: var(--font-weight-medium);
 }
 .ui-cac.lake-cited-answer .ui-cac__glyph { background: transparent; }
-.ui-cac.lake-cited-answer .ui-cac__chip-num { font-size: var(--font-size-toolbar); color: var(--ui-cac-muted); }
+.ui-cac.lake-cited-answer .ui-cac__chip-num {
+  font-size: var(--font-size-toolbar);
+  font-weight: inherit;
+  color: inherit;
+}
 
 .ui-cac.lake-cited-answer[data-frameless] .ui-cac__body { padding-bottom: 0; }
 /* Keep the citation and copy announcements available to assistive technology. */
@@ -448,7 +457,12 @@
 }
 
 .lake-unified-timing-head .reply-duration {
+  --reply-meta-ink: var(--lake-report-meta-ink);
   margin: 0;
+}
+
+.lake-unified-timing-head .turn-status-elapsed {
+  font-weight: var(--font-weight-medium);
 }
 
 .lake-unified-markdown {
