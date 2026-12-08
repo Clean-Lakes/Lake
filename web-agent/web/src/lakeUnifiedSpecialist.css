@@ -348,6 +348,11 @@
   color: var(--danger);
 }
 
+.lake-unified-mark:is([data-state="incomplete"],[data-state="reported"]) {
+  background: var(--surface-subtle);
+  color: var(--text-muted);
+}
+
 .lake-unified-mark__track {
   fill: none;
   stroke: var(--info-soft);

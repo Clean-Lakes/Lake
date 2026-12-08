@@ -1,4 +1,4 @@
-import type {AICard, Message, SpecialistReplyAuthor} from '../../shared/contracts';
+import type {AICard, Message, SpecialistReplyAuthor, SuperTask} from '../../shared/contracts';
 import type {CodexActivityItem} from '../../shared/codex-activity';
 import type {SpecialistSteps} from '../../shared/specialist-steps';
 import {specialistReportMarkdown} from './assistantProse';
@@ -31,7 +31,7 @@ export type UnifiedLiveSpecialistInput = {
   avatarId?: string;
   execution?: SpecialistReplyAuthor['execution'];
   taskTitle: string;
-  status: 'thinking' | 'running' | 'waiting' | 'done' | 'failed';
+  status: 'thinking' | 'running' | 'waiting' | 'done' | 'reported' | 'incomplete' | 'failed';
   statusLabel: string;
   doneSteps: number;
   totalSteps: number;
@@ -48,6 +48,27 @@ export type UnifiedLiveSpecialistInput = {
 };
 
 export type UnifiedLifecycleStage = 'thinking' | 'executing' | 'synthesizing' | 'settled';
+export type JointSummaryProgress = 'awaiting' | 'summarizing';
+
+const pausedReportNotice = /^这次检查还没完成[，,]?\s*已暂停[。.]?$/u;
+
+/** Report delivery and completion of the assigned work are independent. */
+export function unifiedSpecialistOutcome(
+  task: Pick<SuperTask,'state'|'reportedOutcome'> | undefined,
+  report: Pick<Message,'text'> | undefined,
+  failure?: string,
+): Pick<UnifiedLiveSpecialistInput,'status'|'statusLabel'> | undefined {
+  if (failure || task?.state === 'failed') return {status:'failed', statusLabel:failure || '执行未完成'};
+  if (task?.state === 'cancelled') return {status:'incomplete', statusLabel:'已停止'};
+  const lead = report?.text.trim().split(/\r?\n\s*\r?\n/, 1)[0];
+  if (task?.state === 'paused' || (lead && pausedReportNotice.test(lead))) {
+    return {status:'incomplete', statusLabel:'已暂停'};
+  }
+  if (task?.state === 'blocked') return {status:'incomplete', statusLabel:'暂无法继续'};
+  if (task?.reportedOutcome === 'partial') return {status:'incomplete', statusLabel:'部分完成'};
+  if (task?.state === 'completed') return {status:'done', statusLabel:'已完成'};
+  if (report) return {status:'reported', statusLabel:'报告已收到'};
+}
 
 export type UnifiedLiveFinding = {
   id: string;
@@ -143,7 +164,7 @@ function formatConciseTakeaway(concise: string, stripConclusionPrefix = false): 
     .map((b) => b.trim())
     .filter(Boolean);
   if (!blocks.length) return {paused: false, text: ''};
-  const paused = /^这次检查还没完成[，,]?\s*已暂停[。.]?$/u.test(blocks[0]!) && blocks.length > 1;
+  const paused = pausedReportNotice.test(blocks[0]!) && blocks.length > 1;
   const rest = paused ? blocks.slice(1) : blocks;
   const nonTable = stripConclusionPrefix ? rest.filter((b) => !b.startsWith('|')) : rest;
   const selected = nonTable.length ? nonTable : rest;
@@ -159,7 +180,7 @@ function stripPausedLead(markdown: string): string {
     .split(/\n{2,}/)
     .map((b) => b.trim())
     .filter(Boolean);
-  if (blocks.length >= 2 && /^这次检查还没完成[，,]?\s*已暂停[。.]?$/u.test(blocks[0]!)) {
+  if (blocks.length >= 2 && pausedReportNotice.test(blocks[0]!)) {
     return blocks.slice(1).join('\n\n').trim();
   }
   return markdown.trim();
@@ -397,17 +418,19 @@ export function deriveLiveSpecialistFinding(input: UnifiedLiveSpecialistInput): 
 /** Determines the shared 4-stage lifecycle phase for a unified multi-specialist turn. */
 export function computeUnifiedLifecycleStage(
   items: readonly UnifiedLiveSpecialistInput[],
-  options?: {hasJointConclusion?: boolean; jointSummarizing?: boolean},
+  options?: {hasJointConclusion?: boolean; jointSummaryProgress?: JointSummaryProgress},
 ): UnifiedLifecycleStage {
+  if (options?.hasJointConclusion) return 'settled';
   if (!items.length) return 'thinking';
+  if (options?.jointSummaryProgress === 'summarizing') return 'synthesizing';
   const allSettled = items.every((item) => item.settled || item.status === 'failed');
-  if (allSettled && !options?.jointSummarizing) {
-    return 'settled';
+  if (allSettled) {
+    return options?.jointSummaryProgress === 'awaiting' ? 'synthesizing' : 'settled';
   }
   const allReadyToSynthesize = items.every(
-    (item) => item.settled || item.concluding || (item.status === 'done'),
+    (item) => item.settled || item.concluding || item.status === 'done' || item.status === 'failed',
   );
-  if (options?.jointSummarizing || allReadyToSynthesize) {
+  if (allReadyToSynthesize) {
     return 'synthesizing';
   }
   const hasAnyExecutionSignal = items.some(

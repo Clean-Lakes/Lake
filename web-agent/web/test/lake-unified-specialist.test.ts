@@ -3,7 +3,7 @@ import {readFileSync} from 'node:fs';
 import test from 'node:test';
 import {createElement} from 'react';
 import {renderToStaticMarkup} from 'react-dom/server';
-import type {Message,Resource,SessionSnapshot,SuperWorker} from '../../shared/contracts';
+import type {Message,Resource,SessionSnapshot,SpecialistConversation,SuperWorker} from '../../shared/contracts';
 import {AITranscript} from '../src/AIPanel';
 import {CitedAnswer} from '../src/components/ui/cited-answer-clean';
 import {LakeUnifiedSpecialistReply} from '../src/LakeUnifiedSpecialistReply';
@@ -287,6 +287,7 @@ test('LakeUnifiedSpecialistReply renders all 4 stages into a single slot cleanly
         {...makeRow('ops', '服务器运维排查专员', 'thinking', 'completed'), finalReport: rOps},
         {...makeRow('db', '数据库专员', 'thinking', 'completed'), finalReport: rDb},
       ],
+      jointSummaryText: 'Lake 汇总：目前无内存压力，数据库存在锁等待。',
       sessionId: 'pilot-1',
       connected: true,
     }),
@@ -297,9 +298,8 @@ test('LakeUnifiedSpecialistReply renders all 4 stages into a single slot cleanly
   assert.match(stage4Html, /用时 10 秒/);
   assert.match(stage4Html, /class="ai-markdown assistant-prose lake-unified-markdown"/);
   assert.ok(stage4Html.indexOf('用时 10 秒') < stage4Html.indexOf('lake-unified-markdown'));
-  assert.match(stage4Html, /<h3>核查结果<\/h3>/);
-  assert.match(stage4Html, /<h4>1\. 服务器运维排查专员<\/h4>/);
-  assert.match(stage4Html, /<table>/);
+  assert.match(stage4Html, /Lake 汇总：目前无内存压力，数据库存在锁等待。/);
+  assert.doesNotMatch(stage4Html, /<h3>核查结果<\/h3>|补充联合索引。|<table>/);
   assert.match(stage4Html, /class="ui-cac lake-cited-answer"/);
   assert.match(stage4Html, /data-frameless=""/);
   assert.match(stage4Html, /class="ui-cac__chips-row"/);
@@ -696,7 +696,7 @@ test('unified model merges multi-specialist concise findings into one answer and
   assert.match(pausedMainView, /class="lake-unified-timing-head"[\s\S]*用时 10 秒/);
   const timingDisclosure = pausedMainView.match(/<button[^>]*class="(?:turn-duration-disclosure|user-message-dispatch)"[^>]*aria-controls="([^"]+)"/);
   assert.ok(timingDisclosure?.[1] && pausedHtml.includes(`id="${timingDisclosure[1]}" class="turn-execution-details"`));
-  assert.match(pausedMainView.replace(/<[^>]*>/g, ''), /主机无内存压力。[\s\S]*无新增 OOM。/);
+  assert.doesNotMatch(pausedMainView, /主机无内存压力。|无新增 OOM。/);
   assert.ok(pausedHtml.includes('已安排两位专员再做一轮只读复测。'));
 
   // Non-group workspace turn puts clickable disclosure directly on the opening timing header
@@ -775,8 +775,8 @@ test('unified model merges multi-specialist concise findings into one answer and
   const mainView = visibleConversationMarkup(transcriptHtml);
   assert.doesNotMatch(mainView, /已安排两位专员再做一轮只读复测。/);
   assert.doesNotMatch(mainView, /用时 30 秒/);
-  assert.match(mainView.replace(/<[^>]*>/g, ''), /主机无内存压力。/);
-  assert.match(mainView.replace(/<[^>]*>/g, ''), /无新增 OOM。/);
+  assert.doesNotMatch(mainView, /主机无内存压力。|无新增 OOM。/);
+  assert.match(mainView, /class="ui-cac__chips-row"/);
   assert.ok(transcriptHtml.includes('已安排两位专员再做一轮只读复测。'));
 
   // Check CSS animations, Antigravity Markdown typography, top timing header, and clean flush preview step styling
@@ -791,4 +791,73 @@ test('unified model merges multi-specialist concise findings into one answer and
   assert.match(tsxSrc, /data-animating=\{animating\?'true':undefined\}/);
   assert.match(tsxSrc, /lake-unified-fold\[data-animating="true"\]/);
   assert.doesNotMatch(tsxSrc, /lake-unified-archive|部分已暂停|SpecialistSummarySwitch/);
+});
+
+test('parallel report delivery keeps the progress slot until the saved Lake conclusion and numbers the same sources after reopening', () => {
+  const rows = [
+    makeRow('ops', '服务器运维专员', 'tool', 'paused'),
+    makeRow('linux', 'Linux 专家', 'tool', 'paused'),
+  ];
+  const participants = rows.map(({worker})=>({
+    workerId:worker.id,roleId:worker.roleId,roleName:worker.roleName,sessionId:worker.sessionId,
+    state:'paused' as const,contributed:false,
+  }));
+  const reports:Message[] = rows.map(({author,worker},index)=>({
+    id:`report-${worker.id}`,sessionId:'pilot-1',role:'assistant',replyToMessageId:'u-1',
+    text:`这次检查还没完成，已暂停。\n\n专员原文 ${index+1}`,createdAt:at(10-index),
+    author:{...author,taskId:'shared-task',rootTurnId:worker.task.originRootTurnId},
+    ...(index===1&&{specialistSteps:{
+      taskId:worker.task.executionGoalId!,rootTurnId:worker.task.originRootTurnId,source:'checklist',
+      steps:Array.from({length:4},(_,step)=>({id:`step-${step}`,title:`采样 ${step+1}`,status:'completed'})),
+    }}),
+  }));
+  const workers=rows.map(({worker},index)=>({
+    ...worker,task:{...worker.task,taskId:'shared-task',
+      collaboration:{state:'paused' as const,acceptanceState:'not_evaluated' as const,participants}},
+    pilotReport:{messageId:reports[index]!.id,executionSettled:true},
+  }));
+  const user:Message={id:'u-1',sessionId:'pilot-1',role:'user',createdAt:at(0),text:'再试试多人'};
+  const ack:Message={id:'ack',sessionId:'pilot-1',role:'assistant',createdAt:at(2),replyToMessageId:user.id,text:'已派发两位专员。'};
+  const round:SpecialistConversation={
+    id:'joint-round',kind:'task-summary',state:'queued',projectId:'proj-1',sessionId:'pilot-1',
+    sourceMessageId:user.id,title:'并行复测',createdAt:at(11),deadlineAt:at(120),members:[],
+    summary:{id:'summary',taskId:'shared-task'},summaryRequested:true,
+  };
+  const summary:Message={
+    ...ack,id:'summary',createdAt:at(20),text:'Lake 汇总：两路采样均无新增 OOM。',
+    jointReport:{taskId:'shared-task',reportId:'joint-report',kind:'summary'},
+  };
+  const render=(messages:Message[],visibleWorkers:SuperWorker[],rounds:SpecialistConversation[]=[])=>visibleConversationMarkup(
+    renderToStaticMarkup(createElement(AITranscript,{
+      snapshot:{session:{id:'pilot-1',projectId:'proj-1',workspaceRole:'group'},messages,resources:[],actions:[]},
+      assistantIdentity:{name:'Lake',pilot:true},
+      pilotWorkspace:{active:true,project:{projectId:'proj-1',routerSessionId:'pilot-1',version:1},workers:visibleWorkers,conversations:rounds},
+    })),
+  );
+  const messages=[user,ack,...reports];
+  const beforeRound=render(messages,workers);
+  assert.match(beforeRound,/data-unified-stage="synthesizing"/);
+  assert.match(beforeRound,/已派发两位专员。/);
+  assert.match(beforeRound,/2\/2 份报告/);
+  assert.equal([...beforeRound.matchAll(/class="lake-unified-specialist-row"[^>]*data-state="incomplete"/g)].length,2);
+  assert.doesNotMatch(beforeRound,/5\/4|专员原文|核查完成|已完成/);
+
+  const duringReconnect=render(messages,[],[round]);
+  assert.match(duringReconnect,/data-unified-stage="synthesizing"/);
+  assert.doesNotMatch(duringReconnect,/专员原文/);
+  const summarizing={...round,state:'summarizing' as const,summary:{...round.summary!,preview:{seq:1,text:'未保存的汇总片段'}}};
+  assert.doesNotMatch(render(messages,workers,[summarizing]),/未保存的汇总片段/);
+  const completedRound={...round,state:'completed' as const,summaryMessageId:summary.id};
+  assert.match(render(messages,workers,[completedRound]),/data-unified-stage="synthesizing"/);
+
+  const settledLive=render([...messages,summary],workers,[summarizing]);
+  const reopened=render([user,ack,reports[1]!,reports[0]!,summary],[]);
+  const chipNames=(html:string)=>[...html.matchAll(/class="ui-cac__chip"[^>]*aria-label="([^"]+)"/g)].map(match=>match[1]);
+  assert.equal(chipNames(settledLive).length,2);
+  assert.deepEqual(chipNames(settledLive),chipNames(reopened));
+  for(const html of [settledLive,reopened]){
+    assert.match(html,/data-unified-stage="settled"/);
+    assert.match(html,/Lake 汇总：两路采样均无新增 OOM。/);
+    assert.doesNotMatch(html,/专员原文|未保存的汇总片段|class="lake-concise-pending"/);
+  }
 });
