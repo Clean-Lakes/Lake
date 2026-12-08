@@ -19,7 +19,12 @@ export type TranscriptEntry = {
   sre?:ReturnType<typeof sreEntries>[number]&{thread?:SRETranscriptEntry[]};
 };
 export function replySourceMessageId(snapshot:SessionSnapshot){
- return snapshot.ai?.sourceMessageIds?.[0]??snapshot.messages.findLast(message=>message.role==='user')?.id;
+ const source=snapshot.ai?.sourceMessageIds?.[0];
+ if(source!=null)return source;
+ for(let index=snapshot.messages.length-1;index>=0;index--){
+  const message=snapshot.messages[index];
+  if(message?.role==='user')return message.id;
+ }
 }
 function entrySource(entry:TranscriptEntry){
  const source=(entry.card?.data as {source_message_id?:unknown}|undefined)?.source_message_id;
