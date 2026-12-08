@@ -462,7 +462,7 @@
 }
 
 .lake-unified-timing-head .turn-status-elapsed {
-  font-weight: var(--font-weight-medium);
+  font-weight: var(--font-weight-semibold);
 }
 
 .lake-unified-markdown {
