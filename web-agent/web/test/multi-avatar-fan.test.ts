@@ -30,19 +30,18 @@ test('ChatGroupAvatars wraps each member in a micro-backed chip and renders +N o
   assert.doesNotMatch(soloHtml, /data-multiple/);
 });
 
-test('sidebar group avatars keep the text column fixed while the task list retains its fan animation', () => {
+test('sidebar group avatars stay still on hover and focus while the task list retains its fan animation', () => {
   const chatGroupCss = readSrc('chatGroup.css');
   const taskListCss = readSrc('specialistTaskList.css');
 
-  assert.match(chatGroupCss, /transition:transform 100ms ease-out/);
-  assert.doesNotMatch(chatGroupCss, /transition:[^;]*margin-inline-start/);
+  assert.doesNotMatch(chatGroupCss, /\.chat-group-avatar-overflow\s*\{[^}]*(transition|transform):/);
+  assert.doesNotMatch(chatGroupCss, /\.chat-group-nav-row:is\(:hover,:focus-visible\)/);
   assert.match(chatGroupCss, /margin-inline-start:-7px/);
   assert.doesNotMatch(chatGroupCss, /margin-inline-start:3px/);
   assert.match(taskListCss, /--avatar-fan-spring:\s*linear\(0,\.0794,\.2486/);
   assert.match(taskListCss, /600ms var\(--avatar-fan-spring\)/);
-  for (const css of [chatGroupCss, taskListCss]) {
-    assert.match(css, /box-shadow:0 0 0 1\.5px var\(--(?:sidebar|background)\)/);
-    assert.match(css, /:is\(:hover,:focus-visible\)/);
-    assert.match(css, /@media\s*\(prefers-reduced-motion:\s*reduce\)/);
-  }
+  assert.match(chatGroupCss, /box-shadow:0 0 0 1\.5px var\(--sidebar\)/);
+  assert.match(taskListCss, /box-shadow:0 0 0 1\.5px var\(--background\)/);
+  assert.match(taskListCss, /:is\(:hover,:focus-visible\)/);
+  assert.match(taskListCss, /@media\s*\(prefers-reduced-motion:\s*reduce\)/);
 });

@@ -135,7 +135,6 @@
   border-radius:999px;
   background:var(--surface);
   box-shadow:0 0 0 1.5px var(--sidebar), inset 0 0 0 1px var(--chat-group-avatar-ring,color-mix(in srgb,var(--border) 82%,transparent));
-  transition:transform 100ms ease-out, box-shadow 180ms ease;
 }
 .chat-group-avatar-chip { width:22px; }
 .chat-group-avatar-chip[data-activity="running"] {
@@ -160,14 +159,6 @@
   inline-size:auto;
   min-inline-size:var(--sidebar-icon-column);
   justify-content:flex-start;
-}
-.chat-group-nav-row:is(:hover,:focus-visible) .chat-group-avatars[data-multiple] > :is(.chat-group-avatar-chip,.chat-group-avatar-overflow) {
-  transform:translateY(-1px);
-}
-@media (prefers-reduced-motion:reduce) {
-  .chat-group-avatar-chip,
-  .chat-group-avatar-overflow { transition:none; }
-  .chat-group-nav-row:is(:hover,:focus-visible) .chat-group-avatars[data-multiple] > :is(.chat-group-avatar-chip,.chat-group-avatar-overflow) { transform:none; }
 }
 .modal.chat-group-create-dialog,
 .modal.chat-group-edit-dialog {

@@ -20,6 +20,7 @@ type ConversationHeaderProps = {
   tone?: string;
   stage?: string;
   sessionId?: string;
+  chatGroup?: boolean;
   state?: ComponentProps<typeof PilotHeaderState>;
   roster?: Omit<ComponentProps<typeof PilotActiveSpecialists>, 'popover'>;
   controls?: WorkbenchIslandHeaderControls;
@@ -27,12 +28,12 @@ type ConversationHeaderProps = {
 
 export function ConversationHeader({
   title, titleHint=title, avatar, identityDetail, projectCrumb, navigation, activity, glass, tone, stage,
-  sessionId, state, roster, controls,
+  sessionId, chatGroup, state, roster, controls,
 }: ConversationHeaderProps) {
   const showRoster=roster?.visible!==false&&!!roster?.participants.length;
   const hasPilot=!!(state?.model||state?.mode);
   return <header className={`workspace-header${hasPilot?' has-pilot-island':''}${state?.mode&&!state.model?' has-pilot-mode':''}`}
-    data-pilot-island-tone={tone} data-lake-island-stage={stage} inert={controls?.expanded}>
+    data-pilot-island-tone={tone} data-lake-island-stage={stage} data-chat-group={chatGroup||undefined} inert={controls?.expanded}>
     {glass&&<span className="workspace-header-glass" aria-hidden="true"/>}
     {activity}
     {navigation}

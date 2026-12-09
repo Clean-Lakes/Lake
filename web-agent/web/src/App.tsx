@@ -2206,7 +2206,7 @@ function AppContent() {
       <button type="button" className="crumb-project grafana-project-crumb" title="返回工作台"
         onClick={()=>navigate({sessionId,resourceId:null})}>{projectList.find(project=>project.id===selectedResource.projectId)?.name??"项目"}</button>
     </div></header>
-    :<ConversationHeader controls={controls} sessionId={sessionId??undefined} tone={pilotTone} stage={activeCompactStage} navigation={mobileNavigation}
+    :<ConversationHeader controls={controls} sessionId={sessionId??undefined} chatGroup={isChatGroup} tone={pilotTone} stage={activeCompactStage} navigation={mobileNavigation}
       glass={sessionHeader&&!detachedConversation} activity={!detachedConversation&&headerSweep}
       title={superHeaderIdentity&&!selectedSuperPilot?selectedRoleName:headerTitle} titleHint={headerTitle}
       projectCrumb={!sessionHeader&&<><Glyph name="panel" size={17}/><span className="crumb-project">{projectList.find(project=>project.id===(selectedResource?.projectId??selectedSession?.projectId))?.name??"项目"}</span><span className="crumb-slash">/</span></>}
