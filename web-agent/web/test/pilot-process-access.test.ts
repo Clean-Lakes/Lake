@@ -103,7 +103,7 @@ test('only the accepted group message shows pending thinking until real output t
  const following={...user,id:'next',text:'群聊样例',createdAt:'2026-11-16T00:00:01Z'};
  snapshot.messages.push(following);
  snapshot.groupRoutingMessageIds=[following.id];
- const render=(props:{connected?:boolean;stopping?:boolean}={})=>renderToStaticMarkup(createElement(AITranscript,{
+ const render=(props:{connected?:boolean;stopping?:boolean;pilotWorkspace?:SuperWorkspace}={})=>renderToStaticMarkup(createElement(AITranscript,{
   ...props,snapshot,assistantIdentity:{name:'Lake',pilot:true},
  }));
  const count=(html:string)=>(html.match(/class="ui-thinkc group-dispatch-thinking"/g)??[]).length;
@@ -136,7 +136,29 @@ test('only the accepted group message shows pending thinking until real output t
    workerId:'worker',sessionId:'worker-session',taskId:'task',roleId:'role',roleName:'检查专员',channelSessionId:'channel',
    instruction:'检查样例',action:'create'},
  });
- assert.equal(count(render()),0,'the dispatch receipt wins before the worker roster catches up');
+ const dispatched=render();
+ assert.equal(count(dispatched),1);
+ assert.match(dispatched,/group-dispatch-thinking" data-still="true".*role="status".*已派单/s);
+ assert.doesNotMatch(dispatched,/data-text="正在思考"/);
+ assert.equal(count(render({stopping:true})),0);
+
+ snapshot.groupRoutingMessageIds=[];
+ snapshot.ai!.status='completed';
+ snapshot.replyTimings[0]={...snapshot.replyTimings[0]!,status:'completed',finishedAt:following.createdAt};
+ snapshot.pilotWorkPending=true;
+ assert.match(render(),/data-text="已派单"/,'the handoff stays present if the coordinator settles before the specialist roster arrives');
+ snapshot.pilotWorkPending=undefined;
+ assert.equal(count(render()),0,'restored history does not replay the handoff');
+
+ const worker:SuperWorkspace['workers'][number]={id:'worker',roleId:'role',roleName:'检查专员',sessionId:'worker-session',assignmentState:'active',
+  task:{taskId:'task',sessionId:'worker-session',projectId:'project',title:'样例检查',state:'running',acceptanceState:'not_evaluated',revision:1,originRootTurnId:'task-origin',deadlineAt:at},
+  activity:{phase:'thinking',label:'正在分析',updatedAt:following.createdAt,sourceSessionId:'pilot',sourceMessageId:following.id},
+ };
+ snapshot.pilotWorkPending=true;
+ const withProgress=render({pilotWorkspace:{...workspace,conversations:[],workers:[worker]}});
+ assert.match(withProgress,/data-worker-id="worker"/);
+ assert.equal(count(withProgress),0);
+ assert.doesNotMatch(withProgress,/class="[^"]*group-dispatch-handoff/,'already available progress mounts without an entrance');
 });
 
 test('the current Pilot turn keeps a compact live status and preserves task-specific disclosures',t=>{
