@@ -52,6 +52,11 @@
  background:transparent;
  transition:color var(--pilot-roster-duration) ease;
 }
+.workspace-header[data-chat-group] > .workspace-header-glass::after,
+.island-conversation:has(> .workspace-header[data-chat-group]) > .workspace-header-glass::after,
+.workspace-header[data-chat-group] .header-normal-state .session-state-badge {
+ transition:none;
+}
 
 .workspace-header div.breadcrumbs:has(> .pilot-active-specialists-slot) { column-gap:0; }
 .workspace-header .breadcrumbs.has-pilot-participants > strong { flex:none; width:auto; }

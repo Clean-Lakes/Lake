@@ -432,6 +432,7 @@ test('island and avatar stylesheets omit halo and route-trace clutter and keep s
   assert.match(pilotCss, /\.pilot-specialist-presence-dot/);
   assert.match(pilotCss, /animation:\s*pilot-member-arrival\s+200ms[^;]*backwards/);
   assert.match(pilotCss, /\.workspace-header\[data-chat-group\] \.pilot-active-specialist-avatar\s*\{\s*animation:none/);
+  assert.match(pilotCss, /\.island-conversation:has\(> \.workspace-header\[data-chat-group\]\) > \.workspace-header-glass::after,[^{}]*\{\s*transition:none/);
   assert.doesNotMatch(pilotCss, /@keyframes pilot-member-arrival\s*\{[^}]*to\s*\{/);
   assert.doesNotMatch(pilotCss, /data-active="true"\]\s*\{[^}]*scale\(1\.06\)/);
   assert.match(pilotCss, /@media\(prefers-reduced-motion:reduce\)/);
