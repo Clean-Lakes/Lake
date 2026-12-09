@@ -88,7 +88,7 @@ import {JumpServerSettings, JumpServerAccounts} from "./JumpServerSettings";
 import { ResourceImport } from "./ResourceImport";
 import { SSHResourceFields, emptySSH } from "./SSHResourceFields";
 import type { PilotTaskReference,SSHConnectionInput,SuperWorker,SpecialistChannelInfo,SpecialistChannelPage } from "../../shared/contracts";
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type FormEvent } from "react";
+import { useCallback, useDeferredValue, useEffect, useLayoutEffect, useMemo, useRef, useState, type FormEvent } from "react";
 import type {
   Action,
   Catalog,
@@ -950,6 +950,10 @@ function AppContent() {
   const isSpecialistTasks=selectedSession?.workspaceRole==='role';
   const isSpecialistExecution=selectedSession?.workspaceRole==='worker'||selectedSession?.workspaceRole==='legacy'&&!!activeSnapshot?.superagent?.task;
   const isChatGroup=selectedSession?.workspaceRole==='group';
+  const groupSessionId = isChatGroup ? sessionId : null;
+  // Commit the selected row and header before rendering a cached group transcript.
+  const deferredGroupSessionId = useDeferredValue(groupSessionId);
+  const groupHistoryPending = groupSessionId !== null && groupSessionId !== deferredGroupSessionId;
   const isPilotConversation=isChatGroup||selectedSession?.workspaceRole==='router';
   const canCompose=!!selectedSession&&(isUserWorkspaceSession(selectedSession)||isChatGroup)&&selectedSession.workspaceRole!=='legacy';
   const currentSessionPresentation = selectedSession ? workGoalPresentation(activeSnapshot)??sreSessionPresentation(selectedSession,activeSnapshot?.sre?.tasks,activeSnapshot?.ai?.turnStartedAt) : {};
@@ -1089,8 +1093,8 @@ function AppContent() {
   const canConfigurePlan=isPilotConversation;
   const roleBusy=activeSnapshot?.session.workspaceRole==='role'&&roleReplyActivity?.sessionId===sessionId&&roleReplyActivity.state!=='idle';
   const turnActive = !isLegacyHistory&&(!!roleBusy||conversationActive(activeSnapshot, selectedSession?.status));
-  const historyDataReady=!!activeSnapshot&&(activeSnapshot.session.workspaceRole!=='role'||roleContentReady===sessionId);
-  const historyPending=historyVisibleId!==sessionId&&!visibleSessionError;
+  const historyDataReady=!!activeSnapshot&&!groupHistoryPending&&(activeSnapshot.session.workspaceRole!=='role'||roleContentReady===sessionId);
+  const historyPending=groupHistoryPending||(historyVisibleId!==sessionId&&!visibleSessionError);
   const hasMessageDraft = !!(messageDraft.trim() || mentionRefs.length || imageDraft.length || fileDraft.length);
   const sendFeedback=messageSubmission?.session===sessionId?(messageSubmission.accepted?"已发送，正在更新":"正在发送"):null;
   const continuousPilot=continuousPilotInput(activeSnapshot,bootstrap?.backendRuntime);
@@ -1110,7 +1114,7 @@ function AppContent() {
 
   useLayoutEffect(() => {
     const container = conversationBox;
-    if (!container || !activeSnapshot || route.resourceId || isPlansPage || isSpecialistTasks || isSpecialistExecution) {
+    if (!container || !activeSnapshot || groupHistoryPending || route.resourceId || isPlansPage || isSpecialistTasks || isSpecialistExecution) {
       conversationScroll.current = { key: "", following: true };
       return;
     }
@@ -1138,7 +1142,7 @@ function AppContent() {
       scroll.dispose();
       conversationFollower.current=null;
     };
-  }, [conversationBox,activeSnapshot?.session.id,route.resourceId,isPlansPage,isSpecialistTasks,isSpecialistExecution]);
+  }, [conversationBox,activeSnapshot?.session.id,groupHistoryPending,route.resourceId,isPlansPage,isSpecialistTasks,isSpecialistExecution]);
 
   useLayoutEffect(()=>{
     if(!conversationBox||!sessionId||!historyDataReady||route.resourceId||isPlansPage||historyVisible.current===sessionId)return;
@@ -2556,7 +2560,7 @@ function AppContent() {
         </> : sessionId && selectedSession ? isPlansPage ? <SessionPlansPage key={sessionId} session={selectedSession} snapshot={activeSnapshot} error={visibleSessionError} disabled={!sessionConnected||turnActive||!!pendingOperation||modeSaving.has(sessionId)} onBack={returnToConversation} onRetry={()=>setSessionReload(value=>value+1)} onRevise={()=>{returnToConversation();requestAnimationFrame(()=>messageInputRef.current?.focus());}} onExecuted={async()=>{await refreshCurrent();returnToConversation();}}/> : <ConversationPane viewRef={attachInspectorView} conversationRef={attachConversation}
         backdrop={sessionHeader} pending={historyPending} specialistTasks={specialistTaskPage} assistantHome={showAssistantHome} inspector={inspectorView}
         content={<>
-          {!activeSnapshot ? visibleSessionError ? <div className="timeline-empty"><div className="empty-icon"><Glyph name="refresh" size={24}/></div><h2>会话未能加载</h2><p>{visibleSessionError}</p><button className="button secondary" onClick={() => setSessionReload(value => value + 1)}><Glyph name="refresh" size={16}/>重新获取</button></div> : <div className="session-loading" aria-busy="true"/> : selectedSession.workspaceRole==='role'?<div className="timeline-list"><SpecialistChannel key={sessionId} snapshot={activeSnapshot} connected={sessionConnected}
+          {groupHistoryPending ? null : !activeSnapshot ? visibleSessionError ? <div className="timeline-empty"><div className="empty-icon"><Glyph name="refresh" size={24}/></div><h2>会话未能加载</h2><p>{visibleSessionError}</p><button className="button secondary" onClick={() => setSessionReload(value => value + 1)}><Glyph name="refresh" size={16}/>重新获取</button></div> : <div className="session-loading" aria-busy="true"/> : selectedSession.workspaceRole==='role'?<div className="timeline-list"><SpecialistChannel key={sessionId} snapshot={activeSnapshot} connected={sessionConnected}
             sources={specialistSources} initialFilters={taskListVisits.current.get(sessionId)} onTask={openSpecialistTask} onOpenSource={openSpecialistTaskSource}
             onTasks={updateRoleTasks} onActivity={updateRoleReplyActivity} onReady={updateRoleContentReady}/></div>: isSpecialistExecution ?
             <SpecialistTaskDetail key={JSON.stringify([sessionId,activeSnapshot.superagent?.task.taskId])} snapshot={activeSnapshot} worker={selectedSuperWorker}
