@@ -120,14 +120,14 @@ test('Pilot begins with the specialist task title and displays public prose in t
  const thinking=html();
  assert.match(thinking,/pilot-specialist-opening-stage/);
  assert.ok(thinking.replace(/<[^>]*>/g,'').includes('核对当前状态'));
- assert.match(thinking,/class="specialist-reply-cursor"/);
+ assert.doesNotMatch(thinking,/class="specialist-reply-cursor/);
  assert.match(thinking,/data-live-motion="active"/);
  assert.equal((thinking.match(/data-live-glow="active"/g)??[]).length,1,'only the original name opts in to the soft glow');
  assert.doesNotMatch(thinking,/role="status"|正在歪头推敲中|正在分析|animal-thinking-bubble|animal-thinking-character|turn-activity-mark|status-text--active/);
  const first=renderToStaticMarkup(createElement(PilotSpecialistReplyView,{row}));
  assert.match(first,/pilot-specialist-opening-stage/);
  assert.ok(first.replace(/<[^>]*>/g,'').includes('核对当前状态'),'the dispatched task is visible before the first model packet');
- assert.match(first,/class="specialist-reply-cursor"/);
+ assert.doesNotMatch(first,/class="specialist-reply-cursor/);
  assert.doesNotMatch(first,/reply-process-status|正在分析/);
  row.activity.phase='tool';
  assert.doesNotMatch(html(),/reply-process-status|正在分析/);
@@ -144,7 +144,7 @@ test('Pilot begins with the specialist task title and displays public prose in t
  assert.doesNotMatch(html(),/animal-thinking-bubble|pilot-specialist-thinking-label|reply-process-status|正在压缩上下文/);
  snapshot.ai!.cards=[{id:'reply',type:'message',status:'running',content:'这是本次检查结果。',at,data:{root_turn_id:'root'}}];
  assert.match(html().replace(/<[^>]*>/g,''),/这是本次检查结果(?!。)/);assert.doesNotMatch(html(),/animal-thinking-bubble|pilot-specialist-thinking-label|turn-activity-mark|正在生成回复/);
- assert.match(html(),/class="specialist-reply-cursor"/);
+ assert.doesNotMatch(html(),/class="specialist-reply-cursor/);
  assert.match(html(),/reply-author-name-motion" data-live-motion="active" data-live-glow="active"/);
  const identity=(value:string)=>value.match(/<div class="response-identity">[\s\S]*?<\/div>/)?.[0];
  assert.equal(identity(html()),identity(thinking),'the identity keeps its author and motion when the prose appears');
@@ -161,7 +161,7 @@ test('Pilot preserves the exact avatar and task title for explicit IDs and dupli
   assert.ok(html.includes(`data-avatar="${animal}"`));
   assert.match(html,/pilot-specialist-opening-stage/);
   assert.ok(html.replace(/<[^>]*>/g,'').includes('核对当前状态'));
-  assert.match(html,/class="specialist-reply-cursor"/);
+  assert.doesNotMatch(html,/class="specialist-reply-cursor/);
   assert.equal((html.match(/class="response-avatar"/g)??[]).length,1);
   assert.doesNotMatch(html,/role="status"|pilot-specialist-thinking-label/);
   assert.match(html,/<button type="button" class="response-author"/);
@@ -191,7 +191,7 @@ test('Pilot public prose keeps its original specialist entry and execution logo 
   assert.ok(html.includes(`data-agent-type="${backend.kind==='native'?'native':'codex'}"`),'branding follows the real execution binding');
   assert.ok(html.indexOf('<button')<html.indexOf('class="ai-card ai-message"'));
   assert.match(html.replace(/<[^>]*>/g,''),/这是专员真正公开的回复(?!。)/);
-  assert.match(html,/class="specialist-reply-cursor"/);
+  assert.doesNotMatch(html,/class="specialist-reply-cursor/);
   assert.match(html,/reply-author-name-motion" data-live-motion="active" data-live-glow="active"/);
   assert.equal((html.match(/role="status"/g)??[]).length,0,'public prose does not add a synthetic thinking announcement');
  }
@@ -234,7 +234,7 @@ test('Pilot public text stays intact through waits and termination',()=>{
   row.activity.phase=phase;
   const html=renderReply();
   assert.match(html,/reply-author-name-motion" data-live-motion="active" data-live-glow="active"/);
-  assert.match(html,/class="specialist-reply-cursor"/);
+  assert.doesNotMatch(html,/class="specialist-reply-cursor/);
   assert.doesNotMatch(html,/animal-thinking-bubble|turn-activity-mark|status-text--active/);
  }
  assertStill(renderReply({available:false}));assert.match(renderReply({available:false}),/进度暂未更新，正在重连/);

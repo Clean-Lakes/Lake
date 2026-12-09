@@ -134,7 +134,7 @@ test('specialist process becomes accessible with real live work and survives the
  const liveHtml=render(live);
  assert.match(liveHtml,/pilot-specialist-opening-stage/);
  assert.ok(liveHtml.replace(/<[^>]*>/g,'').includes('样例检查'));
- assert.match(liveHtml,/class="specialist-reply-cursor"/);
+ assert.doesNotMatch(liveHtml,/class="specialist-reply-cursor/);
  assert.doesNotMatch(render(live),/data-specialist-process|执行过程/);
  live.ai.cards=[{...operation,data:{...data,root_turn_id:'previous-root'}}];
  assert.doesNotMatch(render(live),/data-specialist-process/,'another root cannot fill the entry');

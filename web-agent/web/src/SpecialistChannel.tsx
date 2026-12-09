@@ -14,9 +14,8 @@ import {useSmoothText} from './useSmoothText';
 import {usePageVisible} from './usePageVisible';
 import {SpecialistTaskList,type OpenSpecialistTaskSource} from './SpecialistTaskList';
 import {specialistTaskRows,type SpecialistTaskFilters,type SpecialistTaskSources} from './specialistTaskListModel';
-import {SpecialistReplyCursorTail,specialistInterimText} from './SpecialistReplyCursor';
+import {specialistInterimText} from './assistantProse';
 import {useReplyWaitingMotion} from './replyWaitingMotion';
-import {useSpecialistAppearance} from './SuperRoleAvatar';
 import {isPreparationLabel} from './superPilotActivity';
 export {mergeChannelEntries} from './specialistChannelProjection';
 export {SpecialistTaskControls} from './SpecialistTaskControls';
@@ -34,7 +33,6 @@ export function channelTasksByRecentRecord(workers:SuperWorker[],entries:Special
 export function SpecialistLiveReply({text,worker,snapshot,turnId,connected=true}:{turnId?:string;text?:string;worker?:SuperWorker;snapshot?:SessionSnapshot;connected?:boolean}){
  const visible=usePageVisible();
  const roleId=worker?.roleId??snapshot?.superagent?.roleId;
- const {icon}=useSpecialistAppearance({roleId,name:worker?.roleName});
  const activity=worker?.activity;
  const current=conversationActivity(snapshot?.ai);
  const waiting=current==='waiting'||!!activity&&['waiting_approval','waiting_input','waiting_external','queued'].includes(activity.phase);
@@ -49,14 +47,13 @@ export function SpecialistLiveReply({text,worker,snapshot,turnId,connected=true}
  const items=bound?specialistActivity(snapshot.ai,task.executionGoalId??task.taskId,turnId):[];
  const showsTranscript=items.some(item=>item.kind!=='text'||!!item.text.trim());
  const hasProse=!!interim&&moving;
- const showCursor=hasProse&&!!(roleId||worker?.roleName);
  const prose=useRef<HTMLSpanElement>(null);
- useReplyWaitingMotion(prose,interim,showCursor&&!showsTranscript);
- if(showsTranscript)return <><CodexActivity items={items} live={moving&&visible} stageTextFirst stageSummary cursorAvatar={moving?icon:undefined}/>{label&&(!connected||waiting)&&<small>{label}</small>}</>;
+ useReplyWaitingMotion(prose,interim,hasProse&&!showsTranscript&&!!(roleId||worker?.roleName));
+ if(showsTranscript)return <><CodexActivity items={items} live={moving&&visible} stageTextFirst stageSummary waitingSweep/>{label&&(!connected||waiting)&&<small>{label}</small>}</>;
  if(!label)return null;
  return <div className={`specialist-live-reply${moving?' is-running':''}`} role="status" aria-live="polite" aria-atomic="true" data-phase={!connected?'disconnected':waiting?'waiting':moving?'running':'idle'}>
   <SpecialistReplyTransition revision="progress" text={label} enabled={moving&&visible}>
-   {hasProse?<span ref={prose} className="status-text specialist-interim-prose">{showCursor?<SpecialistReplyCursorTail avatar={icon}>{shown}</SpecialistReplyCursorTail>:shown}</span>:<StatusText active={moving&&visible}>{shown}</StatusText>}
+   {hasProse?<span ref={prose} className="status-text specialist-interim-prose">{shown}</span>:<StatusText active={moving&&visible}>{shown}</StatusText>}
   </SpecialistReplyTransition>
  </div>;
 }

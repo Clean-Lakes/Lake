@@ -6,43 +6,41 @@ import {renderToStaticMarkup} from 'react-dom/server';
 import {AssistantMarkdown} from '../src/AssistantMarkdown';
 import {remarkRevealText} from '../src/markdownReveal';
 
-test('a specialist cursor keeps the final grapheme and leaves inline links intact',()=>{
- const render=(children:string)=>renderToStaticMarkup(createElement(AssistantMarkdown,{children,cursorAvatar:'rabbit'}));
+test('specialist prose keeps formatted graphemes and inline links without appending a marker',()=>{
+ const render=(children:string)=>renderToStaticMarkup(createElement(AssistantMarkdown,{children,waitingSweep:true}));
  const formatted=render('正在核对 **记录👩🏽‍💻**');
- assert.match(formatted,/class="specialist-reply-cursor-tail">👩🏽‍💻<span class="specialist-reply-cursor"/);
+ assert.match(formatted,/<strong>记录👩🏽‍💻<\/strong><\/p>/);
  const link=render('正在核对 [记录](https://example.com)');
- assert.match(link,/<a[^>]*>记录<\/a><span class="specialist-reply-cursor"/);
+ assert.match(link,/<a[^>]*>记录<\/a><\/p>/);
 });
-test('the cursor stays on painted prose while a later paragraph is still buffered',()=>{
+test('the first painted paragraph reads in place while a later paragraph is still buffered',()=>{
  const html=renderToStaticMarkup(createElement(AssistantMarkdown,{
-  children:'先核对资源。\n\n接着检查指标。',cursorAvatar:'flamingo',reveal:true,animateInitial:true,
+  children:'先核对资源。\n\n接着检查指标。',waitingSweep:true,reveal:true,animateInitial:true,
  }));
- assert.match(html,/<p><span class="specialist-reply-cursor-tail">先<span class="specialist-reply-cursor"/);
- assert.equal((html.match(/class="specialist-reply-cursor"/g)??[]).length,1);
+ assert.match(html,/<p>先<\/p>/);
+ assert.doesNotMatch(html,/class="specialist-reply-cursor/);
  assert.doesNotMatch(html,/接着检查指标/);
 });
 
-test('a stage starting with Markdown shows its first visible grapheme and its cursor together',()=>{
+test('the first specialist packet keeps its Markdown formatting at the start of a stage',()=>{
  const html=renderToStaticMarkup(createElement(AssistantMarkdown,{
-  children:'\n\n**继续核对指标**',cursorAvatar:'flamingo',reveal:true,animateInitial:true,
+  children:'\n\n**继续核对指标**',waitingSweep:true,reveal:true,
  }));
- assert.match(html,/<strong><span class="specialist-reply-cursor-tail">继<span class="specialist-reply-cursor"/);
- assert.doesNotMatch(html,/继续核对指标/);
+ assert.match(html,/<p><strong>继续核对指标<\/strong><\/p>/);
 });
 
-test('a trailing code block leaves the cursor with the preceding prose',()=>{
+test('specialist prose and a trailing code block keep their original structure',()=>{
  const html=renderToStaticMarkup(createElement(AssistantMarkdown,{
-  children:'检查记录\n\n\`\`\`text\n本地样例\n\`\`\`',cursorAvatar:'flamingo',
+  children:'检查记录\n\n\`\`\`text\n本地样例\n\`\`\`',waitingSweep:true,
  }));
- assert.match(html,/class="specialist-reply-cursor-tail">录<span class="specialist-reply-cursor"/);
- assert.equal((html.match(/class="specialist-reply-cursor"/g)??[]).length,1);
+ assert.match(html,/<p>检查记录<\/p>/);
  assert.match(html,/<code[^>]*>本地样例/);
 });
-test('a block-only stage with no preceding prose still appends a specialist cursor',()=>{
+test('a code-only reply keeps its code without adding a prose line',()=>{
  const html=renderToStaticMarkup(createElement(AssistantMarkdown,{
-  children:'```text\n仅代码块\n```',cursorAvatar:'flamingo',
+  children:'```text\n仅代码块\n```',waitingSweep:true,
  }));
- assert.equal((html.match(/class="specialist-reply-cursor"/g)??[]).length,1);
+ assert.doesNotMatch(html,/<p[ >]|specialist-reply-cursor/);
  assert.match(html,/<code[^>]*>仅代码块/);
 });
 

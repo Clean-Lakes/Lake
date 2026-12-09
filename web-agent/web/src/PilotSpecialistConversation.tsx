@@ -9,7 +9,7 @@ import {awaitingPilotReport,continuePilotSpecialistTimeline,pilotSpecialistBindi
 import {pilotIdentity} from './superAgentPresentation';
 import {ReplyIdentity} from './ReplyIdentity';
 import {AssistantMarkdown} from './AssistantMarkdown';
-import {specialistReportMarkdown} from './assistantProse';
+import {specialistInterimText,specialistReportMarkdown} from './assistantProse';
 import {ReplyProcessStatus} from './ReplyProcessStatus';
 import {usePageVisible} from './usePageVisible';
 import {conversationPlanEntry} from './planConversation';
@@ -21,14 +21,11 @@ import {quietCoordination} from './coordinationActivity';
 import {executionCard,nativeControlCard} from './workerExecutionModel';
 import {LakeAIAnswer} from './LakeAIAnswer';
 import {turnStatus} from './turnStatus';
-import {useSpecialistAppearance} from './SuperRoleAvatar';
 import {PilotReplyContent,type PilotReplyContentState} from './PilotReplyContent';
 import {buildSpecialistDualSummary,type SpecialistSummaryView} from './specialistReportSummary';
 import {SpecialistSummarySwitch} from './SpecialistSummarySwitch';
-import {SpecialistReplyCursor,SpecialistReplyCursorTail,specialistInterimText} from './SpecialistReplyCursor';
 import {useReplyWaitingMotion} from './replyWaitingMotion';
 import {isPreparationLabel,pilotWorkerFailure} from './superPilotActivity';
-import type {LakeAvatarName} from './lakeAvatarCatalog';
 import type {SubscribePilotWorkerEvents} from './PilotWorkspace';
 
 export async function loadPilotSpecialistSnapshot(row:PilotSpecialistRow,signal?:AbortSignal){
@@ -137,17 +134,17 @@ function PilotSpecialistReply({row,connected,subscribeWorkerEvents,...props}:Spe
   available={connected&&!state?.failed} visible={visible}/>;
 }
 
-function PilotReplyProse({text,active,settled,cursorAvatar,paceBursts,pendingConclusion}:{text:string;active:boolean;settled?:boolean;cursorAvatar?:LakeAvatarName;paceBursts?:boolean;pendingConclusion?:boolean}){
+function PilotReplyProse({text,active,settled,paceBursts,pendingConclusion}:{text:string;active:boolean;settled?:boolean;paceBursts?:boolean;pendingConclusion?:boolean}){
  return <div className="ai-card ai-message">
-  <AssistantMarkdown reveal={settled?false:active} animateInitial={false} finishPending={!!settled} cursorAvatar={settled?undefined:cursorAvatar} paceBursts={paceBursts}>{text}</AssistantMarkdown>
+  <AssistantMarkdown reveal={settled?false:active} animateInitial={false} finishPending={!!settled} waitingSweep={active&&!settled} paceBursts={paceBursts}>{text}</AssistantMarkdown>
   {pendingConclusion&&<p className="lake-concise-pending" role="status">正在整理详细指标并汇总结论…</p>}
  </div>;
 }
 
-function OpeningStageProse({text,cursorAvatar}:{text:string;cursorAvatar?:LakeAvatarName}){
+function OpeningStageProse({text,waitingSweep}:{text:string;waitingSweep:boolean}){
  const body=useRef<HTMLDivElement>(null);
- useReplyWaitingMotion(body,text,!!cursorAvatar);
- return <div ref={body} className="ai-markdown assistant-prose pilot-specialist-opening-stage"><p>{cursorAvatar?<SpecialistReplyCursorTail avatar={cursorAvatar}>{text}</SpecialistReplyCursorTail>:text}</p></div>;
+ useReplyWaitingMotion(body,text,waitingSweep);
+ return <div ref={body} className="ai-markdown assistant-prose pilot-specialist-opening-stage"><p>{text}</p></div>;
 }
 
 function LiveProseStageRow({enter,children}:{enter:boolean;children:ReactNode}){
@@ -259,7 +256,6 @@ export function PilotSpecialistReplyView({
   preference.addEventListener('change',changed);
   return ()=>preference.removeEventListener('change',changed);
  },[canAnimate,entering]);
- const appearance=useSpecialistAppearance(row.author);
  const previous=useRef<PilotReplyPresentation&{observed:boolean;prose?:PublicProse;timeline?:PublicTimeline}>(undefined),binding=pilotSpecialistBinding(row);
  const entry=pilotSpecialistPresentation(row,snapshot,previous.current);
  const awaitingReport=awaitingPilotReport(row,snapshot);
@@ -412,7 +408,7 @@ export function PilotSpecialistReplyView({
   }
   const trailTitle=!showOpeningStage?(row.worker.task.title.trim()||undefined):undefined;
   body=<div className="ai-card ai-message">
-   {showOpeningStage&&<OpeningStageProse key="opening-stage" text={openingStageTitle} cursorAvatar={proseMotion?appearance.icon:undefined}/>}
+   {showOpeningStage&&<OpeningStageProse key="opening-stage" text={openingStageTitle} waitingSweep={proseMotion}/>}
    {(hasChecklist||hasToolStages)&&<LiveTrailSlot key="agent-trail" enter={trailEnters}><LakeAgentTrail
     title={trailTitle}
     progress={hasChecklist?progress:undefined}
@@ -427,16 +423,15 @@ export function PilotSpecialistReplyView({
    {visibleProseStages.map(item=>{
     const current=!concluding&&item===latestProseStage;
     const isNewStage=!initialProseIdsRef.current!.ids.has(item.id);
-    return <LiveProseStageRow key={item.id} enter={isNewStage}><AssistantMarkdown reveal={proseMotion&&current} animateInitial={false} finishPending={false} paceBursts cursorAvatar={proseMotion&&current&&!showOpeningStage?appearance.icon:undefined}>{item.text}</AssistantMarkdown></LiveProseStageRow>;
+    return <LiveProseStageRow key={item.id} enter={isNewStage}><AssistantMarkdown reveal={proseMotion&&current} animateInitial={false} finishPending={false} paceBursts waitingSweep={proseMotion&&current&&!showOpeningStage}>{item.text}</AssistantMarkdown></LiveProseStageRow>;
    })}
    {concluding&&<LiveProseStageRow key="concluding-pending" enter={!initialConcludingRef.current.wasConcluding}><p className="lake-concise-pending" role="status">正在整理并汇总结论…</p></LiveProseStageRow>}
-   {!visibleProseStages.length&&!concluding&&!showOpeningStage&&proseMotion&&<SpecialistReplyCursor avatar={appearance.icon}/>}
   </div>;
  }
  else if(displayedText)body=<PilotReplyProse text={displayedText} active={proseMotion} settled={!!report}
-  paceBursts={!!latestSegment} cursorAvatar={proseMotion?appearance.icon:undefined}
+  paceBursts={!!latestSegment}
   pendingConclusion={!report&&!!dualSummary&&summaryView==='concise'&&!dualSummary.hasConclusion&&proseMotion}/>;
- else if(openingStageTitle)body=<div className="ai-card ai-message"><OpeningStageProse key="opening-stage" text={openingStageTitle} cursorAvatar={proseMotion?appearance.icon:undefined}/></div>;
+ else if(openingStageTitle)body=<div className="ai-card ai-message"><OpeningStageProse key="opening-stage" text={openingStageTitle} waitingSweep={proseMotion}/></div>;
  else if(bodyStatus)body=<ReplyProcessStatus>{bodyStatus}</ReplyProcessStatus>;
  const summarySwitch=dualSummary
   ?<SpecialistSummarySwitch value={summaryView} onChange={view=>setSummaryViewState({binding,view})}/>

@@ -183,7 +183,7 @@ test("one SDK invocation replaces progress in place and the final host report re
   assert.doesNotMatch(html, /正在连接两端|RAW_TOOL_RECEIPT/);
   assert.match(html, /class="status-text specialist-interim-prose"/);
   assert.doesNotMatch(html, /status-text--active/);
-  assert.match(html, /class="specialist-reply-cursor-tail">异<span class="specialist-reply-cursor" data-cursor-avatar="[a-z-]+" aria-hidden="true"/);
+  assert.match(html, /class="status-text specialist-interim-prose">已取得库表清单，正在核对差异<\/span>/);
   assert.doesNotMatch(html.replace(/<[^>]*>/g, ""), /正在核对差异。/);
   const ended = specialistReplies(
     [
@@ -340,7 +340,8 @@ test("working prose has its own motion and only the initial thinking state uses 
       }),
     );
   assert.match(draw(true, s, ""), /status-text--active/);
-  assert.match(draw(true, s), /specialist-reply-cursor/);
+  assert.match(draw(true, s), /class="status-text specialist-interim-prose">正在读取数据<\/span>/);
+  assert.doesNotMatch(draw(true, s), /class="specialist-reply-cursor/);
   assert.doesNotMatch(draw(true, s), /status-text--active/);
   for (const html of [
     draw(false, s),
@@ -352,7 +353,7 @@ test("working prose has its own motion and only the initial thinking state uses 
   assert.match(draw(false, s), /正在重连/);
 });
 
-test("a channel cursor uses the configured avatar for its worker", () => {
+test("a configured specialist avatar stays out of channel prose", () => {
   const live = createElement(SpecialistLiveReply, {snapshot: snapshot([]), worker, text: "正在读取数据。"});
   const html = renderToStaticMarkup(createElement(SpecialistAvatarProvider, {
     channels: [{
@@ -361,8 +362,8 @@ test("a channel cursor uses the configured avatar for its worker", () => {
     }],
     children: live,
   }));
-  assert.match(html, /class="specialist-reply-cursor" data-cursor-avatar="owl" aria-hidden="true"/);
-  assert.match(html, /class="specialist-cursor-eyes"/);
+  assert.match(html, /class="status-text specialist-interim-prose">正在读取数据<\/span>/);
+  assert.doesNotMatch(html, /class="specialist-reply-cursor|data-avatar="owl"/);
 });
 
 test("historical root metadata compacts narration without deleting unbound legacy records or plans", () => {
