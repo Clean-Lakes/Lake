@@ -46,10 +46,11 @@ export function ConversationHeader({
 }
 
 export function ConversationPane({
-  backdrop, pending=false, specialistTasks=false, assistantHome=false, viewRef, conversationRef, onScroll, content, dock, inspector,
+  backdrop, pending=false, instantEntrance=false, specialistTasks=false, assistantHome=false, viewRef, conversationRef, onScroll, content, dock, inspector,
 }: {
   backdrop?: boolean;
   pending?: boolean;
+  instantEntrance?: boolean;
   specialistTasks?: boolean;
   assistantHome?: boolean;
   viewRef?: Ref<HTMLDivElement>;
@@ -62,7 +63,7 @@ export function ConversationPane({
   return <div className={`session-layout${specialistTasks?' is-specialist-tasks':''}`}>
     <div className="session-view" data-assistant-home={assistantHome||undefined} ref={viewRef}>
       {backdrop&&<span className="conversation-header-backdrop" aria-hidden="true"/>}
-      <div className="conversation-stage" aria-busy={pending}>
+      <div className="conversation-stage" aria-busy={pending} data-instant-entrance={instantEntrance||undefined}>
         {pending&&<SessionLoading/>}
         <section id="session-view-panel" ref={conversationRef} tabIndex={-1}
           className={`conversation${pending?' is-entering':''}`} inert={pending||assistantHome} onScroll={onScroll}

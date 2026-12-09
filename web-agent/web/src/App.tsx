@@ -1094,7 +1094,8 @@ function AppContent() {
   const roleBusy=activeSnapshot?.session.workspaceRole==='role'&&roleReplyActivity?.sessionId===sessionId&&roleReplyActivity.state!=='idle';
   const turnActive = !isLegacyHistory&&(!!roleBusy||conversationActive(activeSnapshot, selectedSession?.status));
   const historyDataReady=!!activeSnapshot&&!groupHistoryPending&&(activeSnapshot.session.workspaceRole!=='role'||roleContentReady===sessionId);
-  const historyPending=groupHistoryPending||(historyVisibleId!==sessionId&&!visibleSessionError);
+  const waitingForHistory=isChatGroup?!historyDataReady:historyVisibleId!==sessionId;
+  const historyPending=groupHistoryPending||(waitingForHistory&&!visibleSessionError);
   const hasMessageDraft = !!(messageDraft.trim() || mentionRefs.length || imageDraft.length || fileDraft.length);
   const sendFeedback=messageSubmission?.session===sessionId?(messageSubmission.accepted?"已发送，正在更新":"正在发送"):null;
   const continuousPilot=continuousPilotInput(activeSnapshot,bootstrap?.backendRuntime);
@@ -1125,7 +1126,7 @@ function AppContent() {
       conversationResume.current.delete(key);
       conversationScroll.current={key,following:resume.following};
     }
-    const scroll=bindConversationFollow(container,conversationScroll.current,()=>historyVisible.current!==key);
+    const scroll=bindConversationFollow(container,conversationScroll.current,()=>!isChatGroup&&historyVisible.current!==key);
     conversationFollower.current=scroll;
     if(resume&&!resume.following)container.scrollTop=resume.top;
     else scroll.follower.jump();
@@ -1142,12 +1143,17 @@ function AppContent() {
       scroll.dispose();
       conversationFollower.current=null;
     };
-  }, [conversationBox,activeSnapshot?.session.id,groupHistoryPending,route.resourceId,isPlansPage,isSpecialistTasks,isSpecialistExecution]);
+  }, [conversationBox,activeSnapshot?.session.id,groupHistoryPending,route.resourceId,isPlansPage,isChatGroup,isSpecialistTasks,isSpecialistExecution]);
 
   useLayoutEffect(()=>{
+    // Group history is visible as soon as its layout effect has restored scroll.
+    if(isChatGroup){
+      if(historyVisible.current!==null)setHistoryVisibleId(null);
+      return;
+    }
     if(!conversationBox||!sessionId||!historyDataReady||route.resourceId||isPlansPage||historyVisible.current===sessionId)return;
     return prepareSessionEntrance(()=>conversationFollower.current?.follower.jump(),()=>setHistoryVisibleId(sessionId));
-  },[conversationBox,sessionId,historyDataReady,route.resourceId,isPlansPage]);
+  },[conversationBox,sessionId,historyDataReady,isChatGroup,route.resourceId,isPlansPage]);
 
   useLayoutEffect(()=>{
     if(!conversationBox||!sessionId||historyPending||route.resourceId||isPlansPage)return;
@@ -2558,7 +2564,7 @@ function AppContent() {
 
       {selectedResource ? <><ResourceDetail serviceEditing={bootstrap?.backendRuntime==='typescript'} resource={selectedResource} pilotSessionId={pilotWorkspace.workspace?.active&&pilotWorkspace.workspace.project.projectId===selectedResource.projectId?pilotWorkspace.workspace.project.routerSessionId:undefined} project={projectList.find(project => project.id === selectedResource.projectId)} sessions={catalog.sessions.filter(session => session.projectId === selectedResource.projectId)} selectedSession={selectedSession} terminalList={resourceTerminals} disabled={!connected || !!pendingOperation} onBack={() => navigate({ sessionId, resourceId: null })} onNewSession={() => openSessionDialog(selectedResource.projectId)} onSession={id => navigate({ sessionId: id, resourceId: null })} onEdit={() => selectedResource.jumpServer ? setJumpAccount(selectedResource) : setEditTerminalResource(selectedResource)} />
         </> : sessionId && selectedSession ? isPlansPage ? <SessionPlansPage key={sessionId} session={selectedSession} snapshot={activeSnapshot} error={visibleSessionError} disabled={!sessionConnected||turnActive||!!pendingOperation||modeSaving.has(sessionId)} onBack={returnToConversation} onRetry={()=>setSessionReload(value=>value+1)} onRevise={()=>{returnToConversation();requestAnimationFrame(()=>messageInputRef.current?.focus());}} onExecuted={async()=>{await refreshCurrent();returnToConversation();}}/> : <ConversationPane viewRef={attachInspectorView} conversationRef={attachConversation}
-        backdrop={sessionHeader} pending={historyPending} specialistTasks={specialistTaskPage} assistantHome={showAssistantHome} inspector={inspectorView}
+        backdrop={sessionHeader} pending={historyPending} instantEntrance={isChatGroup} specialistTasks={specialistTaskPage} assistantHome={showAssistantHome} inspector={inspectorView}
         content={<>
           {groupHistoryPending ? null : !activeSnapshot ? visibleSessionError ? <div className="timeline-empty"><div className="empty-icon"><Glyph name="refresh" size={24}/></div><h2>会话未能加载</h2><p>{visibleSessionError}</p><button className="button secondary" onClick={() => setSessionReload(value => value + 1)}><Glyph name="refresh" size={16}/>重新获取</button></div> : <div className="session-loading" aria-busy="true"/> : selectedSession.workspaceRole==='role'?<div className="timeline-list"><SpecialistChannel key={sessionId} snapshot={activeSnapshot} connected={sessionConnected}
             sources={specialistSources} initialFilters={taskListVisits.current.get(sessionId)} onTask={openSpecialistTask} onOpenSource={openSpecialistTaskSource}
