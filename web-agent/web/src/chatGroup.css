@@ -89,7 +89,7 @@
   corner-shape:var(--corner-window);
   gap:var(--sidebar-icon-gap);
 }
-.chat-group-nav-row[aria-current=page] {
+.sidebar.workspace-navigation .chat-group-nav-row[aria-current=page] {
   background:color-mix(in srgb,var(--info) 11%,transparent);
   color:var(--foreground);
 }
