@@ -458,6 +458,9 @@ test('island and avatar stylesheets omit halo and route-trace clutter and keep s
   assert.match(navCss, /\.sidebar-navigation-panel\s*>\s*\.chat-group-navigation:first-child\s*\{[\s\S]*?padding-top:\s*var\(--sidebar-rail-top\)/);
 
   const appTsx = readFileSync(new URL('../src/App.tsx', import.meta.url), 'utf8');
+  const browserGroup = readFileSync(new URL('../src/browserGroupChat.tsx', import.meta.url), 'utf8');
+  assert.match(appTsx, /const headerSweep\s*=\s*sessionHeader\s*&&\s*!isChatGroup\s*&&\s*<HeaderSweep/);
+  assert.doesNotMatch(browserGroup, /\bHeaderSweep\b/);
   assert.doesNotMatch(appTsx, /presentation=\{groupsEnabled\s*\?\s*'entry'\s*:\s*'list'\}/);
   assert.match(appTsx, /sidebarProject&&!groupsEnabled&&<PilotWorkspace/);
 });
