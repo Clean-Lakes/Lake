@@ -172,3 +172,11 @@ test('ai-answer-clean and assistantProse expose height glide, card stagger and b
   assert.match(proseCss, /@keyframes\s+lake-answer-word-in/);
   assert.match(proseCss, /blur\(3px\)/);
 });
+
+test('Lake answer actions skip entrance effects on history and release them after entry', () => {
+  const styles = readFileSync(new URL('../src/lakeAIAnswer.css', import.meta.url), 'utf8');
+  const citedStyles = readFileSync(new URL('../src/lakeUnifiedSpecialist.css', import.meta.url), 'utf8');
+  assert.match(styles, /\.lake-ai-answer:not\(\[data-animate\]\)\s+:is\(\.ui-ansc__action, \.ui-ansc__status\)\s*\{\s*animation-name: none;/);
+  assert.match(styles, /\.lake-ai-answer\s+:is\(\.ui-ansc__action, \.ui-ansc__status\)\s*\{\s*animation-fill-mode: backwards;/);
+  assert.match(citedStyles, /\.lake-cited-answer\s+\.ui-cac__swap-item:not\(\[data-out\]\)\s*\{\s*animation-fill-mode: backwards;/);
+});

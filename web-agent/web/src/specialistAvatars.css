@@ -6,14 +6,23 @@
 .super-role-avatar .avatar-body,.super-role-avatar .avatar-greeting { transform-box:view-box; transform-origin:32px 42px; }
 .super-role-avatar .avatar-eye { transform-box:fill-box; transform-origin:center; }
 .super-role-avatar[data-variant="1"] .lake-avatar-figure { transform:scaleX(-1); }
-.super-role-avatar[data-motion=idle] .avatar-eye,.super-role-avatar[data-motion=working] .avatar-eye { animation:lake-avatar-blink 7.6s ease-in-out var(--avatar-phase) infinite; }
+.super-role-avatar[data-motion=idle]:not([data-offscreen]) {
+  --avatar-idle-delay:calc(var(--avatar-phase) / -4);
+}
+/* SVG transforms can keep WebKit's rendering loop active even between blinks. */
+.super-role-avatar[data-motion=idle]:not([data-offscreen]) .avatar-eye {
+  animation:lake-avatar-idle-blink 300ms ease-in-out var(--avatar-idle-delay);
+}
+.super-role-avatar[data-motion=working] .avatar-eye { animation:lake-avatar-blink 7.6s ease-in-out var(--avatar-phase) infinite; }
 .super-role-avatar[data-motion=working] .avatar-body { animation:lake-avatar-work-body var(--avatar-work-time) ease-in-out var(--avatar-phase) infinite; }
 .super-role-avatar[data-motion=working] .avatar-head { animation:lake-avatar-work-head var(--avatar-work-time) ease-in-out var(--avatar-phase) infinite; }
 .super-role-avatar[data-motion=working] .avatar-wing { animation:lake-avatar-work-wing var(--avatar-work-time) ease-in-out var(--avatar-phase) infinite; }
 .super-role-avatar[data-motion=working] .avatar-fore { animation:lake-avatar-work-fore var(--avatar-work-time) ease-in-out var(--avatar-phase) infinite; }
 .super-role-avatar[data-motion=working] .avatar-hind { animation:lake-avatar-work-hind var(--avatar-work-time) ease-in-out var(--avatar-phase) infinite; }
 .super-role-avatar[data-motion=working] .avatar-tail { animation:lake-avatar-work-tail var(--avatar-work-time) ease-in-out var(--avatar-phase) infinite; }
-.super-role-avatar[data-motion=idle] .lake-avatar-figure[data-family=lotus] .avatar-body { animation:lake-avatar-work-body calc(var(--avatar-work-time) * 2.5) ease-in-out var(--avatar-phase) infinite; }
+.super-role-avatar[data-motion=idle]:not([data-offscreen]) .lake-avatar-figure[data-family=lotus] .avatar-body {
+  animation:lake-avatar-work-body calc(var(--avatar-work-time) * 2.5) ease-in-out var(--avatar-idle-delay);
+}
 .super-role-avatar.is-greeting { animation:lake-avatar-greet-done var(--avatar-greet-time) linear; }
 .super-role-avatar.is-greeting .avatar-greeting { animation:lake-avatar-greet-body var(--avatar-greet-time) ease-in-out both; }
 .super-role-avatar.is-greeting .avatar-head { animation:lake-avatar-greet-head var(--avatar-greet-time) ease-in-out both; }
@@ -130,10 +139,13 @@
  86% { transform:var(--av-g-tail-6); }
 }
 @keyframes lake-avatar-greet-done { from,to { opacity:1; } }
+@keyframes lake-avatar-idle-blink { from,to { transform:scaleY(1); } 50% { transform:scaleY(.12); } }
 @keyframes lake-avatar-blink { 0%,43%,47%,100% { transform:scaleY(1); } 45% { transform:scaleY(.12); } }
 /* Keep the drop silhouette still and readable; only its inset lake water moves. */
 .super-role-avatar[data-role=coordinator] .pilot-waterline { transform-box:view-box; transform-origin:12px 15px; }
-.super-role-avatar[data-role=coordinator][data-motion=idle] .pilot-waterline { animation:lake-pilot-water-idle 6s ease-in-out var(--avatar-phase) infinite; }
+.super-role-avatar[data-role=coordinator][data-motion=idle]:not([data-offscreen]) .pilot-waterline {
+  animation:lake-pilot-water-idle 6s ease-in-out var(--avatar-idle-delay);
+}
 .super-role-avatar[data-role=coordinator][data-motion=working] .pilot-waterline { animation:lake-pilot-water-flow 2.6s ease-in-out var(--avatar-phase) infinite; }
 @keyframes lake-pilot-water-idle { 0%,100% { opacity:.88; } 50% { opacity:1; } }
 @keyframes lake-pilot-water-flow {
