@@ -352,12 +352,10 @@ function AITranscriptContent({ history,windowGroupHistory,proseInChannel=false,p
     if (firstVisibleTurn && groupHistory.revealFrom(index,() => scrollToTurn(entryId))) return;
     scrollToTurn(entryId);
   }
-  // Slotted replies acknowledge on handoff. Standalone reports acknowledge
-  // after their turn is actually mounted, including a revealed history page.
-  const mountedIds = firstVisibleTurn > 0 ? new Set(displayedTurns.flatMap(turn => turn.map(entry => entry.id))) : undefined;
+  // Saved standalone reports are available in history even outside the
+  // mounted group page. Live slots acknowledge when their handoff finishes.
   const standaloneReportIds=JSON.stringify(onPilotReportsPresented&&mode==='conversation'?snapshot.messages.flatMap(message=>
-    message.role==='assistant'&&message.author?.kind==='specialist'&&!slottedReports.has(message.id)&&
-      (!mountedIds||mountedIds.has(message.id))?[message.id]:[]):[]);
+    message.role==='assistant'&&message.author?.kind==='specialist'&&!slottedReports.has(message.id)?[message.id]:[]):[]);
   useLayoutEffect(()=>{
     if(standaloneReportIds!=='[]')onPilotReportsPresented?.(snapshot.session.id,JSON.parse(standaloneReportIds));
   },[onPilotReportsPresented,snapshot.session.id,standaloneReportIds]);
