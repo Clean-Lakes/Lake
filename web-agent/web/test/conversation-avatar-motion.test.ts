@@ -16,7 +16,7 @@ test('idle avatars animate once in the viewport and only working avatars loop',(
  const idleRules=[...css.matchAll(/([^{}]+)\{([^{}]*\banimation:[^{}]*)\}/g)].filter(([,selector])=>selector.includes('[data-motion=idle]'));
  assert.ok(idleRules.length>0);
  for(const [,selector,body] of idleRules){
-  assert.match(selector,/:not\(\[data-offscreen\]\)/);
+  assert.match(selector,/:where\(:not\(\[data-offscreen\]\)\)/);
   assert.doesNotMatch(body,/\binfinite\b|\bforwards\b|\bboth\b/);
  }
  assert.match(css,/\[data-motion=working\]\s+\.avatar-eye\s*\{[^}]*\binfinite\b/);
