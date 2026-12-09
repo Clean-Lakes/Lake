@@ -96,6 +96,49 @@ test('group routing keeps the transcript quiet from submission until there is ac
  assert.doesNotMatch(startedReply,/<strong>Pilot<\/strong>/);
 });
 
+test('only the accepted group message shows pending thinking until real output takes over',()=>{
+ const snapshot=pilot('idle');
+ snapshot.session.workspaceRole='group';
+ snapshot.ai!.cards=[];
+ const following={...user,id:'next',text:'群聊样例',createdAt:'2026-11-16T00:00:01Z'};
+ snapshot.messages.push(following);
+ snapshot.groupRoutingMessageIds=[following.id];
+ const render=(props:{connected?:boolean;stopping?:boolean}={})=>renderToStaticMarkup(createElement(AITranscript,{
+  ...props,snapshot,assistantIdentity:{name:'Lake',pilot:true},
+ }));
+ const count=(html:string)=>(html.match(/class="ui-thinkc group-dispatch-thinking"/g)??[]).length;
+ const queued=render();
+ assert.equal(count(queued),1);
+ assert.match(queued,/群聊样例.*role="status".*等待处理/s);
+ assert.match(queued,/group-dispatch-thinking" data-still="true"/);
+ assert.equal(count(render({connected:false})),0);
+ assert.equal(count(render({stopping:true})),0);
+
+ snapshot.ai!.status='running';
+ snapshot.ai!.sourceMessageIds=[following.id];
+ snapshot.replyTimings=[{messageId:following.id,startedAt:following.createdAt,finishedAt:'',status:'running'}];
+ assert.match(render(),/群聊样例.*role="status".*正在思考/s);
+ for(const card of [
+  {id:'tool',type:'operation',title:'inspect_host',status:'running',at:following.createdAt},
+  {id:'reply',type:'message',status:'running',content:'这是实际回复。',at:following.createdAt},
+ ]){
+  snapshot.ai!.cards=[{...card,data:{source_message_id:following.id}}];
+  assert.equal(count(render()),0,card.id);
+ }
+ snapshot.ai!.cards=[];
+ snapshot.ai!.status='waiting_approval';
+ assert.equal(count(render()),0);
+ snapshot.ai!.status='failed';
+ assert.equal(count(render()),0);
+ snapshot.ai!.status='running';
+ snapshot.messages.push({
+  ...following,id:'receipt',role:'assistant',text:'真实派单',dispatch:{id:'dispatch',sourceMessageId:following.id,
+   workerId:'worker',sessionId:'worker-session',taskId:'task',roleId:'role',roleName:'检查专员',channelSessionId:'channel',
+   instruction:'检查样例',action:'create'},
+ });
+ assert.equal(count(render()),0,'the dispatch receipt wins before the worker roster catches up');
+});
+
 test('the current Pilot turn keeps a compact live status and preserves task-specific disclosures',t=>{
  t.mock.method(Date,'now',()=>Date.parse(at)+23000);
  const snapshot=pilot('running');

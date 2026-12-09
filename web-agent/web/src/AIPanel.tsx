@@ -57,6 +57,7 @@ import type {SREPlanStep} from '../../shared/contracts';
 import { AgentQuestion } from "./AgentQuestion";
 import { ReplyDuration } from "./ReplyDuration";
 import {TurnExecutionDetails} from "./TurnExecutionDetails";
+import {GroupDispatchThinking} from "./GroupDispatchThinking";
 import {turnStatus} from './turnStatus';
 import { timingForTurn } from "./replyDurationState";
 import {displayAiError,isConversationInterruption,isContextCompactionFailure,isSuperBudgetPause} from "./aiErrors";
@@ -328,6 +329,10 @@ function AITranscriptContent({ history,proseInChannel=false,pilotWorkspace,pilot
   const latestUserAt = replyUser?.createdAt || "";
   const currentTurn=replyUser?turns.find(turn=>turn.some(entry=>entry.message?.id===replyUser.id))??[]:[];
   const currentTiming=timingForTurn(currentTurn,snapshot);
+  const groupRoutingSources=mode==='conversation'&&connected&&!stopping&&assistantIdentity?.pilot&&
+    snapshot.session.workspaceRole==='group'&&snapshot.groupRoutingMessageIds?.length
+    ? new Set(snapshot.groupRoutingMessageIds) : undefined;
+  const routingSource=snapshot.ai?.sourceMessageIds?.[0];
   const liveConversation=['running','waiting_approval'].includes(snapshot.ai?.status||'')&&(!currentTiming||currentTiming.status==='running');
   const conversationTurnEntries=(turn:typeof entries)=>turn.filter(entry=>!isFileChangeCard(entry.card)
     &&(!isCompactionFailureEntry(entry)||entry===turn.find(isCompactionFailureEntry))
@@ -599,10 +604,15 @@ function AITranscriptContent({ history,proseInChannel=false,pilotWorkspace,pilot
         pilotTurnStatus?.phase==='settled'&&pilotTurnStatus.state&&pilotTurnStatus.state!=='回复结束';
       const hideDelegationStatus=dispatchOnly&&!pilotNeedsAttention&&
         (pilotTurnLive||turn===currentTurn&&!!snapshot.pilotWorkPending||turnDispatchRows.length>0||turnConversations.length>0||!!footerReport);
-      // Lake Island carries group routing even before the first tool or receipt.
+      // Group routing has its own pending indicator and an on-demand process entry.
       const quietGroupRouting=snapshot.session.workspaceRole==='group'&&!!assistantIdentity?.pilot&&!!sourceUser&&!replyHeaderId&&
         (pilotTurnStatus?.phase==='thinking'||pilotTurnStatus?.phase==='compacting'||
          pilotTurnStatus?.phase==='settled'&&pilotTurnStatus.state==='回复结束');
+      const routingPhase=sourceUser===routingSource?pilotTurnStatus?.phase:undefined;
+      const routingInProgress=routingPhase==='thinking'||routingPhase==='compacting';
+      const awaitingGroupDispatch=!!sourceUser&&groupRoutingSources?.has(sourceUser)&&(!timing||timing.status==='running')&&
+        (!routingPhase||routingInProgress)&&!replyHeaderId&&!delegated&&!dispatchesBySource.has(sourceUser)&&
+        !turnDispatchRows.length&&!turnRounds.length;
       const placedSummaries=new Set<string>();
       const renderSummary=(slot:PilotSummarySlot)=>{
         placedSummaries.add(slot.id);
@@ -643,10 +653,13 @@ function AITranscriptContent({ history,proseInChannel=false,pilotWorkspace,pilot
       return <ReplyReferenceScope key={turn[0]!.id} cards={turn.flatMap(entry => entry.card ? [entry.card] : [])}><div className="ai-turn" id={conversationTurnId(snapshot.session.id, turn[0]!.id)}>
       {mode==='activity'&&<ReplyDuration assistantIdentity={assistantIdentity} {...timingProps}/>}
       {mode==='conversation'?<TurnExecutionDetails {...timingProps}
-        delegated={dispatchOnly} quietGroupRouting={quietGroupRouting} renderUser={requestProcess=>turn.filter(entry=>entry.message?.role==='user').map(entry=><TranscriptMessage
-          key={entry.id} sessionId={snapshot.session.id} message={entry.message!} resources={snapshot.resources} assistantIdentity={assistantIdentity}
-          onSpecialist={onSpecialist} hideIdentity={hideReplyIdentity} requestProcess={requestProcess}
-          arrive={entry.id===latestUser?.id&&!restoredMessageIds.current.has(entry.id)}/>)}
+        delegated={dispatchOnly} quietGroupRouting={quietGroupRouting} renderUser={requestProcess=><>
+          {turn.filter(entry=>entry.message?.role==='user').map(entry=><TranscriptMessage
+            key={entry.id} sessionId={snapshot.session.id} message={entry.message!} resources={snapshot.resources} assistantIdentity={assistantIdentity}
+            onSpecialist={onSpecialist} hideIdentity={hideReplyIdentity} requestProcess={requestProcess}
+            arrive={entry.id===latestUser?.id&&!restoredMessageIds.current.has(entry.id)}/>)}
+          {awaitingGroupDispatch&&<GroupDispatchThinking label={routingInProgress?'正在思考':'等待处理'} animate={routingInProgress}/>}
+        </>}
         assistantIdentity={assistantIdentity} compactIdentity={compactLakeReplies} showThinkingAvatar={!compactLakeReplies}
         presentingReply={presentingReply} hideStatus={hideDialogueStatus||hideDelegationStatus} hideLive={turn.some(entry=>entry.sre?.task.pilot)}
         processNotices={pilotLive?undefined:notices} details={pilotLive?[]:executionDetails} onInspect={onInspect}

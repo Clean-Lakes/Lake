@@ -3192,7 +3192,13 @@ export class LakeSuperagent implements AgentHost {
     if(Number.isFinite(duration)&&duration>=0)return duration;
   }
   decorate(snapshot: SessionSnapshot,taskId?:string): SessionSnapshot {
-    if(snapshot.session.workspaceRole==='group')snapshot.chatGroupRounds=this.conversations.groupRounds(snapshot.session.id);
+    if(snapshot.session.workspaceRole==='group'){
+      snapshot.chatGroupRounds=this.conversations.groupRounds(snapshot.session.id);
+      const pending=this.store.db.prepare(`SELECT json_extract(value,'$.messageId') AS messageId FROM records
+        WHERE kind='superInputs' AND json_extract(value,'$.disposition')='pending' AND json_extract(value,'$.sessionId')=?`)
+        .all(snapshot.session.id);
+      snapshot.groupRoutingMessageIds=pending.map(row=>String(row.messageId));
+    }
     snapshot.hostKeyTrust=this.ssh?.prompt(snapshot.session.id)??null;
     snapshot.messages = [...snapshot.messages, ...this.store.list<Message>("superDispatchMessages").filter((message) => message.sessionId === snapshot.session.id)]
       .sort((a, b) => a.createdAt.localeCompare(b.createdAt) || a.id.localeCompare(b.id))

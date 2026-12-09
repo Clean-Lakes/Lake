@@ -309,8 +309,12 @@ test('a group keeps its claimed specialist in preparation until execution starts
   });
   const message = await f.host.sendGroupMessage(f.project.id, group.sessionId, {text:'整理样例清单',requestId:'group-handoff'});
   assert.ok('id' in message);
+  const snapshot = () => f.host.decorate(f.store.snapshot(group.sessionId));
+  assert.deepEqual(snapshot().groupRoutingMessageIds,[message.id]);
+  assert.equal(f.host.decorate(f.store.snapshot(f.router)).groupRoutingMessageIds,undefined);
   const event = f.store.list<any>('superInputs').find(input => input.messageId === message.id)!;
   await f.activate();
+  assert.deepEqual(snapshot().groupRoutingMessageIds,[message.id]);
   const handoff = f.internal.route(group.sessionId, {
     event_id:event.id,part_key:'work',action:'create',role_id:f.role.id,title:'整理样例清单',quote:event.payload,reason:'本轮请求',
   });
@@ -318,7 +322,7 @@ test('a group keeps its claimed specialist in preparation until execution starts
   f.store.put('sessions', group.sessionId, {...groupSession,status:'completed'});
   f.store.put('views', group.sessionId, {...f.store.view(group.sessionId),status:'completed'});
   f.internal.routerFinished(group.sessionId);
-  const snapshot = () => f.host.decorate(f.store.snapshot(group.sessionId));
+  assert.deepEqual(snapshot().groupRoutingMessageIds,[]);
   const activity = () => f.host.workspace(f.project.id).workers.find(worker => worker.id === handoff.workerId)?.activity;
   assert.equal(snapshot().pilotWorkPending, true);
   const pilotSession = f.store.session(f.router);

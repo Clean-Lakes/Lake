@@ -1,3 +1,9 @@
+.group-dispatch-thinking {
+  --aui-font:var(--font-ui);
+  --aui-muted:var(--text-secondary);
+}
+.group-dispatch-thinking .ui-thinkc__head { height:30px; padding-inline:0; }
+
 /* The first-message actions sit in the same flex column as the visible composer. */
 .chat-group-start {
   position:relative; display:flex; align-items:center; justify-content:space-between; flex-wrap:wrap; gap:6px 14px;
