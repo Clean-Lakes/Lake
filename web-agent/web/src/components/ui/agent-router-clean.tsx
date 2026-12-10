@@ -97,6 +97,8 @@ export type AgentRouterProps = {
    */
   layout?: "lanes" | "columns";
   minLaneWidth?: number;
+  /** Keep dispatches in their agent lanes when the graph needs to scroll horizontally. */
+  scrollLanes?: boolean;
   className?: string;
 };
 
@@ -245,7 +247,7 @@ type Pulse = { key: string; link: string; to: string; side: Side; req?: string }
 
 /* ---------- Component ---------- */
 
-export function AgentRouter({ router, agents, requests, title = "派单流向", max = 4, onReroute, onSelect, detailBoundary, layout = "lanes", minLaneWidth = 168, className }: AgentRouterProps) {
+export function AgentRouter({ router, agents, requests, title = "派单流向", max = 4, onReroute, onSelect, detailBoundary, layout = "lanes", minLaneWidth = 168, scrollLanes = false, className }: AgentRouterProps) {
   const boxRef = useRef<HTMLDivElement>(null);
   const every = (Array.isArray(requests) ? requests : []).filter((r) => r && typeof r.id === "string" && r.id);
   const team = (Array.isArray(agents) ? agents : []).filter((a) => a && typeof a.id === "string" && a.id).map((a) => ({ ...a, name: named(a) }));
@@ -259,7 +261,12 @@ export function AgentRouter({ router, agents, requests, title = "派单流向", 
 
   /* ----- Wide or narrow – lanes need room for every agent side by side, columns for three cards ----- */
   const [room, setRoom] = useState<{ w: number; card: number } | null>(null);
-  const wide = !room || (layout === "lanes" ? room.w >= Math.max(room.card + (people.length ? 240 : 0), Math.max(1, crew.length) * minLaneWidth + Math.max(0, crew.length - 1) * 12) : room.w >= room.card * 3 + 80);
+  const scrollLaneLayout = scrollLanes && layout === "lanes";
+  const lanesWidth = Math.max(
+    (room?.card ?? 224) + (people.length ? 240 : 0),
+    Math.max(1, crew.length) * minLaneWidth + Math.max(0, crew.length - 1) * 12,
+  );
+  const wide = scrollLaneLayout || !room || room.w >= (layout === "lanes" ? lanesWidth : room.card * 3 + 80);
   const mode: "lanes" | "columns" | "narrow" = !wide ? "narrow" : layout;
   // Columns and narrow show the newest requests on the left; lanes show the one coming in on top and every agent's inbox
   const list = mode === "lanes" ? every : every.slice(0, Math.max(1, max));
@@ -483,7 +490,8 @@ export function AgentRouter({ router, agents, requests, title = "派单流向", 
     const top = Math.ceil(Math.max(0, bounds?.top ?? 0) + gap);
     const bottom = Math.floor(Math.min(window.innerHeight, bounds?.bottom ?? window.innerHeight) - gap);
     const card = anchor.getBoundingClientRect();
-    if (right <= left || bottom <= top || card.bottom <= top - gap || card.top >= bottom + gap) {
+    if (right <= left || bottom <= top || card.bottom <= top - gap || card.top >= bottom + gap ||
+        (scrollLaneLayout && (card.right <= left - gap || card.left >= right + gap))) {
       setOpenId(null);
       return;
     }
@@ -812,129 +820,132 @@ export function AgentRouter({ router, agents, requests, title = "派单流向", 
         </span>
       </header>
 
-      <div ref={boxRef} className="ui-artrc__map" data-layout={mode} role="group" aria-label={title || "派单流向"}>
-        <svg className="ui-artrc__links" width={size.w} height={size.h} aria-hidden="true">
-          {links.map((l) =>
-            l.fade ? (
-              <mask key={`m:${l.id}`} id={`${uid}-${l.id.replace(/[^\w-]/g, "_")}`} maskUnits="userSpaceOnUse" x={l.fade[0] - 4} y={l.dot[1] - 8} width={l.fade[1] - l.fade[0] + 8} height="16">
-                <linearGradient id={`${uid}-g-${l.id.replace(/[^\w-]/g, "_")}`} gradientUnits="userSpaceOnUse" x1={l.fade[0]} x2={l.fade[1]} y1="0" y2="0">
-                  <stop offset="0.25" stopColor="#fff" />
-                  <stop offset="1" stopColor="#fff" stopOpacity="0" />
-                </linearGradient>
-                <rect x={l.fade[0] - 4} y={l.dot[1] - 8} width={l.fade[1] - l.fade[0] + 8} height="16" fill={`url(#${uid}-g-${l.id.replace(/[^\w-]/g, "_")})`} />
-              </mask>
-            ) : null,
-          )}
-          {links.map((l) =>
-            l.ghost ? (
-              <path key={l.id} d={l.d} className="ui-artrc__ghost" data-on={l.ghost === "on" ? "" : undefined} />
-            ) : (
-            <path key={l.id} d={l.d} pathLength={1} className="ui-artrc__link" data-rest={l.rest ? "" : undefined} data-dim={l.dim ? "" : undefined} mask={l.fade ? `url(#${uid}-${l.id.replace(/[^\w-]/g, "_")})` : undefined} />
-            ),
-          )}
-          {pulses.map((p) => {
-            const l = byLink.get(p.link);
-            return (
-              <g key={p.key} mask={l?.fade ? `url(#${uid}-${l.id.replace(/[^\w-]/g, "_")})` : undefined}>
-                <Light hops={[{ d: l?.d, back: false }]} onArrive={() => arrived(p)} onDone={() => finished(p)} />
-              </g>
-            );
-          })}
-        </svg>
-        <svg className="ui-artrc__links ui-artrc__dots" width={size.w} height={size.h} aria-hidden="true">
-          {[...dots.values()].map((d) => (
-            <circle key={d.at.join(",")} cx={d.at[0]} cy={d.at[1]} r="3" className="ui-artrc__dot" data-rest={d.rest ? "" : undefined} data-dim={d.dim ? "" : undefined} data-ghost={d.ghost ? "" : undefined} />
-          ))}
-        </svg>
-
-        {mode === "lanes" ? (
-          <>
-            {/* The request coming in, on top – the next one takes its place once it is sent on */}
-            <div className="ui-artrc__slot">
-              {top ? (
-                <div key={top.id} role="group" aria-label="新请求">
-                  {requestCard(top)}
-                </div>
+      <div className="ui-artrc__viewport" data-scroll-lanes={scrollLaneLayout ? "" : undefined}>
+        <div ref={boxRef} className="ui-artrc__map" data-layout={mode} role="group" aria-label={title || "派单流向"}
+          style={scrollLaneLayout ? { minWidth: lanesWidth } : undefined}>
+          <svg className="ui-artrc__links" width={size.w} height={size.h} aria-hidden="true">
+            {links.map((l) =>
+              l.fade ? (
+                <mask key={`m:${l.id}`} id={`${uid}-${l.id.replace(/[^\w-]/g, "_")}`} maskUnits="userSpaceOnUse" x={l.fade[0] - 4} y={l.dot[1] - 8} width={l.fade[1] - l.fade[0] + 8} height="16">
+                  <linearGradient id={`${uid}-g-${l.id.replace(/[^\w-]/g, "_")}`} gradientUnits="userSpaceOnUse" x1={l.fade[0]} x2={l.fade[1]} y1="0" y2="0">
+                    <stop offset="0.25" stopColor="#fff" />
+                    <stop offset="1" stopColor="#fff" stopOpacity="0" />
+                  </linearGradient>
+                  <rect x={l.fade[0] - 4} y={l.dot[1] - 8} width={l.fade[1] - l.fade[0] + 8} height="16" fill={`url(#${uid}-g-${l.id.replace(/[^\w-]/g, "_")})`} />
+                </mask>
+              ) : null,
+            )}
+            {links.map((l) =>
+              l.ghost ? (
+                <path key={l.id} d={l.d} className="ui-artrc__ghost" data-on={l.ghost === "on" ? "" : undefined} />
               ) : (
-                <p className="ui-artrc__slot-empty">等待新的派单请求</p>
-              )}
-            </div>
-            <div className="ui-artrc__col" data-col="hub">
-              {agentCard(router, true)}
-            </div>
-            {people.length && tagAt ? (
-              <span className="ui-artrc__human" data-dim={people.every(dimAgent) ? "" : undefined} style={{ left: tagAt[0], top: tagAt[1] }} title={people.map((a) => a.name).join(", ")}>
-                <span>人工</span>
-                {/* How many wait for a person – the tag widens smoothly to make room, and closes again */}
-                <span className="ui-artrc__human-more" data-on={needs > 0 ? "" : undefined} aria-hidden={needs > 0 ? undefined : true}>
-                  <span className="ui-artrc__human-n" aria-label={needs > 0 ? `${needs} 等待中` : undefined}>
-                    <span>{needs > 0 ? needs : waited.current}</span>
+              <path key={l.id} d={l.d} pathLength={1} className="ui-artrc__link" data-rest={l.rest ? "" : undefined} data-dim={l.dim ? "" : undefined} mask={l.fade ? `url(#${uid}-${l.id.replace(/[^\w-]/g, "_")})` : undefined} />
+              ),
+            )}
+            {pulses.map((p) => {
+              const l = byLink.get(p.link);
+              return (
+                <g key={p.key} mask={l?.fade ? `url(#${uid}-${l.id.replace(/[^\w-]/g, "_")})` : undefined}>
+                  <Light hops={[{ d: l?.d, back: false }]} onArrive={() => arrived(p)} onDone={() => finished(p)} />
+                </g>
+              );
+            })}
+          </svg>
+          <svg className="ui-artrc__links ui-artrc__dots" width={size.w} height={size.h} aria-hidden="true">
+            {[...dots.values()].map((d) => (
+              <circle key={d.at.join(",")} cx={d.at[0]} cy={d.at[1]} r="3" className="ui-artrc__dot" data-rest={d.rest ? "" : undefined} data-dim={d.dim ? "" : undefined} data-ghost={d.ghost ? "" : undefined} />
+            ))}
+          </svg>
+
+          {mode === "lanes" ? (
+            <>
+              {/* The request coming in, on top – the next one takes its place once it is sent on */}
+              <div className="ui-artrc__slot">
+                {top ? (
+                  <div key={top.id} role="group" aria-label="新请求">
+                    {requestCard(top)}
+                  </div>
+                ) : (
+                  <p className="ui-artrc__slot-empty">等待新的派单请求</p>
+                )}
+              </div>
+              <div className="ui-artrc__col" data-col="hub">
+                {agentCard(router, true)}
+              </div>
+              {people.length && tagAt ? (
+                <span className="ui-artrc__human" data-dim={people.every(dimAgent) ? "" : undefined} style={{ left: tagAt[0], top: tagAt[1] }} title={people.map((a) => a.name).join(", ")}>
+                  <span>人工</span>
+                  {/* How many wait for a person – the tag widens smoothly to make room, and closes again */}
+                  <span className="ui-artrc__human-more" data-on={needs > 0 ? "" : undefined} aria-hidden={needs > 0 ? undefined : true}>
+                    <span className="ui-artrc__human-n" aria-label={needs > 0 ? `${needs} 等待中` : undefined}>
+                      <span>{needs > 0 ? needs : waited.current}</span>
+                    </span>
                   </span>
                 </span>
-              </span>
-            ) : null}
-            <div className="ui-artrc__row" role="list" aria-label="专员" style={{ "--ui-artrc-n": Math.max(1, crew.length) } as CSSProperties}>
-              {crew.map((a) => {
-                const got = inbox(a);
-                return (
-                  <div key={a.id} className="ui-artrc__lane" role="listitem">
-                    {agentCard(a, false, true)}
-                    <div className="ui-artrc__inbox" data-dim={dimAgent(a) ? "" : undefined} aria-label={`${a.name} 的派单记录`}>
-                      <div className="ui-artrc__inbox-head">
-                        <span>派单记录</span>
-                        <span className="ui-artrc__inbox-n">{got.length}</span>
+              ) : null}
+              <div className="ui-artrc__row" role="list" aria-label="专员" style={{ "--ui-artrc-n": Math.max(1, crew.length) } as CSSProperties}>
+                {crew.map((a) => {
+                  const got = inbox(a);
+                  return (
+                    <div key={a.id} className="ui-artrc__lane" role="listitem">
+                      {agentCard(a, false, true)}
+                      <div className="ui-artrc__inbox" data-dim={dimAgent(a) ? "" : undefined} aria-label={`${a.name} 的派单记录`}>
+                        <div className="ui-artrc__inbox-head">
+                          <span>派单记录</span>
+                          <span className="ui-artrc__inbox-n">{got.length}</span>
+                        </div>
+                        {got.length ? (
+                          <ul className="ui-artrc__inbox-list">
+                            {got.map((r) => (
+                              <li key={r.id}>{mail(r)}</li>
+                            ))}
+                          </ul>
+                        ) : (
+                          <p className="ui-artrc__inbox-empty">暂无任务</p>
+                        )}
                       </div>
-                      {got.length ? (
-                        <ul className="ui-artrc__inbox-list">
-                          {got.map((r) => (
-                            <li key={r.id}>{mail(r)}</li>
-                          ))}
-                        </ul>
-                      ) : (
-                        <p className="ui-artrc__inbox-empty">暂无任务</p>
-                      )}
                     </div>
+                  );
+                })}
+              </div>
+            </>
+          ) : (
+            <>
+              <div className="ui-artrc__col" data-col="in" role="list" aria-label="请求">
+                {list.length ? list.map((r) => <div key={r.id} role="listitem">{requestCard(r)}</div>) : <p className="ui-artrc__empty">暂无请求</p>}
+              </div>
+              <div className="ui-artrc__col" data-col="hub">
+                {agentCard(router, true)}
+              </div>
+              <div className="ui-artrc__col" data-col="out" role="list" aria-label="专员">
+                {team.map((a) => (
+                  <div key={a.id} role="listitem">
+                    {agentCard(a)}
                   </div>
-                );
-              })}
-            </div>
-          </>
-        ) : (
-          <>
-            <div className="ui-artrc__col" data-col="in" role="list" aria-label="请求">
-              {list.length ? list.map((r) => <div key={r.id} role="listitem">{requestCard(r)}</div>) : <p className="ui-artrc__empty">暂无请求</p>}
-            </div>
-            <div className="ui-artrc__col" data-col="hub">
-              {agentCard(router, true)}
-            </div>
-            <div className="ui-artrc__col" data-col="out" role="list" aria-label="专员">
-              {team.map((a) => (
-                <div key={a.id} role="listitem">
-                  {agentCard(a)}
-                </div>
-              ))}
-            </div>
-          </>
-        )}
+                ))}
+              </div>
+            </>
+          )}
 
-        {open ? (
-          <Details
-            key={open.id}
-            ref={panelRef}
-            request={open}
-            team={team}
-            colorOf={colorOf}
-            onClose={close}
-            onReroute={
-              onReroute
-                ? (id) => {
-                    onReroute(open, id);
-                    setSaid(`${open.title} → ${nameOf(id)}`);
-                  }
-                : undefined
-            }
-          />
-        ) : null}
+          {open ? (
+            <Details
+              key={open.id}
+              ref={panelRef}
+              request={open}
+              team={team}
+              colorOf={colorOf}
+              onClose={close}
+              onReroute={
+                onReroute
+                  ? (id) => {
+                      onReroute(open, id);
+                      setSaid(`${open.title} → ${nameOf(id)}`);
+                    }
+                  : undefined
+              }
+            />
+          ) : null}
+        </div>
       </div>
 
       <div className="ui-artrc__sr" aria-live="polite">
@@ -1251,6 +1262,12 @@ const css = /* css */ `
 .ui-artrc svg { display: block; flex: none; }
 
 .ui-artrc__bar { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; min-width: 0; margin-bottom: 16px; }
+.ui-artrc__viewport[data-scroll-lanes] {
+  overflow-x: auto;
+  overscroll-behavior-x: contain;
+  scrollbar-width: thin;
+  padding: 2px 2px 4px;
+}
 .ui-artrc__title { flex: 1 1 0; min-width: min(160px, 100%); overflow: hidden; white-space: nowrap; text-overflow: ellipsis; font-weight: 500; color: var(--ui-artrc-strong); }
 .ui-artrc__sum { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 4px 10px; margin-left: auto; font-size: 12px; line-height: 16px; color: var(--ui-artrc-muted); font-variant-numeric: tabular-nums; }
 .ui-artrc__sum-run { color: var(--ui-artrc-brand-fg); }
