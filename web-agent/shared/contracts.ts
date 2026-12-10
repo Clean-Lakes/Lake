@@ -106,6 +106,11 @@ export type ExternalMessageOrigin = {
   clientMessageId?:string;
   specialistNotice?: ExternalSpecialistNotice;
 };
+export type DispatchRoutingDetails = {
+  reason?: string;
+  /** Optional match assessments supplied by the routing model for this decision. */
+  scores?: {roleId: string; score: number}[];
+};
 export type Message = {
   codexActivity?:import('./codex-activity').CodexActivityItem[];
   specialistSteps?:import('./specialist-steps').SpecialistSteps;
@@ -117,7 +122,7 @@ export type Message = {
   jointReport?: {taskId:string;reportId:string;kind?:'summary'|'notice'};
   author?: SpecialistReplyAuthor;
   external?: ExternalMessageOrigin;
-  dispatch?: {id:string;sourceMessageId:string;workerId:string;sessionId:string;taskId:string;roleId:string;roleName:string;channelSessionId:string;instruction:string;action:'create'|'followup'};
+  dispatch?: {id:string;sourceMessageId:string;workerId:string;sessionId:string;taskId:string;roleId:string;roleName:string;channelSessionId:string;instruction:string;action:'create'|'followup';routing?:DispatchRoutingDetails};
   id: string;
   sessionId: string;
   role: "user" | "assistant" | "system";

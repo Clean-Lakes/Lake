@@ -2555,7 +2555,7 @@ function AppContent() {
         backdrop={sessionHeader} pending={historyPending} specialistTasks={specialistTaskPage} assistantHome={showAssistantHome}
         inspector={groupRouting?.open
           ? <GroupRoutingPanel id={groupRouting.panelId} sessionId={sessionId} title={selectedSession.title}
-            snapshot={activeSnapshot} members={selectedChatGroup?.members}
+            snapshot={activeSnapshot} members={selectedChatGroup?.members} workspace={pilotWorkspace.conversation} model={composerModel}
             onClose={()=>{setGroupRoutingOpen(false);groupRoutingTrigger.current?.focus({preventScroll:true});}}/>
           : inspectorView}
         content={<>

@@ -30,6 +30,8 @@ export type RouterAgent = {
   activity?: string;
   /** How busy it is, 0–1 – a thin bar in its color */
   load?: number;
+  /** Unit shown with load when it measures recorded outcomes */
+  loadLabel?: string;
   /** How many requests wait for it – shown by the bar ("3 in queue") */
   queue?: number;
   /** A person, not an agent: drawn with the full square in ink, and escalations go here */
@@ -66,6 +68,10 @@ export type RouterRequest = {
   time?: string;
   /** Why it went there */
   reason?: string;
+  /** Actual recipients for this dispatch, including parallel assignments */
+  assignedRoleIds?: readonly string[];
+  /** The work instruction included in the dispatch receipt */
+  instruction?: string;
   /** Small tags on its card in the queue – a word, or a word with its own color */
   tags?: (string | { label: string; color?: string })[];
 };
@@ -561,7 +567,7 @@ export function AgentRouter({ router, agents, requests, title = "派单流向", 
 
   /* ----- The cards ----- */
   const routing = list.find((r) => r.status === "routing");
-  const decided = list.find((r) => r.status === "routed" || r.status === "escalated");
+  const decided = list.find((r) => r.status === "routed" || r.status === "escalated" || r.status === "done");
   const hubConfidence = routing ? routing.confidence : decided?.confidence;
   const hubStatus: RouterStatus = router.status ?? (routing ? "active" : "idle");
 
@@ -581,7 +587,7 @@ export function AgentRouter({ router, agents, requests, title = "派单流向", 
         aria-expanded={openId === r.id}
         aria-haspopup="dialog"
         style={{ "--ui-artrc-c": target ? colorOf.get(target.id) : "var(--ui-artrc-blue)" } as CSSProperties}
-        {...nodeProps(key, `${r.title}${r.from ? `，来自 ${r.from}` : ""}：${st.label}${target ? `，派给 ${target.name}` : ""}${has(r.confidence) ? `，置信度 ${pct(r.confidence)}%` : ""}`)}
+        {...nodeProps(key, `${r.title}${r.from ? `，来自 ${r.from}` : ""}：${st.label}${target ? `，派给 ${target.name}` : ""}${has(r.confidence) ? `，匹配度 ${pct(r.confidence)}%` : ""}`)}
         onClick={() => act(key)}
       >
         {rang[key] ? <Floor key={rang[key].n} side={rang[key].side} /> : null}
@@ -594,8 +600,8 @@ export function AgentRouter({ router, agents, requests, title = "派单流向", 
               {r.title || "未命名"}
             </span>
             {(r.from || r.time) ? (
-              <span className="ui-artrc__model" dir="auto" title={r.from ?? r.time}>
-                {r.from ?? r.time}
+              <span className="ui-artrc__model" dir="auto" title={[r.from, r.time].filter(Boolean).join(" · ")}>
+                {[r.from, r.time].filter(Boolean).join(" · ")}
               </span>
             ) : null}
           </span>
@@ -615,7 +621,7 @@ export function AgentRouter({ router, agents, requests, title = "派单流向", 
             <span className="ui-artrc__last" title={`${target.name}${has(r.confidence) ? ` · ${pct(r.confidence)}%` : ""}`}>
               <InArrow />
               <b dir="auto">{target.name}</b>
-              {has(r.confidence) ? <span>{pct(r.confidence)}% 置信</span> : null}
+              {has(r.confidence) ? <span>{pct(r.confidence)}% 匹配</span> : null}
             </span>
           ) : (
             <span className="ui-artrc__last">
@@ -633,7 +639,9 @@ export function AgentRouter({ router, agents, requests, title = "派单流向", 
     const key = hub ? router.id : `agent:${a.id}`;
     const meter = hub ? hubConfidence : a.load;
     const last = hub ? (routing ?? decided) : list.find((r) => r.to === a.id);
-    const num = hub ? (has(meter) ? `${pct(meter)}% 置信` : "—") : has(a.queue) ? `待处理 ${Math.max(0, Math.round(a.queue as number))}` : has(meter) ? `${pct(meter)}%` : "";
+    const queueLabel = has(a.queue) ? `排队 ${Math.max(0, Math.round(a.queue as number))}` : "";
+    const num = hub ? (has(meter) ? `${pct(meter)}% 匹配` : "")
+      : [a.loadLabel, queueLabel].filter(Boolean).join(" · ") || (has(meter) ? `${pct(meter)}%` : "");
     return (
       <div
         key={key}
@@ -676,7 +684,7 @@ export function AgentRouter({ router, agents, requests, title = "派单流向", 
         <p className="ui-artrc__act" dir="auto" data-live={status === "active" ? "" : undefined} title={a.activity}>
           {a.activity ?? " "}
         </p>
-        <div className="ui-artrc__ctx">
+        <div className="ui-artrc__ctx" data-unmeasured={!has(meter) ? "" : undefined}>
           <span className="ui-artrc__meter" aria-hidden="true">
             <i style={{ width: `${has(meter) ? pct(meter) : 0}%` }} />
           </span>
@@ -705,7 +713,7 @@ export function AgentRouter({ router, agents, requests, title = "派单流向", 
         data-open={openId === r.id ? "" : undefined}
         aria-expanded={openId === r.id}
         aria-haspopup="dialog"
-        {...nodeProps(key, `${r.title || "未命名"}${r.from ? `，来自 ${r.from}` : ""}${target ? `，在 ${target.name} 的任务队列中` : ""}${r.status === "escalated" ? "，待人工" : has(r.confidence) ? `，置信度 ${pct(r.confidence)}%` : ""}`)}
+        {...nodeProps(key, `${r.title || "未命名"}${r.from ? `，来自 ${r.from}` : ""}${target ? `，已派给 ${target.name}` : ""}${r.status === "escalated" ? "，待人工" : has(r.confidence) ? `，匹配度 ${pct(r.confidence)}%` : ""}`)}
         onClick={() => act(key)}
       >
         <span className="ui-artrc__mail-title" dir="auto" title={r.title}>
@@ -715,8 +723,8 @@ export function AgentRouter({ router, agents, requests, title = "派单流向", 
           <span className="ui-artrc__mail-icon" aria-hidden="true">
             {r.icon ?? <ChannelIcon channel={r.channel} />}
           </span>
-          <span className="ui-artrc__mail-from" dir="auto" title={r.from ?? r.time}>
-            {r.from ?? r.time ?? " "}
+          <span className="ui-artrc__mail-from" dir="auto" title={[r.from, r.time].filter(Boolean).join(" · ")}>
+            {[r.from, r.time].filter(Boolean).join(" · ") || " "}
           </span>
           {r.status === "escalated" ? <b data-warn="">待人工</b> : has(r.confidence) ? <b>{pct(r.confidence)}%</b> : null}
         </span>
@@ -835,9 +843,9 @@ export function AgentRouter({ router, agents, requests, title = "派单流向", 
                 return (
                   <div key={a.id} className="ui-artrc__lane" role="listitem">
                     {agentCard(a, false, true)}
-                    <div className="ui-artrc__inbox" data-dim={dimAgent(a) ? "" : undefined} aria-label={`${a.name} 的任务队列`}>
+                    <div className="ui-artrc__inbox" data-dim={dimAgent(a) ? "" : undefined} aria-label={`${a.name} 的派单记录`}>
                       <div className="ui-artrc__inbox-head">
-                        <span>任务队列</span>
+                        <span>派单记录</span>
                         <span className="ui-artrc__inbox-n">{got.length}</span>
                       </div>
                       {got.length ? (
@@ -1071,10 +1079,11 @@ function Details({
   onReroute?: (agentId: string) => void;
   ref: Ref<HTMLDivElement>;
 }) {
-  const ranked = [...team].sort((a, b) => (r.scores?.[b.id] ?? (b.id === r.to ? (r.confidence ?? 0) : 0)) - (r.scores?.[a.id] ?? (a.id === r.to ? (r.confidence ?? 0) : 0)));
   const scoreOf = (a: RouterAgent) => r.scores?.[a.id] ?? (a.id === r.to ? r.confidence : undefined);
-  // Group routing is deterministic: show the score list only when the host actually recorded scores.
-  const showScores = (r.scores && Object.keys(r.scores).length > 0) || has(r.confidence);
+  const assigned = new Set(r.assignedRoleIds ?? (r.to ? [r.to] : []));
+  const ranked = team.filter(a => onReroute || assigned.has(a.id) || has(scoreOf(a)))
+    .sort((a, b) => (scoreOf(b) ?? -1) - (scoreOf(a) ?? -1));
+  const showScores = ranked.some(a => has(scoreOf(a)));
   return (
     <div
       ref={ref}
@@ -1099,26 +1108,28 @@ function Details({
           <Close />
         </button>
       </div>
+      {(r.from || r.time) && <p className="ui-artrc__detail-meta">{[r.from, r.time].filter(Boolean).join(" · ")}</p>}
       {r.preview ? (
         <p className="ui-artrc__panel-task" dir="auto">
           {r.preview}
         </p>
       ) : null}
-      {showScores ? <div className="ui-artrc__scores" role={onReroute ? "group" : "list"} aria-label="匹配度">
+      {ranked.length ? <div className="ui-artrc__scores" role={onReroute ? "group" : "list"} aria-label={showScores ? "模型匹配度" : "接收专员"}>
         {ranked.map((a) => {
           const s = scoreOf(a);
+          const received = assigned.has(a.id);
           const row = (
             <>
               <span className="ui-artrc__score-mark" aria-hidden="true">
                 <Mark agent={a} />
               </span>
-              <span className="ui-artrc__score-name" dir="auto">
+              <span className="ui-artrc__score-name" dir="auto" title={a.name}>
                 {a.name}
               </span>
-              <span className="ui-artrc__score-bar" aria-hidden="true">
+              {showScores && <span className="ui-artrc__score-bar" aria-hidden="true">
                 <i style={{ width: `${has(s) ? pct(s) : 0}%` }} />
-              </span>
-              <span className="ui-artrc__score-num">{has(s) ? `${pct(s)}%` : "—"}</span>
+              </span>}
+              <span className="ui-artrc__score-num">{has(s) ? `${pct(s)}%` : received ? "已派给" : "—"}</span>
             </>
           );
           const style = { "--ui-artrc-c": colorOf.get(a.id) } as CSSProperties;
@@ -1127,7 +1138,8 @@ function Details({
               key={a.id}
               type="button"
               className="ui-artrc__score"
-              data-to={a.id === r.to ? "" : undefined}
+              data-to={received ? "" : undefined}
+              data-unscored={!showScores ? "" : undefined}
               aria-pressed={a.id === r.to}
               aria-label={`${a.id === r.to ? "已派给" : "派给"} ${a.name}${has(s) ? `，${pct(s)}%` : ""}`}
               style={style}
@@ -1136,17 +1148,17 @@ function Details({
               {row}
             </button>
           ) : (
-            <div key={a.id} role="listitem" className="ui-artrc__score" data-to={a.id === r.to ? "" : undefined} style={style}>
+            <div key={a.id} role="listitem" className="ui-artrc__score" data-to={received ? "" : undefined}
+              data-unscored={!showScores ? "" : undefined} aria-label={[a.name, received && "已派给", has(s) && `${pct(s)}% 匹配`].filter(Boolean).join("，")} style={style}>
               {row}
             </div>
           );
         })}
       </div> : null}
-      {r.reason ? (
-        <p className="ui-artrc__reason" dir="auto" title={r.reason}>
-          {r.reason}
-        </p>
-      ) : null}
+      {(r.reason || r.instruction) && <dl className="ui-artrc__decision">
+        {r.reason && <><dt>派单理由</dt><dd dir="auto">{r.reason}</dd></>}
+        {r.instruction && r.instruction !== r.reason && <><dt>派单指令</dt><dd dir="auto">{r.instruction}</dd></>}
+      </dl>}
     </div>
   );
 }
@@ -1287,6 +1299,7 @@ const css = /* css */ `
 
 /* Context: a thin bar in the agent's color – orange from 80%, red from 95% */
 .ui-artrc__ctx { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: 8px; height: 14px; }
+.ui-artrc__ctx[data-unmeasured] .ui-artrc__meter { visibility: hidden; }
 .ui-artrc__meter { overflow: hidden; height: 3px; border-radius: 2px; background: var(--ui-artrc-fill); }
 .ui-artrc__meter i { display: block; height: 100%; border-radius: inherit; background: var(--ui-artrc-c); transition: width 700ms var(--ui-artrc-ease), background-color 400ms ease; }
 .ui-artrc__ctx[data-tone="orange"] .ui-artrc__meter i { background: var(--ui-artrc-orange); }
@@ -1313,7 +1326,8 @@ const css = /* css */ `
 .ui-artrc__panel-close { display: grid; flex: none; place-items: center; width: 20px; height: 20px; margin: -2px -3px -2px 0; padding: 0; border: 0; border-radius: 5px; background: none; color: var(--ui-artrc-muted); cursor: pointer; transition: background-color 140ms ease, color 140ms ease; }
 .ui-artrc__panel-close:hover { background: var(--ui-artrc-fill); color: var(--ui-artrc-ink); }
 .ui-artrc__panel-close:focus-visible { outline: 2px solid var(--ui-artrc-focus); outline-offset: 2px; }
-.ui-artrc__panel-task { display: -webkit-box; overflow: hidden; color: var(--ui-artrc-text); overflow-wrap: anywhere; -webkit-box-orient: vertical; -webkit-line-clamp: 3; }
+.ui-artrc__detail-meta { color: var(--ui-artrc-muted); font-size: 11px; }
+.ui-artrc__panel-task { color: var(--ui-artrc-text); white-space: pre-wrap; overflow-wrap: anywhere; }
 
 
 
@@ -1399,13 +1413,16 @@ button.ui-artrc__score { cursor: pointer; transition: background-color 140ms eas
 button.ui-artrc__score:hover { background: var(--ui-artrc-fill); }
 button.ui-artrc__score:focus-visible { outline: 2px solid var(--ui-artrc-focus); outline-offset: -2px; }
 .ui-artrc__score[data-to] { color: var(--ui-artrc-strong); font-weight: 500; }
+.ui-artrc__score[data-unscored] { grid-template-columns: 16px minmax(0, 1fr) auto; }
 .ui-artrc__score-mark { display: grid; place-items: center; width: 16px; height: 16px; }
 .ui-artrc__score-mark .ui-artrc__mark { transform: scale(0.75); }
 .ui-artrc__score-name { min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
 .ui-artrc__score-bar { overflow: hidden; height: 3px; border-radius: 2px; background: var(--ui-artrc-fill); }
 .ui-artrc__score-bar i { display: block; height: 100%; border-radius: inherit; background: var(--ui-artrc-c); animation: ui-artrc-grow 520ms var(--ui-artrc-ease) both; }
 .ui-artrc__score-num { font-size: 11px; color: var(--ui-artrc-muted); text-align: right; font-variant-numeric: tabular-nums; }
-.ui-artrc__reason { display: -webkit-box; overflow: hidden; -webkit-box-orient: vertical; -webkit-line-clamp: 6; color: var(--ui-artrc-muted); overflow-wrap: anywhere; }
+.ui-artrc__decision { display: grid; gap: 4px; margin: 0; font-size: 12px; }
+.ui-artrc__decision dt { margin-top: 4px; color: var(--ui-artrc-strong); font-weight: 500; }
+.ui-artrc__decision dd { margin: 0; color: var(--ui-artrc-text); white-space: pre-wrap; overflow-wrap: anywhere; }
 @keyframes ui-artrc-grow { from { width: 0; } }
 
 /* The map comes in: cards rise in, the connectors draw themselves – as in Agent Crew */

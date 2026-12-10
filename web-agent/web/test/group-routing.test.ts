@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {createElement, createRef} from 'react';
 import {renderToStaticMarkup} from 'react-dom/server';
-import type {Message, SpecialistConversation} from '../../shared/contracts';
+import type {Message, SpecialistConversation, SuperWorker} from '../../shared/contracts';
 import {ConversationDirectory} from '../src/ConversationDirectory';
 import {groupRouterData, groupRoutes, type GroupRoutingSnapshot} from '../src/groupRouting';
 
@@ -76,17 +76,53 @@ test('routing cards carry request details, agent queues and real member states',
   };
   const messages = [user('request', '请核对南京 k3 集群的 Pod 数量', round.createdAt)];
   const routes = groupRoutes({session, messages, chatGroupRounds: [round]});
-  const data = groupRouterData(routes, [{roleId: 'ops', roleName: '运维专员'}], {groupModel: 'gpt-5'});
+  const data = groupRouterData(routes, [{roleId: 'ops', roleName: '运维专员'}], {groupModel: 'gpt-5', workers: []});
   assert.equal(data.requests[0]?.from, '你');
   assert.equal(data.requests[0]?.preview, undefined);
-  assert.equal(data.requests[0]?.time, '11/1 09:00');
+  assert.equal(data.requests[0]?.time, new Intl.DateTimeFormat('zh-CN', {
+    month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit',
+  }).format(new Date(round.createdAt)));
   assert.equal(data.agents[0]?.status, 'done');
   assert.equal(data.agents[0]?.activity, '已回复');
   assert.equal(data.agents[0]?.model, 'Claude Code');
-  assert.equal(data.agents[0]?.queue, 1);
+  assert.equal(data.agents[0]?.queue, 0);
   assert.equal(data.router.status, 'idle');
   assert.equal(data.router.model, 'gpt-5');
   assert.equal(data.router.activity, '最近派单：请核对南京 k3 集群的 Pod 数量');
+});
+
+test('the detail binds the actual routing reason, instruction, score and execution to the right receipt', () => {
+  const source = user('ask', '检查今天的告警。\n补一句监控范围。', '2026-11-01T01:00:00Z');
+  const ops = receipt('work', 'ask', 'ops');
+  const monitor = receipt('parallel', 'ask', 'monitor');
+  const messages = [source, ops, {...monitor, dispatch: {...monitor.dispatch, routing: {
+    reason: '监控专员负责查看告警规则', scores: [{roleId: 'monitor', score: 0.92}, {roleId: 'ops', score: 0.45}],
+  }}}];
+  const calls = [{
+    id: 'call', type: 'operation', title: 'route_work', at: source.createdAt, status: 'completed',
+    data: {arguments: {event_id: 'event', part_key: '1', action: 'create', role_id: 'ops', reason: '运维专员核对主机状态'}},
+    content: JSON.stringify({id: ops.dispatch.id, eventId: 'event', partKey: '1', action: 'create', taskId: ops.dispatch.taskId,
+      workerId: ops.dispatch.workerId, sessionId: ops.dispatch.sessionId, roleId: 'ops', dispatch: {state: 'queued'}}),
+  }];
+  const ai = {cards: calls} as GroupRoutingSnapshot['ai'];
+  const worker = {id: 'work', sessionId: 'worker', roleId: 'ops', roleName: '运维', assignmentState: 'parked',
+    task: {taskId: 'task', title: '检查主机状态', state: 'completed'},
+    execution: {backend: {kind: 'acp', agent: 'claude-code', model: {modelId: 'claude-sonnet-4-6'}}},
+  } as SuperWorker;
+  const data = groupRouterData(groupRoutes({session, messages, ai}), [], {workers: [worker]});
+  assert.equal(data.requests[0]?.title, '检查主机状态');
+  assert.equal(data.requests[0]?.preview, source.text);
+  assert.equal(data.requests[0]?.reason, '运维专员核对主机状态');
+  assert.equal(data.requests[0]?.instruction, '历史派单原文');
+  assert.equal(data.requests[0]?.confidence, undefined);
+  assert.equal(data.requests[0]?.status, 'done');
+  assert.deepEqual(data.requests[0]?.assignedRoleIds, ['ops']);
+  assert.equal(data.requests[1]?.reason, '监控专员负责查看告警规则');
+  assert.equal(data.requests[1]?.confidence, 0.92);
+  assert.deepEqual(data.requests[1]?.scores, {ops: 0.45, monitor: 0.92});
+  assert.equal(data.agents[0]?.model, 'claude-sonnet-4-6');
+  assert.equal(data.agents[0]?.queue, 0);
+  assert.equal(data.agents[0]?.loadLabel, '完成 1/1');
 });
 
 test('the Pro router gets one card per real assignment and keeps its identity through dispatch', () => {

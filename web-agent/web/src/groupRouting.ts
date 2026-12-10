@@ -1,51 +1,59 @@
-import type {ChatGroupMember, Message, SessionSnapshot, SpecialistConversationMember} from '../../shared/contracts';
-import {externalAgentName} from '../../shared/external-agents';
-import type {AgentBackendRef} from '../../shared/external-agents';
+import type {ChatGroupMember, Message, SessionSnapshot, SpecialistChannelInfo, SpecialistConversationMember, SuperWorker} from '../../shared/contracts';
+import {agentBackendName, type AgentBackendRef} from '../../shared/external-agents';
+import {record} from '../../shared/route-dispatch';
 import type {AgentRouterProps, RouterAgent, RouterRequest, RouterStatus} from './components/ui/agent-router-clean';
+import {confirmedRouteReceipt, matchesPilotForwarding} from './routeDispatchPresentation';
+import {specialistTaskActivity} from './superAgentPresentation';
 
-type Recipient = Pick<ChatGroupMember, 'roleId' | 'roleName' | 'avatarId'>;
-type DispatchReceipt = NonNullable<Message['dispatch']> & {targetGroupSessionId?: string};
-type MemberState = {state: SpecialistConversationMember['state']; execution?: AgentBackendRef};
-type RouteEntry = {
-  label: string;
-  createdAt: string;
-  recipients: Map<string, Recipient>;
+type DispatchReceipt = NonNullable<Message['dispatch']> & {targetGroupSessionId?: string; taskTitle?: string};
+type Recipient = Pick<ChatGroupMember, 'roleId' | 'roleName' | 'avatarId'> & {
+  dispatch?: DispatchReceipt;
   reason?: string;
-  memberStates: Record<string, MemberState>;
+  member?: Pick<SpecialistConversationMember, 'state' | 'execution'>;
 };
-const routeTime = new Intl.DateTimeFormat('zh-CN', {
-  month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit',
-});
-const clip = (text: string, max: number) => {
-  const clean = text.replace(/\s+/g, ' ').trim();
-  return clean.length > max ? `${clean.slice(0, max)}…` : clean;
-};
-const memberStatus = (state?: MemberState['state']): RouterStatus | undefined => {
-  if (state === 'running') return 'active';
-  if (state === 'queued') return 'waiting';
-  if (state === 'replied') return 'done';
-  if (state === 'failed' || state === 'timed_out') return 'failed';
-  if (state === 'cancelled' || state === 'interrupted') return 'paused';
-  return undefined;
-};
-const memberActivity = (state?: MemberState['state']) =>
-  state === 'running' ? '正在回复' : state === 'queued' ? '排队等待' : state === 'replied' ? '已回复'
-    : state === 'failed' ? '执行失败' : state === 'timed_out' ? '回应超时' : state === 'cancelled' ? '已停止'
-      : state === 'interrupted' ? '回应中断' : '等待任务';
-
-export type GroupRoutingSnapshot = Pick<SessionSnapshot, 'session' | 'messages' | 'chatGroupRounds' | 'model'> & {
+export type GroupRoutingSnapshot = Pick<SessionSnapshot, 'session' | 'messages' | 'chatGroupRounds' | 'ai'> & {
   groupRoutingMessageIds?: readonly string[];
 };
-
 export type GroupRoute = {
   id: string;
   label: string;
   createdAt: string;
   recipients: Recipient[];
-  /** The dispatch instruction that produced this route, when one was recorded. */
-  reason?: string;
-  /** The latest recorded state of each recipient in the conversation round. */
-  memberStates?: Record<string, MemberState>;
+  text?: string;
+  from?: string;
+  subject?: string;
+  pending?: boolean;
+};
+type RouteEntry = Omit<GroupRoute, 'recipients'> & {recipients: Map<string, Recipient>};
+type GroupRoutingAgent = RouterAgent & {avatarId?: Recipient['avatarId']; backend?: AgentBackendRef};
+type GroupRoutingOptions = {
+  groupModel?: string;
+  workers?: readonly SuperWorker[];
+  channels?: readonly SpecialistChannelInfo[];
+};
+const routeTime = new Intl.DateTimeFormat('zh-CN', {month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit'});
+const compact = (value: string) => value.replace(/\s+/g, ' ').trim();
+const clip = (value: string, max: number) => value.length > max ? value.slice(0, max) + '…' : value;
+
+const workerPresentation: Record<SuperWorker['task']['state'], {status: RouterStatus; label: string}> = {
+  queued: {status: 'waiting', label: '排队中'},
+  running: {status: 'active', label: '执行中'},
+  waiting_external: {status: 'waiting', label: '等待外部结果'},
+  waiting_user: {status: 'waiting', label: '待你处理'},
+  paused: {status: 'paused', label: '已暂停'},
+  blocked: {status: 'waiting', label: '受阻'},
+  completed: {status: 'done', label: '已完成'},
+  failed: {status: 'failed', label: '执行失败'},
+  cancelled: {status: 'paused', label: '已停止'},
+};
+const memberPresentation: Record<SpecialistConversationMember['state'], {status: RouterStatus; label: string}> = {
+  queued: workerPresentation.queued,
+  running: {status: 'active', label: '正在回复'},
+  replied: {status: 'done', label: '已回复'},
+  failed: workerPresentation.failed,
+  timed_out: {status: 'failed', label: '回应超时'},
+  cancelled: workerPresentation.cancelled,
+  interrupted: {status: 'paused', label: '回应中断'},
 };
 
 export function groupRoutes(snapshot: GroupRoutingSnapshot): GroupRoute[] {
@@ -55,27 +63,40 @@ export function groupRoutes(snapshot: GroupRoutingSnapshot): GroupRoute[] {
   const messages = snapshot.messages.filter(message => message.sessionId === session.id);
   const requests = new Map(messages.filter(message => message.role === 'user').map(message => [message.id, message]));
   const routes = new Map<string, RouteEntry>();
+  const decisions = new Map<string, {receipt: Record<string, unknown>; reason: string}>();
+  for (const card of snapshot.ai?.cards ?? []) {
+    const receipt = confirmedRouteReceipt(card, {allowRecordedHandoff: true});
+    const args = record(record(card.data)?.arguments);
+    const reason = args?.reason;
+    if (typeof receipt?.id === 'string' && typeof reason === 'string' && reason.trim() && !decisions.has(receipt.id)) {
+      decisions.set(receipt.id, {receipt, reason: reason.trim()});
+    }
+  }
 
   function routeFor(id: string, fallback: string, createdAt: string) {
     const existing = routes.get(id);
     if (existing) return existing;
     const source = requests.get(id);
-    const label = (source?.text ?? fallback).replace(/\s+/g, ' ').trim() || '图片或附件';
+    const text = source?.text.trim();
     const route: RouteEntry = {
-      label, createdAt: source?.createdAt ?? createdAt, recipients: new Map<string, Recipient>(), memberStates: {},
+      id, label: compact(text ?? fallback) || '图片或附件', text,
+      from: source && 'groupKickoff' in source && source.groupKickoff ? 'Lake' : source?.external?.kind === 'web' ? '网页访客' : source?.external ? source.external.connectionName ?? '外部会话' : source ? '你' : undefined,
+      subject: source?.taskReference?.title, createdAt: source?.createdAt ?? createdAt,
+      recipients: new Map<string, Recipient>(),
     };
     routes.set(id, route);
     return route;
   }
 
   for (const message of messages) {
-    const receipt: DispatchReceipt | undefined = message.dispatch;
-    if (!receipt?.sourceMessageId || !receipt.roleId) continue;
-    if (receipt.targetGroupSessionId && receipt.targetGroupSessionId !== session.id) continue;
-    // Older groups can retain the dispatch receipt after the original message is gone.
-    const route = routeFor(receipt.sourceMessageId, receipt.instruction || '历史派单', message.createdAt);
-    if (!route.reason && receipt.instruction.trim()) route.reason = receipt.instruction.trim();
-    route.recipients.set(receipt.roleId, {roleId: receipt.roleId, roleName: receipt.roleName});
+    const dispatch: DispatchReceipt | undefined = message.dispatch;
+    if (!dispatch?.sourceMessageId || !dispatch.roleId || message.role !== 'assistant') continue;
+    if (dispatch.targetGroupSessionId && dispatch.targetGroupSessionId !== session.id) continue;
+    const route = routeFor(dispatch.sourceMessageId, dispatch.instruction || '历史派单', message.createdAt);
+    const source = requests.get(dispatch.sourceMessageId);
+    const decision = decisions.get(dispatch.id);
+    const reason = dispatch.routing?.reason ?? (decision && source && matchesPilotForwarding(message, source, decision.receipt) ? decision.reason : undefined);
+    route.recipients.set(dispatch.roleId, {roleId: dispatch.roleId, roleName: dispatch.roleName, dispatch, reason});
   }
 
   for (const round of chatGroupRounds ?? []) {
@@ -83,88 +104,98 @@ export function groupRoutes(snapshot: GroupRoutingSnapshot): GroupRoute[] {
         !round.sourceMessageId || !round.members.length) continue;
     const route = routeFor(round.sourceMessageId, round.title, round.createdAt);
     for (const {roleId, roleName, avatarId, state, execution} of round.members) {
-      route.recipients.set(roleId, {roleId, roleName, avatarId});
-      route.memberStates[roleId] = {state, execution};
+      route.recipients.set(roleId, {...route.recipients.get(roleId), roleId, roleName, avatarId, member: {state, execution}});
     }
   }
 
   for (const id of groupRoutingMessageIds ?? []) {
     const message = requests.get(id);
-    if (message) routeFor(id, '', message.createdAt);
+    if (message) routeFor(id, '', message.createdAt).pending = true;
   }
 
-  return [...routes.entries()].map(([id, {label, createdAt, recipients, reason, memberStates}]) => ({
-    id, label, createdAt, reason, memberStates, recipients: [...recipients.values()],
+  return [...routes.values()].map(({recipients, ...route}) => ({
+    ...route, recipients: [...recipients.values()],
   })).sort((a, b) => b.createdAt.localeCompare(a.createdAt) || b.id.localeCompare(a.id));
 }
 
-export function groupRouterData(
-  routes: GroupRoute[],
-  members: readonly ChatGroupMember[] = [],
-  options: {groupModel?: string} = {},
-): Pick<AgentRouterProps, 'router' | 'agents' | 'requests'> {
-  const agents = new Map<string, RouterAgent>(members.map(member => [
-    member.roleId, {id: member.roleId, name: member.roleName},
+export function groupRouterData(routes: GroupRoute[], members: readonly ChatGroupMember[] = [], options: GroupRoutingOptions = {}):
+    Pick<AgentRouterProps, 'router' | 'requests'> & {agents: GroupRoutingAgent[]} {
+  const agents = new Map<string, GroupRoutingAgent>(members.map(({roleId, roleName, avatarId}) => [
+    roleId, {id: roleId, name: roleName, avatarId},
   ]));
-  const requests: RouterRequest[] = [];
+  const lastMember = new Map<string, NonNullable<Recipient['member']>>();
   for (const route of routes) {
-    const text = route.label.replace(/\s+/g, ' ').trim() || '图片或附件';
-    const base: Omit<RouterRequest, 'status'> = {
-      id: JSON.stringify([route.id]),
-      title: clip(text, 42),
-      preview: text.length > 42 ? text : undefined,
-      channel: 'chat',
-      from: '你',
-      time: Number.isFinite(Date.parse(route.createdAt)) ? routeTime.format(new Date(route.createdAt)) : undefined,
-      reason: route.reason,
-      tags: route.recipients.length > 1 ? [`${route.recipients.length} 位专员`] : undefined,
-    };
-    if (!route.recipients.length) {
-      requests.push({...base, status: 'routing', tags: ['等待派单']});
-      continue;
+    for (const {roleId, roleName, avatarId, member} of route.recipients) {
+      if (!agents.has(roleId)) agents.set(roleId, {id: roleId, name: roleName, avatarId});
+      if (member && !lastMember.has(roleId)) lastMember.set(roleId, member);
     }
-    route.recipients.forEach((recipient, index) => {
-      if (!agents.has(recipient.roleId)) {
-        agents.set(recipient.roleId, {id: recipient.roleId, name: recipient.roleName});
-      }
-      // Agent Router accepts one destination per card. The first receipt
-      // keeps the pending card's identity and parallel receipts get their own.
-      requests.push({
-        ...base,
-        id: index === 0 ? base.id : JSON.stringify([route.id, recipient.roleId]),
-        status: 'routed',
-        to: recipient.roleId,
-      });
-    });
   }
-
-  // Each agent's card carries its own queue, the way the original lanes do.
-  const queued = new Map<string, number>();
-  for (const request of requests) {
-    if (request.to) queued.set(request.to, (queued.get(request.to) ?? 0) + 1);
+  const channels = new Map(options.channels?.map(channel => [channel.roleId, channel.execution]));
+  const workers = new Map(options.workers?.map(worker => [worker.id, worker]));
+  const byRole = new Map<string, SuperWorker[]>();
+  for (const worker of workers.values()) {
+    const role = byRole.get(worker.roleId) ?? [];
+    role.push(worker);
+    byRole.set(worker.roleId, role);
   }
-  const states: Record<string, MemberState> = {};
-  for (const route of [...routes].reverse()) Object.assign(states, route.memberStates);
   for (const agent of agents.values()) {
-    const state = states[agent.id];
-    const queue = queued.get(agent.id) ?? 0;
-    agent.status = memberStatus(state?.state);
-    agent.activity = memberActivity(state?.state);
-    if (state?.execution) agent.model = state.execution.kind === 'acp' ? externalAgentName(state.execution.agent) : 'Lake';
-    agent.queue = queue;
-    agent.load = Math.min(1, queue / 8);
+    const tasks = byRole.get(agent.id) ?? [];
+    const current = specialistTaskActivity(tasks);
+    const worker = current.worker;
+    const member = lastMember.get(agent.id);
+    const state = worker?.assignmentState === 'queued' ? workerPresentation.queued
+      : worker ? workerPresentation[worker.task.state] : member && memberPresentation[member.state];
+    agent.status = current.waitingCount && !current.runningCount ? 'waiting' : state?.status;
+    agent.activity = (worker?.assignmentState === 'active' ? worker.activity?.label.trim() : undefined)
+      || worker?.task.title || state?.label || '等待任务';
+    agent.backend = worker?.execution?.backend ?? member?.execution ?? channels.get(agent.id);
+    agent.model = agent.backend && (agent.backend.model?.modelId || agentBackendName(agent.backend));
+    if (options.workers) agent.queue = current.queuedCount;
+    if (tasks.length) {
+      const completed = tasks.filter(task => task.task.state === 'completed' && task.task.reportedOutcome !== 'partial').length;
+      agent.load = completed / tasks.length;
+      agent.loadLabel = `完成 ${completed}/${tasks.length}`;
+    }
   }
 
-  const latest = routes[0];
-  const routing = requests.some(request => request.status === 'routing');
+  const requests: RouterRequest[] = routes.flatMap(route => {
+    const id = JSON.stringify([route.id]);
+    const text = route.text || route.label;
+    const base = {
+      channel: 'chat' as const, from: route.from,
+      time: Number.isFinite(Date.parse(route.createdAt)) ? routeTime.format(new Date(route.createdAt)) : undefined,
+    };
+    const routed = route.recipients.map((recipient, index): RouterRequest => {
+      const dispatch = recipient.dispatch;
+      const candidate = dispatch ? workers.get(dispatch.workerId) : undefined;
+      const worker = candidate && candidate.roleId === recipient.roleId && candidate.sessionId === dispatch?.sessionId &&
+        candidate.task.taskId === dispatch.taskId ? candidate : undefined;
+      const state = worker ? workerPresentation[worker.task.state] : recipient.member && memberPresentation[recipient.member.state];
+      const title = clip(compact(dispatch?.taskTitle || worker?.task.title || route.subject || route.label), 42);
+      const scores = Object.fromEntries((dispatch?.routing?.scores ?? []).flatMap(({roleId, score}) =>
+        agents.has(roleId) && Number.isFinite(score) && score >= 0 && score <= 1 ? [[roleId, score] as const] : []));
+      const recipients = route.recipients.filter(person => person.dispatch?.id === dispatch?.id).map(person => person.roleId);
+      return {
+        ...base, id: index === 0 ? id : JSON.stringify([route.id, recipient.roleId]),
+        title, preview: text === title ? undefined : text, status: state?.status === 'done' ? 'done' : 'routed', to: recipient.roleId,
+        assignedRoleIds: recipients,
+        reason: recipient.reason,
+        ...(dispatch?.instruction?.trim() && {instruction: dispatch.instruction.trim()}),
+        ...(Object.keys(scores).length && {scores, confidence: scores[recipient.roleId]}),
+        tags: state ? [state.label] : undefined,
+      };
+    });
+    if (!routed.length || route.pending) {
+      const title = clip(route.label, 42);
+      return [{...base, id: routed.length ? JSON.stringify([route.id, 'routing', 0]) : id,
+        title, preview: text === title ? undefined : text, status: 'routing'}, ...routed];
+    }
+    return routed;
+  });
+  const pending = requests.find(request => request.status === 'routing');
   return {
-    router: {
-      id: 'lake-group-router',
-      name: 'Lake',
-      status: routing ? 'active' : 'idle',
-      activity: routing ? '正在匹配专员…' : latest ? `最近派单：${clip(latest.label, 28)}` : '等待新的派单请求',
-      model: options.groupModel || undefined,
-    },
+    router: {id: 'lake-group-router', name: 'Lake', status: pending ? 'active' : 'idle', model: options.groupModel || undefined,
+      activity: pending ? '正在匹配「' + clip(pending.title, 28) + '」' : requests[0] ? '最近派单：' + clip(requests[0].title, 28) : '等待新的派单请求'},
     agents: [...agents.values()],
     requests,
   };

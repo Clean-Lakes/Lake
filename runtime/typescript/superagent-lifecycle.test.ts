@@ -300,6 +300,32 @@ for (const fail of [false, true]) test(`a committed assignment shows preparation
   assert.equal(f.host.decorate(f.store.snapshot(f.router)).pilotWorkPending, fail ? undefined : true);
 });
 
+test('group dispatch receipts keep scoped match assessments without changing the decision on retry', async t => {
+  const f = await fixture(t);
+  const second = {...f.role, id: 'role-notes', roleKey: 'notes', name: '记录专员'};
+  f.store.put('superRoles', second.id, second);
+  const group = f.host.conversations.createGroup(f.project.id, {
+    title: '路由理由验收群', roleIds: [f.role.id, second.id], requestId: 'routing-details-group',
+  });
+  const message = await f.host.sendGroupMessage(f.project.id, group.sessionId, {text: '检查现有项目文件。', requestId: 'routing-details'});
+  assert.ok('id' in message);
+  const event = f.store.list<any>('superInputs').find(input => input.messageId === message.id)!;
+  await f.activate();
+  const route = {event_id: event.id, part_key: 'work', action: 'create', role_id: f.role.id,
+    title: '检查项目文件', quote: event.payload, reason: '检查员负责核对项目文件'};
+  const first = f.internal.route(group.sessionId, {...route, candidate_scores: [
+    {role_id: f.role.id, score: 0.91}, {role_id: second.id, score: 0},
+    {role_id: 'outside-group', score: 1}, {role_id: second.id, score: 2},
+  ]});
+  const retried = f.internal.route(group.sessionId, {...route, candidate_scores: [{role_id: f.role.id, score: 0.4}]});
+  assert.equal(retried.taskId, first.taskId);
+  const dispatches = f.host.decorate(f.store.snapshot(group.sessionId)).messages.filter(row => row.dispatch);
+  assert.equal(dispatches.length, 1);
+  assert.deepEqual(dispatches[0]?.dispatch?.routing, {
+    reason: '检查员负责核对项目文件', scores: [{roleId: f.role.id, score: 0.91}, {roleId: second.id, score: 0}],
+  });
+});
+
 test('a group keeps its claimed specialist in preparation until execution starts or settles', async t => {
   const f = await fixture(t);
   const second = {...f.role,id:'role-notes',roleKey:'notes',name:'记录专员'};

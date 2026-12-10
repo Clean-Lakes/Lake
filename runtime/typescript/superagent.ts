@@ -6,7 +6,7 @@ import type {PilotConfiguration} from "./pilot-configuration";
 import {pilotConfigurationToolNames} from "./configuration-tool-names";
 import {workerDeliveries, workerReportKeys} from "./worker-deliveries";
 import {SpecialistConversations} from './specialist-conversations';
-import {confirmsDispatch,correctedResourceSelectionRequestKey,correctedSpecialistRequestKey,record,routingCall} from "../../web-agent/shared/route-dispatch";
+import {confirmsDispatch,correctedResourceSelectionRequestKey,correctedSpecialistRequestKey,record,routeCommitInput,routingCall} from "../../web-agent/shared/route-dispatch";
 import { projectTaskProgress } from "./task-progress";
 import { requestedInspectionRoot } from "../../web-agent/shared/command-policy";
 import {authorizeNetworkProbe, networkProbe} from "./network-probe";
@@ -1375,6 +1375,7 @@ export class LakeSuperagent implements AgentHost {
   }
   private route(sessionId: string, input: Record<string, any>,available?:SpecialistExecutionOption[]) {
     const action = text(input.action, "action", 32), reason = text(input.reason, "reason", 2048);
+    const command = routeCommitInput(input);
     if (!["create", "assign", "followup", "context_only", "stop", "ask", "respond"].includes(action)) throw new HttpError(400, "Invalid routing action");
     const assigning = action === "create" || action === "assign";
     if (input.new_specialist !== undefined) {
@@ -1399,7 +1400,7 @@ export class LakeSuperagent implements AgentHost {
       if(event.external?.connectionId)this.requireGatewayTask(event,id);
       this.requireTaskScope(event.projectId,group?.sessionId,id);
     }
-    const part = text(input.part_key, "part_key", 128), key = digest([event.id, part]), hash = digest(input);
+    const part = text(input.part_key, "part_key", 128), key = digest([event.id, part]), hash = digest(command);
     const result = this.store.transaction(() => {
       const previous = this.store.get<Decision>("superDecisions", key);
       if (previous) {
@@ -1412,7 +1413,7 @@ export class LakeSuperagent implements AgentHost {
       // An exact retry under a fresh part key can reuse the original receipt.
       // The full input (including recipient, scope and instructions) must agree.
       const alias = parts.find(old => old.quote === quote &&
-        old.hash === digest({ ...input, part_key: old.partKey, reason: old.reason ?? reason }));
+        old.hash === digest({ ...command, part_key: old.partKey, reason: old.reason ?? reason }));
       if (alias) return this.replayDecision(event.projectId, input, alias);
       if (parts.length >= 16) throw new HttpError(400, "Event decision limit exceeded");
       const start = event.payload.indexOf(quote);
@@ -1525,6 +1526,20 @@ export class LakeSuperagent implements AgentHost {
         throw new HttpError(409, "Use separate exact quotes for the new deliverable and the supplement to the existing task");
       }
       if (["create", "assign", "followup"].includes(action) && event.sessionId === sessionId) {
+        const scores = new Map<string, number>();
+        if (group && assigning && !event.preferredRoleId && !event.explicitTaskId &&
+            !event.selectedReferences?.mentions?.some(mention => mention.kind === "role") && Array.isArray(input.candidate_scores)) {
+          for (const raw of input.candidate_scores.slice(0, 16)) {
+            const candidate = record(raw);
+            const roleId = candidate?.role_id, score = candidate?.score;
+            if (typeof roleId === "string" && group.roleIds.includes(roleId) && !scores.has(roleId) &&
+                typeof score === "number" && Number.isFinite(score) && score >= 0 && score <= 1) scores.set(roleId, score);
+          }
+        }
+        const routing = group ? {
+          reason: this.agents.redact(reason),
+          ...(scores.size && {scores: [...scores].map(([roleId, score]) => ({roleId, score}))}),
+        } : undefined;
         for (const assignment of this.decisionAssignments(decision)) {
           const worker = this.store.require<Worker>("superWorkers", assignment.workerId);
           if (worker.inline) continue;
@@ -1534,7 +1549,7 @@ export class LakeSuperagent implements AgentHost {
           const dispatch: Message = { id: "pilot_dispatch_" + digest([key, worker.id]), sessionId, role: "assistant", createdAt: now(),
             text: "@" + worker.roleSnapshot.name + (forward === "create" ? "，请去做一下：" : "，请继续处理：") + instruction,
             dispatch: { id: key, sourceMessageId: event.messageId, workerId: worker.id, sessionId: worker.sessionId, taskId: decision.taskId!,
-              roleId: worker.roleId, roleName: worker.roleSnapshot.name, channelSessionId: channel.sessionId, instruction, action: forward } };
+              roleId: worker.roleId, roleName: worker.roleSnapshot.name, channelSessionId: channel.sessionId, instruction, action: forward, routing } };
           this.store.put("superDispatchMessages", dispatch.id, dispatch);
         }
       }
@@ -2700,7 +2715,10 @@ export class LakeSuperagent implements AgentHost {
         objectSchema({ event_id: str, part_key: str, action: { type: "string", enum: ["create", "assign", "followup", "context_only", "stop", "ask", "respond"] },
           task_id: str, predecessor_task_id: str, title: str, role_id: str, role_key: str, role_ids: array(str), resource_ids:array(str),
           new_specialist: objectSchema(specialistProfileFields, ["name", "duties"]),
-          role_instructions: array(objectSchema({role_id: str, instruction: str}, ["role_id", "instruction"])), quote: str, reason: str, evidence_task_ids: array(str) }, ["event_id", "part_key", "action", "reason"]), (a,context) => this.routeFromTool(sessionId, a, context.abortSignal)),
+          role_instructions: array(objectSchema({role_id: str, instruction: str}, ["role_id", "instruction"])), quote: str, reason: str,
+          candidate_scores: {type:"array",maxItems:16,description:"Optional display-only match assessments for candidates actually compared for a group assignment. Use exact group role IDs and scores from 0 to 1. Omit for direct user selections, continuations or whenever no comparison was made.",
+            items:objectSchema({role_id:str,score:{type:"number",minimum:0,maximum:1}},["role_id","score"])},
+          evidence_task_ids: array(str) }, ["event_id", "part_key", "action", "reason"]), (a,context) => this.routeFromTool(sessionId, a, context.abortSignal)),
       this.entry("inspect_watchdog","Explain recent Watchdog findings for the current event. Supply a task_id to inspect all contributors, or include role_id for one. Each action has its own timing and evidence.",
         objectSchema({event_id:str,task_id:str,role_id:str},["event_id"]), a=>{
           const event=this.admitted(sessionId,a.event_id);
@@ -3072,7 +3090,7 @@ export class LakeSuperagent implements AgentHost {
         const receipt=record(card.content)!,decision=this.store.get<Decision>("superDecisions",digest([call.eventId,call.partKey]));
         const event=this.store.get<InputEvent>("superInputs",call.eventId),role=this.store.get<Role>("superRoles",String(args.role_id));
         if(event?.projectId!==session.projectId||!role||role.projectId!==event.projectId||
-          !decision||decision.projectId!==event.projectId||decision.hash!==digest(args)||receipt.id!==decision.id||receipt.taskId!==decision.taskId)continue;
+          !decision||decision.projectId!==event.projectId||decision.hash!==digest(routeCommitInput(args))||receipt.id!==decision.id||receipt.taskId!==decision.taskId)continue;
         const members=this.decisionAssignments(decision),actual=Array.isArray(receipt.assignments)?receipt.assignments.map(record):[receipt];
         if(members.length!==1||actual.length!==1||!actual[0]||["roleId","workerId","sessionId"].some(field=>actual[0]![field]!==members[0]![field as keyof Assignment]))continue;
         if(roleKey)laterRoles.set(roleKey,card);

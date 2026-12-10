@@ -1,16 +1,22 @@
 import {lazy, Suspense, useLayoutEffect, useMemo, useRef, useState} from 'react';
-import type {ChatGroupMember} from '../../shared/contracts';
+import type {ChatGroupMember, ModelDisplayState, SuperWorkspace} from '../../shared/contracts';
+import {AgentBackendLogo} from './AgentBackendLogo';
 import {Glyph} from './Icons';
+import {ProviderIcon} from './ProviderIcon';
+import {SuperRoleAvatar} from './SuperRoleAvatar';
 import {groupRouterData, groupRoutes, type GroupRoutingSnapshot} from './groupRouting';
 import {resetInspectorWindow} from './inspectorWindow';
+import {modelBrand} from './modelBrand';
 import './groupRouting.css';
 
 const AgentRouter = lazy(() => import('./components/ui/agent-router-clean').then(({AgentRouter}) => ({default: AgentRouter})));
 const pageSize = 8;
 
-function GroupRoutingHistory({snapshot, members}: {
+function GroupRoutingHistory({snapshot, members, workspace, model}: {
   snapshot: GroupRoutingSnapshot;
   members?: readonly ChatGroupMember[];
+  workspace?: SuperWorkspace | null;
+  model?: ModelDisplayState | null;
 }) {
   const [page, setPage] = useState(0);
   const scroll = useRef<HTMLDivElement>(null);
@@ -18,9 +24,14 @@ function GroupRoutingHistory({snapshot, members}: {
   const lastPage = Math.max(0, Math.ceil(routes.length / pageSize) - 1);
   const currentPage = Math.min(page, lastPage);
   const offset = currentPage * pageSize;
-  const visible = routes.slice(offset, offset + pageSize);
-  const groupModel = snapshot.model?.modelName ?? undefined;
-  const graph = useMemo(() => groupRouterData(visible, members, {groupModel}), [visible, members, groupModel]);
+  const visible = useMemo(() => routes.slice(offset, offset + pageSize), [routes, offset]);
+  const live = workspace?.project.routerSessionId === snapshot.session.id && workspace.project.projectId === snapshot.session.projectId
+    ? workspace : undefined;
+  const groupModel = model?.modelConfigured ? model.modelName || model.modelId || undefined : undefined;
+  const graph = useMemo(() => groupRouterData(visible, members, {
+    groupModel, workers: live?.workers, channels: live?.channels,
+  }), [visible, members, groupModel, live?.workers, live?.channels]);
+  const routerModelBrand = groupModel && modelBrand(model?.modelId ?? groupModel, groupModel, model?.modelSelection?.providerName);
 
   useLayoutEffect(() => {
     if (scroll.current) scroll.current.scrollTop = 0;
@@ -30,7 +41,14 @@ function GroupRoutingHistory({snapshot, members}: {
   return <>
     <div className="group-routing-scroll" ref={scroll}>
       <Suspense fallback={<p className="group-routing-empty" role="status">正在加载流程图…</p>}>
-        <AgentRouter key={currentPage} {...graph} title="派单流向" layout="lanes" max={graph.requests.length}/>
+        <AgentRouter key={currentPage} title="派单流向" layout="lanes" max={graph.requests.length} requests={graph.requests}
+          router={{...graph.router, modelLogo: routerModelBrand && <ProviderIcon brand={routerModelBrand} size={13}/>}}
+          agents={graph.agents.map(({backend, avatarId, ...agent}) => ({
+            ...agent,
+            logo: <SuperRoleAvatar roleId={agent.id} name={agent.name} avatarId={avatarId} size={22} motion="still"/>,
+            modelLogo: backend?.model?.modelId ? <ProviderIcon brand={modelBrand(backend.model.modelId)} size={13}/>
+              : backend && <AgentBackendLogo backend={backend} size={13}/>,
+          }))}/>
       </Suspense>
     </div>
     {lastPage > 0 && <nav className="group-routing-pages" aria-label="群聊路由分页">
@@ -41,12 +59,14 @@ function GroupRoutingHistory({snapshot, members}: {
   </>;
 }
 
-export function GroupRoutingPanel({id, sessionId, title, snapshot, members, onClose}: {
+export function GroupRoutingPanel({id, sessionId, title, snapshot, members, workspace, model, onClose}: {
   id: string;
   sessionId: string;
   title: string;
   snapshot?: GroupRoutingSnapshot | null;
   members?: readonly ChatGroupMember[];
+  workspace?: SuperWorkspace | null;
+  model?: ModelDisplayState | null;
   onClose: () => void;
 }) {
   const close = useRef<HTMLButtonElement>(null);
@@ -66,7 +86,7 @@ export function GroupRoutingPanel({id, sessionId, title, snapshot, members, onCl
       <button ref={close} className="icon-button" type="button" aria-label="关闭群聊路由" onClick={onClose}><Glyph name="close" size={16}/></button>
     </header>
     {snapshot?.session.id === sessionId
-      ? <GroupRoutingHistory key={sessionId} snapshot={snapshot} members={members}/>
+      ? <GroupRoutingHistory key={sessionId} snapshot={snapshot} members={members} workspace={workspace} model={model}/>
       : <p className="group-routing-empty" role="status">正在加载群聊路由…</p>}
   </aside>;
 }
