@@ -42,29 +42,9 @@
 .group-routing-heading h2 { margin:0; font-size:15px; font-weight:var(--font-weight-semibold); }
 .group-routing-heading p { margin:2px 0 0; color:var(--reply-meta-ink); overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
 .group-routing-heading button { flex:none; width:28px; height:28px; }
-.group-routing-pages button {
-  display:flex;
-  align-items:center;
-  justify-content:center;
-  gap:5px;
-  min-height:28px;
-  border:0;
-  border-radius:var(--radius-settings-control);
-  corner-shape:var(--corner-window);
-  background:transparent;
-  color:var(--reply-meta-ink);
-  font:inherit;
-  cursor:pointer;
-}
-.group-routing-pages button:enabled:hover { background:var(--surface-hover); color:var(--foreground); }
 .group-routing-scroll { min-height:0; flex:1 1 auto; overflow:auto; overscroll-behavior:contain; padding:4px 4px 12px; }
 .group-routing-empty { margin:24px 2px; text-align:center; color:var(--reply-meta-ink); }
-.group-routing-pages { display:flex; flex:none; align-items:center; justify-content:space-between; gap:4px; padding:8px 4px 0; color:var(--reply-meta-ink); font-variant-numeric:tabular-nums; }
-.group-routing-pages button { padding-inline:6px; }
-.group-routing-pages span { text-align:center; }
-.group-routing-pages button:disabled { color:var(--text-disabled); cursor:default; }
 
 @media (pointer:coarse) {
-  .group-routing-panel :is(.group-routing-heading,.group-routing-pages) button { min-height:44px; }
-  .group-routing-heading button { width:44px; }
+  .group-routing-heading button { min-height:44px; width:44px; }
 }

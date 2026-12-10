@@ -89,7 +89,7 @@ export type AgentRouterProps = {
   /** Send a request to another agent – with it, the open request lists every agent as a button */
   onReroute?: (request: RouterRequest, agentId: string) => void;
   onSelect?: (request: RouterRequest) => void;
-  /** Keeps details inside a host scroll area, clear of its heading and footer. */
+  /** Keeps details inside a host scroll area. */
   detailBoundary?: RefObject<HTMLElement | null>;
   /**
    * "lanes" (default): the request coming in on top, the router under it, the agents side by side at the bottom, each
@@ -402,7 +402,8 @@ export function AgentRouter({ router, agents, requests, title = "派单流向", 
         next.push({ id: `out:${a.id}`, d, dot: [x1, y1], rest, dim: dimAgent(a) });
       }
     }
-    const ends = [...nodes.current.values()].map(at);
+    // Inbox cards scroll inside their lanes and do not extend the connector canvas.
+    const ends = mode === "lanes" ? [] : [...nodes.current.values()].map(at);
     const w = Math.ceil(Math.max(box.clientWidth, ...ends.map((e) => e.x + e.w)));
     const h = Math.ceil(Math.max(box.clientHeight, ...ends.map((e) => e.y + e.h)));
     const tag: [number, number] | null = mode === "lanes" && people.length ? [Math.round(p.x + p.w + 44), Math.round(p.y + p.h / 2)] : null;
@@ -477,7 +478,7 @@ export function AgentRouter({ router, agents, requests, title = "派单流向", 
     if (openId) nodes.current.get(`req:${openId}`)?.focus({ preventScroll: true });
   };
   // The top layer lets the details escape the card's scroll container. Use that
-  // container as the placement boundary so the pane's pagination stays visible.
+  // container as the placement boundary so the pane's header stays visible.
   const place = () => {
     const anchor = openId ? nodes.current.get(`req:${openId}`) : undefined;
     const panel = panelRef.current;
