@@ -1301,7 +1301,7 @@ const css = /* css */ `
 .ui-artrc__last b { flex: 0 0 auto; min-width: 0; max-width: 60%; overflow: hidden; font-weight: 500; color: var(--ui-artrc-text); white-space: nowrap; text-overflow: ellipsis; }
 .ui-artrc__last span { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
 
-.ui-artrc__panel { position: fixed; inset: auto; margin: 0; border: 0; color: var(--ui-artrc-text); font-family: var(--aui-font, "Inter", "InterVariable", ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif); -webkit-font-smoothing: antialiased; overflow: visible; display: grid; gap: 8px; padding: 10px 10px 11px; border-radius: calc(var(--aui-radius-lg, 10px) - 2px); background: var(--aui-overlay, var(--ui-artrc-card)); box-shadow: var(--ui-artrc-pop-shadow); font-size: 12px; line-height: 16px; animation: ui-artrc-pop 200ms var(--ui-artrc-ease) both; }
+.ui-artrc__panel { position: fixed; inset: auto; margin: 0; border: 0; color: var(--ui-artrc-text); font-family: var(--aui-font, "Inter", "InterVariable", ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif); -webkit-font-smoothing: antialiased; overflow: visible; display: grid; gap: 8px; padding: 10px 10px 11px; border-radius: var(--radius-window, 16px); corner-shape: var(--corner-window); background: var(--aui-overlay, var(--ui-artrc-card)); box-shadow: var(--ui-artrc-pop-shadow); font-size: 12px; line-height: 16px; animation: ui-artrc-pop 200ms var(--ui-artrc-ease) both; }
 .ui-artrc__panel[data-side="up"] { animation-name: ui-artrc-pop-up; }
 .ui-artrc__panel[data-side="right"] { animation-name: ui-artrc-pop-right; }
 .ui-artrc__panel[data-side="left"] { animation-name: ui-artrc-pop-left; }

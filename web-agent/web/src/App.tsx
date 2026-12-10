@@ -12,7 +12,7 @@ import './specialistTaskList.css';
 import {pilotConversationView,PilotWorkspace,usePilotWorkspace} from './PilotWorkspace';
 import {ChatGroupNavigation} from './ChatGroup';
 import {ChatGroupStart} from './ChatGroupStart';
-import {GroupRoutingPanel, type GroupRoutingView} from './GroupRoutingPanel';
+import {GroupRoutingPanel} from './GroupRoutingPanel';
 import {SpecialistAvatarProvider,SuperRoleAvatar} from './SuperRoleAvatar';
 import {AgentBackendLogo} from './AgentBackendLogo';
 import {conversationActivity,conversationAvatarMotion,pilotIdentity,superTaskHeaderPresentation,specialistTaskActivity,stopControlPresentation} from './superAgentPresentation';
@@ -344,7 +344,6 @@ function AppContent() {
   const [conversationMode, setConversationMode] = useState<"conversation" | "activity" | "evidence">("conversation");
   useEffect(() => { setConversationMode("conversation"); }, [route.sessionId]);
   const [groupRoutingOpen, setGroupRoutingOpen] = useState(false);
-  const [groupRoutingView, setGroupRoutingView] = useState<GroupRoutingView>('graph');
   const groupRoutingPanelId = useId();
   const groupRoutingTrigger = useRef<HTMLButtonElement>(null);
   const [agentOptionsOpen, setAgentOptionsOpen] = useState(false);
@@ -2557,7 +2556,6 @@ function AppContent() {
         inspector={groupRouting?.open
           ? <GroupRoutingPanel id={groupRouting.panelId} sessionId={sessionId} title={selectedSession.title}
             snapshot={activeSnapshot} members={selectedChatGroup?.members}
-            view={groupRoutingView} onView={setGroupRoutingView}
             onClose={()=>{setGroupRoutingOpen(false);groupRoutingTrigger.current?.focus({preventScroll:true});}}/>
           : inspectorView}
         content={<>
