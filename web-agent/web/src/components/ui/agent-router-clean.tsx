@@ -1073,6 +1073,8 @@ function Details({
 }) {
   const ranked = [...team].sort((a, b) => (r.scores?.[b.id] ?? (b.id === r.to ? (r.confidence ?? 0) : 0)) - (r.scores?.[a.id] ?? (a.id === r.to ? (r.confidence ?? 0) : 0)));
   const scoreOf = (a: RouterAgent) => r.scores?.[a.id] ?? (a.id === r.to ? r.confidence : undefined);
+  // Group routing is deterministic: show the score list only when the host actually recorded scores.
+  const showScores = (r.scores && Object.keys(r.scores).length > 0) || has(r.confidence);
   return (
     <div
       ref={ref}
@@ -1102,7 +1104,7 @@ function Details({
           {r.preview}
         </p>
       ) : null}
-      <div className="ui-artrc__scores" role={onReroute ? "group" : "list"} aria-label="匹配度">
+      {showScores ? <div className="ui-artrc__scores" role={onReroute ? "group" : "list"} aria-label="匹配度">
         {ranked.map((a) => {
           const s = scoreOf(a);
           const row = (
@@ -1139,7 +1141,7 @@ function Details({
             </div>
           );
         })}
-      </div>
+      </div> : null}
       {r.reason ? (
         <p className="ui-artrc__reason" dir="auto">
           {r.reason}

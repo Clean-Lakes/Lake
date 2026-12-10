@@ -37,7 +37,7 @@ function GroupRoutingHistory({snapshot, members, view}: {
   const currentPage = Math.min(page, lastPage);
   const offset = currentPage * pageSize;
   const visible = routes.slice(offset, offset + pageSize);
-  const graph = view === 'graph' ? groupRouterData(visible, members) : undefined;
+  const graph = view === 'graph' ? groupRouterData(visible, members, {groupModel: snapshot.model?.modelName ?? undefined}) : undefined;
 
   useLayoutEffect(() => {
     if (scroll.current) scroll.current.scrollTop = 0;

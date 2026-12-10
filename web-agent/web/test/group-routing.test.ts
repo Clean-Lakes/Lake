@@ -65,6 +65,30 @@ test('group tasks and routing are adjacent controls even when the group is empty
   assert.match(html, /aria-label="群聊任务"[^>]*>.*<\/button><button[^>]*aria-label="群聊路由"[^>]*aria-expanded="true" aria-controls="group-routes"/);
 });
 
+test('routing cards carry request details, agent queues and real member states', () => {
+  const round: SpecialistConversation = {
+    id: 'round', kind: 'group', sessionId: session.id, projectId: session.projectId,
+    sourceMessageId: 'request', title: '原群消息', createdAt: '2026-11-01T01:00:00Z', deadlineAt: '', state: 'completed',
+    members: [{
+      id: 'member', roleId: 'ops', roleName: '运维专员', sessionId: 'child', channelSessionId: 'channel', state: 'replied',
+      execution: {kind: 'acp', agent: 'claude-code'},
+    }],
+  };
+  const messages = [user('request', '请核对南京 k3 集群的 Pod 数量', round.createdAt)];
+  const routes = groupRoutes({session, messages, chatGroupRounds: [round]});
+  const data = groupRouterData(routes, [{roleId: 'ops', roleName: '运维专员'}], {groupModel: 'gpt-5'});
+  assert.equal(data.requests[0]?.from, '你');
+  assert.equal(data.requests[0]?.preview, undefined);
+  assert.equal(data.requests[0]?.time, '11/1 09:00');
+  assert.equal(data.agents[0]?.status, 'done');
+  assert.equal(data.agents[0]?.activity, '已回复');
+  assert.equal(data.agents[0]?.model, 'Claude Code');
+  assert.equal(data.agents[0]?.queue, 1);
+  assert.equal(data.router.status, 'idle');
+  assert.equal(data.router.model, 'gpt-5');
+  assert.equal(data.router.activity, '最近派单：请核对南京 k3 集群的 Pod 数量');
+});
+
 test('the Pro router gets one card per real assignment and keeps its identity through dispatch', () => {
   const route = {id: 'request', label: '检查内存', createdAt: '', recipients: []};
   const pending = groupRouterData([route]);
