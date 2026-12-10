@@ -3,6 +3,7 @@ import type {ChatGroupMember} from '../../shared/contracts';
 import {Glyph} from './Icons';
 import {SuperRoleAvatar} from './SuperRoleAvatar';
 import {groupRouterData, groupRoutes, type GroupRoute, type GroupRoutingSnapshot} from './groupRouting';
+import {resetInspectorWindow} from './inspectorWindow';
 import './groupRouting.css';
 
 export type GroupRoutingView = 'graph' | 'list';
@@ -79,6 +80,9 @@ export function GroupRoutingPanel({id, sessionId, title, snapshot, members, view
 }) {
   const close = useRef<HTMLButtonElement>(null);
   useLayoutEffect(() => { close.current?.focus({preventScroll: true}); }, []);
+  // The group routing panel takes over the session inspector slot. Release a frozen
+  // inspector viewport so the webview fills the window and the panel gets its full width.
+  useLayoutEffect(() => { resetInspectorWindow(); }, []);
   return <aside className="group-routing-panel" id={id} aria-labelledby={`${id}-title`}
     onKeyDown={event => {
       if (event.key !== 'Escape' || event.defaultPrevented || event.nativeEvent.isComposing) return;

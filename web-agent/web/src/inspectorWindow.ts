@@ -10,6 +10,17 @@ declare global {interface Window {lakeInspectorWindow?:{
  animate?:(id:number,animate:boolean)=>Promise<InspectorWindowSize>;
 };}}
 
+/** Release the frozen inspector viewport when another surface takes over the right pane. */
+export function resetInspectorWindow(){
+ const workspace=document.querySelector<HTMLElement>('.workspace');
+ workspace?.classList.remove('inspector-window-sizing','inspector-window-docked','inspector-window-pinned');
+ workspace?.style.removeProperty('--inspector-main-width');
+ workspace?.style.removeProperty('--inspector-reading-width');
+ workspace?.removeAttribute('data-inspector-window-open');
+ window.dispatchEvent(new Event('lake-workbench-layout'));
+ void window.lakeInspectorWindow?.setOpen(false).catch(()=>{});
+}
+
 /** Keep the reading layout fixed while the native viewport reveals the right pane. */
 export function useInspectorWindow(open:boolean){
  const requested=useRef(false);
