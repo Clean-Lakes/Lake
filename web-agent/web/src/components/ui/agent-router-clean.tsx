@@ -2,7 +2,7 @@
 // components/ui/agent-router-clean.tsx
 "use client";
 
-import { useEffect, useId, useLayoutEffect, useRef, useState, type CSSProperties, type KeyboardEvent, type ReactNode, type Ref } from "react";
+import { useEffect, useId, useLayoutEffect, useRef, useState, type CSSProperties, type KeyboardEvent, type ReactNode, type Ref, type RefObject } from "react";
 
 /*
  * Agent Router (Clean) – a router agent sorting incoming requests to the agents that handle them, in a single
@@ -89,6 +89,8 @@ export type AgentRouterProps = {
   /** Send a request to another agent – with it, the open request lists every agent as a button */
   onReroute?: (request: RouterRequest, agentId: string) => void;
   onSelect?: (request: RouterRequest) => void;
+  /** Keeps details inside a host scroll area, clear of its heading and footer. */
+  detailBoundary?: RefObject<HTMLElement | null>;
   /**
    * "lanes" (default): the request coming in on top, the router under it, the agents side by side at the bottom, each
    * with its inbox below – as in Agent Handoff. "columns": requests, router and agents side by side.
@@ -242,7 +244,7 @@ type Pulse = { key: string; link: string; to: string; side: Side; req?: string }
 
 /* ---------- Component ---------- */
 
-export function AgentRouter({ router, agents, requests, title = "派单流向", max = 4, onReroute, onSelect, layout = "lanes", className }: AgentRouterProps) {
+export function AgentRouter({ router, agents, requests, title = "派单流向", max = 4, onReroute, onSelect, detailBoundary, layout = "lanes", className }: AgentRouterProps) {
   const boxRef = useRef<HTMLDivElement>(null);
   const every = (Array.isArray(requests) ? requests : []).filter((r) => r && typeof r.id === "string" && r.id);
   const team = (Array.isArray(agents) ? agents : []).filter((a) => a && typeof a.id === "string" && a.id).map((a) => ({ ...a, name: named(a) }));
@@ -462,35 +464,60 @@ export function AgentRouter({ router, agents, requests, title = "派单流向", 
   const [openId, setOpenId] = useState<string | null>(null);
   const open = openId ? list.find((r) => r.id === openId) : undefined;
   const panelRef = useRef<HTMLDivElement>(null);
-  const [panelAt, setPanelAt] = useState<{ x: number; y: number; w: number; side: "right" | "left" | "down" | "up" } | null>(null);
   const close = () => {
-    const id = openId;
     setOpenId(null);
-    if (id) nodes.current.get(`req:${id}`)?.focus();
+    if (openId) nodes.current.get(`req:${openId}`)?.focus({ preventScroll: true });
   };
-  // The details sit in the top layer, fixed to the screen: beside their card, centred on it – to the right, else to
-  // the left, else under it (above it when the screen ends too soon)
+  // The top layer lets the details escape the card's scroll container. Use that
+  // container as the placement boundary so the pane's pagination stays visible.
   const place = () => {
-    const el = openId ? nodes.current.get(`req:${openId}`) : undefined;
+    const anchor = openId ? nodes.current.get(`req:${openId}`) : undefined;
     const panel = panelRef.current;
-    if (!el || !panel) return;
-    if (!panel.matches(":popover-open")) panel.showPopover?.();
-    const r = el.getBoundingClientRect();
-    const h = panel.offsetHeight;
-    const W = window.innerWidth;
-    const H = window.innerHeight;
-    const w = 248;
+    if (!anchor || !panel) return;
+
+    const bounds = detailBoundary?.current?.getBoundingClientRect();
     const gap = 8;
-    const fitY = (y: number) => Math.round(Math.min(Math.max(8, y), Math.max(8, H - h - 8)));
-    let next: { x: number; y: number; w: number; side: "right" | "left" | "down" | "up" };
-    if (r.right + gap + w <= W - 8) next = { x: Math.round(r.right + gap), y: fitY(r.top + r.height / 2 - h / 2), w, side: "right" };
-    else if (r.left - gap - w >= 8) next = { x: Math.round(r.left - gap - w), y: fitY(r.top + r.height / 2 - h / 2), w, side: "left" };
-    else {
-      const ww = Math.max(r.width, w);
-      const up = r.bottom + 6 + h > H - 8 && r.top - 6 - h >= 8;
-      next = { x: Math.round(Math.min(Math.max(8, r.left), W - ww - 8)), y: Math.round(up ? r.top - 6 - h : r.bottom + 6), w: Math.round(ww), side: up ? "up" : "down" };
+    const left = Math.ceil(Math.max(0, bounds?.left ?? 0) + gap);
+    const right = Math.floor(Math.min(window.innerWidth, bounds?.right ?? window.innerWidth) - gap);
+    const top = Math.ceil(Math.max(0, bounds?.top ?? 0) + gap);
+    const bottom = Math.floor(Math.min(window.innerHeight, bounds?.bottom ?? window.innerHeight) - gap);
+    const card = anchor.getBoundingClientRect();
+    if (right <= left || bottom <= top || card.bottom <= top - gap || card.top >= bottom + gap) {
+      setOpenId(null);
+      return;
     }
-    setPanelAt((p) => (p && p.x === next.x && p.y === next.y && p.w === next.w && p.side === next.side ? p : next));
+
+    const roomRight = right - card.right - gap;
+    const roomLeft = card.left - gap - left;
+    const beside = Math.max(roomRight, roomLeft) >= 320;
+    const toRight = roomRight >= roomLeft;
+    const width = Math.min(384, beside ? Math.max(roomRight, roomLeft) : right - left);
+    const heightLimit = Math.min(400, bottom - top);
+    panel.style.width = `${width}px`;
+    panel.style.maxHeight = `${heightLimit}px`;
+    const opening = typeof panel.showPopover === "function" && !panel.matches(":popover-open");
+    if (opening) panel.showPopover();
+
+    const height = panel.offsetHeight;
+    const x = beside ? (toRight ? card.right + gap : card.left - gap - width) : card.left;
+    let y = (card.top + card.bottom - height) / 2;
+    let side = beside ? (toRight ? "right" : "left") : "down";
+    if (!beside) {
+      const below = bottom - card.bottom - gap;
+      const above = card.top - gap - top;
+      const up = below < height && above > below;
+      const room = up ? above : below;
+      if (room >= Math.min(160, height)) {
+        const fittedHeight = Math.min(height, room);
+        panel.style.maxHeight = `${Math.min(heightLimit, room)}px`;
+        y = up ? card.top - gap - fittedHeight : card.bottom + gap;
+        side = up ? "up" : "down";
+      }
+    }
+    panel.style.left = `${Math.round(Math.min(Math.max(x, left), right - width))}px`;
+    panel.style.top = `${Math.round(Math.min(Math.max(y, top), bottom - panel.offsetHeight))}px`;
+    panel.dataset.side = side;
+    if (opening) panel.querySelector<HTMLButtonElement>(".ui-artrc__panel-close")?.focus({ preventScroll: true });
   };
   const placeRef = useRef(place);
   placeRef.current = place;
@@ -499,10 +526,17 @@ export function AgentRouter({ router, agents, requests, title = "派单流向", 
     if (openId && !open) setOpenId(null);
   });
   useEffect(() => {
-    if (!openId) return setPanelAt(null);
-    const on = () => placeRef.current();
-    window.addEventListener("scroll", on, true);
-    window.addEventListener("resize", on);
+    if (!openId) return;
+    const onScroll = (event: Event) => {
+      if (event.target instanceof Node && panelRef.current?.contains(event.target)) return;
+      placeRef.current();
+    };
+    const onResize = () => placeRef.current();
+    const boundary = detailBoundary?.current;
+    const observer = boundary && new ResizeObserver(onResize);
+    if (boundary) observer?.observe(boundary);
+    window.addEventListener("scroll", onScroll, true);
+    window.addEventListener("resize", onResize);
     const away = (e: PointerEvent) => {
       const t = e.target as Node;
       if (panelRef.current?.contains(t) || nodes.current.get(`req:${openId}`)?.contains(t)) return;
@@ -510,11 +544,12 @@ export function AgentRouter({ router, agents, requests, title = "派单流向", 
     };
     document.addEventListener("pointerdown", away);
     return () => {
-      window.removeEventListener("scroll", on, true);
-      window.removeEventListener("resize", on);
+      observer?.disconnect();
+      window.removeEventListener("scroll", onScroll, true);
+      window.removeEventListener("resize", onResize);
       document.removeEventListener("pointerdown", away);
     };
-  }, [openId]);
+  }, [detailBoundary, openId]);
 
   /* ----- Keyboard: one tab stop, the arrows walk the cards ----- */
   const inbox = (a: RouterAgent) => list.filter((r) => r.to === a.id && r.status !== "new" && r.status !== "routing" && !landing.includes(r.id));
@@ -888,7 +923,6 @@ export function AgentRouter({ router, agents, requests, title = "派单流向", 
             request={open}
             team={team}
             colorOf={colorOf}
-            at={panelAt}
             onClose={close}
             onReroute={
               onReroute
@@ -1066,7 +1100,6 @@ function Details({
   request: r,
   team,
   colorOf,
-  at,
   onClose,
   onReroute,
   ref,
@@ -1074,7 +1107,6 @@ function Details({
   request: RouterRequest;
   team: RouterAgent[];
   colorOf: Map<string, string>;
-  at: { x: number; y: number; w: number; side: "right" | "left" | "down" | "up" } | null;
   onClose: () => void;
   onReroute?: (agentId: string) => void;
   ref: Ref<HTMLDivElement>;
@@ -1091,10 +1123,9 @@ function Details({
       role="dialog"
       aria-label={r.title}
       className="ui-artrc__panel"
-      data-side={at?.side}
-      style={{ left: at?.x ?? -9999, top: at?.y ?? -9999, width: at?.w, visibility: at ? undefined : "hidden" }}
       onKeyDown={(e) => {
         if (e.key === "Escape") {
+          e.preventDefault();
           e.stopPropagation();
           onClose();
         }
@@ -1108,57 +1139,59 @@ function Details({
           <Close />
         </button>
       </div>
-      {(r.from || r.time) && <p className="ui-artrc__detail-meta">{[r.from, r.time].filter(Boolean).join(" · ")}</p>}
-      {r.preview ? (
-        <p className="ui-artrc__panel-task" dir="auto">
-          {r.preview}
-        </p>
-      ) : null}
-      {ranked.length ? <div className="ui-artrc__scores" role={onReroute ? "group" : "list"} aria-label={showScores ? "模型匹配度" : "接收专员"}>
-        {ranked.map((a) => {
-          const s = scoreOf(a);
-          const received = assigned.has(a.id);
-          const row = (
-            <>
-              <span className="ui-artrc__score-mark" aria-hidden="true">
-                <Mark agent={a} />
-              </span>
-              <span className="ui-artrc__score-name" dir="auto" title={a.name}>
-                {a.name}
-              </span>
-              {showScores && <span className="ui-artrc__score-bar" aria-hidden="true">
-                <i style={{ width: `${has(s) ? pct(s) : 0}%` }} />
-              </span>}
-              <span className="ui-artrc__score-num">{has(s) ? `${pct(s)}%` : received ? "已派给" : "—"}</span>
-            </>
-          );
-          const style = { "--ui-artrc-c": colorOf.get(a.id) } as CSSProperties;
-          return onReroute ? (
-            <button
-              key={a.id}
-              type="button"
-              className="ui-artrc__score"
-              data-to={received ? "" : undefined}
-              data-unscored={!showScores ? "" : undefined}
-              aria-pressed={a.id === r.to}
-              aria-label={`${a.id === r.to ? "已派给" : "派给"} ${a.name}${has(s) ? `，${pct(s)}%` : ""}`}
-              style={style}
-              onClick={() => a.id !== r.to && onReroute(a.id)}
-            >
-              {row}
-            </button>
-          ) : (
-            <div key={a.id} role="listitem" className="ui-artrc__score" data-to={received ? "" : undefined}
-              data-unscored={!showScores ? "" : undefined} aria-label={[a.name, received && "已派给", has(s) && `${pct(s)}% 匹配`].filter(Boolean).join("，")} style={style}>
-              {row}
-            </div>
-          );
-        })}
-      </div> : null}
-      {(r.reason || r.instruction) && <dl className="ui-artrc__decision">
-        {r.reason && <><dt>派单理由</dt><dd dir="auto">{r.reason}</dd></>}
-        {r.instruction && r.instruction !== r.reason && <><dt>派单指令</dt><dd dir="auto">{r.instruction}</dd></>}
-      </dl>}
+      <div className="ui-artrc__panel-content" role="region" aria-label="派单详情内容" tabIndex={0}>
+        {(r.from || r.time) && <p className="ui-artrc__detail-meta">{[r.from, r.time].filter(Boolean).join(" · ")}</p>}
+        {r.preview ? (
+          <p className="ui-artrc__panel-task" dir="auto">
+            {r.preview}
+          </p>
+        ) : null}
+        {ranked.length ? <div className="ui-artrc__scores" role={onReroute ? "group" : "list"} aria-label={showScores ? "模型匹配度" : "接收专员"}>
+          {ranked.map((a) => {
+            const s = scoreOf(a);
+            const received = assigned.has(a.id);
+            const row = (
+              <>
+                <span className="ui-artrc__score-mark" aria-hidden="true">
+                  <Mark agent={a} />
+                </span>
+                <span className="ui-artrc__score-name" dir="auto" title={a.name}>
+                  {a.name}
+                </span>
+                {showScores && <span className="ui-artrc__score-bar" aria-hidden="true">
+                  <i style={{ width: `${has(s) ? pct(s) : 0}%` }} />
+                </span>}
+                <span className="ui-artrc__score-num">{has(s) ? `${pct(s)}%` : received ? "已派给" : "—"}</span>
+              </>
+            );
+            const style = { "--ui-artrc-c": colorOf.get(a.id) } as CSSProperties;
+            return onReroute ? (
+              <button
+                key={a.id}
+                type="button"
+                className="ui-artrc__score"
+                data-to={received ? "" : undefined}
+                data-unscored={!showScores ? "" : undefined}
+                aria-pressed={a.id === r.to}
+                aria-label={`${a.id === r.to ? "已派给" : "派给"} ${a.name}${has(s) ? `，${pct(s)}%` : ""}`}
+                style={style}
+                onClick={() => a.id !== r.to && onReroute(a.id)}
+              >
+                {row}
+              </button>
+            ) : (
+              <div key={a.id} role="listitem" className="ui-artrc__score" data-to={received ? "" : undefined}
+                data-unscored={!showScores ? "" : undefined} aria-label={[a.name, received && "已派给", has(s) && `${pct(s)}% 匹配`].filter(Boolean).join("，")} style={style}>
+                {row}
+              </div>
+            );
+          })}
+        </div> : null}
+        {(r.reason || r.instruction) && <dl className="ui-artrc__decision">
+          {r.reason && <><dt>派单理由</dt><dd dir="auto">{r.reason}</dd></>}
+          {r.instruction && r.instruction !== r.reason && <><dt>派单指令</dt><dd dir="auto">{r.instruction}</dd></>}
+        </dl>}
+      </div>
     </div>
   );
 }
@@ -1314,15 +1347,17 @@ const css = /* css */ `
 .ui-artrc__last b { flex: 0 0 auto; min-width: 0; max-width: 60%; overflow: hidden; font-weight: 500; color: var(--ui-artrc-text); white-space: nowrap; text-overflow: ellipsis; }
 .ui-artrc__last span { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
 
-.ui-artrc__panel { position: fixed; inset: auto; margin: 0; border: 0; color: var(--ui-artrc-text); font-family: var(--aui-font, "Inter", "InterVariable", ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif); -webkit-font-smoothing: antialiased; overflow-y: auto; overscroll-behavior: contain; scrollbar-width: thin; max-height: min(72vh, 620px); display: grid; gap: 8px; padding: 10px 10px 11px; border-radius: var(--radius-window, 16px); corner-shape: var(--corner-window); background: var(--aui-overlay, var(--ui-artrc-card)); box-shadow: var(--ui-artrc-pop-shadow); font-size: 12px; line-height: 16px; animation: ui-artrc-pop 200ms var(--ui-artrc-ease) both; }
+.ui-artrc__panel { position: fixed; inset: auto; margin: 0; border: 0; color: var(--ui-artrc-text); font-family: var(--aui-font, "Inter", "InterVariable", ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif); -webkit-font-smoothing: antialiased; overflow: hidden; display: flex; flex-direction: column; gap: 8px; padding: 12px 14px; border-radius: var(--radius-window, 16px); corner-shape: var(--corner-window); background: var(--aui-overlay, var(--ui-artrc-card)); box-shadow: var(--ui-artrc-pop-shadow); font-size: var(--font-size-ui, 13px); line-height: 1.45; animation: ui-artrc-pop 200ms var(--ui-artrc-ease) both; }
+.ui-artrc__panel-content { display: grid; align-content: start; gap: 8px; min-height: 0; overflow: auto; overscroll-behavior: contain; scrollbar-width: thin; }
+.ui-artrc__panel-content:focus-visible { outline: 2px solid var(--focus-outline, var(--ui-artrc-focus)); outline-offset: -2px; border-radius: var(--radius-settings-control, 8px); }
 .ui-artrc__panel[data-side="up"] { animation-name: ui-artrc-pop-up; }
 .ui-artrc__panel[data-side="right"] { animation-name: ui-artrc-pop-right; }
 .ui-artrc__panel[data-side="left"] { animation-name: ui-artrc-pop-left; }
 .ui-artrc__panel:not(:popover-open) { display: none; }
 .ui-artrc__panel *, .ui-artrc__panel *::before, .ui-artrc__panel *::after { box-sizing: border-box; }
 .ui-artrc__panel p { margin: 0; }
-.ui-artrc__panel-head { display: flex; align-items: center; gap: 8px; min-width: 0; }
-.ui-artrc__panel-name { flex: 1; min-width: 0; overflow: hidden; font-weight: 500; color: var(--ui-artrc-strong); white-space: nowrap; text-overflow: ellipsis; }
+.ui-artrc__panel-head { display: flex; flex: none; align-items: flex-start; gap: 8px; min-width: 0; }
+.ui-artrc__panel-name { display: -webkit-box; flex: 1; min-width: 0; overflow: hidden; font-weight: 500; color: var(--ui-artrc-strong); overflow-wrap: anywhere; -webkit-box-orient: vertical; -webkit-line-clamp: 2; }
 .ui-artrc__panel-close { display: grid; flex: none; place-items: center; width: 20px; height: 20px; margin: -2px -3px -2px 0; padding: 0; border: 0; border-radius: 5px; background: none; color: var(--ui-artrc-muted); cursor: pointer; transition: background-color 140ms ease, color 140ms ease; }
 .ui-artrc__panel-close:hover { background: var(--ui-artrc-fill); color: var(--ui-artrc-ink); }
 .ui-artrc__panel-close:focus-visible { outline: 2px solid var(--ui-artrc-focus); outline-offset: 2px; }
@@ -1420,7 +1455,7 @@ button.ui-artrc__score:focus-visible { outline: 2px solid var(--ui-artrc-focus);
 .ui-artrc__score-bar { overflow: hidden; height: 3px; border-radius: 2px; background: var(--ui-artrc-fill); }
 .ui-artrc__score-bar i { display: block; height: 100%; border-radius: inherit; background: var(--ui-artrc-c); animation: ui-artrc-grow 520ms var(--ui-artrc-ease) both; }
 .ui-artrc__score-num { font-size: 11px; color: var(--ui-artrc-muted); text-align: right; font-variant-numeric: tabular-nums; }
-.ui-artrc__decision { display: grid; gap: 4px; margin: 0; font-size: 12px; }
+.ui-artrc__decision { display: grid; gap: 4px; margin: 0; }
 .ui-artrc__decision dt { margin-top: 4px; color: var(--ui-artrc-strong); font-weight: 500; }
 .ui-artrc__decision dd { margin: 0; color: var(--ui-artrc-text); white-space: pre-wrap; overflow-wrap: anywhere; }
 @keyframes ui-artrc-grow { from { width: 0; } }

@@ -1,45 +1,43 @@
 .app-shell.has-group-routing { --conversation-header-actions-offset:132px; }
 
 .group-routing-panel {
-  --group-routing-width: 608px;
+  --group-routing-inset:12px;
   position:absolute;
-  inset:var(--conversation-header-clearance,76px) 0 0 auto;
+  inset:var(--conversation-header-clearance,76px) var(--group-routing-inset) var(--group-routing-inset) auto;
   z-index:9;
-  width:min(var(--group-routing-width),100%);
+  width:min(440px,calc(100% - 2 * var(--group-routing-inset)));
+  min-width:0;
   min-height:0;
   display:flex;
   flex-direction:column;
-  padding:16px 14px 10px;
-  border-block-start:1px solid var(--border);
-  border-inline-start:1px solid var(--border);
+  padding:14px 10px 10px;
+  overflow:hidden;
+  border:1px solid var(--border);
+  border-radius:var(--radius-window);
+  corner-shape:var(--corner-window);
   background:var(--surface);
   box-shadow:var(--shadow-popover);
   color:var(--foreground);
   font-size:var(--font-size-ui);
 }
 
-@media (max-width:1000px) {
-  .group-routing-panel { --group-routing-width:440px; }
-}
-
-@media (min-width:1101px) {
-  @container (min-width:1000px) {
-    .group-routing-panel {
-      position:relative;
-      inset:auto;
-      flex:none;
-      border-block-start:0;
-      box-shadow:none;
-    }
-    .session-layout:has(> .group-routing-panel) > .session-view {
-      container-type:inline-size;
-      --session-content-width:min(960px,max(0px,calc(100cqw - 2 * var(--session-gutter))));
-      --session-content-start:max(var(--session-gutter),calc((100cqw - var(--session-content-width)) / 2));
-    }
+@container (min-width:720px) {
+  .group-routing-panel {
+    position:relative;
+    inset:auto;
+    flex:none;
+    width:min(608px,calc(100% - 320px - 2 * var(--group-routing-inset)));
+    margin:var(--conversation-header-clearance,76px) var(--group-routing-inset) var(--group-routing-inset);
+    box-shadow:none;
+  }
+  .session-layout:has(> .group-routing-panel) > .session-view {
+    container-type:inline-size;
+    --session-content-width:min(960px,max(0px,calc(100cqw - 2 * var(--session-gutter))));
+    --session-content-start:max(var(--session-gutter),calc((100cqw - var(--session-content-width)) / 2));
   }
 }
 
-.group-routing-heading { display:flex; align-items:flex-start; justify-content:space-between; gap:12px; padding:0 2px 12px; }
+.group-routing-heading { display:flex; flex:none; align-items:flex-start; justify-content:space-between; gap:12px; padding:0 4px 12px; }
 .group-routing-heading > div { min-width:0; }
 .group-routing-heading h2 { margin:0; font-size:15px; font-weight:var(--font-weight-semibold); }
 .group-routing-heading p { margin:2px 0 0; color:var(--reply-meta-ink); overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
@@ -51,7 +49,8 @@
   gap:5px;
   min-height:28px;
   border:0;
-  border-radius:7px;
+  border-radius:var(--radius-settings-control);
+  corner-shape:var(--corner-window);
   background:transparent;
   color:var(--reply-meta-ink);
   font:inherit;
@@ -60,8 +59,9 @@
 .group-routing-pages button:enabled:hover { background:var(--surface-hover); color:var(--foreground); }
 .group-routing-scroll { min-height:0; flex:1 1 auto; overflow:auto; overscroll-behavior:contain; padding:4px 4px 12px; }
 .group-routing-empty { margin:24px 2px; text-align:center; color:var(--reply-meta-ink); }
-.group-routing-pages { display:flex; align-items:center; justify-content:space-between; padding:8px 2px 0; color:var(--reply-meta-ink); font-variant-numeric:tabular-nums; }
+.group-routing-pages { display:flex; flex:none; align-items:center; justify-content:space-between; gap:4px; padding:8px 4px 0; color:var(--reply-meta-ink); font-variant-numeric:tabular-nums; }
 .group-routing-pages button { padding-inline:6px; }
+.group-routing-pages span { text-align:center; }
 .group-routing-pages button:disabled { color:var(--text-disabled); cursor:default; }
 
 @media (pointer:coarse) {
