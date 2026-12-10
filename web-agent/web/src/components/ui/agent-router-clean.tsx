@@ -1143,7 +1143,7 @@ function Details({
         })}
       </div> : null}
       {r.reason ? (
-        <p className="ui-artrc__reason" dir="auto">
+        <p className="ui-artrc__reason" dir="auto" title={r.reason}>
           {r.reason}
         </p>
       ) : null}
@@ -1301,7 +1301,7 @@ const css = /* css */ `
 .ui-artrc__last b { flex: 0 0 auto; min-width: 0; max-width: 60%; overflow: hidden; font-weight: 500; color: var(--ui-artrc-text); white-space: nowrap; text-overflow: ellipsis; }
 .ui-artrc__last span { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
 
-.ui-artrc__panel { position: fixed; inset: auto; margin: 0; border: 0; color: var(--ui-artrc-text); font-family: var(--aui-font, "Inter", "InterVariable", ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif); -webkit-font-smoothing: antialiased; overflow: visible; display: grid; gap: 8px; padding: 10px 10px 11px; border-radius: var(--radius-window, 16px); corner-shape: var(--corner-window); background: var(--aui-overlay, var(--ui-artrc-card)); box-shadow: var(--ui-artrc-pop-shadow); font-size: 12px; line-height: 16px; animation: ui-artrc-pop 200ms var(--ui-artrc-ease) both; }
+.ui-artrc__panel { position: fixed; inset: auto; margin: 0; border: 0; color: var(--ui-artrc-text); font-family: var(--aui-font, "Inter", "InterVariable", ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif); -webkit-font-smoothing: antialiased; overflow-y: auto; overscroll-behavior: contain; scrollbar-width: thin; max-height: min(72vh, 620px); display: grid; gap: 8px; padding: 10px 10px 11px; border-radius: var(--radius-window, 16px); corner-shape: var(--corner-window); background: var(--aui-overlay, var(--ui-artrc-card)); box-shadow: var(--ui-artrc-pop-shadow); font-size: 12px; line-height: 16px; animation: ui-artrc-pop 200ms var(--ui-artrc-ease) both; }
 .ui-artrc__panel[data-side="up"] { animation-name: ui-artrc-pop-up; }
 .ui-artrc__panel[data-side="right"] { animation-name: ui-artrc-pop-right; }
 .ui-artrc__panel[data-side="left"] { animation-name: ui-artrc-pop-left; }
@@ -1405,7 +1405,7 @@ button.ui-artrc__score:focus-visible { outline: 2px solid var(--ui-artrc-focus);
 .ui-artrc__score-bar { overflow: hidden; height: 3px; border-radius: 2px; background: var(--ui-artrc-fill); }
 .ui-artrc__score-bar i { display: block; height: 100%; border-radius: inherit; background: var(--ui-artrc-c); animation: ui-artrc-grow 520ms var(--ui-artrc-ease) both; }
 .ui-artrc__score-num { font-size: 11px; color: var(--ui-artrc-muted); text-align: right; font-variant-numeric: tabular-nums; }
-.ui-artrc__reason { color: var(--ui-artrc-muted); overflow-wrap: anywhere; }
+.ui-artrc__reason { display: -webkit-box; overflow: hidden; -webkit-box-orient: vertical; -webkit-line-clamp: 6; color: var(--ui-artrc-muted); overflow-wrap: anywhere; }
 @keyframes ui-artrc-grow { from { width: 0; } }
 
 /* The map comes in: cards rise in, the connectors draw themselves – as in Agent Crew */
