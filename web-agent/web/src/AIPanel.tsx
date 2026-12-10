@@ -80,7 +80,7 @@ import { PermissionSettings, permissionDefaults } from "./PermissionSettings";
 import { api, readableError } from "./api";
 import { ImportResourceRows } from "./ResourceImport";
 import { AgentTaskList } from "./AgentTaskList";
-import { ConversationDirectory, conversationDirectoryItems, conversationTurnId } from "./ConversationDirectory";
+import { ConversationDirectory, conversationDirectoryItems, conversationTurnId, type GroupRoutingControl } from "./ConversationDirectory";
 import {PilotTaskReferenceChip,type PilotTaskDirectoryData} from "./PilotTaskDirectory";
 
 function Chart({ card }: { card: AICard }) {
@@ -242,7 +242,7 @@ export function TranscriptMessage({
           {message.role==='user'&&(!!message.text||requestProcess)&&<UserMessageCopy text={message.text} process={requestProcess}/>}
         </div>;
 }
-type TranscriptProps = {connected?:boolean;history?:{loadOlder?:()=>void;loading:boolean};proseInChannel?:boolean;pilotWorkspace?:SuperWorkspace|null;pilotTaskDirectory?:Pick<PilotTaskDirectoryData,'currentTaskId'|'error'|'onContinue'>;pilotConnected?:boolean;subscribeWorkerEvents?:SubscribePilotWorkerEvents;workerSnapshots?:ReadonlyMap<string,SessionSnapshot>;presentedPilotReports?:ReadonlySet<string>;onPilotReportsPresented?:(sessionId:string,ids:readonly string[])=>void;superTask?:SuperTask;onSpecialist?:(author:SpecialistReplyAuthor)=>void;assistantIdentity?:AssistantIdentity;onOpenMemory?:()=>void;onOpenPlans?:()=>void; refresh?: () => Promise<unknown>; mode?: "conversation" | "activity" | "evidence"; snapshot: SessionSnapshot; renderAction?: (action: SessionSnapshot["actions"][number]) => ReactNode; onInspect?: () => void; onFollowLatest?: () => void; onStopTurn?: () => void; stopping?: boolean; disabled?: boolean};
+type TranscriptProps = {groupRouting?:GroupRoutingControl;connected?:boolean;history?:{loadOlder?:()=>void;loading:boolean};proseInChannel?:boolean;pilotWorkspace?:SuperWorkspace|null;pilotTaskDirectory?:Pick<PilotTaskDirectoryData,'currentTaskId'|'error'|'onContinue'>;pilotConnected?:boolean;subscribeWorkerEvents?:SubscribePilotWorkerEvents;workerSnapshots?:ReadonlyMap<string,SessionSnapshot>;presentedPilotReports?:ReadonlySet<string>;onPilotReportsPresented?:(sessionId:string,ids:readonly string[])=>void;superTask?:SuperTask;onSpecialist?:(author:SpecialistReplyAuthor)=>void;assistantIdentity?:AssistantIdentity;onOpenMemory?:()=>void;onOpenPlans?:()=>void; refresh?: () => Promise<unknown>; mode?: "conversation" | "activity" | "evidence"; snapshot: SessionSnapshot; renderAction?: (action: SessionSnapshot["actions"][number]) => ReactNode; onInspect?: () => void; onFollowLatest?: () => void; onStopTurn?: () => void; stopping?: boolean; disabled?: boolean};
 export function AITranscript(props: TranscriptProps) {
   const {snapshot} = props;
   const resources = useMemo(() => (snapshot.resources ?? []).filter(resource => !resource.projectId || resource.projectId === snapshot.session.projectId), [snapshot.resources, snapshot.session.projectId]);
@@ -255,7 +255,7 @@ export function AITranscript(props: TranscriptProps) {
     </ReplyExecutionSource.Provider>
   </ObjectReferencesProvider>;
 }
-function AITranscriptContent({ history,proseInChannel=false,pilotWorkspace,pilotTaskDirectory,subscribeWorkerEvents,workerSnapshots,presentedPilotReports,onPilotReportsPresented,superTask,onSpecialist,assistantIdentity,onOpenMemory,snapshot, renderAction, onInspect, onFollowLatest, onStopTurn, stopping = false, disabled = false, connected = !disabled, pilotConnected = connected, mode = "conversation", refresh, onOpenPlans }: TranscriptProps) {
+function AITranscriptContent({ groupRouting,history,proseInChannel=false,pilotWorkspace,pilotTaskDirectory,subscribeWorkerEvents,workerSnapshots,presentedPilotReports,onPilotReportsPresented,superTask,onSpecialist,assistantIdentity,onOpenMemory,snapshot, renderAction, onInspect, onFollowLatest, onStopTurn, stopping = false, disabled = false, connected = !disabled, pilotConnected = connected, mode = "conversation", refresh, onOpenPlans }: TranscriptProps) {
   const {rows:dispatchRows,arriving:arrivingSpecialists,onObservedTurn}=usePilotSpecialistRows(
     mode==='conversation'&&assistantIdentity?.pilot?pilotWorkspace:undefined,snapshot.session.id,snapshot.messages,connected&&pilotConnected);
   const dispatchesBySource=new Map<string,PilotSpecialistParticipant[]>();
@@ -349,7 +349,7 @@ function AITranscriptContent({ history,proseInChannel=false,pilotWorkspace,pilot
     data-reply-avatar={hideReplyIdentity?"hidden":compactLakeReplies?"inline":undefined} ref={transcript}>
     {(snapshot.sre?.tasks.length??0)>=20&&sreCursor!==''&&<button type="button" disabled={loadingSRE} onClick={()=>void loadOlderSRE()}>{loadingSRE?'正在加载…':'加载更早的 SRE 任务'}</button>}
     {mode==='activity'&&mergedSRE.length>1&&<label className="sre-task-filter">任务<AppSelect label="筛选 SRE 任务" value={sreTaskFilter} onChange={event=>setSRETaskFilter(event.target.value)}><option value="">全部任务</option>{mergedSRE.map(task=><option key={task.id} value={task.id}>{task.goal}</option>)}</AppSelect></label>}
-    <ConversationDirectory key={snapshot.session.id} sessionId={snapshot.session.id} items={directoryItems} onJump={jumpTo} onLatest={onFollowLatest??(() => jumpTo())} onLoadOlder={history?history.loadOlder:before > 0 ? () => void loadOlder() : undefined} loading={history?.loading??loading}
+    <ConversationDirectory key={snapshot.session.id} groupRouting={groupRouting} sessionId={snapshot.session.id} items={directoryItems} onJump={jumpTo} onLatest={onFollowLatest??(() => jumpTo())} onLoadOlder={history?history.loadOlder:before > 0 ? () => void loadOlder() : undefined} loading={history?.loading??loading}
       runningNow={mode==='conversation'&&pilotWorkspace?.active?{workspace:pilotWorkspace,projectId:snapshot.session.projectId,workerSnapshots,
         onOpenTask:workerId=>{
           const worker=pilotWorkspace.workers.find(item=>item.id===workerId);

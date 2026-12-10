@@ -8,6 +8,8 @@ The embedded React frontend uses React (MIT), xterm.js (MIT), react-markdown (MI
 
 Lake adapts [affectUI Pro Assistant Home](https://www.affectui.com/screens/assistant-home) for its chat start page. This component remains subject to the affectUI Pro license.
 
+The group routing panel embeds [affectUI Pro Agent Router – Clean](https://www.affectui.com/components/agent-router?style=clean). The upstream component remains subject to the [affectUI Pro license](https://www.affectui.com/license).
+
 HexHub 5.4.1 extracted prompt constants and reconstructed contracts are reverse-engineering evidence. The Go implementation is rebuilt Lake source. See `docs/hexhub-ai/provenance.json`.
 
 Provider brand SVGs are vendored from [Lobe Icons](https://github.com/lobehub/lobe-icons), `@lobehub/icons-static-svg` v1.95.1 (MIT). Source paths and hashes are recorded in `web/public/providers/provenance.json`; the upstream license is included as `licenses/lobe-icons-MIT`. Brand names and logos remain the property of their respective owners.

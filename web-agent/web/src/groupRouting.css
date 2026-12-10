@@ -1,0 +1,92 @@
+.app-shell.has-group-routing { --conversation-header-actions-offset:132px; }
+
+.group-routing-panel {
+  --group-routing-width: 608px;
+  position:absolute;
+  inset:var(--conversation-header-clearance,76px) 0 0 auto;
+  z-index:9;
+  width:min(var(--group-routing-width),100%);
+  min-height:0;
+  display:flex;
+  flex-direction:column;
+  padding:16px 14px 10px;
+  border-block-start:1px solid var(--border);
+  border-inline-start:1px solid var(--border);
+  background:var(--surface);
+  box-shadow:var(--shadow-popover);
+  color:var(--foreground);
+  font-size:var(--font-size-ui);
+}
+
+@media (max-width:1000px) {
+  .group-routing-panel { --group-routing-width:440px; }
+}
+
+@media (min-width:1101px) {
+  @container (min-width:1000px) {
+    .group-routing-panel {
+      position:relative;
+      inset:auto;
+      flex:none;
+      border-block-start:0;
+      box-shadow:none;
+    }
+    .session-layout:has(> .group-routing-panel) > .session-view {
+      container-type:inline-size;
+      --session-content-width:min(960px,max(0px,calc(100cqw - 2 * var(--session-gutter))));
+      --session-content-start:max(var(--session-gutter),calc((100cqw - var(--session-content-width)) / 2));
+    }
+  }
+}
+
+.group-routing-heading { display:flex; align-items:flex-start; justify-content:space-between; gap:12px; padding:0 2px 12px; }
+.group-routing-heading > div { min-width:0; }
+.group-routing-heading h2 { margin:0; font-size:15px; font-weight:var(--font-weight-semibold); }
+.group-routing-heading p { margin:2px 0 0; color:var(--reply-meta-ink); overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+.group-routing-heading button { flex:none; width:28px; height:28px; }
+.group-routing-views {
+  display:grid;
+  grid-template-columns:1fr 1fr;
+  gap:3px;
+  padding:3px;
+  margin-bottom:10px;
+  border-radius:var(--radius-settings-control);
+  corner-shape:var(--corner-window);
+  background:var(--surface-muted);
+}
+.group-routing-views button, .group-routing-pages button {
+  display:flex;
+  align-items:center;
+  justify-content:center;
+  gap:5px;
+  min-height:28px;
+  border:0;
+  border-radius:7px;
+  background:transparent;
+  color:var(--reply-meta-ink);
+  font:inherit;
+  cursor:pointer;
+}
+.group-routing-views button:hover, .group-routing-pages button:enabled:hover { background:var(--surface-hover); color:var(--foreground); }
+.group-routing-views button[aria-pressed=true] { background:var(--surface-selected); color:var(--foreground); }
+.group-routing-scroll { min-height:0; flex:1 1 auto; overflow:auto; overscroll-behavior:contain; padding:3px; }
+.group-routing-empty { margin:24px 2px; text-align:center; color:var(--reply-meta-ink); }
+.group-routing-list, .group-routing-record ul { margin:0; padding:0; list-style:none; }
+.group-routing-recipient { min-width:0; max-width:100%; display:flex; align-items:center; gap:6px; padding:5px 8px; border:1px solid var(--border); border-radius:var(--radius-settings-control); corner-shape:var(--corner-window); }
+.group-routing-recipient > :first-child { flex:none; }
+.group-routing-recipient > span:last-child { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+.group-routing-list { display:grid; gap:7px; }
+.group-routing-record { display:grid; gap:6px; padding:9px 10px; border:1px solid var(--border); border-radius:var(--radius-settings-panel); corner-shape:var(--corner-window); }
+.group-routing-record > strong { overflow-wrap:anywhere; display:-webkit-box; -webkit-box-orient:vertical; -webkit-line-clamp:2; overflow:hidden; }
+.group-routing-record :is(small,time) { color:var(--reply-meta-ink); }
+.group-routing-record ul { display:flex; flex-wrap:wrap; gap:4px; }
+.group-routing-record .group-routing-recipient { padding:2px 6px; background:var(--surface-subtle); }
+.group-routing-record time { font-size:var(--font-size-toolbar); }
+.group-routing-pages { display:flex; align-items:center; justify-content:space-between; padding:8px 2px 0; color:var(--reply-meta-ink); font-variant-numeric:tabular-nums; }
+.group-routing-pages button { padding-inline:6px; }
+.group-routing-pages button:disabled { color:var(--text-disabled); cursor:default; }
+
+@media (pointer:coarse) {
+  .group-routing-panel :is(.group-routing-heading,.group-routing-views,.group-routing-pages) button { min-height:44px; }
+  .group-routing-heading button { width:44px; }
+}
