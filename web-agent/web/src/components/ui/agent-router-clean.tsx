@@ -585,7 +585,9 @@ export function AgentRouter({ router, agents, requests, title = "派单流向", 
     const go = (j: number) => {
       const next = order[(j + order.length) % order.length];
       setFocusKey(next);
-      nodes.current.get(next)?.focus();
+      const node = nodes.current.get(next);
+      node?.focus({ preventScroll: scrollLaneLayout });
+      if (scrollLaneLayout) node?.scrollIntoView({ block: "nearest", inline: "nearest" });
     };
     if (e.key === "ArrowRight" || e.key === "ArrowDown") go(i + 1);
     else if (e.key === "ArrowLeft" || e.key === "ArrowUp") go(i - 1);
