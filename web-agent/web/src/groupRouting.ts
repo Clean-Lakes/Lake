@@ -3,6 +3,9 @@ import type {AgentRouterProps, RouterAgent, RouterRequest} from './components/ui
 
 type Recipient = Pick<ChatGroupMember, 'roleId' | 'roleName' | 'avatarId'>;
 type DispatchReceipt = NonNullable<Message['dispatch']> & {targetGroupSessionId?: string};
+const routeTime = new Intl.DateTimeFormat('zh-CN', {
+  month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit',
+});
 
 export type GroupRoutingSnapshot = Pick<SessionSnapshot, 'session' | 'messages' | 'chatGroupRounds'> & {
   groupRoutingMessageIds?: readonly string[];
@@ -68,7 +71,10 @@ export function groupRouterData(routes: GroupRoute[], members: readonly ChatGrou
   ]));
   const requests: RouterRequest[] = [];
   for (const route of routes) {
-    const request = {id: JSON.stringify([route.id]), title: route.label, channel: 'chat' as const};
+    const request = {
+      id: JSON.stringify([route.id]), title: route.label, channel: 'chat' as const,
+      time: Number.isFinite(Date.parse(route.createdAt)) ? routeTime.format(new Date(route.createdAt)) : undefined,
+    };
     if (!route.recipients.length) {
       requests.push({...request, status: 'routing'});
       continue;

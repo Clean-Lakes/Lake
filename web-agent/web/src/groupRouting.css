@@ -69,7 +69,7 @@
 }
 .group-routing-views button:hover, .group-routing-pages button:enabled:hover { background:var(--surface-hover); color:var(--foreground); }
 .group-routing-views button[aria-pressed=true] { background:var(--surface-selected); color:var(--foreground); }
-.group-routing-scroll { min-height:0; flex:1 1 auto; overflow:auto; overscroll-behavior:contain; padding:3px; }
+.group-routing-scroll { min-height:0; flex:1 1 auto; overflow:auto; overscroll-behavior:contain; padding:4px 4px 12px; }
 .group-routing-empty { margin:24px 2px; text-align:center; color:var(--reply-meta-ink); }
 .group-routing-list, .group-routing-record ul { margin:0; padding:0; list-style:none; }
 .group-routing-recipient { min-width:0; max-width:100%; display:flex; align-items:center; gap:6px; padding:5px 8px; border:1px solid var(--border); border-radius:var(--radius-settings-control); corner-shape:var(--corner-window); }

@@ -60,8 +60,8 @@ function GroupRoutingHistory({snapshot, members, view}: {
         </ol>}
     </div>
     {lastPage > 0 && <nav className="group-routing-pages" aria-label="群聊路由分页">
-      <button type="button" disabled={!currentPage} onClick={() => setPage(currentPage - 1)}><Glyph name="previous" size={14}/>更新</button>
-      <span aria-live="polite">{offset + 1}–{offset + visible.length} / {routes.length}</span>
+      <button type="button" disabled={!currentPage} onClick={() => setPage(currentPage - 1)}><Glyph name="previous" size={14}/>较新</button>
+      <span aria-live="polite">{offset + 1}–{offset + visible.length} / 共 {routes.length} 条</span>
       <button type="button" disabled={currentPage === lastPage} onClick={() => setPage(currentPage + 1)}>更早<Glyph name="next" size={14}/></button>
     </nav>}
   </>;

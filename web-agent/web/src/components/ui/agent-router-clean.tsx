@@ -23,7 +23,7 @@ export type RouterStatus = "active" | "idle" | "waiting" | "paused" | "done" | "
 export type RouterAgent = {
   id: string;
   name: string;
-  /** The model – or what it is, "Human" for a person */
+  /** The model – or what it is, "人工" for a person */
   model?: string;
   status?: RouterStatus;
   /** What it does right now – one line, shimmering while it works */
@@ -62,6 +62,8 @@ export type RouterRequest = {
   confidence?: number;
   /** Every agent's score, 0–1 – shown when the request is open */
   scores?: Record<string, number>;
+  /** When it came in – its task row shows it */
+  time?: string;
   /** Why it went there */
   reason?: string;
   /** Small tags on its card in the queue – a word, or a word with its own color */
@@ -89,17 +91,17 @@ export type AgentRouterProps = {
   className?: string;
 };
 
-const STATUS: Record<RouterStatus, string> = { active: "Working", idle: "Idle", waiting: "Needs you", paused: "Paused", done: "Done", failed: "Failed" };
+const STATUS: Record<RouterStatus, string> = { active: "运行中", idle: "空闲", waiting: "待人工", paused: "已暂停", done: "已完成", failed: "失败" };
 const REQ: Record<RequestStatus, { label: string; icon: RouterStatus }> = {
-  new: { label: "New", icon: "idle" },
-  routing: { label: "Routing", icon: "active" },
-  routed: { label: "Routed", icon: "done" },
-  escalated: { label: "Needs you", icon: "waiting" },
-  done: { label: "Done", icon: "done" },
+  new: { label: "新请求", icon: "idle" },
+  routing: { label: "匹配中", icon: "active" },
+  routed: { label: "已派单", icon: "done" },
+  escalated: { label: "待人工", icon: "waiting" },
+  done: { label: "已完成", icon: "done" },
 };
 
 /** A name to show – an agent or person without one still reads as something */
-const named = (a: RouterAgent) => (typeof a.name === "string" && a.name.trim()) || (a.human ? "Person" : "Agent");
+const named = (a: RouterAgent) => (typeof a.name === "string" && a.name.trim()) || (a.human ? "人工" : "专员");
 const pct = (v?: number) => Math.round(Math.min(1, Math.max(0, Number.isFinite(v) ? (v as number) : 0)) * 100);
 const has = (v?: number) => typeof v === "number" && Number.isFinite(v);
 const reduced = () => typeof window !== "undefined" && window.matchMedia("(prefers-reduced-motion: reduce)").matches;
@@ -234,7 +236,7 @@ type Pulse = { key: string; link: string; to: string; side: Side; req?: string }
 
 /* ---------- Component ---------- */
 
-export function AgentRouter({ router, agents, requests, title = "Router", max = 4, onReroute, onSelect, layout = "lanes", className }: AgentRouterProps) {
+export function AgentRouter({ router, agents, requests, title = "派单流向", max = 4, onReroute, onSelect, layout = "lanes", className }: AgentRouterProps) {
   const boxRef = useRef<HTMLDivElement>(null);
   const every = (Array.isArray(requests) ? requests : []).filter((r) => r && typeof r.id === "string" && r.id);
   const team = (Array.isArray(agents) ? agents : []).filter((a) => a && typeof a.id === "string" && a.id).map((a) => ({ ...a, name: named(a) }));
@@ -579,7 +581,7 @@ export function AgentRouter({ router, agents, requests, title = "Router", max = 
         aria-expanded={openId === r.id}
         aria-haspopup="dialog"
         style={{ "--ui-artrc-c": target ? colorOf.get(target.id) : "var(--ui-artrc-blue)" } as CSSProperties}
-        {...nodeProps(key, `${r.title}${r.from ? `, from ${r.from}` : ""}: ${st.label}${target ? `, to ${target.name}` : ""}${has(r.confidence) ? `, ${pct(r.confidence)}% sure` : ""}`)}
+        {...nodeProps(key, `${r.title}${r.from ? `，来自 ${r.from}` : ""}：${st.label}${target ? `，派给 ${target.name}` : ""}${has(r.confidence) ? `，置信度 ${pct(r.confidence)}%` : ""}`)}
         onClick={() => act(key)}
       >
         {rang[key] ? <Floor key={rang[key].n} side={rang[key].side} /> : null}
@@ -589,11 +591,11 @@ export function AgentRouter({ router, agents, requests, title = "Router", max = 
           </span>
           <span className="ui-artrc__who">
             <span className="ui-artrc__name" dir="auto" title={r.title}>
-              {r.title || "Untitled"}
+              {r.title || "未命名"}
             </span>
-            {r.from ? (
-              <span className="ui-artrc__model" dir="auto" title={r.from}>
-                {r.from}
+            {(r.from || r.time) ? (
+              <span className="ui-artrc__model" dir="auto" title={r.from ?? r.time}>
+                {r.from ?? r.time}
               </span>
             ) : null}
           </span>
@@ -613,11 +615,11 @@ export function AgentRouter({ router, agents, requests, title = "Router", max = 
             <span className="ui-artrc__last" title={`${target.name}${has(r.confidence) ? ` · ${pct(r.confidence)}%` : ""}`}>
               <InArrow />
               <b dir="auto">{target.name}</b>
-              {has(r.confidence) ? <span>{pct(r.confidence)}% sure</span> : null}
+              {has(r.confidence) ? <span>{pct(r.confidence)}% 置信</span> : null}
             </span>
           ) : (
             <span className="ui-artrc__last">
-              <span>{r.status === "routing" ? "Matching an agent…" : "In the queue"}</span>
+              <span>{r.status === "routing" ? "正在匹配专员…" : "排队中"}</span>
             </span>
           )}
         </div>
@@ -631,7 +633,7 @@ export function AgentRouter({ router, agents, requests, title = "Router", max = 
     const key = hub ? router.id : `agent:${a.id}`;
     const meter = hub ? hubConfidence : a.load;
     const last = hub ? (routing ?? decided) : list.find((r) => r.to === a.id);
-    const num = hub ? (has(meter) ? `${pct(meter)}% sure` : "—") : has(a.queue) ? `${Math.max(0, Math.round(a.queue as number))} in queue` : has(meter) ? `${pct(meter)}%` : "";
+    const num = hub ? (has(meter) ? `${pct(meter)}% 置信` : "—") : has(a.queue) ? `待处理 ${Math.max(0, Math.round(a.queue as number))}` : has(meter) ? `${pct(meter)}%` : "";
     return (
       <div
         key={key}
@@ -643,7 +645,7 @@ export function AgentRouter({ router, agents, requests, title = "Router", max = 
         data-picked={!hub && focusAgent === a.id ? "" : undefined}
         aria-pressed={hub ? undefined : focusAgent === a.id}
         style={{ "--ui-artrc-c": colorOf.get(a.id) } as CSSProperties}
-        {...nodeProps(key, `${a.name}${a.model ? `, ${a.model}` : ""}: ${hub && status === "active" ? "Routing" : STATUS[status]}${a.activity ? `, ${a.activity}` : ""}`)}
+        {...nodeProps(key, `${a.name}${a.model ? `，${a.model}` : ""}：${hub && status === "active" ? "派单中" : STATUS[status]}${a.activity ? `，${a.activity}` : ""}`)}
         onClick={() => act(key)}
       >
         {rang[key] ? <Floor key={rang[key].n} side={rang[key].side} /> : null}
@@ -668,7 +670,7 @@ export function AgentRouter({ router, agents, requests, title = "Router", max = 
           </span>
           <span className="ui-artrc__status" data-status={status} data-icon={compact ? "" : undefined} title={compact ? STATUS[status] : undefined}>
             <StatusIcon status={status} />
-            {compact ? null : hub && status === "active" ? "Routing" : STATUS[status]}
+            {compact ? null : hub && status === "active" ? "派单中" : STATUS[status]}
           </span>
         </div>
         <p className="ui-artrc__act" dir="auto" data-live={status === "active" ? "" : undefined} title={a.activity}>
@@ -683,7 +685,7 @@ export function AgentRouter({ router, agents, requests, title = "Router", max = 
         <div className="ui-artrc__foot">
           <span className="ui-artrc__last" title={last?.title}>
             <InArrow />
-            <span dir="auto">{last ? last.title : hub ? "Waiting for requests" : "Nothing yet"}</span>
+            <span dir="auto">{last ? last.title : hub ? "等待派单" : "暂无任务"}</span>
           </span>
         </div>
       </div>
@@ -703,20 +705,20 @@ export function AgentRouter({ router, agents, requests, title = "Router", max = 
         data-open={openId === r.id ? "" : undefined}
         aria-expanded={openId === r.id}
         aria-haspopup="dialog"
-        {...nodeProps(key, `${r.title || "Untitled"}${r.from ? `, from ${r.from}` : ""}${target ? `, in ${target.name}'s inbox` : ""}${r.status === "escalated" ? ", needs you" : has(r.confidence) ? `, ${pct(r.confidence)}% sure` : ""}`)}
+        {...nodeProps(key, `${r.title || "未命名"}${r.from ? `，来自 ${r.from}` : ""}${target ? `，在 ${target.name} 的任务队列中` : ""}${r.status === "escalated" ? "，待人工" : has(r.confidence) ? `，置信度 ${pct(r.confidence)}%` : ""}`)}
         onClick={() => act(key)}
       >
         <span className="ui-artrc__mail-title" dir="auto" title={r.title}>
-          {r.title || "Untitled"}
+          {r.title || "未命名"}
         </span>
         <span className="ui-artrc__mail-meta">
           <span className="ui-artrc__mail-icon" aria-hidden="true">
             {r.icon ?? <ChannelIcon channel={r.channel} />}
           </span>
-          <span className="ui-artrc__mail-from" dir="auto" title={r.from}>
-            {r.from ?? " "}
+          <span className="ui-artrc__mail-from" dir="auto" title={r.from ?? r.time}>
+            {r.from ?? r.time ?? " "}
           </span>
-          {r.status === "escalated" ? <b data-warn="">Needs you</b> : has(r.confidence) ? <b>{pct(r.confidence)}%</b> : null}
+          {r.status === "escalated" ? <b data-warn="">待人工</b> : has(r.confidence) ? <b>{pct(r.confidence)}%</b> : null}
         </span>
         {tags.length ? (
           <span className="ui-artrc__mail-tags">
@@ -751,7 +753,7 @@ export function AgentRouter({ router, agents, requests, title = "Router", max = 
   const byLink = new Map(links.map((l) => [l.id, l]));
 
   return (
-    <section className={["ui-artrc", className].filter(Boolean).join(" ")} data-wide={wide ? "" : undefined} data-focus={focusAgent ? "" : undefined} aria-label={title || "Router"}>
+    <section className={["ui-artrc", className].filter(Boolean).join(" ")} data-wide={wide ? "" : undefined} data-focus={focusAgent ? "" : undefined} aria-label={title || "派单流向"}>
       <style href="ui-agent-router-clean" precedence="default">
         {css}
       </style>
@@ -760,13 +762,13 @@ export function AgentRouter({ router, agents, requests, title = "Router", max = 
           {title}
         </span>
         <span className="ui-artrc__sum">
-          {busy > 0 && <span className="ui-artrc__sum-run">{busy} routing</span>}
-          {needs > 0 && <span className="ui-artrc__sum-wait">{needs} needs you</span>}
-          <span>{routed} routed</span>
+          {busy > 0 && <span className="ui-artrc__sum-run">{busy} 派单中</span>}
+          {needs > 0 && <span className="ui-artrc__sum-wait">{needs} 待人工</span>}
+          <span>{routed} 已派单</span>
         </span>
       </header>
 
-      <div ref={boxRef} className="ui-artrc__map" data-layout={mode} role="group" aria-label={title || "Router"}>
+      <div ref={boxRef} className="ui-artrc__map" data-layout={mode} role="group" aria-label={title || "派单流向"}>
         <svg className="ui-artrc__links" width={size.w} height={size.h} aria-hidden="true">
           {links.map((l) =>
             l.fade ? (
@@ -806,11 +808,11 @@ export function AgentRouter({ router, agents, requests, title = "Router", max = 
             {/* The request coming in, on top – the next one takes its place once it is sent on */}
             <div className="ui-artrc__slot">
               {top ? (
-                <div key={top.id} role="group" aria-label="Incoming">
+                <div key={top.id} role="group" aria-label="新请求">
                   {requestCard(top)}
                 </div>
               ) : (
-                <p className="ui-artrc__slot-empty">Waiting for the next request</p>
+                <p className="ui-artrc__slot-empty">等待新的派单请求</p>
               )}
             </div>
             <div className="ui-artrc__col" data-col="hub">
@@ -818,24 +820,24 @@ export function AgentRouter({ router, agents, requests, title = "Router", max = 
             </div>
             {people.length && tagAt ? (
               <span className="ui-artrc__human" data-dim={people.every(dimAgent) ? "" : undefined} style={{ left: tagAt[0], top: tagAt[1] }} title={people.map((a) => a.name).join(", ")}>
-                <span>Human</span>
+                <span>人工</span>
                 {/* How many wait for a person – the tag widens smoothly to make room, and closes again */}
                 <span className="ui-artrc__human-more" data-on={needs > 0 ? "" : undefined} aria-hidden={needs > 0 ? undefined : true}>
-                  <span className="ui-artrc__human-n" aria-label={needs > 0 ? `${needs} waiting` : undefined}>
+                  <span className="ui-artrc__human-n" aria-label={needs > 0 ? `${needs} 等待中` : undefined}>
                     <span>{needs > 0 ? needs : waited.current}</span>
                   </span>
                 </span>
               </span>
             ) : null}
-            <div className="ui-artrc__row" role="list" aria-label="Agents" style={{ "--ui-artrc-n": Math.max(1, crew.length) } as CSSProperties}>
+            <div className="ui-artrc__row" role="list" aria-label="专员" style={{ "--ui-artrc-n": Math.max(1, crew.length) } as CSSProperties}>
               {crew.map((a) => {
                 const got = inbox(a);
                 return (
                   <div key={a.id} className="ui-artrc__lane" role="listitem">
                     {agentCard(a, false, true)}
-                    <div className="ui-artrc__inbox" data-dim={dimAgent(a) ? "" : undefined} aria-label={`${a.name}'s task queue`}>
+                    <div className="ui-artrc__inbox" data-dim={dimAgent(a) ? "" : undefined} aria-label={`${a.name} 的任务队列`}>
                       <div className="ui-artrc__inbox-head">
-                        <span>Task queue</span>
+                        <span>任务队列</span>
                         <span className="ui-artrc__inbox-n">{got.length}</span>
                       </div>
                       {got.length ? (
@@ -845,7 +847,7 @@ export function AgentRouter({ router, agents, requests, title = "Router", max = 
                           ))}
                         </ul>
                       ) : (
-                        <p className="ui-artrc__inbox-empty">No tasks yet</p>
+                        <p className="ui-artrc__inbox-empty">暂无任务</p>
                       )}
                     </div>
                   </div>
@@ -855,13 +857,13 @@ export function AgentRouter({ router, agents, requests, title = "Router", max = 
           </>
         ) : (
           <>
-            <div className="ui-artrc__col" data-col="in" role="list" aria-label="Requests">
-              {list.length ? list.map((r) => <div key={r.id} role="listitem">{requestCard(r)}</div>) : <p className="ui-artrc__empty">No requests yet</p>}
+            <div className="ui-artrc__col" data-col="in" role="list" aria-label="请求">
+              {list.length ? list.map((r) => <div key={r.id} role="listitem">{requestCard(r)}</div>) : <p className="ui-artrc__empty">暂无请求</p>}
             </div>
             <div className="ui-artrc__col" data-col="hub">
               {agentCard(router, true)}
             </div>
-            <div className="ui-artrc__col" data-col="out" role="list" aria-label="Agents">
+            <div className="ui-artrc__col" data-col="out" role="list" aria-label="专员">
               {team.map((a) => (
                 <div key={a.id} role="listitem">
                   {agentCard(a)}
@@ -1089,9 +1091,9 @@ function Details({
     >
       <div className="ui-artrc__panel-head">
         <span className="ui-artrc__panel-name" dir="auto" title={r.title}>
-          {r.title || "Untitled"}
+          {r.title || "未命名"}
         </span>
-        <button type="button" className="ui-artrc__panel-close" aria-label="Close" onClick={onClose}>
+        <button type="button" className="ui-artrc__panel-close" aria-label="关闭" onClick={onClose}>
           <Close />
         </button>
       </div>
@@ -1100,7 +1102,7 @@ function Details({
           {r.preview}
         </p>
       ) : null}
-      <div className="ui-artrc__scores" role={onReroute ? "group" : "list"} aria-label="Scores">
+      <div className="ui-artrc__scores" role={onReroute ? "group" : "list"} aria-label="匹配度">
         {ranked.map((a) => {
           const s = scoreOf(a);
           const row = (
@@ -1125,7 +1127,7 @@ function Details({
               className="ui-artrc__score"
               data-to={a.id === r.to ? "" : undefined}
               aria-pressed={a.id === r.to}
-              aria-label={`${a.id === r.to ? "Sent to" : "Send to"} ${a.name}${has(s) ? `, ${pct(s)}%` : ""}`}
+              aria-label={`${a.id === r.to ? "已派给" : "派给"} ${a.name}${has(s) ? `，${pct(s)}%` : ""}`}
               style={style}
               onClick={() => a.id !== r.to && onReroute(a.id)}
             >
@@ -1154,7 +1156,7 @@ const css = /* css */ `
   --ui-artrc-strong: var(--aui-ink, #000000);
   --ui-artrc-ink: var(--aui-ink, rgba(0, 0, 0, 0.88));
   --ui-artrc-text: var(--aui-muted, rgba(0, 0, 0, 0.61));
-  --ui-artrc-muted: var(--aui-muted, rgba(0, 0, 0, 0.45));
+  --ui-artrc-muted: var(--aui-muted, rgba(0, 0, 0, 0.52));
   --ui-artrc-line: var(--aui-border, rgba(0, 0, 0, 0.06));
   --ui-artrc-fill: var(--aui-subtle, rgba(0, 0, 0, 0.06));
   --ui-artrc-tag: rgba(0, 0, 0, 0.035);
@@ -1263,7 +1265,7 @@ const css = /* css */ `
 .ui-artrc__mark[data-busy] i { animation: ui-artrc-pixel 1.2s ease-in-out infinite both; }
 .ui-artrc__mark[data-busy] i:not([data-on]) { opacity: 0.16; }
 .ui-artrc__who { display: grid; flex: 1; min-width: 0; }
-.ui-artrc__name { overflow: hidden; font-weight: 500; line-height: 16px; color: var(--ui-artrc-strong); white-space: nowrap; text-overflow: ellipsis; }
+.ui-artrc__name { display: -webkit-box; overflow: hidden; -webkit-box-orient: vertical; -webkit-line-clamp: 2; font-weight: 500; line-height: 16px; color: var(--ui-artrc-strong); }
 .ui-artrc__model { overflow: hidden; font-size: 11px; line-height: 14px; color: var(--ui-artrc-muted); white-space: nowrap; text-overflow: ellipsis; }
 .ui-artrc__status { display: inline-flex; flex: none; align-self: start; align-items: center; gap: 4px; height: 18px; padding: 0 6px 0 4px; border-radius: calc(var(--aui-radius-sm, 5px) - 1px); background: var(--ui-artrc-fill); font-size: 11px; font-weight: 500; line-height: 16px; color: var(--ui-artrc-text); white-space: nowrap; }
 .ui-artrc__status[data-icon] { width: 18px; padding: 0; justify-content: center; align-self: center; }
@@ -1322,18 +1324,22 @@ const css = /* css */ `
 .ui-artrc__col[data-col="out"] { grid-column: 5; }
 .ui-artrc__empty { padding: 10px; font-size: 12px; line-height: 16px; color: var(--ui-artrc-muted); }
 /* ----- Lanes: the request on top, the router under it, the agents side by side, each with its inbox below ----- */
-.ui-artrc__map[data-layout="lanes"] { grid-template-columns: minmax(0, 1fr); justify-items: center; align-items: start; row-gap: 40px; }
+.ui-artrc__map[data-layout="lanes"] { grid-template-columns: minmax(0, 1fr); justify-items: center; align-items: start; row-gap: 32px; }
 .ui-artrc__map[data-layout="lanes"] .ui-artrc__col { grid-column: 1; width: var(--ui-artrc-card-w); max-width: 100%; }
-.ui-artrc__slot { position: relative; z-index: 1; display: grid; width: var(--ui-artrc-card-w); max-width: 100%; min-height: 96px; }
+.ui-artrc__slot { position: relative; z-index: 1; display: grid; width: var(--ui-artrc-card-w); max-width: 100%; min-height: 0; }
 /* An empty slot looks like a well something is placed into: the lanes' gray, a soft shadow inside */
-.ui-artrc__slot-empty { display: grid; place-items: center; min-height: 96px; margin: 0; border-radius: calc(var(--aui-radius-lg, 10px) - 2px); background: var(--ui-artrc-lane); box-shadow: var(--ui-artrc-well); font-size: 12px; line-height: 16px; color: var(--ui-artrc-muted); }
+.ui-artrc__slot-empty { display: grid; place-items: center; min-height: 40px; margin: 4px 0; padding: 0 14px; border-radius: 999px; background: var(--ui-artrc-lane); box-shadow: var(--ui-artrc-well); font-size: 12px; line-height: 16px; color: var(--ui-artrc-muted); white-space: nowrap; }
 /* The agents side by side, their cards one height so every queue starts on the same line */
-.ui-artrc__row { position: relative; z-index: 1; display: grid; grid-template-columns: repeat(var(--ui-artrc-n), minmax(0, 1fr)); grid-template-rows: auto auto; column-gap: 12px; row-gap: 10px; width: 100%; max-width: calc(var(--ui-artrc-n) * 248px + (var(--ui-artrc-n) - 1) * 12px); }
-.ui-artrc__lane { display: grid; grid-row: span 2; grid-template-rows: subgrid; min-width: 0; }
-.ui-artrc__lane > .ui-artrc__node { display: flex; flex-direction: column; min-width: 0; }
+.ui-artrc__row { position: relative; z-index: 1; display: grid; grid-template-columns: repeat(var(--ui-artrc-n), minmax(0, 1fr)); grid-template-rows: auto auto; column-gap: 12px; row-gap: 0; width: 100%; max-width: calc(var(--ui-artrc-n) * 248px + (var(--ui-artrc-n) - 1) * 12px); }
+.ui-artrc__lane { display: grid; grid-row: span 2; grid-template-rows: subgrid; min-width: 0; border-radius: calc(var(--aui-radius-lg, 10px) + 2px); background: var(--ui-artrc-card); box-shadow: var(--ui-artrc-shadow); }
+.ui-artrc__lane > .ui-artrc__node { display: flex; flex-direction: column; min-width: 0; border-radius: calc(var(--aui-radius-lg, 10px) + 2px) calc(var(--aui-radius-lg, 10px) + 2px) 0 0; box-shadow: none; }
+.ui-artrc__lane > .ui-artrc__node:hover, .ui-artrc__lane > .ui-artrc__node[data-open] { box-shadow: none; }
 .ui-artrc__lane > .ui-artrc__node > :last-child { margin-top: auto; }
 /* An agent's inbox: gray like Agent Handoff's lanes, the requests as cards, fading out at the bottom */
-.ui-artrc__inbox { height: 204px; padding: 4px; overflow: hidden; border-radius: calc(var(--aui-radius-lg, 10px) + 4px); background: var(--ui-artrc-lane); -webkit-mask-image: linear-gradient(180deg, #000 calc(100% - 56px), transparent); mask-image: linear-gradient(180deg, #000 calc(100% - 56px), transparent); transition: opacity 300ms ease; }
+.ui-artrc__inbox { height: auto; max-height: 204px; padding: 4px; overflow-y: auto; overscroll-behavior: contain; scrollbar-width: thin; scrollbar-color: color-mix(in srgb, var(--ui-artrc-text) 24%, transparent) transparent; border-radius: 0 0 calc(var(--aui-radius-lg, 10px) + 2px) calc(var(--aui-radius-lg, 10px) + 2px); background: var(--ui-artrc-lane); -webkit-mask-image: linear-gradient(180deg, #000 calc(100% - 56px), transparent); mask-image: linear-gradient(180deg, #000 calc(100% - 56px), transparent); transition: opacity 300ms ease; }
+.ui-artrc__inbox::-webkit-scrollbar { width: 5px; }
+.ui-artrc__inbox::-webkit-scrollbar-thumb { border-radius: 999px; background: color-mix(in srgb, var(--ui-artrc-text) 24%, transparent); }
+.ui-artrc__inbox::-webkit-scrollbar-track { background: transparent; }
 .ui-artrc__inbox[data-dim] { opacity: 0.4; }
 .ui-artrc__inbox-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; height: 28px; padding: 0 5px 0 8px; font-size: 11.5px; font-weight: 500; color: var(--ui-artrc-muted); }
 .ui-artrc__inbox-n, .ui-artrc__human-n { display: inline-flex; flex: none; align-items: center; justify-content: center; box-sizing: border-box; min-width: 18px; height: 18px; padding: 0 5px; border-radius: calc(var(--aui-radius-sm, 5px) + 1px); background: var(--ui-artrc-fill); font-size: 11px; font-weight: 500; line-height: 1; color: var(--ui-artrc-text); font-variant-numeric: tabular-nums; }
@@ -1438,7 +1444,7 @@ button.ui-artrc__score:focus-visible { outline: 2px solid var(--ui-artrc-focus);
   --ui-artrc-strong: var(--aui-ink, #ffffff);
   --ui-artrc-ink: var(--aui-ink, rgba(255, 255, 255, 0.9));
   --ui-artrc-text: var(--aui-muted, rgba(255, 255, 255, 0.62));
-  --ui-artrc-muted: var(--aui-muted, rgba(255, 255, 255, 0.46));
+  --ui-artrc-muted: var(--aui-muted, rgba(255, 255, 255, 0.56));
   --ui-artrc-line: var(--aui-border, rgba(255, 255, 255, 0.08));
   --ui-artrc-fill: var(--aui-subtle, rgba(255, 255, 255, 0.07));
   --ui-artrc-tag: rgba(255, 255, 255, 0.05);
