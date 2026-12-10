@@ -445,6 +445,12 @@ function AppContent() {
   const streamCursor = useRef(0);
   const activeSession = useRef<string | null>(route.sessionId);
   const conversationRef = useRef<HTMLElement>(null);
+  const changeGroupRouting = useCallback((open: boolean) => {
+    const box = conversationRef.current;
+    const restore = box && retainConversation(box);
+    setGroupRoutingOpen(open);
+    if (restore) requestAnimationFrame(restore);
+  }, []);
   const [conversationBox,setConversationBox]=useState<HTMLElement|null>(null);
   const attachConversation=useCallback((node:HTMLElement|null)=>{
     conversationRef.current=node;
@@ -2151,7 +2157,7 @@ function AppContent() {
   const useConversationTranscript = !!activeSnapshot && (!!activeSnapshot.ai ||
     (!isLegacyHistory && !activeSnapshot.specialists?.length));
   const groupRouting=isChatGroup&&!selectedResource&&!isPlansPage&&conversationMode==='conversation'
-    ? {panelId:groupRoutingPanelId,open:groupRoutingOpen,trigger:groupRoutingTrigger,onOpenChange:setGroupRoutingOpen}
+    ? {panelId:groupRoutingPanelId,open:groupRoutingOpen,trigger:groupRoutingTrigger,onOpenChange:changeGroupRouting}
     : undefined;
   const detachedConversation=sessionHeader&&!compactNavigation;
   const sharedIsland=detachedConversation&&wideWorkbench;
@@ -2556,7 +2562,7 @@ function AppContent() {
         inspector={groupRouting?.open
           ? <GroupRoutingPanel id={groupRouting.panelId} sessionId={sessionId} title={selectedSession.title}
             snapshot={activeSnapshot} members={selectedChatGroup?.members} workspace={pilotWorkspace.conversation} model={composerModel}
-            onClose={()=>{setGroupRoutingOpen(false);groupRoutingTrigger.current?.focus({preventScroll:true});}}/>
+            onClose={()=>{changeGroupRouting(false);groupRoutingTrigger.current?.focus({preventScroll:true});}}/>
           : inspectorView}
         content={<>
           {!activeSnapshot ? visibleSessionError ? <div className="timeline-empty"><div className="empty-icon"><Glyph name="refresh" size={24}/></div><h2>会话未能加载</h2><p>{visibleSessionError}</p><button className="button secondary" onClick={() => setSessionReload(value => value + 1)}><Glyph name="refresh" size={16}/>重新获取</button></div> : <div className="session-loading" aria-busy="true"/> : selectedSession.workspaceRole==='role'?<div className="timeline-list"><SpecialistChannel key={sessionId} snapshot={activeSnapshot} connected={sessionConnected}

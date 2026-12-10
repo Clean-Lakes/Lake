@@ -96,6 +96,7 @@ export type AgentRouterProps = {
    * with its inbox below – as in Agent Handoff. "columns": requests, router and agents side by side.
    */
   layout?: "lanes" | "columns";
+  minLaneWidth?: number;
   className?: string;
 };
 
@@ -244,7 +245,7 @@ type Pulse = { key: string; link: string; to: string; side: Side; req?: string }
 
 /* ---------- Component ---------- */
 
-export function AgentRouter({ router, agents, requests, title = "派单流向", max = 4, onReroute, onSelect, detailBoundary, layout = "lanes", className }: AgentRouterProps) {
+export function AgentRouter({ router, agents, requests, title = "派单流向", max = 4, onReroute, onSelect, detailBoundary, layout = "lanes", minLaneWidth = 168, className }: AgentRouterProps) {
   const boxRef = useRef<HTMLDivElement>(null);
   const every = (Array.isArray(requests) ? requests : []).filter((r) => r && typeof r.id === "string" && r.id);
   const team = (Array.isArray(agents) ? agents : []).filter((a) => a && typeof a.id === "string" && a.id).map((a) => ({ ...a, name: named(a) }));
@@ -258,7 +259,7 @@ export function AgentRouter({ router, agents, requests, title = "派单流向", 
 
   /* ----- Wide or narrow – lanes need room for every agent side by side, columns for three cards ----- */
   const [room, setRoom] = useState<{ w: number; card: number } | null>(null);
-  const wide = !room || (layout === "lanes" ? room.w >= Math.max(room.card + (people.length ? 240 : 0), Math.max(1, crew.length) * 168 + Math.max(0, crew.length - 1) * 12) : room.w >= room.card * 3 + 80);
+  const wide = !room || (layout === "lanes" ? room.w >= Math.max(room.card + (people.length ? 240 : 0), Math.max(1, crew.length) * minLaneWidth + Math.max(0, crew.length - 1) * 12) : room.w >= room.card * 3 + 80);
   const mode: "lanes" | "columns" | "narrow" = !wide ? "narrow" : layout;
   // Columns and narrow show the newest requests on the left; lanes show the one coming in on top and every agent's inbox
   const list = mode === "lanes" ? every : every.slice(0, Math.max(1, max));

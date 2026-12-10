@@ -69,6 +69,7 @@ export function ConversationDirectory({sessionId,items,onJump,onLatest,onLoadOld
  const rows=useRef(new Map<string,HTMLButtonElement>()),id=useId();
  const itemIds=JSON.stringify(items.map(item=>item.id));
  const hasGroupRouting=Boolean(groupRouting);
+ const routingOpen=groupRouting?.open??false;
  const visible=Boolean(hasGroupRouting||taskDirectory||hasRunning||items.length>=2||onLoadOlder);
  const directoryLabel=groupRouting?'群聊任务':'会话目录';
  function close(restoreFocus=false){setOpen(false);if(restoreFocus)trigger.current?.focus({preventScroll:true});}
@@ -98,6 +99,8 @@ export function ConversationDirectory({sessionId,items,onJump,onLatest,onLoadOld
     }
    }
    const bounds=container!.getBoundingClientRect();
+   const workspace=routingOpen?container!.closest('.workspace'):null;
+   const right=workspace?.getBoundingClientRect().right??bounds.right;
    const pinned=header?.dataset.islandInteractive==='true';
    const heading=pinned?undefined:header?.getBoundingClientRect();
    let rowBottom=heading?.bottom??0;
@@ -106,7 +109,7 @@ export function ConversationDirectory({sessionId,items,onJump,onLatest,onLoadOld
    if(rootWidth>0&&!wasCompact)expandedRootWidth.current=rootWidth;
    const measureWidth=wasCompact&&expandedRootWidth.current>rootWidth?expandedRootWidth.current:rootWidth;
    const fallbackOffset=hasGroupRouting?Math.max(76,measureWidth+12):76;
-   let left=Math.max(bounds.left+4,bounds.right-fallbackOffset),top=Math.max(bounds.top+12,(heading?.top??bounds.top)+9);
+   let left=Math.max(bounds.left+4,right-fallbackOffset),top=Math.max(bounds.top+12,(heading?.top??bounds.top)+9);
    if(pinned||heading&&container!.closest('.has-docked-conversation')){
     const style=getComputedStyle(container!);
     const actionsOffset=parseFloat(style.getPropertyValue('--conversation-header-actions-offset'))||76;
@@ -116,7 +119,7 @@ export function ConversationDirectory({sessionId,items,onJump,onLatest,onLoadOld
     const rowHeight=heading?Math.min(heading.height,46):46;
     rowBottom=rowTop+rowHeight;
     const widthOffset=Math.max(actionsOffset,measureWidth+12);
-    left=Math.max(bounds.left+4,bounds.right-widthOffset);
+    left=Math.max(bounds.left+4,right-widthOffset);
     top=rowTop+Math.max(0,(rowHeight-(trigger.current?.offsetHeight??28))/2);
    }
    const compact=!!heading&&left<heading.right+8&&left+(hasGroupRouting?Math.max(64,measureWidth):64)>heading.left;
@@ -140,7 +143,7 @@ export function ConversationDirectory({sessionId,items,onJump,onLatest,onLoadOld
   window.addEventListener('resize',schedule);
   window.addEventListener('lake-workbench-layout',schedule);
   return()=>{cancelAnimationFrame(frame);observer.disconnect();headerObserver.disconnect();container.removeEventListener('scroll',schedule);window.removeEventListener('resize',schedule);window.removeEventListener('lake-workbench-layout',schedule);};
- },[sessionId,itemIds,open,activeView,visible,hasRunning,hasGroupRouting]);
+ },[sessionId,itemIds,open,activeView,visible,hasRunning,hasGroupRouting,routingOpen]);
  useLayoutEffect(()=>{
   if(!open)return;
   function measure(){

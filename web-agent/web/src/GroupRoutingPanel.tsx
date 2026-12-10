@@ -41,7 +41,7 @@ function GroupRoutingHistory({snapshot, members, workspace, model}: {
   return <>
     <div className="group-routing-scroll" ref={scroll}>
       <Suspense fallback={<p className="group-routing-empty" role="status">正在加载流程图…</p>}>
-        <AgentRouter key={currentPage} title="派单流向" layout="lanes" max={graph.requests.length} requests={graph.requests} detailBoundary={scroll}
+        <AgentRouter key={currentPage} title="派单流向" layout="lanes" minLaneWidth={148} max={graph.requests.length} requests={graph.requests} detailBoundary={scroll}
           router={{...graph.router, modelLogo: routerModelBrand && <ProviderIcon brand={routerModelBrand} size={13}/>}}
           agents={graph.agents.map(({backend, avatarId, ...agent}) => ({
             ...agent,
