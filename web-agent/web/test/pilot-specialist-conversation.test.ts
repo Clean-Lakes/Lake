@@ -261,6 +261,6 @@ test('multiple saved reports combine into one unified settled reply with closed 
  assert.doesNotMatch(html,/2 份专员报告|查看 2 位专员的执行过程/);
  assert.match(html,/data-unified-stage="settled"/);
  assert.match(html,/发布记录核对完成。[\s\S]*数据库核对完成。/);
- assert.match(html,/ui-cac__chip[^>]*aria-expanded="false"[^>]*aria-controls="[^"]+-preview"[^>]*aria-label="1: 发布专员/);
- assert.match(html,/ui-cac__chip[^>]*aria-expanded="false"[^>]*aria-controls="[^"]+-preview"[^>]*aria-label="2: 数据库专员/);
+ assert.match(html,/chat-group-avatar-chip[^>]*aria-expanded="false"[^>]*aria-controls="[^"]+-preview"[^>]*aria-label="1: 发布专员/);
+ assert.match(html,/chat-group-avatar-chip[^>]*aria-expanded="false"[^>]*aria-controls="[^"]+-preview"[^>]*aria-label="2: 数据库专员/);
 });

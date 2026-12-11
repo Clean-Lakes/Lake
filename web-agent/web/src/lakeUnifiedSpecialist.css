@@ -81,21 +81,7 @@
   padding-top: 2px;
 }
 
-.ui-cac.lake-cited-answer .ui-cac__chips-row { margin-top: 12px; gap: 6px 10px; }
-.ui-cac.lake-cited-answer .ui-cac__chips { margin-top: 0; gap: 6px; flex: 0 1 auto; }
-.ui-cac.lake-cited-answer .ui-cac__chips-trailing { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; }
-.ui-cac.lake-cited-answer :is(.ui-cac__chip,.ui-cac__more) {
-  height: 26px;
-  padding-inline: 6px 8px;
-  background: color-mix(in srgb, var(--foreground) 3%, transparent);
-  box-shadow: inset 0 0 0 0.5px var(--ui-cac-line);
-  border-radius: var(--radius-settings-control);
-  corner-shape: var(--corner-window);
-  font-size: var(--font-size-process);
-  font-weight: var(--font-weight-normal);
-}
 .ui-cac.lake-cited-answer .ui-cac__glyph { background: transparent; }
-.ui-cac.lake-cited-answer .ui-cac__chip-num { font-size: var(--font-size-toolbar); color: var(--ui-cac-muted); }
 
 .ui-cac.lake-cited-answer[data-frameless] .ui-cac__body { padding-bottom: 0; }
 /* Keep the citation and copy announcements available to assistive technology. */
@@ -115,10 +101,6 @@
   font-size: var(--font-size-toolbar);
 }
 .ui-cac.lake-cited-answer .ui-cac__marker { box-shadow: none; }
-
-@media (pointer: coarse) {
-  .ui-cac.lake-cited-answer :is(.ui-cac__chip,.ui-cac__more) { height: 34px; }
-}
 
 :root[data-theme="dark"] .ui-cac.lake-cited-answer {
   --ui-cac-card: var(--surface);
@@ -440,6 +422,34 @@
 
 .lake-unified-timing-head {
   margin-bottom: 8px;
+}
+
+.lake-unified-timing-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 9px;
+}
+
+.lake-unified-source-avatars {
+  --chat-group-avatar-surround: var(--background);
+}
+
+.lake-unified-source-avatars > button {
+  position: relative;
+  border: 0;
+}
+
+.lake-unified-source-avatars > .chat-group-avatar-chip {
+  padding: 0;
+}
+
+.lake-unified-source-avatars > button:is(:hover, [aria-expanded="true"]) {
+  --chat-group-avatar-ring: var(--text-muted);
+}
+
+.lake-unified-source-avatars > button:focus-visible {
+  z-index: 1;
 }
 
 .lake-unified-timing-head .reply-duration {

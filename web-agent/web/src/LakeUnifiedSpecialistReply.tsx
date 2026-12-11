@@ -5,6 +5,7 @@ import {currentSpecialistStep,specialistReplyPhaseForTurn,specialistStepsForTurn
 import {AssistantMarkdown} from './AssistantMarkdown';
 import {BlurCrossfade} from './components/ui/blur-crossfade';
 import {CitedAnswer,type CitedAnswerLabels} from './components/ui/cited-answer-clean';
+import {UnifiedSpecialistSources} from './UnifiedSpecialistSources';
 import {Glyph,ResourceIcon} from './Icons';
 import {InlineExecutionRecords} from './InlineExecutionRecords';
 import {LakeAgentTrail} from './LakeAgentTrail';
@@ -628,6 +629,31 @@ export function LakeUnifiedSpecialistReply({
   ?coordinationFooter.records
   :undefined;
  const durationText=specialistElapsed(citedModel?.totalDurationMs);
+ const timingHeader=(sourceControls?:ReactNode)=>(durationText||coordinationRecords||sourceControls)&&(
+  <div className="lake-unified-timing-head">
+   <div className="lake-unified-timing-row">
+    <ReplyFooter
+     duration={durationText}
+     action={coordinationRecords?{
+      text:'执行过程',
+      label:'查看执行过程',
+      controls:processId,
+      expanded:showProcess,
+      onClick:()=>{
+       if(!showProcess)onInspectProcess?.();
+       setShowProcess(v=>!v);
+      },
+     }:undefined}
+    />
+    {sourceControls}
+   </div>
+   {coordinationRecords&&(
+    <InlineExecutionRecords id={processId} open={showProcess}>
+     {coordinationRecords}
+    </InlineExecutionRecords>
+   )}
+  </div>
+ );
 
  const targetResourceName=resolver.fallbackResource?.name;
  const cardTitleText=stage==='synthesizing'
@@ -747,32 +773,11 @@ export function LakeUnifiedSpecialistReply({
       </div>
      ):(
       <div data-conversation-entry={conclusionEntryId} className="lake-unified-settled-wrap">
-       {(durationText||coordinationRecords)&&(
-        <div className="lake-unified-timing-head">
-         <ReplyFooter
-          duration={durationText}
-          action={coordinationRecords?{
-           text:'执行过程',
-           label:'查看执行过程',
-           controls:processId,
-           expanded:showProcess,
-           onClick:()=>{
-            if(!showProcess)onInspectProcess?.();
-            setShowProcess(v=>!v);
-           },
-          }:undefined}
-         />
-         {coordinationRecords&&(
-          <InlineExecutionRecords id={processId} open={showProcess}>
-           {coordinationRecords}
-          </InlineExecutionRecords>
-         )}
-        </div>
-       )}
        <LakeAIAnswer sessionId={sessionId} id={conclusionEntryId??lastReport?.id??firstReport?.id} text={activeCopyText} createdAt={lastReport?.createdAt??firstReport?.createdAt} streaming={false} animate={wasWorkingRef.current} showActions>
-        {citedModel&&(
+        {citedModel?(
          <CitedAnswer
           inlineStyles={false}
+          renderSourceHeader={controls=>timingHeader(<UnifiedSpecialistSources sources={citedSources} controls={controls}/>)}
           frameless
           hideHead
           animate={false}
@@ -787,7 +792,7 @@ export function LakeUnifiedSpecialistReply({
            if(match?.message?.author)onSpecialist?.(match.message.author);
           }}
          />
-        )}
+        ):timingHeader()}
        </LakeAIAnswer>
       </div>
      )}

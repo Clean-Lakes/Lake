@@ -33,11 +33,12 @@ test('ChatGroupAvatars wraps each member in a micro-backed chip and renders +N o
 test('chatGroup.css and specialistTaskList.css define micro-backed chips and 600ms Bento spring hover fan expansion', () => {
   const chatGroupCss = readSrc('chatGroup.css');
   const taskListCss = readSrc('specialistTaskList.css');
+  assert.match(chatGroupCss, /box-shadow:0 0 0 1\.5px var\(--chat-group-avatar-surround,var\(--sidebar\)\)/);
+  assert.match(taskListCss, /box-shadow:0 0 0 1\.5px var\(--(?:sidebar|background)\)/);
 
   for (const css of [chatGroupCss, taskListCss]) {
     assert.match(css, /--avatar-fan-spring:\s*linear\(0,\.0794,\.2486/);
     assert.match(css, /600ms var\(--avatar-fan-spring\)/);
-    assert.match(css, /box-shadow:0 0 0 1\.5px var\(--(?:sidebar|background)\)/);
     assert.match(css, /:is\(:hover,:focus-visible\)/);
     assert.match(css, /@media\s*\(prefers-reduced-motion:\s*reduce\)/);
   }
