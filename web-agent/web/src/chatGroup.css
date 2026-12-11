@@ -151,7 +151,7 @@
   height:22px;
   border-radius:999px;
   background:var(--surface);
-  box-shadow:0 0 0 1.5px var(--sidebar), inset 0 0 0 1px var(--chat-group-avatar-ring,color-mix(in srgb,var(--border) 82%,transparent));
+  box-shadow:0 0 0 1.5px var(--chat-group-avatar-surround,var(--sidebar)), inset 0 0 0 1px var(--chat-group-avatar-ring,color-mix(in srgb,var(--border) 82%,transparent));
 }
 .chat-group-avatar-chip { width:22px; }
 .chat-group-avatar-chip[data-activity="running"] {

@@ -307,9 +307,12 @@ test('LakeUnifiedSpecialistReply renders all 4 stages into a single slot cleanly
   assert.doesNotMatch(stage4Html, /<h3>核查结果<\/h3>|补充联合索引。|<table>/);
   assert.match(stage4Html, /class="ui-cac lake-cited-answer"/);
   assert.match(stage4Html, /data-frameless=""/);
-  assert.match(stage4Html, /class="ui-cac__chips-row"/);
+  assert.match(stage4Html, /class="lake-unified-source-avatars chat-group-avatars"/);
+  assert.doesNotMatch(stage4Html, /class="ui-cac__chips-row"/);
+  assert.ok(stage4Html.indexOf('用时 10 秒') < stage4Html.indexOf('lake-unified-source-avatars'));
+  assert.ok(stage4Html.indexOf('lake-unified-source-avatars') < stage4Html.indexOf('lake-unified-markdown'));
   assert.doesNotMatch(stage4Html, /lake-summary-switch|简洁|详细|ui-cac__chips-trailing|查看 2 位专员的执行过程|部分已暂停|lake-unified-archive|ui-cac__quote|复制原文依据/);
-  const sourceChip = stage4Html.match(/<button[^>]*class="ui-cac__chip"[^>]*>[\s\S]*?<\/button>/)?.[0];
+  const sourceChip = stage4Html.match(/<button[^>]*class="chat-group-avatar-chip"[^>]*>[\s\S]*?<\/button>/)?.[0];
   assert.ok(sourceChip?.includes('class="super-role-avatar"'));
   assert.match(sourceChip ?? '', /aria-expanded="false"/);
   assert.match(sourceChip ?? '', /aria-controls="[^"]+-preview"/);
@@ -649,7 +652,7 @@ test('unified model merges multi-specialist concise findings into one answer and
   );
   assert.doesNotMatch(stage4EmbeddedHtml, /class="lake-unified-settled-bar"|部分已暂停|查看 2 位专员的执行过程|2 位专员 ·|lake-summary-switch|简洁|详细|ui-cac__quote/);
   assert.match(stage4EmbeddedHtml, /class="lake-unified-timing-head"[\s\S]*用时 10 秒/);
-  assert.match(stage4EmbeddedHtml, /class="ui-cac__chips-row"/);
+  assert.match(stage4EmbeddedHtml, /class="lake-unified-source-avatars chat-group-avatars"/);
   assert.doesNotMatch(stage4EmbeddedHtml, /2 份专员报告/);
 
   // Paused multi-specialist workspace turn with earlier failed route_work + succeeded route_work retires Box 1 ("已安排..." and "用时 30 秒")
@@ -860,7 +863,7 @@ test('unified model merges multi-specialist concise findings into one answer and
   assert.doesNotMatch(mainView, /已安排两位专员再做一轮只读复测。/);
   assert.doesNotMatch(mainView, /用时 30 秒/);
   assert.doesNotMatch(mainView, /主机无内存压力。|无新增 OOM。/);
-  assert.match(mainView, /class="ui-cac__chips-row"/);
+  assert.match(mainView, /class="lake-unified-source-avatars chat-group-avatars"/);
   assert.ok(transcriptHtml.includes('已安排两位专员再做一轮只读复测。'));
 
   // Check CSS animations, Antigravity Markdown typography, top timing header, and clean flush preview step styling
@@ -936,7 +939,7 @@ test('parallel report delivery keeps the progress slot until the saved Lake conc
 
   const settledLive=render([...messages,summary],workers,[summarizing]);
   const reopened=render([user,ack,reports[1]!,reports[0]!,summary],[]);
-  const chipNames=(html:string)=>[...html.matchAll(/class="ui-cac__chip"[^>]*aria-label="([^"]+)"/g)].map(match=>match[1]);
+  const chipNames=(html:string)=>[...html.matchAll(/class="chat-group-avatar-chip"[^>]*aria-label="([^"]+)"/g)].map(match=>match[1]);
   assert.equal(chipNames(settledLive).length,2);
   assert.deepEqual(chipNames(settledLive),chipNames(reopened));
   for(const html of [settledLive,reopened]){

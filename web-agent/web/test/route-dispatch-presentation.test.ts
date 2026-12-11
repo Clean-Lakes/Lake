@@ -290,7 +290,7 @@ test('a finished Ops handoff archives the pre-check narration through the exact 
  assert.match(html,new RegExp(`class="turn-process-prose[^>]*>[\\s\\S]*${acknowledgement}`));
  assert.match(mainReply(html),/data-unified-stage="settled"/);
  assert.doesNotMatch(mainReply(html),/2 份专员报告|查看 2 位专员的执行过程/);
- assert.match(mainReply(html),/<button[^>]*class="ui-cac__chip"[^>]*aria-expanded="false"[^>]*aria-controls="[^"]+-preview"/);
+ assert.match(mainReply(html),/<button[^>]*class="chat-group-avatar-chip"[^>]*aria-expanded="false"[^>]*aria-controls="[^"]+-preview"/);
  assert.doesNotMatch(mainReply(html),/样例 [12] 已核对。/);
  assert.equal(JSON.stringify(snapshot),original);
  assert.doesNotMatch(mainReply(handoffHTML({...snapshot,ai:{...snapshot.ai!,status:'running'}})),new RegExp(`${preface}|${acknowledgement}`));
@@ -307,7 +307,7 @@ test('a finished Ops handoff archives the pre-check narration through the exact 
  assert.doesNotMatch(main,new RegExp(acknowledgement));
  assert.equal((result.match(/两个样例均完成核对。/g)??[]).length,1);
  assert.ok(result.indexOf('两个样例均完成核对。')<result.indexOf('另一项检查'));
- const reports=main.match(/<button[^>]*class="ui-cac__chip"[^>]*aria-expanded="false"[^>]*aria-controls="([^"]+)"/);
+ const reports=main.match(/<button[^>]*class="chat-group-avatar-chip"[^>]*aria-expanded="false"[^>]*aria-controls="([^"]+)"/);
  assert.ok(reports);
  assert.ok(result.includes(`<div id="${reports[1]}"`));
  assert.doesNotMatch(main,/2 份专员报告|查看 2 位专员的执行过程/);

@@ -78,7 +78,16 @@ export type CitedAnswerLabels = {
   writingAnswer: string;
 };
 
+export type CitedSourceControls = {
+  previewId: string;
+  openSourceId: string | null;
+  toggleSource: (id: string, trigger: HTMLButtonElement) => void;
+  onKeyDown: (event: KeyboardEvent<HTMLButtonElement>) => void;
+};
+
 export type CitedAnswerProps = {
+  /** Render custom source controls before the answer, in place of the source chips. */
+  renderSourceHeader?: (controls: CitedSourceControls) => ReactNode;
   segments: CitedSegment[];
   /** Optional custom rendered body (e.g. rich Markdown) rendered inside `.ui-cac__text` while keeping source chips and preview fold */
   body?: ReactNode;
@@ -249,7 +258,7 @@ function SourceGlyph({ source }: { source: CitedSource }) {
 }
 
 type Mark = { id: string; n: number; label: string };
-type SegmentApi = { setHot: (hot: Hot) => void; toggle: (id: string) => void };
+type SegmentApi = { setHot: (hot: Hot) => void; toggle: (id: string, trigger?: HTMLButtonElement) => void };
 
 type SegTokenPlan = {
   lead: string;
@@ -305,7 +314,7 @@ const Segment = memo(function Segment({
       onPointerLeave={(e) => e.pointerType === "mouse" && api.current.setHot(null)}
       onFocus={() => api.current.setHot({ source: m.id, segment: index })}
       onBlur={() => api.current.setHot(null)}
-      onClick={() => api.current.toggle(m.id)}
+      onClick={(event) => api.current.toggle(m.id, event.currentTarget)}
     >
       {fmt.format(m.n)}
     </button>
@@ -379,6 +388,7 @@ export function CitedAnswer({
   speed = 48,
   onRevealChange,
   chipsTrailing,
+  renderSourceHeader,
   labels: labelsProp,
   className,
 }: CitedAnswerProps) {
@@ -486,6 +496,7 @@ export function CitedAnswer({
   if (open) lastOpen.current = open;
   const [copied, setCopied] = useState<{ id: number; source: string } | null>(null);
   const chipsRef = useRef<HTMLDivElement>(null);
+  const sourceOpener = useRef<HTMLButtonElement | null>(null);
   const measureRef = useRef<HTMLDivElement>(null);
   const [fit, setFit] = useState(sources.length);
   const [allChips, setAllChips] = useState(false);
@@ -552,7 +563,9 @@ export function CitedAnswer({
   const cited = segments.filter((s) => s.text.trim() && s.cite?.some(known)).length;
   const citing = (id: string) => segments.filter((s) => s.cite?.includes(id));
 
-  const toggle = (id: string) => {
+  const toggle = (id: string, trigger?: HTMLButtonElement) => {
+    if (!known(id)) return;
+    if (renderSourceHeader) sourceOpener.current = trigger ?? null;
     const next = open === id ? null : id;
     setOpen(next);
     onPreviewChange?.(next);
@@ -564,6 +577,10 @@ export function CitedAnswer({
     const was = open;
     setOpen(null);
     onPreviewChange?.(null);
+    if (sourceOpener.current?.isConnected) {
+      sourceOpener.current.focus({ preventScroll: true });
+      return;
+    }
     const escaped = typeof CSS !== "undefined" && typeof CSS.escape === "function" ? CSS.escape(was) : was;
     chipsRef.current?.querySelector<HTMLElement>(`[data-source="${escaped}"]`)?.focus({ preventScroll: true });
   };
@@ -580,13 +597,14 @@ export function CitedAnswer({
   }, [copied]);
 
   const onKeyDown = (e: KeyboardEvent) => {
-    if (e.key === "Escape" && open) {
+    if (e.key === "Escape" && open && e.currentTarget.contains(e.target as Node)) {
       e.stopPropagation();
       close();
     }
   };
   const onChipKey = (e: KeyboardEvent<HTMLButtonElement>) => {
-    const items = [...(chipsRef.current?.querySelectorAll<HTMLElement>(".ui-cac__chip, .ui-cac__more") ?? [])];
+    const row = e.currentTarget.closest("[data-cited-source-controls]");
+    const items = [...(row?.querySelectorAll<HTMLButtonElement>("button") ?? [])];
     const i = items.indexOf(e.currentTarget);
     const last = items.length - 1;
     const to =
@@ -678,6 +696,8 @@ export function CitedAnswer({
           </div>
         )}
 
+        {renderSourceHeader?.({ previewId, openSourceId: open, toggleSource: toggle, onKeyDown: onChipKey })}
+
         {revealPhase !== "done" && (
           <div className="ui-cac__phase-label" role="status">
             <SparkleMark />
@@ -749,13 +769,14 @@ export function CitedAnswer({
           )}
         </div>
 
-        {sources.length > 0 && (
+        {!renderSourceHeader && sources.length > 0 && (
           <>
             <div className="ui-cac__chips-row">
               <div
                 className="ui-cac__chips"
                 data-all={allChips ? "" : undefined}
                 ref={chipsRef}
+                data-cited-source-controls=""
                 role="list"
                 aria-label={labels.sourcesAria}
                 onPointerLeave={() => setHot(null)}
