@@ -1,5 +1,6 @@
 .group-routing-panel {
   --group-routing-inset:12px;
+  --group-routing-width:clamp(326px,calc(var(--group-routing-branch-count) * 234px + 30px),736px);
   --aui-ink:var(--foreground);
   --aui-muted:var(--reply-meta-ink);
   --aui-border:var(--border);
@@ -9,7 +10,7 @@
   flex:none;
   display:flex;
   flex-direction:column;
-  width:min(clamp(326px,calc(var(--group-routing-branch-count) * 234px + 30px),736px),calc(100% - 360px - 2 * var(--group-routing-inset)));
+  width:min(var(--group-routing-width),calc(100% - 360px - 2 * var(--group-routing-inset)));
   min-width:0;
   min-height:0;
   margin:var(--conversation-header-clearance,76px) var(--group-routing-inset) var(--group-routing-inset);
@@ -24,7 +25,8 @@
 .group-routing-panel:focus { outline:none; }
 .group-routing-panel:focus-visible { outline:2px solid var(--focus-outline); outline-offset:-2px; }
 .group-routing-scroll { min-height:0; flex:1; overflow:auto; overscroll-behavior:contain; padding:24px 16px; }
-.group-routing-scroll > .ui-acrc { --ui-acrc-indent:18px; }
+.group-routing-tree { display:flow-root; }
+.group-routing-tree > .ui-acrc { --ui-acrc-indent:18px; }
 .group-routing-loading { margin:12px 0; text-align:center; color:var(--reply-meta-ink); font-size:var(--font-size-ui); }
 .group-conversation-load-earlier { align-self:center; margin-bottom:12px; }
 
@@ -34,15 +36,21 @@
   --session-content-start:max(var(--session-gutter),calc((100cqw - var(--session-content-width)) / 2));
 }
 
-/* Keep the invoking reply reachable while the same diagram scrolls below it. */
 @container (width < 720px) {
-  .session-layout:has(> .group-routing-panel) { flex-direction:column; }
   .group-routing-panel {
-    width:auto;
-    flex-basis:min(42%,340px);
-    margin:0 var(--group-routing-inset) var(--group-routing-inset);
+    position:absolute;
+    z-index:9;
+    top:var(--group-routing-top,0px);
+    left:var(--group-routing-left,0px);
+    width:min(var(--group-routing-width),calc(100% - 2 * var(--group-routing-inset)));
+    max-height:var(--group-routing-max-height,340px);
+    margin:0;
+    border-radius:var(--radius-settings-panel);
+    box-shadow:var(--shadow-popover);
+    visibility:hidden;
   }
-  .group-routing-scroll { padding-block:16px; }
+  .group-routing-panel[data-anchor-positioned] { visibility:visible; }
+  .group-routing-scroll { padding:16px 14px; }
 }
 
 .group-routing-mark {

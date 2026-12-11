@@ -12,6 +12,13 @@ export type GroupRoutingControl = ReturnType<typeof groupRoutes> & {
 
 export const GroupRoutingContext = createContext<GroupRoutingControl | undefined>(undefined);
 
+export function findGroupRouteTrigger(chat: HTMLElement, sourceId: string, opener?: HTMLButtonElement | null) {
+  const usable = (button: HTMLButtonElement) => button.dataset.routeSource === sourceId &&
+    chat.contains(button) && button.getClientRects().length > 0 && !button.closest('[inert]');
+  return opener && usable(opener) ? opener
+    : [...chat.querySelectorAll<HTMLButtonElement>('.group-routing-mark')].find(usable);
+}
+
 type RouteMarkSource = {message: Message} | {sourceId: string; author: SpecialistReplyAuthor};
 
 export function useGroupRouteMark(source: RouteMarkSource) {

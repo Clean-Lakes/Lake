@@ -12,6 +12,27 @@ export type GroupRouteBranch = BranchIdentity & BranchState & {
 };
 export type GroupRoute = {sourceId: string; branches: Map<string, GroupRouteBranch>};
 
+export function groupRoutePopoverPosition(
+  anchor: Pick<DOMRectReadOnly, 'top' | 'bottom' | 'left'>,
+  bounds: Pick<DOMRectReadOnly, 'top' | 'bottom' | 'left' | 'right'>,
+  graph: {width: number; height: number},
+) {
+  if (anchor.bottom <= bounds.top || anchor.top >= bounds.bottom) return;
+  const gap = 8;
+  const heightLimit = 340;
+  const below = Math.max(0, bounds.bottom - anchor.bottom - gap);
+  const above = Math.max(0, anchor.top - gap - bounds.top);
+  const naturalHeight = Math.min(heightLimit, graph.height);
+  const openAbove = below < naturalHeight && above > below;
+  const maxHeight = Math.min(heightLimit, openAbove ? above : below);
+  if (maxHeight === 0) return;
+  return {
+    left: Math.max(bounds.left, Math.min(anchor.left, bounds.right - graph.width)),
+    top: openAbove ? anchor.top - gap - Math.min(naturalHeight, maxHeight) : anchor.bottom + gap,
+    maxHeight,
+  };
+}
+
 const branchKey = ({workerId, sessionId}: BranchIdentity) => JSON.stringify([workerId, sessionId]);
 const assigned: BranchState = {status: 'idle', label: '已派单'};
 const reported: BranchState = {status: 'idle', label: '已回复'};

@@ -13,6 +13,7 @@ import {pilotConversationView,PilotWorkspace,usePilotWorkspace} from './PilotWor
 import {ChatGroupNavigation} from './ChatGroup';
 import {ChatGroupStart} from './ChatGroupStart';
 import {GroupRoutingPanel} from './GroupRoutingPanel';
+import {findGroupRouteTrigger} from './GroupRoutingMark';
 import {groupRoutes} from './groupRouting';
 import {SpecialistAvatarProvider,SuperRoleAvatar} from './SuperRoleAvatar';
 import {AgentBackendLogo} from './AgentBackendLogo';
@@ -457,11 +458,8 @@ function AppContent() {
     groupRoutingFrame.current = requestAnimationFrame(() => {
       if (box && box === conversationRef.current) {
         restore?.();
-        const usable = (button: HTMLButtonElement) => box.contains(button) &&
-          button.getClientRects().length > 0 && !button.closest('[inert]');
-        const visibleTrigger = trigger && (usable(trigger) ? trigger :
-          [...box.querySelectorAll<HTMLButtonElement>('.group-routing-mark')]
-            .find(button => button.dataset.routeSource === trigger.dataset.routeSource && usable(button)));
+        const sourceId = selection?.sourceId ?? trigger?.dataset.routeSource;
+        const visibleTrigger = sourceId ? findGroupRouteTrigger(box, sourceId, trigger) : undefined;
         if (selection) visibleTrigger?.scrollIntoView({block:'nearest', inline:'nearest'});
         else (visibleTrigger ?? box).focus({preventScroll:true});
       }
@@ -2586,7 +2584,7 @@ function AppContent() {
         </> : sessionId && selectedSession ? isPlansPage ? <SessionPlansPage key={sessionId} session={selectedSession} snapshot={activeSnapshot} error={visibleSessionError} disabled={!sessionConnected||turnActive||!!pendingOperation||modeSaving.has(sessionId)} onBack={returnToConversation} onRetry={()=>setSessionReload(value=>value+1)} onRevise={()=>{returnToConversation();requestAnimationFrame(()=>messageInputRef.current?.focus());}} onExecuted={async()=>{await refreshCurrent();returnToConversation();}}/> : <ConversationPane viewRef={attachInspectorView} conversationRef={attachConversation}
         backdrop={sessionHeader} pending={historyPending} specialistTasks={specialistTaskPage} assistantHome={showAssistantHome}
         inspector={groupRouting && selectedGroupRoute
-          ? <GroupRoutingPanel id={groupRouting.panelId} projectId={selectedSession.projectId} route={selectedGroupRoute} onClose={groupRouting.onClose}/>
+          ? <GroupRoutingPanel id={groupRouting.panelId} projectId={selectedSession.projectId} route={selectedGroupRoute} opener={groupRoutingTrigger} onClose={groupRouting.onClose}/>
           : inspectorView}
         content={<>
           {!activeSnapshot ? visibleSessionError ? <div className="timeline-empty"><div className="empty-icon"><Glyph name="refresh" size={24}/></div><h2>会话未能加载</h2><p>{visibleSessionError}</p><button className="button secondary" onClick={() => setSessionReload(value => value + 1)}><Glyph name="refresh" size={16}/>重新获取</button></div> : <div className="session-loading" aria-busy="true"/> : selectedSession.workspaceRole==='role'?<div className="timeline-list"><SpecialistChannel key={sessionId} snapshot={activeSnapshot} connected={sessionConnected}

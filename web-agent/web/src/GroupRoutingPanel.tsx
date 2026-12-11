@@ -1,8 +1,9 @@
-import {lazy, Suspense, useEffect, useLayoutEffect, useRef, useState, type CSSProperties} from 'react';
+import {lazy, Suspense, useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type RefObject} from 'react';
 import type {AgentRun} from '../../shared/contracts';
 import {api} from './api';
 import type {CrewAgent, CrewStatus} from './components/ui/agent-crew-clean';
-import {groupRouteExecution, type GroupRoute, type GroupRouteBranch} from './groupRouting';
+import {findGroupRouteTrigger} from './GroupRoutingMark';
+import {groupRouteExecution, groupRoutePopoverPosition, type GroupRoute, type GroupRouteBranch} from './groupRouting';
 import {resetInspectorWindow} from './inspectorWindow';
 import {SuperRoleAvatar} from './SuperRoleAvatar';
 import './groupRouting.css';
@@ -48,18 +49,76 @@ function useBranchExecutions(route: GroupRoute, projectId: string) {
   return result?.key === key ? result.byBranch : undefined;
 }
 
-export function GroupRoutingPanel({id, projectId, route, onClose}: {
+export function GroupRoutingPanel({id, projectId, route, opener, onClose}: {
   id: string;
   projectId: string;
   route: GroupRoute;
+  opener: RefObject<HTMLButtonElement | null>;
   onClose: () => void;
 }) {
   const panel = useRef<HTMLElement>(null);
+  const body = useRef<HTMLDivElement>(null);
+  const tree = useRef<HTMLDivElement>(null);
+  const sourceId = route.sourceId;
   const executions = useBranchExecutions(route, projectId);
   useLayoutEffect(() => {
     resetInspectorWindow();
-    panel.current?.focus({preventScroll: true});
-  }, [route.sourceId]);
+    const element = panel.current;
+    const layout = element?.parentElement;
+    const chat = layout?.querySelector<HTMLElement>('.conversation');
+    const content = tree.current;
+    const scroll = body.current;
+    if (!element || !layout || !chat || !content || !scroll) return;
+    scroll.scrollTo(0, 0);
+
+    let pendingFocus = true;
+    let frame = 0;
+    function position() {
+      if (!element || !layout || !chat || !content || !scroll) return;
+      if (getComputedStyle(element).position === 'absolute') {
+        const trigger = findGroupRouteTrigger(chat, sourceId, opener.current);
+        const chatBounds = chat.getBoundingClientRect();
+        const parentBounds = layout.getBoundingClientRect();
+        const chatStyle = getComputedStyle(chat);
+        const scrollStyle = getComputedStyle(scroll);
+        const inset = 12;
+        const height = content.offsetHeight + Number.parseFloat(scrollStyle.paddingTop) +
+          Number.parseFloat(scrollStyle.paddingBottom) + element.offsetHeight - element.clientHeight;
+        const placement = trigger && groupRoutePopoverPosition(trigger.getBoundingClientRect(), {
+          left: parentBounds.left + inset,
+          right: parentBounds.right - inset,
+          top: chatBounds.top + (Number.parseFloat(chatStyle.scrollPaddingTop) || inset),
+          bottom: chatBounds.bottom - inset,
+        }, {width: element.offsetWidth, height});
+        element.toggleAttribute('data-anchor-positioned', Boolean(placement));
+        if (!placement) return;
+        element.style.setProperty('--group-routing-left', `${placement.left - parentBounds.left}px`);
+        element.style.setProperty('--group-routing-top', `${placement.top - parentBounds.top}px`);
+        element.style.setProperty('--group-routing-max-height', `${placement.maxHeight}px`);
+      }
+      if (pendingFocus) {
+        pendingFocus = false;
+        element.focus({preventScroll: true});
+      }
+    }
+    function schedule() {
+      cancelAnimationFrame(frame);
+      frame = requestAnimationFrame(position);
+    }
+    const observer = new ResizeObserver(schedule);
+    [layout, chat, content].forEach(node => observer.observe(node));
+    const timeline = chat.querySelector('.timeline-list');
+    if (timeline) observer.observe(timeline);
+    chat.addEventListener('scroll', schedule, {passive: true});
+    window.addEventListener('lake-workbench-layout', schedule);
+    position();
+    return () => {
+      cancelAnimationFrame(frame);
+      observer.disconnect();
+      chat.removeEventListener('scroll', schedule);
+      window.removeEventListener('lake-workbench-layout', schedule);
+    };
+  }, [sourceId, opener]);
 
   const graph: CrewAgent = {
     id: 'lake', name: 'Lake', status: 'idle', statusLabel: '已派单', activity: '群聊调度',
@@ -85,10 +144,12 @@ export function GroupRoutingPanel({id, projectId, route, onClose}: {
       event.stopPropagation();
       onClose();
     }}>
-    <div className="group-routing-scroll" key={route.sourceId}>
-      <Suspense fallback={<p className="group-routing-loading" role="status">正在加载路由图…</p>}>
-        <AgentCrew root={graph} title="派单流向" graphOnly/>
-      </Suspense>
+    <div className="group-routing-scroll" ref={body}>
+      <div className="group-routing-tree" ref={tree}>
+        <Suspense fallback={<p className="group-routing-loading" role="status">正在加载路由图…</p>}>
+          <AgentCrew key={sourceId} root={graph} title="派单流向" graphOnly/>
+        </Suspense>
+      </div>
     </div>
   </aside>;
 }
