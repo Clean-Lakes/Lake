@@ -9,6 +9,7 @@ import {awaitingPilotReport,continuePilotSpecialistTimeline,pilotSpecialistBindi
 import {pilotIdentity} from './superAgentPresentation';
 import {ReplyIdentity} from './ReplyIdentity';
 import {AssistantMarkdown} from './AssistantMarkdown';
+import {DeferredDisclosure} from './DisclosureSummary';
 import {specialistReportMarkdown} from './assistantProse';
 import {ReplyProcessStatus} from './ReplyProcessStatus';
 import {usePageVisible} from './usePageVisible';
@@ -407,6 +408,8 @@ export function PilotSpecialistReplyView({
   const proseStages=stages.filter((item):item is Extract<CodexActivityItem,{kind:'text'}>=>item.kind==='text'&&!!item.text.trim());
   const latestProseStage=proseStages.at(-1);
   const visibleProseStages=concluding&&latestProseStage?proseStages.filter(item=>item!==latestProseStage):proseStages;
+  const currentProseStages=hasTrailCard?visibleProseStages.slice(-1):visibleProseStages;
+  const earlierProgress=hasTrailCard?visibleProseStages.slice(0,-1):[];
   if(!initialProseIdsRef.current||initialProseIdsRef.current.binding!==binding){
    initialProseIdsRef.current={binding,ids:new Set(visibleProseStages.map(item=>item.id))};
   }
@@ -424,11 +427,21 @@ export function PilotSpecialistReplyView({
     includeUnassigned
     defaultCollapseSubsteps={!hasChecklist}
    /></LiveTrailSlot>}
-   {visibleProseStages.map(item=>{
+   {currentProseStages.map(item=>{
     const current=!concluding&&item===latestProseStage;
     const isNewStage=!initialProseIdsRef.current!.ids.has(item.id);
-    return <LiveProseStageRow key={item.id} enter={isNewStage}><AssistantMarkdown reveal={proseMotion&&current} animateInitial={false} finishPending={false} paceBursts cursorAvatar={proseMotion&&current&&!showOpeningStage?appearance.icon:undefined}>{item.text}</AssistantMarkdown></LiveProseStageRow>;
+    return <LiveProseStageRow key={item.id} enter={isNewStage}><AssistantMarkdown className={hasTrailCard?'specialist-latest-progress':undefined}
+     reveal={proseMotion&&current} animateInitial={false} finishPending={false} paceBursts
+     cursorAvatar={proseMotion&&current&&!showOpeningStage?appearance.icon:undefined}>{item.text}</AssistantMarkdown></LiveProseStageRow>;
    })}
+   {earlierProgress.length>0&&<DeferredDisclosure key={JSON.stringify([binding,root])} className="specialist-progress-history"
+    summary={<>进展记录 <span>· {earlierProgress.length} 条</span></>}>
+    <ol className="specialist-progress-history-list" aria-label="较早的进展">
+     {earlierProgress.map(item=><li key={item.id}>
+      <AssistantMarkdown className="specialist-progress-history-text">{item.text}</AssistantMarkdown>
+     </li>)}
+    </ol>
+   </DeferredDisclosure>}
    {concluding&&<LiveProseStageRow key="concluding-pending" enter={!initialConcludingRef.current.wasConcluding}><p className="lake-concise-pending" role="status">正在整理并汇总结论…</p></LiveProseStageRow>}
    {!visibleProseStages.length&&!concluding&&!showOpeningStage&&proseMotion&&<SpecialistReplyCursor avatar={appearance.icon}/>}
   </div>;

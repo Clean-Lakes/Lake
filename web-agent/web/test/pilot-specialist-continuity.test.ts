@@ -22,7 +22,7 @@ const snapshot=(row:PilotSpecialistRow,root='sdk-root'):SessionSnapshot=>({sessi
  ai:{session:row.worker.sessionId,status:'running',replyStatus:'running',rootTurnId:root,turnStartedAt:at,cards:[{id:'public',type:'message',status:'running',at,content:'这是真实公开进度。',data:{root_turn_id:root}}],cardsOffset:0,totalCards:1}} as SessionSnapshot);
 const html=(row:PilotSpecialistRow,state?:SessionSnapshot)=>renderToStaticMarkup(createElement(PilotSpecialistReplyView,{row,snapshot:state}));
 
-test('the running reply appends public stages around real operations and gives the formal report a single disclosure',()=>{
+test('the running reply shows the latest public progress and keeps history collapsed below it',()=>{
  const row=advance([],workspace())[0]!,state=snapshot(row),root=state.ai!.rootTurnId;
  const activity=[
   {kind:'text' as const,id:'first',text:'第一阶段已核对样例。'},
@@ -34,13 +34,14 @@ test('the running reply appends public stages around real operations and gives t
   external_run_id:'run',taskId:row.worker.task.executionGoalId,root_turn_id:root,codex_activity:activity}}];
  const running=html(row,state);
  assert.match(running,/class="ui-atrc lake-agent-trail"/);
- assert.match(running.replace(/<[^>]*>/g,''),/读取了文件.*正在运行 示例命令.*第一阶段已核对样例.*第二阶段开始比对记录/s);
- assert.doesNotMatch(running,/fixture\.yml|项失败|已处理/);
+ assert.match(running.replace(/<[^>]*>/g,''),/读取了文件.*正在运行 示例命令.*第二阶段开始比对记录.*进展记录 · 1 条/s);
+ assert.match(running,/<details class="specialist-progress-history"><summary[^>]*>/);
+ assert.doesNotMatch(running,/第一阶段已核对样例|fixture\.yml|项失败|已处理/);
  const final={...report(row),author:{...row.author,rootTurnId:root,durationMs:23000},codexActivity:activity};
  const finished=html({...row,finalReport:final},state);
  assert.match(finished,/aria-expanded="false".*用时 23 秒.*正式结果/s);
  assert.match(finished,/class="response-identity[^"]*">(?:(?!<\/div>).)*data-inline="true".*用时 23 秒/s);
- assert.doesNotMatch(finished,/第一阶段|第二阶段|正在运行命令/);
+ assert.doesNotMatch(finished,/第一阶段|第二阶段|正在运行命令|specialist-progress-history/);
 });
 
 test('completed calls render chronologically with public stages and concluding checklist writing switches cleanly to final result prose',()=>{
@@ -78,16 +79,17 @@ test('writing preserves earlier stages while working, and checklist completion s
  state.ai!.specialistReplyPhase={taskId,rootTurnId,phase:'writing'};
  const continuing=html(row,state);
  assert.match(continuing,/class="ui-atrc lake-agent-trail"/);
- assert.match(continuing.replace(/<[^>]*>/g,''),/运行了命令.*开始核对样例.*样例记录一致/s);
+ assert.match(continuing.replace(/<[^>]*>/g,''),/运行了命令.*样例记录一致.*进展记录 · 1 条/s);
+ assert.doesNotMatch(continuing,/开始核对样例/);
  assert.doesNotMatch(continuing,/已核对结果/,'a tool recorded after a reused prose ID does not resurface while writing');
  state.ai!.specialistSteps={source:'checklist',taskId,rootTurnId,steps:[{id:'check',title:'核对样例',status:'completed'}]};
  const concluding=html(row,state);
  assert.match(concluding,/class="ui-atrc lake-agent-trail"/);
  assert.match(concluding,/class="lake-concise-pending"[^>]*>正在整理并汇总结论…/);
- assert.doesNotMatch(concluding,/样例记录一致，未发现遗漏|codex-group-toggle/);
+ assert.doesNotMatch(concluding,/样例记录一致，未发现遗漏|codex-group-toggle|specialist-progress-history/);
  state.ai!.specialistReplyPhase.phase='working';
  activity.push({kind:'integration',id:'verify-again',text:'verify_fixture',status:'running',at});
- assert.match(html(row,state).replace(/<[^>]*>/g,''),/正在核对结果.*开始核对样例.*样例记录一致/s,'a new real call can start the next stage');
+ assert.match(html(row,state).replace(/<[^>]*>/g,''),/正在核对结果.*样例记录一致.*进展记录 · 1 条/s,'a new real call can start the next stage');
 });
 
 test('native public stages use real card order and never display earlier invocations',()=>{
@@ -98,8 +100,9 @@ test('native public stages use real card order and never display earlier invocat
   {id:'lookup',type:'operation',title:'list_files',status:'completed',at,data},
   {id:'next',type:'message',status:'running',at,content:'今日样例数量已确认。',data},
  ];
- assert.match(html(row,state).replace(/<[^>]*>/g,''),/读取了文件.*正在核对今日样例.*今日样例数量已确认/s);
- assert.doesNotMatch(html(row,state),/前一次任务正文/);
+ const markup=html(row,state);
+ assert.match(markup.replace(/<[^>]*>/g,''),/读取了文件.*今日样例数量已确认.*进展记录 · 1 条/s);
+ assert.doesNotMatch(markup,/前一次任务正文|正在核对今日样例/);
  const timeline=pilotSpecialistTimeline(state.ai,row.worker.task.executionGoalId!,data.root_turn_id);
  const [first,operation,second]=timeline;
  const liveWithoutTool=[first!,second!];
@@ -208,7 +211,8 @@ test('both specialist surfaces keep one animal on the latest Codex prose through
    assert.equal((html.match(/class="specialist-reply-cursor"/g)??[]).length,connected?1:0);
    if(connected)assert.match(html,/class="specialist-reply-cursor-tail">录<span/);
   }
-  assert.match(pilot.replace(/<[^>]*>/g,''),connected?/正在运行 date.*第一阶段.*接着核对记录/s:/运行了命令.*第一阶段.*接着核对记录/s);
+  assert.match(pilot.replace(/<[^>]*>/g,''),connected?/正在运行 date.*接着核对记录.*进展记录 · 1 条/s:/运行了命令.*接着核对记录.*进展记录 · 1 条/s);
+  assert.doesNotMatch(pilot,/第一阶段/);
   assert.match(channel.replace(/<[^>]*>/g,''),connected?/正在运行 date/:/运行了命令/);
  }
 });
@@ -237,7 +241,8 @@ test('tool-only activity does not replace public prose supplied separately by th
   codex_activity:[{kind:'read',id:'read',text:'fixture.yml',at,status:'running'}],
  }});
  const markup=html(row,state);
- assert.match(markup,/class="ai-markdown assistant-prose"/);
+ assert.match(markup,/class="ai-markdown assistant-prose specialist-latest-progress"/);
+ assert.doesNotMatch(markup,/specialist-progress-history/);
  const visibleText=markup.replace(/<[^>]*>/g,'');
  assert.match(visibleText,/正在读取 fixture\.yml[^]*这是真实公开进度/);
  assert.equal(visibleText.split('这是真实公开进度').length-1,1);
