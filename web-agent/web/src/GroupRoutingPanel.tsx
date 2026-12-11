@@ -1,10 +1,10 @@
-import {lazy, Suspense, useLayoutEffect, useMemo, useRef} from 'react';
+import {lazy, Suspense, useLayoutEffect, useMemo, useRef, useState} from 'react';
 import type {ChatGroupMember, ModelDisplayState, SuperWorkspace} from '../../shared/contracts';
 import {AgentBackendLogo} from './AgentBackendLogo';
 import {Glyph} from './Icons';
 import {ProviderIcon} from './ProviderIcon';
 import {SuperRoleAvatar} from './SuperRoleAvatar';
-import {groupRouterData, groupRoutes, type GroupRoutingSnapshot} from './groupRouting';
+import {groupRouterData, groupRoutes, groupRoutingTrace, type GroupRoutingSelection, type GroupRoutingSnapshot} from './groupRouting';
 import {resetInspectorWindow} from './inspectorWindow';
 import {modelBrand} from './modelBrand';
 import './groupRouting.css';
@@ -18,6 +18,7 @@ function GroupRoutingHistory({snapshot, members, workspace, model}: {
   model?: ModelDisplayState | null;
 }) {
   const scroll = useRef<HTMLDivElement>(null);
+  const [selection, setSelection] = useState<GroupRoutingSelection>();
   const routes = useMemo(() => groupRoutes(snapshot), [snapshot]);
   const live = workspace?.project.routerSessionId === snapshot.session.id && workspace.project.projectId === snapshot.session.projectId
     ? workspace : undefined;
@@ -25,19 +26,38 @@ function GroupRoutingHistory({snapshot, members, workspace, model}: {
   const graph = useMemo(() => groupRouterData(routes, members, {
     groupModel, workers: live?.workers, channels: live?.channels,
   }), [routes, members, groupModel, live?.workers, live?.channels]);
+  const trace = useMemo(() => groupRoutingTrace(graph.requests, selection), [graph.requests, selection]);
   const routerModelBrand = groupModel && modelBrand(model?.modelId ?? groupModel, groupModel, model?.modelSelection?.providerName);
 
   if (!routes.length) return <p className="group-routing-empty">暂无派单记录</p>;
   return <div className="group-routing-scroll" ref={scroll}>
     <Suspense fallback={<p className="group-routing-empty" role="status">正在加载流程图…</p>}>
       <AgentRouter title="派单流向" layout="lanes" minLaneWidth={148} scrollLanes requests={graph.requests} detailBoundary={scroll}
-        router={{...graph.router, modelLogo: routerModelBrand && <ProviderIcon brand={routerModelBrand} size={13}/>}}
-        agents={graph.agents.map(({backend, avatarId, ...agent}) => ({
-          ...agent,
-          logo: <SuperRoleAvatar roleId={agent.id} name={agent.name} avatarId={avatarId} size={22} motion="still"/>,
-          modelLogo: backend?.model?.modelId ? <ProviderIcon brand={modelBrand(backend.model.modelId)} size={13}/>
-            : backend && <AgentBackendLogo backend={backend} size={13}/>,
-        }))}/>
+        dispatchTrace={trace}
+        onSelect={request => {
+          const selected = graph.requests.find(row => row.id === request.id);
+          if (selected) setSelection({id: selected.id, sourceMessageId: selected.sourceMessageId});
+        }}
+        router={{
+          ...graph.router,
+          ...(trace && {
+            status: trace.request.status === 'routing' ? 'active' : 'idle',
+            activity: trace.request.status === 'routing' ? '正在匹配专员' : `派单：${trace.request.title}`,
+          }),
+          modelLogo: routerModelBrand && <ProviderIcon brand={routerModelBrand} size={13}/>,
+        }}
+        agents={graph.agents.map(({backend, avatarId, ...agent}) => {
+          const assignment = trace?.assignments.get(agent.id);
+          const state = assignment?.recipientState;
+          const label = state?.label ?? '已派单';
+          return {
+            ...agent,
+            ...(assignment && {status: state?.status ?? 'idle', statusLabel: label, activity: label}),
+            logo: <SuperRoleAvatar roleId={agent.id} name={agent.name} avatarId={avatarId} size={22} motion="still"/>,
+            modelLogo: backend?.model?.modelId ? <ProviderIcon brand={modelBrand(backend.model.modelId)} size={13}/>
+              : backend && <AgentBackendLogo backend={backend} size={13}/>,
+          };
+        })}/>
     </Suspense>
   </div>;
 }

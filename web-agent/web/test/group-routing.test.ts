@@ -4,7 +4,7 @@ import {createElement, createRef} from 'react';
 import {renderToStaticMarkup} from 'react-dom/server';
 import type {Message, SpecialistConversation, SuperWorker} from '../../shared/contracts';
 import {ConversationDirectory} from '../src/ConversationDirectory';
-import {groupRouterData, groupRoutes, type GroupRoutingSnapshot} from '../src/groupRouting';
+import {groupRouterData, groupRoutes, groupRoutingTrace, type GroupRoutingSnapshot} from '../src/groupRouting';
 
 const session = {id: 'group', projectId: 'project', workspaceRole: 'group'} as GroupRoutingSnapshot['session'];
 const user = (id: string, text: string, createdAt: string, sessionId = session.id): Message =>
@@ -138,4 +138,32 @@ test('the Pro router gets one card per real assignment and keeps its identity th
   assert.equal(new Set(finished.requests.map(r => r.id)).size, 2);
   assert.deepEqual(finished.agents.map(a => a.id), ['idle', 'ops', 'monitor']);
   assert.ok(finished.requests.every(r => r.confidence === undefined && r.scores === undefined && r.reason === undefined));
+});
+
+test('the selected dispatch follows its source and exact recipient across routing updates', () => {
+  const latest = {id: 'latest', label: '再试试', createdAt: '', recipients: [{roleId: 'db', roleName: '数据库'}]};
+  const running = {id: 'live', label: '再试试', createdAt: '', recipients: [], pending: true};
+  const older = {
+    id: 'older', label: '再试试', createdAt: '',
+    recipients: [
+      {roleId: 'ops', roleName: '运维', reason: '核对采样', member: {state: 'replied' as const}},
+      {roleId: 'linux', roleName: 'Linux', reason: '核对回收计数', member: {state: 'interrupted' as const}},
+    ],
+  };
+  const {requests} = groupRouterData([latest, running, older]);
+  assert.equal(groupRoutingTrace(requests)?.request.sourceMessageId, running.id);
+  assert.equal(groupRoutingTrace(requests.filter(request => request.sourceMessageId !== running.id))?.request.sourceMessageId, latest.id);
+
+  const linux = requests.find(request => request.to === 'linux');
+  assert.ok(linux);
+  const trace = groupRoutingTrace(requests, linux);
+  assert.ok(trace);
+  assert.equal(trace.request.reason, '核对回收计数');
+  assert.deepEqual([...trace.assignments].map(([id, request]) => [id, request.recipientState?.status]), [
+    ['ops', 'done'], ['linux', 'paused'],
+  ]);
+
+  const pending = groupRouterData([latest, {...older, pending: true}]).requests.find(request => request.status === 'routing');
+  assert.ok(pending);
+  assert.equal(groupRoutingTrace(requests, pending)?.request.sourceMessageId, older.id);
 });

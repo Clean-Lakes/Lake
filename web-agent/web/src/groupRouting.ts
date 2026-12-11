@@ -26,6 +26,11 @@ export type GroupRoute = {
 };
 type RouteEntry = Omit<GroupRoute, 'recipients'> & {recipients: Map<string, Recipient>};
 type GroupRoutingAgent = RouterAgent & {avatarId?: Recipient['avatarId']; backend?: AgentBackendRef};
+type GroupRoutingRequest = RouterRequest & {
+  sourceMessageId: string;
+  recipientState?: {status: RouterStatus; label: string};
+};
+export type GroupRoutingSelection = Pick<GroupRoutingRequest, 'id' | 'sourceMessageId'>;
 type GroupRoutingOptions = {
   groupModel?: string;
   workers?: readonly SuperWorker[];
@@ -119,7 +124,7 @@ export function groupRoutes(snapshot: GroupRoutingSnapshot): GroupRoute[] {
 }
 
 export function groupRouterData(routes: GroupRoute[], members: readonly ChatGroupMember[] = [], options: GroupRoutingOptions = {}):
-    Pick<AgentRouterProps, 'router' | 'requests'> & {agents: GroupRoutingAgent[]} {
+    Pick<AgentRouterProps, 'router'> & {agents: GroupRoutingAgent[]; requests: GroupRoutingRequest[]} {
   const agents = new Map<string, GroupRoutingAgent>(members.map(({roleId, roleName, avatarId}) => [
     roleId, {id: roleId, name: roleName, avatarId},
   ]));
@@ -158,14 +163,14 @@ export function groupRouterData(routes: GroupRoute[], members: readonly ChatGrou
     }
   }
 
-  const requests: RouterRequest[] = routes.flatMap(route => {
+  const requests: GroupRoutingRequest[] = routes.flatMap(route => {
     const id = JSON.stringify([route.id]);
     const text = route.text || route.label;
     const base = {
-      channel: 'chat' as const, from: route.from,
+      sourceMessageId: route.id, channel: 'chat' as const, from: route.from,
       time: Number.isFinite(Date.parse(route.createdAt)) ? routeTime.format(new Date(route.createdAt)) : undefined,
     };
-    const routed = route.recipients.map((recipient, index): RouterRequest => {
+    const routed = route.recipients.map((recipient, index): GroupRoutingRequest => {
       const dispatch = recipient.dispatch;
       const candidate = dispatch ? workers.get(dispatch.workerId) : undefined;
       const worker = candidate && candidate.roleId === recipient.roleId && candidate.sessionId === dispatch?.sessionId &&
@@ -178,6 +183,7 @@ export function groupRouterData(routes: GroupRoute[], members: readonly ChatGrou
       return {
         ...base, id: index === 0 ? id : JSON.stringify([route.id, recipient.roleId]),
         title, preview: text === title ? undefined : text, status: state?.status === 'done' ? 'done' : 'routed', to: recipient.roleId,
+        recipientState: state,
         assignedRoleIds: recipients,
         reason: recipient.reason,
         ...(dispatch?.instruction?.trim() && {instruction: dispatch.instruction.trim()}),
@@ -199,4 +205,16 @@ export function groupRouterData(routes: GroupRoute[], members: readonly ChatGrou
     agents: [...agents.values()],
     requests,
   };
+}
+
+export function groupRoutingTrace(requests: readonly GroupRoutingRequest[], selected?: GroupRoutingSelection) {
+  const selection = selected && (requests.find(request => request.id === selected.id)
+    ?? requests.find(request => request.sourceMessageId === selected.sourceMessageId));
+  const request = selection ?? requests.find(candidate => candidate.status === 'routing') ?? requests[0];
+  if (!request) return undefined;
+  const assignments = new Map<string, GroupRoutingRequest>();
+  for (const candidate of requests) {
+    if (candidate.sourceMessageId === request.sourceMessageId && candidate.to) assignments.set(candidate.to, candidate);
+  }
+  return {request, assignments};
 }

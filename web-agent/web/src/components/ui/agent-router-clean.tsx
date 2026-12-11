@@ -26,6 +26,7 @@ export type RouterAgent = {
   /** The model – or what it is, "人工" for a person */
   model?: string;
   status?: RouterStatus;
+  statusLabel?: string;
   /** What it does right now – one line, shimmering while it works */
   activity?: string;
   /** How busy it is, 0–1 – a thin bar in its color */
@@ -89,6 +90,8 @@ export type AgentRouterProps = {
   /** Send a request to another agent – with it, the open request lists every agent as a button */
   onReroute?: (request: RouterRequest, agentId: string) => void;
   onSelect?: (request: RouterRequest) => void;
+  /** Show the inspected request in the input slot, with its actual recipients emphasized. */
+  dispatchTrace?: { request: RouterRequest; assignments: ReadonlyMap<string, RouterRequest> };
   /** Keeps details inside a host scroll area. */
   detailBoundary?: RefObject<HTMLElement | null>;
   /**
@@ -247,7 +250,7 @@ type Pulse = { key: string; link: string; to: string; side: Side; req?: string }
 
 /* ---------- Component ---------- */
 
-export function AgentRouter({ router, agents, requests, title = "派单流向", max = 4, onReroute, onSelect, detailBoundary, layout = "lanes", minLaneWidth = 168, scrollLanes = false, className }: AgentRouterProps) {
+export function AgentRouter({ router, agents, requests, title = "派单流向", max = 4, onReroute, onSelect, dispatchTrace, detailBoundary, layout = "lanes", minLaneWidth = 168, scrollLanes = false, className }: AgentRouterProps) {
   const boxRef = useRef<HTMLDivElement>(null);
   const every = (Array.isArray(requests) ? requests : []).filter((r) => r && typeof r.id === "string" && r.id);
   const team = (Array.isArray(agents) ? agents : []).filter((a) => a && typeof a.id === "string" && a.id).map((a) => ({ ...a, name: named(a) }));
@@ -270,13 +273,17 @@ export function AgentRouter({ router, agents, requests, title = "派单流向", 
   const mode: "lanes" | "columns" | "narrow" = !wide ? "narrow" : layout;
   // Columns and narrow show the newest requests on the left; lanes show the one coming in on top and every agent's inbox
   const list = mode === "lanes" ? every : every.slice(0, Math.max(1, max));
-  // On top: the request the router reads – else the newest that waits for it
-  const top = list.find((r) => r.status === "routing") ?? list.find((r) => r.status === "new");
+  const trace = mode === "lanes" ? dispatchTrace : undefined;
+  const top = trace?.request ?? list.find((r) => r.status === "routing") ?? list.find((r) => r.status === "new");
+  // The slot and the lane may show the same request, but each is a distinct focus and details anchor.
+  const topKey = top ? `slot:${top.id}` : undefined;
+  const traceTargets = trace ? Array.from(trace.assignments.keys(), nameOf).filter(Boolean).join("、") : "";
 
   /* ----- Which agent you look at: its requests stay clear, the rest fade ----- */
   const [focusAgent, setFocusAgent] = useState<string | null>(null);
   const dimReq = (r: RouterRequest) => !!focusAgent && r.to !== focusAgent;
-  const dimAgent = (a: RouterAgent) => !!focusAgent && a.id !== focusAgent;
+  const dimInbox = (a: RouterAgent) => !!focusAgent && a.id !== focusAgent;
+  const dimAgent = (a: RouterAgent) => focusAgent ? dimInbox(a) : !!trace && !trace.assignments.has(a.id);
 
   /* ----- The connectors, measured from the cards ----- */
   const nodes = useRef(new Map<string, HTMLElement>());
@@ -314,7 +321,7 @@ export function AgentRouter({ router, agents, requests, title = "派单流向", 
       const slot = box.querySelector<HTMLElement>(".ui-artrc__slot");
       if (slot) {
         // From the card on top when there is one – it can be shorter than the empty slot
-        const card = top ? nodes.current.get(`req:${top.id}`) : undefined;
+        const card = topKey ? nodes.current.get(topKey) : undefined;
         const q = at(card ?? slot);
         const x = Math.round(p.x + p.w / 2);
         const d = `M${x} ${q.y + q.h}V${p.y}`;
@@ -470,17 +477,17 @@ export function AgentRouter({ router, agents, requests, title = "派单流向", 
   const finished = (p: Pulse) => setPulses((x) => x.filter((y) => y.key !== p.key));
 
   /* ----- Details: a click on a request opens why it went where it went ----- */
-  const [openId, setOpenId] = useState<string | null>(null);
-  const open = openId ? list.find((r) => r.id === openId) : undefined;
+  const [openKey, setOpenKey] = useState<string | null>(null);
+  const open = openKey === topKey ? top : openKey ? list.find((r) => `req:${r.id}` === openKey) : undefined;
   const panelRef = useRef<HTMLDivElement>(null);
   const close = () => {
-    setOpenId(null);
-    if (openId) nodes.current.get(`req:${openId}`)?.focus({ preventScroll: true });
+    setOpenKey(null);
+    if (openKey) nodes.current.get(openKey)?.focus({ preventScroll: true });
   };
   // The top layer lets the details escape the card's scroll container. Use that
   // container as the placement boundary so the pane's header stays visible.
   const place = () => {
-    const anchor = openId ? nodes.current.get(`req:${openId}`) : undefined;
+    const anchor = openKey ? nodes.current.get(openKey) : undefined;
     const panel = panelRef.current;
     if (!anchor || !panel) return;
 
@@ -493,7 +500,7 @@ export function AgentRouter({ router, agents, requests, title = "派单流向", 
     const card = anchor.getBoundingClientRect();
     if (right <= left || bottom <= top || card.bottom <= top - gap || card.top >= bottom + gap ||
         (scrollLaneLayout && (card.right <= left - gap || card.left >= right + gap))) {
-      setOpenId(null);
+      setOpenKey(null);
       return;
     }
 
@@ -533,10 +540,10 @@ export function AgentRouter({ router, agents, requests, title = "派单流向", 
   placeRef.current = place;
   useLayoutEffect(() => placeRef.current());
   useEffect(() => {
-    if (openId && !open) setOpenId(null);
+    if (openKey && !open) setOpenKey(null);
   });
   useEffect(() => {
-    if (!openId) return;
+    if (!openKey) return;
     const onScroll = (event: Event) => {
       if (event.target instanceof Node && panelRef.current?.contains(event.target)) return;
       placeRef.current();
@@ -549,8 +556,8 @@ export function AgentRouter({ router, agents, requests, title = "派单流向", 
     window.addEventListener("resize", onResize);
     const away = (e: PointerEvent) => {
       const t = e.target as Node;
-      if (panelRef.current?.contains(t) || nodes.current.get(`req:${openId}`)?.contains(t)) return;
-      setOpenId(null);
+      if (panelRef.current?.contains(t) || nodes.current.get(openKey)?.contains(t)) return;
+      setOpenKey(null);
     };
     document.addEventListener("pointerdown", away);
     return () => {
@@ -559,22 +566,23 @@ export function AgentRouter({ router, agents, requests, title = "派单流向", 
       window.removeEventListener("resize", onResize);
       document.removeEventListener("pointerdown", away);
     };
-  }, [detailBoundary, openId]);
+  }, [detailBoundary, openKey]);
 
   /* ----- Keyboard: one tab stop, the arrows walk the cards ----- */
   const inbox = (a: RouterAgent) => list.filter((r) => r.to === a.id && r.status !== "new" && r.status !== "routing" && !landing.includes(r.id));
   const order =
     mode === "lanes"
-      ? [...(top ? [`req:${top.id}`] : []), router.id, ...crew.flatMap((a) => [`agent:${a.id}`, ...inbox(a).map((r) => `req:${r.id}`)])]
+      ? [...(topKey ? [topKey] : []), router.id, ...crew.flatMap((a) => [`agent:${a.id}`, ...inbox(a).map((r) => `req:${r.id}`)])]
       : [...list.map((r) => `req:${r.id}`), router.id, ...team.map((a) => `agent:${a.id}`)];
   const [focusKey, setFocusKey] = useState(order[0]);
   const current = order.includes(focusKey) ? focusKey : order[0];
   const act = (key: string) => {
-    if (key.startsWith("req:")) {
-      const r = list.find((x) => `req:${x.id}` === key);
+    if (key === topKey || key.startsWith("req:")) {
+      const r = key === topKey ? top : list.find((x) => `req:${x.id}` === key);
       if (!r) return;
+      if (trace) setFocusAgent(null);
       onSelect?.(r);
-      setOpenId((o) => (o === r.id ? null : r.id));
+      setOpenKey((o) => (o === key ? null : key));
     } else if (key.startsWith("agent:")) {
       const id = key.slice(6);
       setFocusAgent((f) => (f === id ? null : id));
@@ -595,8 +603,8 @@ export function AgentRouter({ router, agents, requests, title = "派单流向", 
     else if (e.key === "Home") go(0);
     else if (e.key === "End") go(order.length - 1);
     else if (e.key === "Enter" || e.key === " ") act(key);
-    else if (e.key === "Escape" && (openId || focusAgent)) {
-      if (openId) close();
+    else if (e.key === "Escape" && (openKey || focusAgent)) {
+      if (openKey) close();
       else setFocusAgent(null);
     } else return;
     e.preventDefault();
@@ -615,13 +623,17 @@ export function AgentRouter({ router, agents, requests, title = "派单流向", 
   /* ----- The cards ----- */
   const routing = list.find((r) => r.status === "routing");
   const decided = list.find((r) => r.status === "routed" || r.status === "escalated" || r.status === "done");
-  const hubConfidence = routing ? routing.confidence : decided?.confidence;
+  const hubRequest = trace?.request ?? routing ?? decided;
+  const hubConfidence = (trace?.assignments.size ?? 0) <= 1 ? hubRequest?.confidence : undefined;
   const hubStatus: RouterStatus = router.status ?? (routing ? "active" : "idle");
 
-  const requestCard = (r: RouterRequest) => {
+  const requestCard = (r: RouterRequest, key = `req:${r.id}`) => {
     const st = REQ[r.status] ?? REQ.new;
     const target = r.to ? team.find((a) => a.id === r.to) : undefined;
-    const key = `req:${r.id}`;
+    const assigneeNames = key === topKey && traceTargets ? traceTargets : target?.name;
+    const parallel = key === topKey && (trace?.assignments.size ?? 0) > 1;
+    const confidence = parallel ? undefined : r.confidence;
+    const requestLabel = parallel && r.status === "done" ? REQ.routed.label : st.label;
     return (
       <div
         key={r.id}
@@ -630,11 +642,12 @@ export function AgentRouter({ router, agents, requests, title = "派单流向", 
         data-status={st.icon}
         data-rest={r.status === "routed" || r.status === "done" ? "" : undefined}
         data-dim={dimReq(r) ? "" : undefined}
-        data-open={openId === r.id ? "" : undefined}
-        aria-expanded={openId === r.id}
+        data-open={openKey === key ? "" : undefined}
+        role="button"
+        aria-expanded={openKey === key}
         aria-haspopup="dialog"
         style={{ "--ui-artrc-c": target ? colorOf.get(target.id) : "var(--ui-artrc-blue)" } as CSSProperties}
-        {...nodeProps(key, `${r.title}${r.from ? `，来自 ${r.from}` : ""}：${st.label}${target ? `，派给 ${target.name}` : ""}${has(r.confidence) ? `，匹配度 ${pct(r.confidence)}%` : ""}`)}
+        {...nodeProps(key, `${r.title}${r.from ? `，来自 ${r.from}` : ""}：${requestLabel}${assigneeNames ? `，派给 ${assigneeNames}` : ""}${has(confidence) ? `，匹配度 ${pct(confidence)}%` : ""}`)}
         onClick={() => act(key)}
       >
         {rang[key] ? <Floor key={rang[key].n} side={rang[key].side} /> : null}
@@ -664,11 +677,11 @@ export function AgentRouter({ router, agents, requests, title = "派单流向", 
           {r.preview ?? " "}
         </p>
         <div className="ui-artrc__foot">
-          {target ? (
-            <span className="ui-artrc__last" title={`${target.name}${has(r.confidence) ? ` · ${pct(r.confidence)}%` : ""}`}>
+          {assigneeNames ? (
+            <span className="ui-artrc__last" title={`${assigneeNames}${has(confidence) ? ` · ${pct(confidence)}%` : ""}`}>
               <InArrow />
-              <b dir="auto">{target.name}</b>
-              {has(r.confidence) ? <span>{pct(r.confidence)}% 匹配</span> : null}
+              <b dir="auto">{assigneeNames}</b>
+              {has(confidence) ? <span>{pct(confidence)}% 匹配</span> : null}
             </span>
           ) : (
             <span className="ui-artrc__last">
@@ -685,7 +698,8 @@ export function AgentRouter({ router, agents, requests, title = "派单流向", 
     const status = hub ? hubStatus : (a.status ?? "idle");
     const key = hub ? router.id : `agent:${a.id}`;
     const meter = hub ? hubConfidence : a.load;
-    const last = hub ? (routing ?? decided) : list.find((r) => r.to === a.id);
+    const last = hub ? hubRequest : trace?.assignments.get(a.id) ?? list.find((r) => r.to === a.id);
+    const statusLabel = a.statusLabel ?? (hub && status === "active" ? "派单中" : STATUS[status]);
     const queueLabel = has(a.queue) ? `排队 ${Math.max(0, Math.round(a.queue as number))}` : "";
     const num = hub ? (has(meter) ? `${pct(meter)}% 匹配` : "")
       : [a.loadLabel, queueLabel].filter(Boolean).join(" · ") || (has(meter) ? `${pct(meter)}%` : "");
@@ -700,7 +714,7 @@ export function AgentRouter({ router, agents, requests, title = "派单流向", 
         data-picked={!hub && focusAgent === a.id ? "" : undefined}
         aria-pressed={hub ? undefined : focusAgent === a.id}
         style={{ "--ui-artrc-c": colorOf.get(a.id) } as CSSProperties}
-        {...nodeProps(key, `${a.name}${a.model ? `，${a.model}` : ""}：${hub && status === "active" ? "派单中" : STATUS[status]}${a.activity ? `，${a.activity}` : ""}`)}
+        {...nodeProps(key, `${a.name}${a.model ? `，${a.model}` : ""}：${statusLabel}${a.activity && a.activity !== statusLabel ? `，${a.activity}` : ""}`)}
         onClick={() => act(key)}
       >
         {rang[key] ? <Floor key={rang[key].n} side={rang[key].side} /> : null}
@@ -723,9 +737,9 @@ export function AgentRouter({ router, agents, requests, title = "派单流向", 
               </span>
             ) : null}
           </span>
-          <span className="ui-artrc__status" data-status={status} data-icon={compact ? "" : undefined} title={compact ? STATUS[status] : undefined}>
+          <span className="ui-artrc__status" data-status={status} data-icon={compact ? "" : undefined} title={compact ? statusLabel : undefined}>
             <StatusIcon status={status} />
-            {compact ? null : hub && status === "active" ? "派单中" : STATUS[status]}
+            {compact ? null : statusLabel}
           </span>
         </div>
         <p className="ui-artrc__act" dir="auto" data-live={status === "active" ? "" : undefined} title={a.activity}>
@@ -757,8 +771,10 @@ export function AgentRouter({ router, agents, requests, title = "派单流向", 
         className="ui-artrc__mail"
         data-status={r.status}
         data-dim={dimReq(r) ? "" : undefined}
-        data-open={openId === r.id ? "" : undefined}
-        aria-expanded={openId === r.id}
+        data-open={openKey === key || trace?.request.id === r.id ? "" : undefined}
+        role="button"
+        aria-current={trace?.request.id === r.id || undefined}
+        aria-expanded={openKey === key}
         aria-haspopup="dialog"
         {...nodeProps(key, `${r.title || "未命名"}${r.from ? `，来自 ${r.from}` : ""}${target ? `，已派给 ${target.name}` : ""}${r.status === "escalated" ? "，待人工" : has(r.confidence) ? `，匹配度 ${pct(r.confidence)}%` : ""}`)}
         onClick={() => act(key)}
@@ -865,8 +881,8 @@ export function AgentRouter({ router, agents, requests, title = "派单流向", 
               {/* The request coming in, on top – the next one takes its place once it is sent on */}
               <div className="ui-artrc__slot">
                 {top ? (
-                  <div key={top.id} role="group" aria-label="新请求">
-                    {requestCard(top)}
+                  <div key={top.id} role="group" aria-label={trace ? "所选派单" : "新请求"}>
+                    {requestCard(top, topKey)}
                   </div>
                 ) : (
                   <p className="ui-artrc__slot-empty">等待新的派单请求</p>
@@ -892,7 +908,7 @@ export function AgentRouter({ router, agents, requests, title = "派单流向", 
                   return (
                     <div key={a.id} className="ui-artrc__lane" role="listitem">
                       {agentCard(a, false, true)}
-                      <div className="ui-artrc__inbox" data-dim={dimAgent(a) ? "" : undefined} aria-label={`${a.name} 的派单记录`}>
+                      <div className="ui-artrc__inbox" data-dim={dimInbox(a) ? "" : undefined} aria-label={`${a.name} 的派单记录`}>
                         <div className="ui-artrc__inbox-head">
                           <span>派单记录</span>
                           <span className="ui-artrc__inbox-n">{got.length}</span>
