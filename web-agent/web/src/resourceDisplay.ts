@@ -8,7 +8,7 @@ export type ResourceNicknameResolver = {
 
 export type ResourceNicknamePart =
   | {kind: 'text'; text: string}
-  | {kind: 'resource'; resource: Resource};
+  | {kind: 'resource'; resource: Resource; alias: string};
 
 const NON_HOST_HYPHEN_TOKENS = new Set([
   'read-only',
@@ -156,6 +156,28 @@ function isLikelyHostToken(token: string): boolean {
   return /\d/.test(lower) || lower.split('-').length >= 3 || /(?:host|node|srv|server|db|web|prod|staging|dev)$/.test(lower);
 }
 
+function resourceMentionBounds(text: string, start: number, end: number) {
+  // Include Markdown backticks only when the reference is the entire code span.
+  let opening = start;
+  while (text[opening - 1] === '`') opening--;
+  const ticks = text.slice(opening, start);
+  if (ticks && text[opening - 1] !== '\\' && text.startsWith(ticks, end) && text[end + ticks.length] !== '`') {
+    start = opening;
+    end += ticks.length;
+  }
+  // A parenthesis can be dropped with a duplicate only if it contains just the alias.
+  let left = start;
+  let right = end;
+  while (text[left - 1] === ' ' || text[left - 1] === '\t') left--;
+  while (text[right] === ' ' || text[right] === '\t') right++;
+  const open = text[left - 1];
+  const close = text[right];
+  if ((open === '(' && close === ')') || (open === '（' && close === '）')) {
+    return {start: left - 1, end: right + 1};
+  }
+  return {start, end};
+}
+
 /** Splits text into literal segments and matched Resource nickname segments without guessing ambiguous resources. */
 export function splitResourceNicknameParts(text: string, resolver: ResourceNicknameResolver): ResourceNicknamePart[] {
   if (!text) return [];
@@ -174,7 +196,7 @@ export function splitResourceNicknameParts(text: string, resolver: ResourceNickn
   if (resolver.fallbackResource) {
     for (const match of text.matchAll(HYPHEN_HOST_WITH_CONTEXT_RE)) {
       const token = match[2] ?? match[3];
-      if (!token || !isLikelyHostToken(token)) continue;
+      if (!token || !isLikelyHostToken(token) || resolver.aliases.get(token.toLowerCase()) === null) continue;
       const tokenOffset = match[2]
         ? match.index! + (match[1]?.length ?? 0) + match[0].slice(match[1]?.length ?? 0).indexOf(token)
         : match.index!;
@@ -190,31 +212,21 @@ export function splitResourceNicknameParts(text: string, resolver: ResourceNickn
 
   const parts: ResourceNicknamePart[] = [];
   let cursor = 0;
+  let previousResourceId: string | undefined;
   for (const hit of hits) {
     if (hit.start < cursor) continue;
-    if (hit.start > cursor) {
-      parts.push({kind: 'text', text: text.slice(cursor, hit.start)});
+    const mention = resourceMentionBounds(text, hit.start, hit.end);
+    const hasSeparateBounds = mention.start >= cursor;
+    const end = hasSeparateBounds ? mention.end : hit.end;
+    const duplicate = hasSeparateBounds && previousResourceId === hit.resource.id &&
+      /^[ \t\u00a0\u3000/·:：-]*$/u.test(text.slice(cursor, mention.start));
+    if (!duplicate) {
+      if (hit.start > cursor) parts.push({kind: 'text', text: text.slice(cursor, hit.start)});
+      parts.push({kind: 'resource', resource: hit.resource, alias: text.slice(hit.start, hit.end)});
+      if (end > hit.end) parts.push({kind: 'text', text: text.slice(hit.end, end)});
     }
-    const lastPart = parts.at(-1);
-    const prevResource = lastPart?.kind === 'resource'
-      ? lastPart
-      : lastPart?.kind === 'text' && /^[\s/·\-:：]+$/.test(lastPart.text) && parts.at(-2)?.kind === 'resource'
-        ? (parts.at(-2) as Extract<ResourceNicknamePart, {kind: 'resource'}>)
-        : undefined;
-    if (prevResource && prevResource.resource.id === hit.resource.id) {
-      if (lastPart?.kind === 'text') parts.pop();
-    } else {
-      parts.push({kind: 'resource', resource: hit.resource});
-    }
-    let nextCursor = hit.end;
-    if (hit.resource.name) {
-      const dupParenRe = new RegExp(`^\\s*[（(]\\s*${escapePattern(hit.resource.name)}\\s*[）)]`);
-      const dupMatch = text.slice(nextCursor).match(dupParenRe);
-      if (dupMatch) {
-        nextCursor += dupMatch[0].length;
-      }
-    }
-    cursor = nextCursor;
+    cursor = end;
+    previousResourceId = hit.resource.id;
   }
   if (cursor < text.length) {
     parts.push({kind: 'text', text: text.slice(cursor)});
@@ -227,5 +239,10 @@ export function resolveResourceNicknamesText(text: string, resolver: ResourceNic
   if (!text) return text;
   const parts = splitResourceNicknameParts(text, resolver);
   if (parts.length === 1 && parts[0]!.kind === 'text') return text;
-  return parts.map((p) => (p.kind === 'resource' ? p.resource.name : p.text)).join('');
+  return parts.map((part) => {
+    if (part.kind === 'text') return part.text;
+    const {name, id} = part.resource;
+    // A shared display name would hide the identity of both exact aliases in Markdown.
+    return resolver.aliases.get(name.trim().toLowerCase())?.id === id ? name : part.alias;
+  }).join('');
 }
