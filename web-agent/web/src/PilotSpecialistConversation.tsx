@@ -25,6 +25,7 @@ import {turnStatus} from './turnStatus';
 import {PilotReplyContent,type PilotReplyContentState} from './PilotReplyContent';
 import {buildSpecialistDualSummary,type SpecialistSummaryView} from './specialistReportSummary';
 import {SpecialistSummarySwitch} from './SpecialistSummarySwitch';
+import {SpecialistConclusionPending} from './SpecialistConclusionPending';
 import {isPreparationLabel,pilotWorkerFailure} from './superPilotActivity';
 import type {SubscribePilotWorkerEvents} from './PilotWorkspace';
 
@@ -137,7 +138,7 @@ function PilotSpecialistReply({row,connected,subscribeWorkerEvents,...props}:Spe
 function PilotReplyProse({text,active,settled,paceBursts,pendingConclusion}:{text:string;active:boolean;settled?:boolean;paceBursts?:boolean;pendingConclusion?:boolean}){
  return <div className="ai-card ai-message">
   <AssistantMarkdown reveal={settled?false:active} animateInitial={false} finishPending={!!settled} waitingSweep={active&&!settled} paceBursts={paceBursts}>{text}</AssistantMarkdown>
-  {pendingConclusion&&<p className="lake-concise-pending" role="status">正在整理详细指标并汇总结论…</p>}
+  {pendingConclusion&&<SpecialistConclusionPending>正在整理详细指标并汇总结论…</SpecialistConclusionPending>}
  </div>;
 }
 
@@ -429,7 +430,11 @@ export function PilotSpecialistReplyView({
      </li>)}
     </ol>
    </DeferredDisclosure>}
-   {concluding&&<LiveProseStageRow key="concluding-pending" enter={!initialConcludingRef.current.wasConcluding}><p className="lake-concise-pending" role="status">正在整理并汇总结论…</p></LiveProseStageRow>}
+   {concluding&&<LiveProseStageRow key="concluding-pending" enter={!initialConcludingRef.current.wasConcluding}>
+    <SpecialistConclusionPending animate={canAnimate&&!waitingLabel&&!interruptionLabel}>
+     正在整理并汇总结论…
+    </SpecialistConclusionPending>
+   </LiveProseStageRow>}
   </div>;
  }
  else if(displayedText)body=<PilotReplyProse text={displayedText} active={proseMotion} settled={!!report}
