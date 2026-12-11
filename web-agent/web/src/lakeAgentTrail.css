@@ -51,11 +51,6 @@
   margin: 4px 0 10px;
 }
 
-.pilot-specialist-opening-stage + .ui-atrc.lake-agent-trail,
-.pilot-specialist-opening-stage + .lake-live-trail-slot {
-  margin-top: 10px;
-}
-
 .lake-live-trail-slot__inner > .ui-atrc.lake-agent-trail {
   margin: 0;
 }

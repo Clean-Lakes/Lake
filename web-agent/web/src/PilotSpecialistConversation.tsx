@@ -9,6 +9,7 @@ import {awaitingPilotReport,continuePilotSpecialistTimeline,pilotSpecialistBindi
 import {pilotIdentity} from './superAgentPresentation';
 import {ReplyIdentity} from './ReplyIdentity';
 import {AssistantMarkdown} from './AssistantMarkdown';
+import {DeferredDisclosure} from './DisclosureSummary';
 import {specialistInterimText,specialistReportMarkdown} from './assistantProse';
 import {ReplyProcessStatus} from './ReplyProcessStatus';
 import {usePageVisible} from './usePageVisible';
@@ -24,7 +25,6 @@ import {turnStatus} from './turnStatus';
 import {PilotReplyContent,type PilotReplyContentState} from './PilotReplyContent';
 import {buildSpecialistDualSummary,type SpecialistSummaryView} from './specialistReportSummary';
 import {SpecialistSummarySwitch} from './SpecialistSummarySwitch';
-import {useReplyWaitingMotion} from './replyWaitingMotion';
 import {isPreparationLabel,pilotWorkerFailure} from './superPilotActivity';
 import type {SubscribePilotWorkerEvents} from './PilotWorkspace';
 
@@ -139,12 +139,6 @@ function PilotReplyProse({text,active,settled,paceBursts,pendingConclusion}:{tex
   <AssistantMarkdown reveal={settled?false:active} animateInitial={false} finishPending={!!settled} waitingSweep={active&&!settled} paceBursts={paceBursts}>{text}</AssistantMarkdown>
   {pendingConclusion&&<p className="lake-concise-pending" role="status">正在整理详细指标并汇总结论…</p>}
  </div>;
-}
-
-function OpeningStageProse({text,waitingSweep}:{text:string;waitingSweep:boolean}){
- const body=useRef<HTMLDivElement>(null);
- useReplyWaitingMotion(body,text,waitingSweep);
- return <div ref={body} className="ai-markdown assistant-prose pilot-specialist-opening-stage"><p>{text}</p></div>;
 }
 
 function LiveProseStageRow({enter,children}:{enter:boolean;children:ReactNode}){
@@ -336,8 +330,10 @@ export function PilotSpecialistReplyView({
   }
  },[concluding,hasTrailingTool,binding,root]);
  const timelineItems=transcript.filter(item=>item.kind!=='task'&&(item.kind!=='text'||!!item.text.trim()));
- const hasTimelineWork=!!progress?.steps.length||transcript.some(item=>item.kind!=='text'&&item.kind!=='task');
- const showTimeline=!report&&!failure&&!planState&&timelineItems.length>0&&(!!latestSegment||!prose)&&(hasTimelineWork||!concluding);
+ const hasChecklist=!!progress?.steps.length;
+ const hasTimelineWork=hasChecklist||transcript.some(item=>item.kind!=='text'&&item.kind!=='task');
+ const showTimeline=!report&&!failure&&!planState&&(hasChecklist||timelineItems.length>0)&&
+  (!!latestSegment||!prose)&&(hasTimelineWork||!concluding);
  const dualSummary=planState||failure||showTimeline?undefined
   :report?buildSpecialistDualSummary(text)
   :concluding?(latestStreamingDual??buildSpecialistDualSummary(text,{streaming:true}))
@@ -369,8 +365,6 @@ export function PilotSpecialistReplyView({
  const inlineWait=available&&!report&&!awaitingReport&&!updating?waitingLabel:undefined;
  const activeStep=statusActive&&!writing&&!inlineWait&&!failure&&!planState&&
   currentStep?.title.trim()&&currentStep.title!=='内容已隐藏'?currentStep:undefined;
- const openingStageTitle=!report&&!failure&&!text.trim()&&!planState&&(working||hasActivity)
-  ?row.worker.task.title.trim():'';
  const nativeCalls=invocation?.view.cards.filter(card=>{
   const data=card.data as {stepId?:string;source?:string;taskId?:string;root_turn_id?:string;agentRunId?:string;childSessionId?:string}|undefined;
   return !!data?.stepId&&data.source!=='external_agent'&&data.taskId===executionId&&data.root_turn_id===root&&!data.agentRunId&&!data.childSessionId&&
@@ -379,11 +373,10 @@ export function PilotSpecialistReplyView({
  const hasOperations=!!failure||hasActivity||pilotSpecialistHasOperations(row,statusSnapshot);
  const bodyStatus=!report&&!awaitingReport&&!inlineWait?label:undefined;
  const previouslyPublished=!!previousProse||!!previous.current?.prose&&previous.current.binding===binding;
- const showOpeningStage=!report&&!latestSegment&&!!openingStageTitle;
  const contentState:PilotReplyContentState={
   binding,
   kind:planState?'plan':text||report||showTimeline?'prose':'status',id:report?.id??(showTimeline?root:prose?.id)??'',
-  text:planState??(text||openingStageTitle||bodyStatus||''),
+  text:planState??(text||bodyStatus||''),
   live:working&&visible&&!awaitingReport,
   settled:!!report,
   timeline:showTimeline,
@@ -391,8 +384,15 @@ export function PilotSpecialistReplyView({
  };
  const stages=showTimeline?pilotSpecialistTimelineStages({transcript,writing,awaitingReport,stageEnd}):[];
  const hasToolStages=stages.some(item=>item.kind!=='text'&&item.kind!=='task');
- const hasChecklist=!!progress?.steps.length;
  const hasTrailCard=showTimeline&&(hasChecklist||hasToolStages);
+ const taskTitle=row.worker.task.title.trim();
+ const taskHeading=taskLabel?.trim();
+ const proseStages=stages.filter((item):item is Extract<CodexActivityItem,{kind:'text'}>=>item.kind==='text'&&!!item.text.trim());
+ const latestProseStage=proseStages.at(-1);
+ const visibleProseStages=concluding?proseStages.slice(0,-1):proseStages;
+ if(!initialProseIdsRef.current||initialProseIdsRef.current.binding!==binding){
+  initialProseIdsRef.current={binding,ids:new Set(visibleProseStages.map(item=>item.id))};
+ }
  if(!initialTrailRef.current||initialTrailRef.current.binding!==binding){
   initialTrailRef.current={binding,hadTrail:hasTrailCard};
  }
@@ -400,17 +400,11 @@ export function PilotSpecialistReplyView({
  let body:ReactNode;
  if(planState)body=<PlanReference state={planState}/>;
  else if(showTimeline){
-  const proseStages=stages.filter((item):item is Extract<CodexActivityItem,{kind:'text'}>=>item.kind==='text'&&!!item.text.trim());
-  const latestProseStage=proseStages.at(-1);
-  const visibleProseStages=concluding&&latestProseStage?proseStages.filter(item=>item!==latestProseStage):proseStages;
-  if(!initialProseIdsRef.current||initialProseIdsRef.current.binding!==binding){
-   initialProseIdsRef.current={binding,ids:new Set(visibleProseStages.map(item=>item.id))};
-  }
-  const trailTitle=!showOpeningStage?(row.worker.task.title.trim()||undefined):undefined;
+  const currentProseStages=hasTrailCard?visibleProseStages.slice(-1):visibleProseStages;
+  const earlierProgress=hasTrailCard?visibleProseStages.slice(0,-1):[];
   body=<div className="ai-card ai-message">
-   {showOpeningStage&&<OpeningStageProse key="opening-stage" text={openingStageTitle} waitingSweep={proseMotion}/>}
-   {(hasChecklist||hasToolStages)&&<LiveTrailSlot key="agent-trail" enter={trailEnters}><LakeAgentTrail
-    title={trailTitle}
+   {hasTrailCard&&<LiveTrailSlot key="agent-trail" enter={trailEnters}><LakeAgentTrail
+    title={taskTitle||undefined}
     progress={hasChecklist?progress:undefined}
     activeId={activeStep?.id}
     activity={stages}
@@ -420,18 +414,27 @@ export function PilotSpecialistReplyView({
     includeUnassigned
     defaultCollapseSubsteps={!hasChecklist}
    /></LiveTrailSlot>}
-   {visibleProseStages.map(item=>{
+   {currentProseStages.map(item=>{
     const current=!concluding&&item===latestProseStage;
     const isNewStage=!initialProseIdsRef.current!.ids.has(item.id);
-    return <LiveProseStageRow key={item.id} enter={isNewStage}><AssistantMarkdown reveal={proseMotion&&current} animateInitial={false} finishPending={false} paceBursts waitingSweep={proseMotion&&current&&!showOpeningStage}>{item.text}</AssistantMarkdown></LiveProseStageRow>;
+    return <LiveProseStageRow key={item.id} enter={isNewStage}><AssistantMarkdown className={hasTrailCard?'specialist-latest-progress':undefined}
+     reveal={proseMotion&&current} animateInitial={false} finishPending={false} paceBursts
+     waitingSweep={proseMotion&&current}>{item.text}</AssistantMarkdown></LiveProseStageRow>;
    })}
+   {earlierProgress.length>0&&<DeferredDisclosure key={JSON.stringify([binding,root])} className="specialist-progress-history"
+    summary={<>进展记录 <span>· {earlierProgress.length} 条</span></>}>
+    <ol className="specialist-progress-history-list" aria-label="较早的进展">
+     {earlierProgress.map(item=><li key={item.id}>
+      <AssistantMarkdown className="specialist-progress-history-text">{item.text}</AssistantMarkdown>
+     </li>)}
+    </ol>
+   </DeferredDisclosure>}
    {concluding&&<LiveProseStageRow key="concluding-pending" enter={!initialConcludingRef.current.wasConcluding}><p className="lake-concise-pending" role="status">正在整理并汇总结论…</p></LiveProseStageRow>}
   </div>;
  }
  else if(displayedText)body=<PilotReplyProse text={displayedText} active={proseMotion} settled={!!report}
   paceBursts={!!latestSegment}
   pendingConclusion={!report&&!!dualSummary&&summaryView==='concise'&&!dualSummary.hasConclusion&&proseMotion}/>;
- else if(openingStageTitle)body=<div className="ai-card ai-message"><OpeningStageProse key="opening-stage" text={openingStageTitle} waitingSweep={proseMotion}/></div>;
  else if(bodyStatus)body=<ReplyProcessStatus>{bodyStatus}</ReplyProcessStatus>;
  const summarySwitch=dualSummary
   ?<SpecialistSummarySwitch value={summaryView} onChange={view=>setSummaryViewState({binding,view})}/>
@@ -466,7 +469,7 @@ export function PilotSpecialistReplyView({
    renderHeader={(metadata,mergedBackend=false)=><>
     <ReplyIdentity identity={pilotIdentity} author={author} showBackendName={!mergedBackend&&(hasActivity||!!progress?.steps.length)} hideBackend={mergedBackend} authorMotion={moving?'working':'still'}
      nameMotion={statusMotion} onSpecialist={onSpecialist} metadata={metadata} trailing={summarySwitch}/>
-    {taskLabel&&taskLabel!==openingStageTitle&&<small className="pilot-specialist-task-label">{taskLabel}</small>}
+    {taskHeading&&(report||failure||taskHeading!==taskTitle)&&<small className="pilot-specialist-task-label">{taskHeading}</small>}
    </>}>{reply}</SpecialistReplyFlow>
   {!report&&text&&(!available||updating&&!awaitingReport)&&<small className="pilot-specialist-connection" role="status">{label}</small>}
  </section>;

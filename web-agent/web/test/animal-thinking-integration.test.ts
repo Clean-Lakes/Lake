@@ -112,23 +112,20 @@ function specialistRow(){
  row.author.avatarId='owl';return row;
 }
 
-test('Pilot begins with the specialist task title and displays public prose in the same slot',t=>{
+test('Pilot begins with the specialist identity and displays public prose in the same slot',t=>{
  t.mock.method(Date,'now',()=>now);
  const row=specialistRow();
  const snapshot={session:{id:'worker',projectId:'project'},superagent:{roleId:row.worker.roleId,task:row.worker.task},cursor:1,ai:view({rootTurnId:'root'})} as SessionSnapshot;
  const html=(available=true)=>renderToStaticMarkup(createElement(PilotSpecialistReplyView,{row,snapshot,available}));
  const thinking=html();
- assert.match(thinking,/pilot-specialist-opening-stage/);
- assert.ok(thinking.replace(/<[^>]*>/g,'').includes('核对当前状态'));
- assert.doesNotMatch(thinking,/class="specialist-reply-cursor/);
+ assert.match(thinking,/data-worker-id="worker-a"/);
+ assert.doesNotMatch(thinking,/核对当前状态|class="specialist-reply-cursor"/);
  assert.match(thinking,/data-live-motion="active"/);
  assert.equal((thinking.match(/data-live-glow="active"/g)??[]).length,1,'only the original name opts in to the soft glow');
  assert.doesNotMatch(thinking,/role="status"|正在歪头推敲中|正在分析|animal-thinking-bubble|animal-thinking-character|turn-activity-mark|status-text--active/);
  const first=renderToStaticMarkup(createElement(PilotSpecialistReplyView,{row}));
- assert.match(first,/pilot-specialist-opening-stage/);
- assert.ok(first.replace(/<[^>]*>/g,'').includes('核对当前状态'),'the dispatched task is visible before the first model packet');
- assert.doesNotMatch(first,/class="specialist-reply-cursor/);
- assert.doesNotMatch(first,/reply-process-status|正在分析/);
+ assert.match(first,/data-worker-id="worker-a"/);
+ assert.doesNotMatch(first,/核对当前状态|class="specialist-reply-cursor"|reply-process-status|正在分析/);
  row.activity.phase='tool';
  assert.doesNotMatch(html(),/reply-process-status|正在分析/);
  for(const [phase,label] of [['queued','等待开始'],['waiting_approval','等待确认'],['waiting_input','等待你补充信息'],['waiting_external','等待外部结果']] as const){
@@ -150,7 +147,7 @@ test('Pilot begins with the specialist task title and displays public prose in t
  assert.equal(identity(html()),identity(thinking),'the identity keeps its author and motion when the prose appears');
 });
 
-test('Pilot preserves the exact avatar and task title for explicit IDs and duplicate role names',()=>{
+test('Pilot preserves the exact avatar for explicit IDs and duplicate role names',()=>{
  const channels=[channel('role-a','turtle'),channel('role-b','owl')];
  const renderThinking=(roleId:string,avatarId?:'otter',visible=true)=>{
   const row=specialistRow();row.author={...row.author,roleId,avatarId};
@@ -159,16 +156,15 @@ test('Pilot preserves the exact avatar and task title for explicit IDs and dupli
  for(const [roleId,avatarId,animal] of [['role-a',undefined,'turtle'],['role-b',undefined,'owl'],['role-a','otter','otter']] as const){
   const html=renderThinking(roleId,avatarId);
   assert.ok(html.includes(`data-avatar="${animal}"`));
-  assert.match(html,/pilot-specialist-opening-stage/);
-  assert.ok(html.replace(/<[^>]*>/g,'').includes('核对当前状态'));
-  assert.doesNotMatch(html,/class="specialist-reply-cursor/);
+  assert.match(html,/data-worker-id="worker-a"/);
+  assert.doesNotMatch(html,/核对当前状态|class="specialist-reply-cursor"/);
   assert.equal((html.match(/class="response-avatar"/g)??[]).length,1);
   assert.doesNotMatch(html,/role="status"|pilot-specialist-thinking-label/);
   assert.match(html,/<button type="button" class="response-author"/);
   assert.doesNotMatch(html,/animal-thinking-bubble|animal-thinking-character|turn-activity-mark|status-text--active/);
  }
  const hidden=renderThinking('role-a','otter',false);
- assert.match(hidden,/data-live-motion="still"/);assert.doesNotMatch(hidden,/data-live-(?:motion|glow)="active"|class="specialist-reply-cursor"/);assert.match(hidden,/核对当前状态/);
+ assert.match(hidden,/data-live-motion="still"/);assert.doesNotMatch(hidden,/data-live-(?:motion|glow)="active"|class="specialist-reply-cursor"|核对当前状态/);
 });
 
 test('Pilot public prose keeps its original specialist entry and execution logo outside any bubble',()=>{
