@@ -18,6 +18,7 @@ import {ReplyFooter,ReplyProcessContext} from './ReplyFooter';
 import {buildResourceNicknameResolver,resolveResourceNicknamesText,splitResourceNicknameParts,type ResourceNicknameResolver} from './resourceDisplay';
 import {buildSpecialistDualSummary} from './specialistReportSummary';
 import {pilotWorkerFailure} from './superPilotActivity';
+import {SpecialistConclusionPending} from './SpecialistConclusionPending';
 import {SuperRoleAvatar} from './SuperRoleAvatar';
 import {turnStatus} from './turnStatus';
 import {buildUnifiedCitedReport,computeUnifiedLifecycleStage,deriveLiveSpecialistFinding,type UnifiedLiveSpecialistInput,type UnifiedSpecialistSourceInput} from './unifiedSpecialistModel';
@@ -77,13 +78,6 @@ function mapStepNicknames(steps:SpecialistSteps|undefined,resolver:ResourceNickn
   return {...step,title:nextTitle};
  });
  return changed?{...steps,steps:mapped}:steps;
-}
-
-function UnifiedSparkle(){
- return <svg viewBox="0 0 16 16" className="lake-unified-sparkle" aria-hidden="true">
-  <path className="lake-unified-sparkle__big" d="M6.5 2.2c.2 0 .36.14.4.33.53 2.6 1.4 3.48 4 4.02a.4.4 0 0 1 0 .79c-2.6.53-3.47 1.4-4 4a.4.4 0 0 1-.8 0c-.53-2.6-1.4-3.47-4-4a.4.4 0 0 1 0-.79c2.6-.54 3.47-1.42 4-4.02a.4.4 0 0 1 .4-.33Z"/>
-  <path className="lake-unified-sparkle__small" d="M12 9.6c.12 0 .22.08.25.2.28 1.3.72 1.75 2.03 2.03a.25.25 0 0 1 0 .49c-1.31.28-1.75.72-2.03 2.03a.25.25 0 0 1-.5 0c-.28-1.31-.72-1.75-2.03-2.03a.25.25 0 0 1 0-.49c1.31-.28 1.75-.73 2.03-2.03a.25.25 0 0 1 .25-.2Z"/>
- </svg>;
 }
 
 function SpecialistRowMark({status}:{status:UnifiedLiveSpecialistInput['status']}){
@@ -738,10 +732,9 @@ export function LakeUnifiedSpecialistReply({
         </div>
 
         {stage==='synthesizing'&&(
-         <div className="lake-concise-pending-row">
-          <UnifiedSparkle/>
-          <p className="lake-concise-pending" role="status">正在合并 {allLiveItems.length} 位专员证据并汇总结论…</p>
-         </div>
+         <SpecialistConclusionPending animate={connected&&visible}>
+          正在合并 {allLiveItems.length} 位专员证据并汇总结论…
+         </SpecialistConclusionPending>
         )}
        </div>
       </div>

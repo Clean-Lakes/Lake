@@ -258,7 +258,7 @@ test('LakeUnifiedSpecialistReply renders all 4 stages into a single slot cleanly
   );
   assert.match(stage3Html, /data-unified-stage="synthesizing"/);
   assert.match(stage3Html, /class="lake-unified-card"/);
-  assert.match(stage3Html, /class="lake-unified-sparkle"/);
+  assert.match(stage3Html, /class="lake-concise-pending-row"><svg[^>]*class="lake-conclusion-sparkle"/);
   assert.match(stage3Html, /class="lake-concise-pending"[^>]*>正在合并 2 位专员证据并汇总结论…/);
   assert.doesNotMatch(stage3Html, /class="ui-cac/);
 

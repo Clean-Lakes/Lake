@@ -668,7 +668,7 @@ test('buildSpecialistDualSummary, SpecialistSummarySwitch (style 1), and live pr
   };
   const liveProseHtml = renderToStaticMarkup(createElement(PilotSpecialistReplyView, {row: liveRow, snapshot: liveSnap}));
   assert.match(liveProseHtml, /class="lake-live-prose-row"><div class="lake-live-prose-row__inner">/);
-  assert.doesNotMatch(liveProseHtml, /data-enter/);
+  assert.doesNotMatch(liveProseHtml, /data-enter|lake-conclusion-sparkle/);
 
   // Streaming detailed conclusion with a table defaults to concise BEFORE finalReport arrives (in both concluding & timeline states).
   const streamingDetailedText = [
@@ -725,7 +725,10 @@ test('buildSpecialistDualSummary, SpecialistSummarySwitch (style 1), and live pr
   };
   const concludingHtml = renderToStaticMarkup(createElement(PilotSpecialistReplyView, {row: liveRow, snapshot: concludingSnap}));
   assert.match(concludingHtml, /class="ui-atrc lake-agent-trail"/);
-  assert.match(concludingHtml, /class="lake-concise-pending"[^>]*>正在整理并汇总结论…/);
+  assert.match(concludingHtml, /class="lake-concise-pending-row"><svg[^>]*class="lake-conclusion-sparkle"[^>]*aria-hidden="true"/);
+  assert.match(concludingHtml, /class="lake-concise-pending" role="status">正在整理并汇总结论…/);
+  const hiddenConclusionHtml = renderToStaticMarkup(createElement(PilotSpecialistReplyView, {row: liveRow, snapshot: concludingSnap, visible: false}));
+  assert.match(hiddenConclusionHtml, /class="lake-concise-pending-row" data-paused="true"/);
   assert.doesNotMatch(concludingHtml, /MemAvailable|结论：内存水位稳定|class="ui-seg lake-summary-switch"/);
 
   const preConclusionSnap: any = {
@@ -773,6 +776,7 @@ test('buildSpecialistDualSummary, SpecialistSummarySwitch (style 1), and live pr
   };
   const textOnlyPendingHtml = renderToStaticMarkup(createElement(PilotSpecialistReplyView, {row: liveRow, snapshot: textOnlySnap}));
   assert.match(textOnlyPendingHtml, /class="ui-seg lake-summary-switch"/);
+  assert.match(textOnlyPendingHtml, /class="lake-concise-pending-row"><svg[^>]*class="lake-conclusion-sparkle"/);
   assert.match(textOnlyPendingHtml, /class="lake-concise-pending"[^>]*>正在整理详细指标并汇总结论…/);
 
   const bxCss = readFileSync(new URL('../src/components/ui/blur-crossfade.css', import.meta.url), 'utf8');
@@ -950,7 +954,7 @@ test('Bug 1 & Bug 2 regressions: streaming structured conclusions promote withou
     codexActivity: incompleteChecklistConcludingSnap.ai.cards[0].data.codex_activity,
   };
   const settledHtml = renderToStaticMarkup(createElement(PilotSpecialistReplyView, {row: {...openingRow, finalReport: settledReport}, snapshot: incompleteChecklistConcludingSnap}));
-  assert.doesNotMatch(settledHtml, /ui-atrc lake-agent-trail|lake-concise-pending/);
+  assert.doesNotMatch(settledHtml, /ui-atrc lake-agent-trail|lake-concise-pending|lake-conclusion-sparkle/);
   assert.match(settledHtml, /用时 18 秒.*class="ui-seg lake-summary-switch"/s);
   assert.ok(settledHtml.includes('结论：内存水位稳定在 28.2%'));
   assert.doesNotMatch(settledHtml, /MemAvailable/);

@@ -25,6 +25,7 @@ import {useSpecialistAppearance} from './SuperRoleAvatar';
 import {PilotReplyContent,type PilotReplyContentState} from './PilotReplyContent';
 import {buildSpecialistDualSummary,type SpecialistSummaryView} from './specialistReportSummary';
 import {SpecialistSummarySwitch} from './SpecialistSummarySwitch';
+import {SpecialistConclusionPending} from './SpecialistConclusionPending';
 import {SpecialistReplyCursor,SpecialistReplyCursorTail,specialistInterimText} from './SpecialistReplyCursor';
 import {useReplyWaitingMotion} from './replyWaitingMotion';
 import {isPreparationLabel,pilotWorkerFailure} from './superPilotActivity';
@@ -140,7 +141,7 @@ function PilotSpecialistReply({row,connected,subscribeWorkerEvents,...props}:Spe
 function PilotReplyProse({text,active,settled,cursorAvatar,paceBursts,pendingConclusion}:{text:string;active:boolean;settled?:boolean;cursorAvatar?:LakeAvatarName;paceBursts?:boolean;pendingConclusion?:boolean}){
  return <div className="ai-card ai-message">
   <AssistantMarkdown reveal={settled?false:active} animateInitial={false} finishPending={!!settled} cursorAvatar={settled?undefined:cursorAvatar} paceBursts={paceBursts}>{text}</AssistantMarkdown>
-  {pendingConclusion&&<p className="lake-concise-pending" role="status">正在整理详细指标并汇总结论…</p>}
+  {pendingConclusion&&<SpecialistConclusionPending>正在整理详细指标并汇总结论…</SpecialistConclusionPending>}
  </div>;
 }
 
@@ -429,7 +430,11 @@ export function PilotSpecialistReplyView({
     const isNewStage=!initialProseIdsRef.current!.ids.has(item.id);
     return <LiveProseStageRow key={item.id} enter={isNewStage}><AssistantMarkdown reveal={proseMotion&&current} animateInitial={false} finishPending={false} paceBursts cursorAvatar={proseMotion&&current&&!showOpeningStage?appearance.icon:undefined}>{item.text}</AssistantMarkdown></LiveProseStageRow>;
    })}
-   {concluding&&<LiveProseStageRow key="concluding-pending" enter={!initialConcludingRef.current.wasConcluding}><p className="lake-concise-pending" role="status">正在整理并汇总结论…</p></LiveProseStageRow>}
+   {concluding&&<LiveProseStageRow key="concluding-pending" enter={!initialConcludingRef.current.wasConcluding}>
+    <SpecialistConclusionPending animate={canAnimate&&!waitingLabel&&!interruptionLabel}>
+     正在整理并汇总结论…
+    </SpecialistConclusionPending>
+   </LiveProseStageRow>}
    {!visibleProseStages.length&&!concluding&&!showOpeningStage&&proseMotion&&<SpecialistReplyCursor avatar={appearance.icon}/>}
   </div>;
  }
