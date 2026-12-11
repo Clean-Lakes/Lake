@@ -203,7 +203,9 @@ test('a previously delivered exact root does not flash a thinking row before its
  assert.match(html.replace(/<[^>]*>/g,''),/本次真实公开回复/,'the verified current SDK root takes precedence over the cached delivered root');
  assert.equal((html.match(/pilot-specialist-reply-content/g)??[]).length,1);
  assert.equal(renderReply({...row,reportedTurns:[...row.reportedTurns,'current-sdk-root']},snapshot),'');
- assert.match(renderReply({...row,observedRootTurnId:undefined}),/pilot-specialist-opening-stage/,'a report from an unobserved root cannot retire a fresh binding');
+ const fresh=renderReply({...row,observedRootTurnId:undefined});
+ assert.match(fresh,/data-worker-id="worker"/,'a report from an unobserved root cannot retire a fresh binding');
+ assert.doesNotMatch(fresh,/检查任务/);
 });
 
 test('only a terminal slot with an observed and delivered exact root stops its live subscription',()=>{
@@ -260,7 +262,7 @@ test('a specialist uses the current human wait as its own disclosure',()=>{
  }
 });
 
-test('a count-only Codex update leaves the opening title and public prose without a generic entry',()=>{
+test('a count-only Codex update leaves the speaker available for real public prose',()=>{
  const row=replyRow(),execution={
   backend:{kind:'acp',agent:'codex'},source:'specialist_default',assignedAt:at,totalRuns:1,
   runs:[{id:'run',agent:'codex',state:'running',dispatchPhase:'sent',scope:'worker',createdAt:at,updatedAt:at,usage:null}],
@@ -274,8 +276,8 @@ test('a count-only Codex update leaves the opening title and public prose withou
  snapshot.ai!.cards.push(run);
  const render=()=>renderToStaticMarkup(createElement(ReplyExecutionSource.Provider,{value:{projectId:row.projectId,connected:true}},createElement(PilotSpecialistReplyView,{row,snapshot})));
  const started=render();
- assert.match(started,/pilot-specialist-opening-stage/);
- assert.doesNotMatch(started,/data-specialist-process|reply-process-status|正在执行工具|工具调用|PRIVATE_TOOL_TITLE/);
+ assert.match(started,/data-worker-id="worker"/);
+ assert.doesNotMatch(started,/检查任务|data-specialist-process|reply-process-status|正在执行工具|工具调用|PRIVATE_TOOL_TITLE/);
  snapshot.ai!.cards[0]={...run,content:'PRIVATE_AUDIT',data:{...data,external_reply:{id:'public',content:'现在继续检查。'}}};
  const prose=render();
  assert.match(prose.replace(/<[^>]*>/g,''),/现在继续检查/);

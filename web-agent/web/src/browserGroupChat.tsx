@@ -13,7 +13,6 @@ import {TextOnlyReplies} from './AssistantMarkdown';
 import {ConversationComposer,ConversationDock,ConversationHeader,ConversationPane,ConversationSendButton} from './ConversationView';
 import {browserGroupSnapshot,browserGroupWorkspace} from './browserGroupSnapshot';
 import {superPilotActivity} from './superPilotActivity';
-import {HeaderSweep} from './HeaderSweep';
 import {LakeIslandCompactLive,LakeIslandDrawer} from './LakeIslandDrawer';
 import {SessionStateBadge} from './SessionPresentation';
 import {sessionBadgeState} from './sessionBadgeState';
@@ -209,7 +208,7 @@ function GuestChat({token,onThreadChange}:{token:string;onThreadChange:()=>void}
 
   return <div className="app-shell browser-group has-workbench-conversation has-docked-conversation">
     <WorkbenchIsland
-      sessionKey={sessionKey} activity={<HeaderSweep active={running}/>} terminal={null} terminalOpen={false} pilotTone={tone}
+      sessionKey={sessionKey} activity={null} terminal={null} terminalOpen={false} pilotTone={tone}
       conversation={controls=><ConversationHeader sessionId={sessionKey} title={title} tone={tone} controls={controls}
         avatar={null}
         roster={{participants:members,fixedRoster:true}}

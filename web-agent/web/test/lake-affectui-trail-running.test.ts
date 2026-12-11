@@ -801,7 +801,7 @@ test('buildSpecialistDualSummary, SpecialistSummarySwitch (style 1), and live pr
   assert.match(stylesTs, /lakeSummarySwitch\.css/);
 });
 
-test('Bug 1 & Bug 2 regressions: streaming structured conclusions promote without double rendering and opening stage shares ai-card wrapper with live trail slot', () => {
+test('a specialist promotes real steps and conclusion without an opening task title', () => {
   const openingRow: any = {
     projectId: 'proj-1',
     worker: {
@@ -844,11 +844,13 @@ test('Bug 1 & Bug 2 regressions: streaming structured conclusions promote withou
     },
   };
 
-  // Bug 2: opening stage (before tools/checklist arrive) already wraps pilot-specialist-opening-stage inside <div class="ai-card ai-message">
-  const openingHtml = renderToStaticMarkup(createElement(PilotSpecialistReplyView, {row: openingRow, snapshot: baseSnap}));
-  assert.match(openingHtml, /<div class="ai-card ai-message"><div class="ai-markdown assistant-prose pilot-specialist-opening-stage">/);
+  const openingHtml = renderToStaticMarkup(createElement(PilotSpecialistReplyView, {
+    row: openingRow, snapshot: baseSnap, taskLabel: openingRow.worker.task.title,
+  }));
+  assert.match(openingHtml, /data-worker-id="w-bugfix"/);
+  assert.doesNotMatch(openingHtml, /重新实测京东云服务器当前内存压力|pilot-specialist-task-label|lake-agent-trail/);
 
-  // Bug 2: initial SSR render with LakeAgentTrail wraps it in .lake-live-trail-slot without data-enter
+  // A restored step card is already visible at its original size.
   const trailSnap: any = {
     ...baseSnap,
     ai: {

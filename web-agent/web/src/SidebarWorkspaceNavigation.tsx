@@ -73,7 +73,7 @@ export function SidebarWorkspaceNavigation({projectId,specialists,specialistRail
        <TabSelectionIndicator
          className="sidebar-conversation-selection"
          selection={specialistsOpen?selectionId:''}
-         selector=':is(.sidebar-pilot-entry,.pilot-worker-row,.chat-group-nav-row)[aria-current="page"]'
+         selector=':is(.sidebar-pilot-entry,.pilot-worker-row)[aria-current="page"]'
        />
       </div>
      </SidebarScrollArea>

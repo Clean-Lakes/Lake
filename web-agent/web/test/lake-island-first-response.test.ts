@@ -418,6 +418,8 @@ test('island and avatar stylesheets omit halo and route-trace clutter and keep s
   assert.match(islandCss, /background-repeat:\s*no-repeat/);
   assert.match(islandCss, /background-position:\s*100%\s+0/);
   assert.match(islandCss, /\[data-island-phase="compact"\]:not\(\[data-island-collapsing="true"\]\)/);
+  assert.match(islandCss, /\.island-conversation:has\(> \.workspace-header\[data-chat-group\]\)\s*\{\s*--island-compact-resize-duration:0ms/);
+  assert.match(islandCss, /\.workspace-header\[data-chat-group\]\s*\{\s*--island-status-entry-animation:none/);
   assert.doesNotMatch(islandCss, /lake-island-route-trace/);
   assert.match(islandCss, /\.lake-island-participant-row\[data-standby="true"\]/);
   assert.match(islandCss, /\.pilot-active-specialist-avatar\s*\+\s*\.pilot-active-specialist-avatar\s*\{\s*margin-inline-start:\s*2px/);
@@ -429,6 +431,8 @@ test('island and avatar stylesheets omit halo and route-trace clutter and keep s
   assert.match(pilotCss, /@keyframes lake-island-roster-breath/);
   assert.match(pilotCss, /\.pilot-specialist-presence-dot/);
   assert.match(pilotCss, /animation:\s*pilot-member-arrival\s+200ms[^;]*backwards/);
+  assert.match(pilotCss, /\.workspace-header\[data-chat-group\] \.pilot-active-specialist-avatar\s*\{\s*animation:none/);
+  assert.match(pilotCss, /\.island-conversation:has\(> \.workspace-header\[data-chat-group\]\) > \.workspace-header-glass::after,[^{}]*\{\s*transition:none/);
   assert.doesNotMatch(pilotCss, /@keyframes pilot-member-arrival\s*\{[^}]*to\s*\{/);
   assert.doesNotMatch(pilotCss, /data-active="true"\]\s*\{[^}]*scale\(1\.06\)/);
   assert.match(pilotCss, /@media\(prefers-reduced-motion:reduce\)/);
@@ -454,6 +458,9 @@ test('island and avatar stylesheets omit halo and route-trace clutter and keep s
   assert.match(navCss, /\.sidebar-navigation-panel\s*>\s*\.chat-group-navigation:first-child\s*\{[\s\S]*?padding-top:\s*var\(--sidebar-rail-top\)/);
 
   const appTsx = readFileSync(new URL('../src/App.tsx', import.meta.url), 'utf8');
+  const browserGroup = readFileSync(new URL('../src/browserGroupChat.tsx', import.meta.url), 'utf8');
+  assert.match(appTsx, /const headerSweep\s*=\s*sessionHeader\s*&&\s*!isChatGroup\s*&&\s*<HeaderSweep/);
+  assert.doesNotMatch(browserGroup, /\bHeaderSweep\b/);
   assert.doesNotMatch(appTsx, /presentation=\{groupsEnabled\s*\?\s*'entry'\s*:\s*'list'\}/);
   assert.match(appTsx, /sidebarProject&&!groupsEnabled&&<PilotWorkspace/);
 });

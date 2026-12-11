@@ -35,6 +35,72 @@
   margin-top: 8px;
 }
 
+.ai-markdown.assistant-prose.specialist-latest-progress,
+.ai-markdown.assistant-prose.specialist-progress-history-text {
+  color: color-mix(in srgb, var(--foreground) 76%, var(--text-muted));
+}
+
+.specialist-progress-history {
+  min-width: 0;
+  margin-top: 4px;
+}
+
+.specialist-progress-history > summary.lake-disclosure-summary {
+  font-size: var(--font-size-process);
+}
+
+.specialist-progress-history > summary > .lake-disclosure-chevron {
+  order: -1;
+}
+
+.specialist-progress-history-list {
+  list-style: none;
+  margin: 4px 0 0;
+  padding: 0;
+}
+
+.specialist-progress-history:not([open]) > .specialist-progress-history-list {
+  display: none;
+}
+
+.specialist-progress-history-list > li {
+  position: relative;
+  min-width: 0;
+  padding: 4px 0 4px 18px;
+}
+
+.specialist-progress-history-list > li::before {
+  content: '';
+  position: absolute;
+  inset-block-start: 11px;
+  inset-inline-start: 3px;
+  width: 5px;
+  height: 5px;
+  box-sizing: border-box;
+  border: 1px solid var(--text-muted);
+  border-radius: 50%;
+}
+
+.specialist-progress-history-list > li:not(:last-child)::after {
+  content: '';
+  position: absolute;
+  inset-block: 16px -11px;
+  inset-inline-start: 5px;
+  width: 1px;
+  background: var(--border);
+}
+
+.ai-markdown.assistant-prose.specialist-progress-history-text {
+  font-size: var(--font-size-toolbar);
+  line-height: 1.6;
+}
+
+@media (pointer: coarse) {
+  .specialist-progress-history > summary.lake-disclosure-summary {
+    min-height: 44px;
+  }
+}
+
 .lake-live-prose-row[data-enter] > .lake-live-prose-row__inner {
   animation: lake-prose-row-in 300ms cubic-bezier(0.22, 1, 0.36, 1) both;
 }
