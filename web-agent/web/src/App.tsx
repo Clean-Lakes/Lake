@@ -43,7 +43,7 @@ import {SidebarWorkspaceNavigation} from './SidebarWorkspaceNavigation';
 import {planComposerDraft} from './PlanMode';
 import './planMode.css';
 import {DisclosureSummary} from './DisclosureSummary';
-import {acceptSnapshot,applyConversationMode,applySessionModel,reuseUnchanged} from './snapshotUpdates';
+import {acceptSnapshot,applyConversationMode,applyMessageReceipt,applySessionModel,reuseUnchanged} from './snapshotUpdates';
 import {NaturalMemoryNotice} from './NaturalMemoryNotice';
 import {useAutoRefresh} from './useAutoRefresh';
 import {applyLiveText} from './liveTextUpdates';
@@ -1780,9 +1780,14 @@ function AppContent() {
           new Map(current).set(targetSession,{...pilotTaskReference,sent:true}):current);
       }
       if(currentAssignment)specialistModel.accepted();
-      setMessageSubmission({session:targetSession,accepted:true});
       if (activeSession.current !== targetSession) return;
       const destination = accepted.pilotSessionId;
+      const receipt=accepted.messageReceipt;
+      if ((!destination||destination===targetSession)&&receipt?.message.sessionId===targetSession) {
+        setSnapshot(current=>applyMessageReceipt(current,receipt));
+        return;
+      }
+      setMessageSubmission({session:targetSession,accepted:true});
       if (destination && destination !== targetSession) {
         await refreshCatalog();
         if (activeSession.current === targetSession&&!isWorkspacePageView(routeRef.current.view)) navigate({sessionId:destination,resourceId:null});
