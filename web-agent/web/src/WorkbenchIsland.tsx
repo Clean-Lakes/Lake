@@ -211,9 +211,7 @@ export function WorkbenchIsland({
    const left=collapsed?Math.max(readingLeft,navigationStart):readingLeft;
    const interactiveIsland=identity.dataset.islandInteractive==='true';
    const actionsOffset=parseFloat(workspaceStyle.getPropertyValue('--conversation-header-actions-offset'))||76;
-   // The routing pane starts below the header row, leaving room for the group controls above it.
-   const headerRight=workspace.querySelector('.group-routing-panel')?workspaceBounds.right:bounds.right;
-   const paneRight=dockedPane||interactiveIsland?headerRight-actionsOffset-12:frameInset?bounds.right-frameInset*2:reading?.right??bounds.right-48;
+   const paneRight=dockedPane||interactiveIsland?bounds.right-actionsOffset-12:frameInset?bounds.right-frameInset*2:reading?.right??bounds.right-48;
    const right=paneRight-base.left;
    const available=Math.max(1,right-left);
    const identityAvailable=Math.max(1,available-navigationWidth);

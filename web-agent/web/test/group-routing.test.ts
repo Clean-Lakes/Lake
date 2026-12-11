@@ -11,9 +11,12 @@ import {groupRouteMark} from '../src/GroupRoutingMark';
 const session = {id: 'group', projectId: 'project', workspaceRole: 'group'} as SessionSnapshot['session'];
 const start = '2026-11-01T01:00:00Z';
 
-test('narrow routing opens by its icon and flips inside the chat viewport when space runs out', () => {
+test('routing floats by its icon at either width and flips inside the chat viewport when space runs out', () => {
   const bounds = {left: 18, right: 550, top: 76, bottom: 600};
   const graph = {width: 326, height: 180};
+  assert.deepEqual(groupRoutePopoverPosition({left: 534, top: 448, bottom: 472},
+    {left: 346, right: 1260, top: 76, bottom: 750}, graph),
+    {left: 534, top: 480, maxHeight: 270});
   assert.deepEqual(groupRoutePopoverPosition({left: 320, top: 100, bottom: 124}, bounds, graph),
     {left: 224, top: 132, maxHeight: 340});
   assert.deepEqual(groupRoutePopoverPosition({left: 320, top: 508, bottom: 532}, bounds, graph),

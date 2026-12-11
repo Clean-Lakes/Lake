@@ -4,7 +4,6 @@ import {api} from './api';
 import type {CrewAgent, CrewStatus} from './components/ui/agent-crew-clean';
 import {findGroupRouteTrigger} from './GroupRoutingMark';
 import {groupRouteExecution, groupRoutePopoverPosition, type GroupRoute, type GroupRouteBranch} from './groupRouting';
-import {resetInspectorWindow} from './inspectorWindow';
 import {SuperRoleAvatar} from './SuperRoleAvatar';
 import './groupRouting.css';
 
@@ -62,7 +61,6 @@ export function GroupRoutingPanel({id, projectId, route, opener, onClose}: {
   const sourceId = route.sourceId;
   const executions = useBranchExecutions(route, projectId);
   useLayoutEffect(() => {
-    resetInspectorWindow();
     const element = panel.current;
     const layout = element?.parentElement;
     const chat = layout?.querySelector<HTMLElement>('.conversation');
@@ -73,34 +71,33 @@ export function GroupRoutingPanel({id, projectId, route, opener, onClose}: {
 
     let pendingFocus = true;
     let frame = 0;
-    function position() {
-      if (!element || !layout || !chat || !content || !scroll) return;
-      if (getComputedStyle(element).position === 'absolute') {
-        const trigger = findGroupRouteTrigger(chat, sourceId, opener.current);
-        const chatBounds = chat.getBoundingClientRect();
-        const parentBounds = layout.getBoundingClientRect();
-        const chatStyle = getComputedStyle(chat);
-        const scrollStyle = getComputedStyle(scroll);
-        const inset = 12;
-        const height = content.offsetHeight + Number.parseFloat(scrollStyle.paddingTop) +
-          Number.parseFloat(scrollStyle.paddingBottom) + element.offsetHeight - element.clientHeight;
-        const placement = trigger && groupRoutePopoverPosition(trigger.getBoundingClientRect(), {
-          left: parentBounds.left + inset,
-          right: parentBounds.right - inset,
-          top: chatBounds.top + (Number.parseFloat(chatStyle.scrollPaddingTop) || inset),
-          bottom: chatBounds.bottom - inset,
-        }, {width: element.offsetWidth, height});
-        element.toggleAttribute('data-anchor-positioned', Boolean(placement));
-        if (!placement) return;
-        element.style.setProperty('--group-routing-left', `${placement.left - parentBounds.left}px`);
-        element.style.setProperty('--group-routing-top', `${placement.top - parentBounds.top}px`);
-        element.style.setProperty('--group-routing-max-height', `${placement.maxHeight}px`);
-      }
+    const position = () => {
+      const trigger = findGroupRouteTrigger(chat, sourceId, opener.current);
+      const chatBounds = chat.getBoundingClientRect();
+      const parentBounds = layout.getBoundingClientRect();
+      const inset = 12;
+      const bounds = {
+        left: Math.max(chatBounds.left, parentBounds.left) + inset,
+        right: Math.min(chatBounds.right, parentBounds.right) - inset,
+        top: chatBounds.top + (Number.parseFloat(getComputedStyle(chat).scrollPaddingTop) || inset),
+        bottom: chatBounds.bottom - inset,
+      };
+      element.style.setProperty('--group-routing-max-width', `${Math.max(0, bounds.right - bounds.left)}px`);
+      const scrollStyle = getComputedStyle(scroll);
+      const height = content.offsetHeight + Number.parseFloat(scrollStyle.paddingTop) +
+        Number.parseFloat(scrollStyle.paddingBottom) + element.offsetHeight - element.clientHeight;
+      const placement = trigger && groupRoutePopoverPosition(trigger.getBoundingClientRect(),
+        bounds, {width: element.offsetWidth, height});
+      element.toggleAttribute('data-anchor-positioned', Boolean(placement));
+      if (!placement) return;
+      element.style.setProperty('--group-routing-left', `${placement.left - parentBounds.left}px`);
+      element.style.setProperty('--group-routing-top', `${placement.top - parentBounds.top}px`);
+      element.style.setProperty('--group-routing-max-height', `${placement.maxHeight}px`);
       if (pendingFocus) {
         pendingFocus = false;
         element.focus({preventScroll: true});
       }
-    }
+    };
     function schedule() {
       cancelAnimationFrame(frame);
       frame = requestAnimationFrame(position);

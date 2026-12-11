@@ -449,19 +449,17 @@ function AppContent() {
   const conversationRef = useRef<HTMLElement>(null);
   const groupRoutingFrame = useRef(0);
   const changeGroupRouting = useCallback((selection: typeof groupRoutingSelection, opener?: HTMLButtonElement) => {
-    const box = conversationRef.current;
-    const restore = box && retainConversation(box);
     if (opener) groupRoutingTrigger.current = opener;
-    const trigger = groupRoutingTrigger.current;
     setGroupRoutingSelection(selection);
     cancelAnimationFrame(groupRoutingFrame.current);
+    if (selection) return;
+    const box = conversationRef.current;
+    const trigger = groupRoutingTrigger.current;
     groupRoutingFrame.current = requestAnimationFrame(() => {
       if (box && box === conversationRef.current) {
-        restore?.();
-        const sourceId = selection?.sourceId ?? trigger?.dataset.routeSource;
+        const sourceId = trigger?.dataset.routeSource;
         const visibleTrigger = sourceId ? findGroupRouteTrigger(box, sourceId, trigger) : undefined;
-        if (selection) visibleTrigger?.scrollIntoView({block:'nearest', inline:'nearest'});
-        else (visibleTrigger ?? box).focus({preventScroll:true});
+        (visibleTrigger ?? box).focus({preventScroll:true});
       }
     });
   }, []);
