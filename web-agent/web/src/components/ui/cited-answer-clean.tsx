@@ -11,6 +11,7 @@ import {
   useState,
   type KeyboardEvent,
   type ReactNode,
+  type Ref,
 } from "react";
 
 import { splitRevealTokens, type RevealToken } from "../../answerRevealTokens";
@@ -90,6 +91,8 @@ export type CitedAnswerProps = {
   onOpenSource?: (source: CitedSource) => void;
   /** Called when the open preview changes (null = closed) */
   onPreviewChange?: (id: string | null) => void;
+  /** Ref to the expanding preview region. */
+  previewRef?: Ref<HTMLDivElement>;
   /** A button in the last row of the card, e.g. { label: "Follow up", onClick } */
   action?: { label: string; onClick: () => void };
   /** Omit outer card frame when rendering inline inside Lake's frameless chat thread */
@@ -367,6 +370,7 @@ export function CitedAnswer({
   defaultOpen,
   onOpenSource,
   onPreviewChange,
+  previewRef,
   action,
   frameless = false,
   hideHead = false,
@@ -818,6 +822,7 @@ export function CitedAnswer({
         )}
 
         <div
+          ref={previewRef}
           id={previewId}
           className="ui-cac__fold"
           data-open={open ? "" : undefined}
