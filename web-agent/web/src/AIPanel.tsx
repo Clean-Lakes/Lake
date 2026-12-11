@@ -80,7 +80,8 @@ import { PermissionSettings, permissionDefaults } from "./PermissionSettings";
 import { api, readableError } from "./api";
 import { ImportResourceRows } from "./ResourceImport";
 import { AgentTaskList } from "./AgentTaskList";
-import { ConversationDirectory, conversationDirectoryItems, conversationTurnId, type GroupRoutingControl } from "./ConversationDirectory";
+import { ConversationDirectory, conversationDirectoryItems, conversationTurnId } from "./ConversationDirectory";
+import {GroupRoutingContext, useGroupRouteMark, type GroupRoutingControl} from './GroupRoutingMark';
 import {PilotTaskReferenceChip,type PilotTaskDirectoryData} from "./PilotTaskDirectory";
 
 function Chart({ card }: { card: AICard }) {
@@ -156,6 +157,7 @@ export function TranscriptMessage({
  message,sessionId,resources,arrive=false,pendingImages,assistantIdentity,onSpecialist,onInspectProcess,
  hideIdentity=false,compactIdentity=false,continued=false,roleBreak=false,motion='idle',nameMotion,taskLabel,foldSpecialistProcess=false,showReplyActions=true,processHeaderId=message.id,requestProcess,
 }:TranscriptMessageProps) {
+ const routeMark=useGroupRouteMark({message});
  const [animate]=useState(()=>arrive&&message.role==='user'&&!document.hidden&&!window.matchMedia("(prefers-reduced-motion: reduce)").matches);
  // Handoffs belong to execution records, not the human-facing conversation.
  if(message.dispatch)return null;
@@ -208,7 +210,7 @@ export function TranscriptMessage({
  const renderHeader=(metadata?:ReactNode,mergedBackend=false)=>message.role==='assistant'&&<ReplyProcessHeader id={processHeaderId}
   inline={!message.author&&!hideIdentity&&!continued} renderIdentity={timing=><>
    <ReplyIdentity identity={assistantIdentity} author={message.author} showBackendName={!mergedBackend&&message.codexActivity?.some(item=>item.kind!=='text')} hideBackend={mergedBackend} onSpecialist={onSpecialist}
-    hidden={hideIdentity} compact={compactIdentity} continued={continued} motion={motion} nameMotion={nameMotion} metadata={metadata??timing} trailing={summarySwitch}/>
+    hidden={hideIdentity} compact={compactIdentity} continued={continued} motion={motion} nameMotion={nameMotion} nameAccessory={routeMark} metadata={metadata??timing} trailing={summarySwitch}/>
    {taskLabel&&<small className="pilot-specialist-task-label">{taskLabel}</small>}
   </>}/>;
  const specialistHeader=message.role==='assistant'&&message.author?.kind==='specialist'&&!hideIdentity&&!continued?renderHeader:undefined;
@@ -251,11 +253,13 @@ export function AITranscript(props: TranscriptProps) {
       projectId:snapshot.session.projectId,connected:props.connected??!props.disabled,
       workspace:props.pilotWorkspace,workerSnapshots:props.workerSnapshots
     }}>
-      <PilotReportFoldScope><AITranscriptContent {...props}/></PilotReportFoldScope>
+      <GroupRoutingContext.Provider value={props.groupRouting}>
+        <PilotReportFoldScope><AITranscriptContent {...props}/></PilotReportFoldScope>
+      </GroupRoutingContext.Provider>
     </ReplyExecutionSource.Provider>
   </ObjectReferencesProvider>;
 }
-function AITranscriptContent({ groupRouting,history,proseInChannel=false,pilotWorkspace,pilotTaskDirectory,subscribeWorkerEvents,workerSnapshots,presentedPilotReports,onPilotReportsPresented,superTask,onSpecialist,assistantIdentity,onOpenMemory,snapshot, renderAction, onInspect, onFollowLatest, onStopTurn, stopping = false, disabled = false, connected = !disabled, pilotConnected = connected, mode = "conversation", refresh, onOpenPlans }: TranscriptProps) {
+function AITranscriptContent({ history,proseInChannel=false,pilotWorkspace,pilotTaskDirectory,subscribeWorkerEvents,workerSnapshots,presentedPilotReports,onPilotReportsPresented,superTask,onSpecialist,assistantIdentity,onOpenMemory,snapshot, renderAction, onInspect, onFollowLatest, onStopTurn, stopping = false, disabled = false, connected = !disabled, pilotConnected = connected, mode = "conversation", refresh, onOpenPlans }: TranscriptProps) {
   const {rows:dispatchRows,arriving:arrivingSpecialists,onObservedTurn}=usePilotSpecialistRows(
     mode==='conversation'&&assistantIdentity?.pilot?pilotWorkspace:undefined,snapshot.session.id,snapshot.messages,connected&&pilotConnected);
   const dispatchesBySource=new Map<string,PilotSpecialistParticipant[]>();
@@ -321,6 +325,9 @@ function AITranscriptContent({ groupRouting,history,proseInChannel=false,pilotWo
     const top = target ? container.scrollTop + target.getBoundingClientRect().top - container.getBoundingClientRect().top - 16 : container.scrollHeight;
     container.scrollTo({top: Math.max(0, top), behavior: window.matchMedia("(prefers-reduced-motion: reduce)").matches ? "instant" : "smooth"});
   }
+  const groupConversation = snapshot.session.workspaceRole === 'group' && mode === 'conversation';
+  const loadEarlier = history ? history.loadOlder : before > 0 ? () => void loadOlder() : undefined;
+  const historyLoading = history?.loading ?? loading;
   const tail = groups.at(-1);
   const thinkingVisible = !!tail?.some(entry => entry.agentRun || entry.card && ["thinking", "operation", "shell"].includes(entry.card.type)) && ["running", "waiting_approval"].includes(snapshot.ai?.status || "");
   const latestUser = snapshot.messages.filter(message => message.role === "user").at(-1);
@@ -349,7 +356,8 @@ function AITranscriptContent({ groupRouting,history,proseInChannel=false,pilotWo
     data-reply-avatar={hideReplyIdentity?"hidden":compactLakeReplies?"inline":undefined} ref={transcript}>
     {(snapshot.sre?.tasks.length??0)>=20&&sreCursor!==''&&<button type="button" disabled={loadingSRE} onClick={()=>void loadOlderSRE()}>{loadingSRE?'正在加载…':'加载更早的 SRE 任务'}</button>}
     {mode==='activity'&&mergedSRE.length>1&&<label className="sre-task-filter">任务<AppSelect label="筛选 SRE 任务" value={sreTaskFilter} onChange={event=>setSRETaskFilter(event.target.value)}><option value="">全部任务</option>{mergedSRE.map(task=><option key={task.id} value={task.id}>{task.goal}</option>)}</AppSelect></label>}
-    <ConversationDirectory key={snapshot.session.id} groupRouting={groupRouting} sessionId={snapshot.session.id} items={directoryItems} onJump={jumpTo} onLatest={onFollowLatest??(() => jumpTo())} onLoadOlder={history?history.loadOlder:before > 0 ? () => void loadOlder() : undefined} loading={history?.loading??loading}
+    {groupConversation && loadEarlier && <button className="button secondary group-conversation-load-earlier" type="button" disabled={historyLoading} onClick={loadEarlier}>{historyLoading?'正在加载…':'加载更早记录'}</button>}
+    {!groupConversation && <ConversationDirectory key={snapshot.session.id} sessionId={snapshot.session.id} items={directoryItems} onJump={jumpTo} onLatest={onFollowLatest??(() => jumpTo())} onLoadOlder={loadEarlier} loading={historyLoading}
       runningNow={mode==='conversation'&&pilotWorkspace?.active?{workspace:pilotWorkspace,projectId:snapshot.session.projectId,workerSnapshots,
         onOpenTask:workerId=>{
           const worker=pilotWorkspace.workers.find(item=>item.id===workerId);
@@ -360,7 +368,7 @@ function AITranscriptContent({ groupRouting,history,proseInChannel=false,pilotWo
           }
           onSpecialist?.({kind:'specialist',name:worker.roleName,roleId:worker.roleId,workerId:worker.id,sessionId:worker.sessionId,taskId:worker.task.taskId});
         }}:undefined}
-      taskDirectory={mode==='conversation'&&pilotTaskDirectory?{...pilotTaskDirectory,workspace:pilotWorkspace??null,session:snapshot.session,messages:snapshot.messages,resources:snapshot.resources}:undefined}/>
+      taskDirectory={mode==='conversation'&&pilotTaskDirectory?{...pilotTaskDirectory,workspace:pilotWorkspace??null,session:snapshot.session,messages:snapshot.messages,resources:snapshot.resources}:undefined}/>}
     {mode === 'activity' && <OperationOutcomes session={snapshot.session.id} operations={snapshot.ai?.operationOutcomes ?? []} running={['running', 'waiting_approval'].includes(snapshot.ai?.status ?? '')} disabled={disabled} refresh={refresh}/>}
     {mode === "activity" && !turns.length && !snapshot.ai?.operationOutcomes?.some(operation => operation.status === "unknown") && <div className="record-empty"><h2>暂无执行记录</h2><p>工具调用、子 Agent 任务和文件变更会按轮次保留在这里。</p></div>}
     {error && <p role="alert">{error}</p>}

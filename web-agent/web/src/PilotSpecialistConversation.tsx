@@ -16,6 +16,7 @@ import {conversationPlanEntry} from './planConversation';
 import {PlanReference,planMarkdown} from './PlanMode';
 import {MessageAttachments} from './MessageAttachments';
 import {SpecialistReplyFlow} from './SpecialistReplyFlow';
+import {useGroupRouteMark} from './GroupRoutingMark';
 import {LakeAgentTrail} from './LakeAgentTrail';
 import {quietCoordination} from './coordinationActivity';
 import {executionCard,nativeControlCard} from './workerExecutionModel';
@@ -248,6 +249,7 @@ export function PilotSpecialistReplyView({
  row,snapshot,livePacket,available=true,visible=true,onSpecialist,onInspectProcess,onObservedTurn,onReportPresented,
  arrive=false,arriveReport,taskLabel,
 }:SpecialistReplyProps&{snapshot?:SessionSnapshot;livePacket?:boolean;available?:boolean;visible?:boolean}){
+ const routeMark=useGroupRouteMark({sourceId:row.sourceMessageId,author:row.author});
  const canAnimate=available&&visible;
  const [entering,setEntering]=useState(()=>arrive&&canAnimate&&typeof window!=='undefined'&&
   !window.matchMedia('(prefers-reduced-motion: reduce)').matches);
@@ -470,7 +472,7 @@ export function PilotSpecialistReplyView({
    )}
    renderHeader={(metadata,mergedBackend=false)=><>
     <ReplyIdentity identity={pilotIdentity} author={author} showBackendName={!mergedBackend&&(hasActivity||!!progress?.steps.length)} hideBackend={mergedBackend} authorMotion={moving?'working':'still'}
-     nameMotion={statusMotion} onSpecialist={onSpecialist} metadata={metadata} trailing={summarySwitch}/>
+     nameMotion={statusMotion} onSpecialist={onSpecialist} nameAccessory={routeMark} metadata={metadata} trailing={summarySwitch}/>
     {taskLabel&&taskLabel!==openingStageTitle&&<small className="pilot-specialist-task-label">{taskLabel}</small>}
    </>}>{reply}</SpecialistReplyFlow>
   {!report&&text&&(!available||updating&&!awaitingReport)&&<small className="pilot-specialist-connection" role="status">{label}</small>}

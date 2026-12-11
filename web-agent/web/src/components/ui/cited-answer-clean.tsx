@@ -56,6 +56,8 @@ export type CitedSource = {
   icon?: ReactNode;
   /** Optional rich content rendered cleanly inside the source preview card below the quote */
   extra?: ReactNode;
+  /** An optional adjacent 24px control. It sits outside the preview button. */
+  chipAccessory?: ReactNode;
 };
 
 export type CitedAnswerLabels = {
@@ -529,7 +531,8 @@ export function CitedAnswer({
     document.fonts?.ready.then(measure).catch(() => {});
     return () => ro.disconnect();
   }, [sources]);
-  const visible = allChips ? sources.length : Math.min(fit, sources.length);
+  const wrapChips = allChips || sources.some(source => source.chipAccessory);
+  const visible = wrapChips ? sources.length : Math.min(fit, sources.length);
   const hidden = sources.length - visible;
 
   const paragraphs: { seg: CitedSegment; index: number }[][] = [];
@@ -743,7 +746,7 @@ export function CitedAnswer({
             <div className="ui-cac__chips-row">
               <div
                 className="ui-cac__chips"
-                data-all={allChips ? "" : undefined}
+                data-all={wrapChips ? "" : undefined}
                 ref={chipsRef}
                 role="list"
                 aria-label={labels.sourcesAria}
@@ -779,6 +782,7 @@ export function CitedAnswer({
                         </span>
                         <span className="ui-cac__chip-num">{fmt.format(i + 1)}</span>
                       </button>
+                      {s.chipAccessory&&<span className="ui-cac__chip-accessory">{s.chipAccessory}</span>}
                     </span>
                   );
                 })}
@@ -804,10 +808,13 @@ export function CitedAnswer({
             </div>
             <div className="ui-cac__ruler" ref={measureRef} aria-hidden="true">
               {sources.map((s, i) => (
-                <span key={s.id} className="ui-cac__chip" data-chip="">
-                  <SourceGlyph source={s} />
-                  <span className="ui-cac__chip-name">{s.site}</span>
-                  <span className="ui-cac__chip-num">{i + 1}</span>
+                <span key={s.id} className="ui-cac__chip-item" data-chip="">
+                  <span className="ui-cac__chip">
+                    <SourceGlyph source={s} />
+                    <span className="ui-cac__chip-name">{s.site}</span>
+                    <span className="ui-cac__chip-num">{i + 1}</span>
+                  </span>
+                  {s.chipAccessory&&<span className="ui-cac__chip-accessory"/>}
                 </span>
               ))}
               <span className="ui-cac__more" data-more="">

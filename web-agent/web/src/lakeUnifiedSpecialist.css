@@ -239,6 +239,17 @@
   background: color-mix(in srgb, var(--foreground) 3.5%, transparent);
 }
 
+.lake-unified-specialist-head[data-route] {
+  display:flex;
+  min-width:0;
+  align-items:center;
+  gap:6px;
+  padding-inline-end:8px;
+}
+
+.lake-unified-specialist-head[data-route] .lake-unified-specialist-btn { width:auto; min-width:0; }
+.lake-unified-specialist-head[data-route] .lake-unified-specialist-name { flex:0 1 auto; overflow:hidden; text-overflow:ellipsis; }
+
 .lake-unified-row-avatar {
   display: inline-flex;
   align-items: center;
@@ -303,7 +314,8 @@
   transition: transform 220ms cubic-bezier(0.22, 1, 0.36, 1), opacity 140ms ease;
 }
 
-.lake-unified-specialist-btn[aria-expanded="true"] .lake-unified-row-chevron {
+.lake-unified-specialist-btn[aria-expanded="true"] .lake-unified-row-chevron,
+.lake-unified-specialist-head[data-route]:has(.lake-unified-specialist-btn[aria-expanded="true"]) .lake-unified-row-chevron {
   transform: rotate(90deg);
   opacity: 1;
 }

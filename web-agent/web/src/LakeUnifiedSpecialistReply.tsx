@@ -6,6 +6,7 @@ import {AssistantMarkdown} from './AssistantMarkdown';
 import {BlurCrossfade} from './components/ui/blur-crossfade';
 import {CitedAnswer,type CitedAnswerLabels} from './components/ui/cited-answer-clean';
 import {Glyph,ResourceIcon} from './Icons';
+import {groupRouteMark, GroupRoutingContext} from './GroupRoutingMark';
 import {InlineExecutionRecords} from './InlineExecutionRecords';
 import {LakeAgentTrail} from './LakeAgentTrail';
 import {LakeAIAnswer} from './LakeAIAnswer';
@@ -435,6 +436,7 @@ export function LakeUnifiedSpecialistReply({
  const [expandedWorkerId,setExpandedWorkerId]=useState<string|null>(null);
  const [showProcess,setShowProcess]=useState(false);
  const {footer:coordinationFooter}=useContext(ReplyProcessContext);
+ const groupRouting=useContext(GroupRoutingContext);
 
  const distinctTaskCount=new Set(rows.map(r=>r.worker.task.title.trim()).filter(Boolean)).size;
  const allowTaskFallback=distinctTaskCount>1;
@@ -608,6 +610,7 @@ export function LakeUnifiedSpecialistReply({
    quote:undefined,
    highlight:undefined,
    icon:<SuperRoleAvatar name={input.name} roleId={input.roleId} avatarId={input.avatarId} size={16} motion="still"/>,
+   chipAccessory:input.message&&groupRouteMark(groupRouting,{message:input.message}),
    extra,
   };
  })??[];
@@ -689,7 +692,25 @@ export function LakeUnifiedSpecialistReply({
            const hasDetails=item.totalSteps>0||item.activity.some(a=>a.kind!=='text'&&a.kind!=='task');
            const mappedSteps=mapStepNicknames(item.steps,resolver);
            const rt=runtimeLabel(item.execution);
+           const row=rows.find(row=>row.worker.id===item.workerId);
+           const saved=sourceById.get(item.workerId)?.message;
+           const routeMark=row ? groupRouteMark(groupRouting,{sourceId:row.sourceMessageId,author:row.author})
+            : saved && groupRouteMark(groupRouting,{message:saved});
+           const detail=<>
+            {rt&&<span className="lake-unified-runtime-tag">{rt}</span>}
+            <span className="lake-unified-specialist-status">
+             <ResourceNicknameText text={item.statusLabel} resolver={resolver}/>
+            </span>
+            <span className="lake-unified-specialist-meta">
+             <SpecialistRowMark status={item.status}/>
+             {item.status==='waiting'
+              ?<span className="lake-unified-badge" data-tone="warning">待确认</span>
+              :<span>{item.totalSteps>0?`${item.doneSteps}/${item.totalSteps}`:item.status==='done'?'已完成':'执行中'}</span>}
+             {hasDetails&&<Glyph name="next" size={11} className="lake-unified-row-chevron"/>}
+            </span>
+           </>;
            return <div key={item.id} className="lake-unified-specialist-row" data-worker-id={item.workerId} data-state={item.status}>
+            <div className="lake-unified-specialist-head" data-route={routeMark?'':undefined}>
             <button type="button" className="lake-unified-specialist-btn" aria-expanded={expanded}
              onClick={()=>{
               if(!expanded)onInspectProcess?.();
@@ -699,18 +720,11 @@ export function LakeUnifiedSpecialistReply({
               <SuperRoleAvatar roleId={item.roleId} name={item.name} motion={connected&&item.status!=='done'&&item.status!=='failed'?'working':'still'}/>
              </span>
              <strong className="lake-unified-specialist-name">{item.name}</strong>
-             {rt&&<span className="lake-unified-runtime-tag">{rt}</span>}
-             <span className="lake-unified-specialist-status">
-              <ResourceNicknameText text={item.statusLabel} resolver={resolver}/>
-             </span>
-             <span className="lake-unified-specialist-meta">
-              <SpecialistRowMark status={item.status}/>
-              {item.status==='waiting'
-               ?<span className="lake-unified-badge" data-tone="warning">待确认</span>
-               :<span>{item.totalSteps>0?`${item.doneSteps}/${item.totalSteps}`:item.status==='done'?'已完成':'执行中'}</span>}
-              {hasDetails&&<Glyph name="next" size={11} className="lake-unified-row-chevron"/>}
-             </span>
+             {!routeMark&&detail}
             </button>
+            {routeMark}
+            {routeMark&&detail}
+            </div>
             <UnifiedFold open={expanded&&hasDetails}>
              <div className="lake-unified-subtrail">
               <LakeAgentTrail progress={mappedSteps} activeId={item.activeStepId} activity={item.activity}

@@ -1,4 +1,4 @@
-import {useEffect,useId,useLayoutEffect,useRef,useState,type RefObject} from 'react';
+import {useEffect,useId,useLayoutEffect,useRef,useState} from 'react';
 import {createPortal} from 'react-dom';
 import {TabSelectionIndicator} from "./TabSelectionIndicator";
 import {useMenuMotion} from "./useMenuMotion";
@@ -8,12 +8,6 @@ import {buildLakeRunningTasks,LakeRunningNowEmbedded,LakeRunningNowTriggerConten
 import {PilotTaskDirectory,type PilotTaskDirectoryData} from './PilotTaskDirectory';
 
 export type ConversationDirectoryItem = {id:string;number:number;label:string;summary?:string};
-export type GroupRoutingControl = {
- panelId:string;
- open:boolean;
- trigger:RefObject<HTMLButtonElement|null>;
- onOpenChange:(open:boolean)=>void;
-};
 export function conversationDirectoryItems(messages:Message[],visibleIds:Set<string>,summaries:ReadonlyMap<string,string>=new Map()):ConversationDirectoryItem[] {
  return messages.filter(message=>message.role==='user').map((message,index)=>({
   id:message.id,number:index+1,label:message.text.replace(/\s+/g,' ').trim()||'图片或附件',
@@ -45,10 +39,10 @@ function directoryItemAtScrollPosition(container: HTMLElement, items: Conversati
  return activeDirectoryItem(positions, container.getBoundingClientRect().top + padding);
 }
 
-export function ConversationDirectory({sessionId,items,onJump,onLatest,onLoadOlder,loading=false,taskDirectory,runningNow,groupRouting}:{
+export function ConversationDirectory({sessionId,items,onJump,onLatest,onLoadOlder,loading=false,taskDirectory,runningNow}:{
  sessionId:string;items:ConversationDirectoryItem[];onJump:(id:string)=>void;onLatest:()=>void;
  onLoadOlder?:()=>void;loading?:boolean;taskDirectory?:PilotTaskDirectoryData;
- runningNow?:LakeRunningNowData;groupRouting?:GroupRoutingControl;
+ runningNow?:LakeRunningNowData;
 }) {
  const [open,setOpen]=useState(false),[selected,setSelected]=useState<string|null>(items[0]?.id??null);
  const [view,setView]=useState<'running'|'tasks'|'messages'>('running');
@@ -68,14 +62,11 @@ export function ConversationDirectory({sessionId,items,onJump,onLatest,onLoadOld
  const headerBottom=useRef(0),lastRootWidth=useRef(0),expandedRootWidth=useRef(0);
  const rows=useRef(new Map<string,HTMLButtonElement>()),id=useId();
  const itemIds=JSON.stringify(items.map(item=>item.id));
- const hasGroupRouting=Boolean(groupRouting);
- const routingOpen=groupRouting?.open??false;
- const visible=Boolean(hasGroupRouting||taskDirectory||hasRunning||items.length>=2||onLoadOlder);
- const directoryLabel=groupRouting?'群聊任务':'会话目录';
+ const visible=Boolean(taskDirectory||hasRunning||items.length>=2||onLoadOlder);
+ const directoryLabel='会话目录';
  function close(restoreFocus=false){setOpen(false);if(restoreFocus)trigger.current?.focus({preventScroll:true});}
  function toggle() {
   if (open) { close(); return; }
-  if (groupRouting?.open) groupRouting.onOpenChange(false);
   const initialView=hasRunning?'running':taskDirectory?'tasks':'messages';
   setView(initialView);
   const container = document.querySelector<HTMLElement>('.conversation');
@@ -99,8 +90,7 @@ export function ConversationDirectory({sessionId,items,onJump,onLatest,onLoadOld
     }
    }
    const bounds=container!.getBoundingClientRect();
-   const workspace=routingOpen?container!.closest('.workspace'):null;
-   const right=workspace?.getBoundingClientRect().right??bounds.right;
+   const right=bounds.right;
    const pinned=header?.dataset.islandInteractive==='true';
    const heading=pinned?undefined:header?.getBoundingClientRect();
    let rowBottom=heading?.bottom??0;
@@ -108,8 +98,7 @@ export function ConversationDirectory({sessionId,items,onJump,onLatest,onLoadOld
    const wasCompact=root.current?.hasAttribute('data-compact')??false;
    if(rootWidth>0&&!wasCompact)expandedRootWidth.current=rootWidth;
    const measureWidth=wasCompact&&expandedRootWidth.current>rootWidth?expandedRootWidth.current:rootWidth;
-   const fallbackOffset=hasGroupRouting?Math.max(76,measureWidth+12):76;
-   let left=Math.max(bounds.left+4,right-fallbackOffset),top=Math.max(bounds.top+12,(heading?.top??bounds.top)+9);
+   let left=Math.max(bounds.left+4,right-76),top=Math.max(bounds.top+12,(heading?.top??bounds.top)+9);
    if(pinned||heading&&container!.closest('.has-docked-conversation')){
     const style=getComputedStyle(container!);
     const actionsOffset=parseFloat(style.getPropertyValue('--conversation-header-actions-offset'))||76;
@@ -122,7 +111,7 @@ export function ConversationDirectory({sessionId,items,onJump,onLatest,onLoadOld
     left=Math.max(bounds.left+4,right-widthOffset);
     top=rowTop+Math.max(0,(rowHeight-(trigger.current?.offsetHeight??28))/2);
    }
-   const compact=!!heading&&left<heading.right+8&&left+(hasGroupRouting?Math.max(64,measureWidth):64)>heading.left;
+   const compact=!!heading&&left<heading.right+8&&left+64>heading.left;
    if(compact){left=bounds.left+2;top=Math.max(bounds.top+12,heading!.bottom+10);}
    if(open&&activeView==='messages')setSelected(directoryItemAtScrollPosition(container!,items,sessionId));
    if(root.current){
@@ -143,7 +132,7 @@ export function ConversationDirectory({sessionId,items,onJump,onLatest,onLoadOld
   window.addEventListener('resize',schedule);
   window.addEventListener('lake-workbench-layout',schedule);
   return()=>{cancelAnimationFrame(frame);observer.disconnect();headerObserver.disconnect();container.removeEventListener('scroll',schedule);window.removeEventListener('resize',schedule);window.removeEventListener('lake-workbench-layout',schedule);};
- },[sessionId,itemIds,open,activeView,visible,hasRunning,hasGroupRouting,routingOpen]);
+ },[sessionId,itemIds,open,activeView,visible,hasRunning]);
  useLayoutEffect(()=>{
   if(!open)return;
   function measure(){
@@ -226,17 +215,8 @@ export function ConversationDirectory({sessionId,items,onJump,onLatest,onLoadOld
    className={`conversation-directory-trigger${hasRunning?' is-running-now ui-rnc lake-running-now':''}`}
    aria-label={directoryLabel} title={hasRunning?'后台任务与会话目录':directoryLabel}
    aria-haspopup="dialog" aria-expanded={open} aria-controls={open?id:undefined} onClick={toggle}>
-   {hasRunning?<LakeRunningNowTriggerContent tasks={runningTasks}/>:<><Glyph name="listTasks" size={15}/><span>{groupRouting?'任务':'目录'}</span></>}
+   {hasRunning?<LakeRunningNowTriggerContent tasks={runningTasks}/>:<><Glyph name="listTasks" size={15}/><span>目录</span></>}
   </button>
-  {groupRouting&&<button ref={groupRouting.trigger} type="button" className="conversation-directory-trigger"
-   aria-label="群聊路由" title="群聊路由" aria-expanded={groupRouting.open} aria-controls={groupRouting.open?groupRouting.panelId:undefined}
-   onClick={()=>{close();groupRouting.onOpenChange(!groupRouting.open);}}
-   onKeyDown={event=>{
-    if(event.key!=='Escape'||!groupRouting.open)return;
-    event.preventDefault();event.stopPropagation();groupRouting.onOpenChange(false);
-   }}>
-   <Glyph name="lakeWorkflow" size={15}/><span>路由</span>
-  </button>}
   {content}
  </div>;
  return typeof document==='undefined'?navigation:createPortal(navigation,document.body);
