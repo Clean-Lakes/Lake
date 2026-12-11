@@ -132,9 +132,8 @@ test('specialist process becomes accessible with real live work and survives the
  const operation={id:'work',type:'operation' as const,status:'completed',at,data};
  live.ai={...live.ai!,session:worker.sessionId,rootTurnId:'sdk-root',cards:[]};
  const liveHtml=render(live);
- assert.match(liveHtml,/pilot-specialist-opening-stage/);
- assert.ok(liveHtml.replace(/<[^>]*>/g,'').includes('样例检查'));
- assert.match(liveHtml,/class="specialist-reply-cursor"/);
+ assert.match(liveHtml,/data-worker-id="worker"/);
+ assert.doesNotMatch(liveHtml,/样例检查|class="specialist-reply-cursor"/);
  assert.doesNotMatch(render(live),/data-specialist-process|执行过程/);
  live.ai.cards=[{...operation,data:{...data,root_turn_id:'previous-root'}}];
  assert.doesNotMatch(render(live),/data-specialist-process/,'another root cannot fill the entry');
@@ -150,8 +149,9 @@ test('specialist process becomes accessible with real live work and survives the
  live.ai.specialistSteps={source:'checklist',taskId:worker.task.taskId,rootTurnId:'sdk-root',
   steps:[{id:'lookup',title:'核对样例目录',status:'in_progress'}]};
  const stepHtml=render(live);
- assert.ok(stepHtml.replace(/<[^>]*>/g,'').match(/样例检查.*正在核对样例目录/s));
- assert.match(stepHtml,/data-specialist-process="task"/);
+ assert.match(stepHtml.replace(/<[^>]*>/g,''),/样例检查.*核对样例目录/s);
+ assert.match(stepHtml,/class="ui-atrc lake-agent-trail"/);
+ assert.doesNotMatch(stepHtml,/data-specialist-process="task"/);
  const delivered=render(live,report);
  assert.equal((delivered.match(/data-specialist-process="task"/g)??[]).length,1);
  assert.match(delivered,/查看检查专员的执行过程.*唯一最终结论/s);

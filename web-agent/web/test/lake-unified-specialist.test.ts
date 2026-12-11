@@ -310,7 +310,7 @@ test('LakeUnifiedSpecialistReply renders all 4 stages into a single slot cleanly
   assert.match(sourceChip ?? '', /aria-controls="[^"]+-preview"/);
   assert.doesNotMatch(stage4Html, /<style\b|class="lake-unified-card"|class="lake-concise-pending"|class="lake-unified-settled-bar"/);
 
-  // Single-specialist stays untouched via PilotSpecialistConversation (uses pilot-specialist-opening-stage, not lake-unified-card)
+  // The single specialist uses its own reply row before execution progress arrives.
   const singleHtml = renderToStaticMarkup(
     createElement(PilotSpecialistConversation, {
       rows: [makeRow('ops', '服务器运维排查专员', 'thinking')],
@@ -318,7 +318,7 @@ test('LakeUnifiedSpecialistReply renders all 4 stages into a single slot cleanly
       connected: true,
     }),
   );
-  assert.match(singleHtml, /pilot-specialist-opening-stage/);
+  assert.match(singleHtml, /pilot-specialist-reply/);
   assert.doesNotMatch(singleHtml, /lake-unified-card/);
 
   // CitedAnswer animate=true on SSR still renders complete text without inline <style>, keeping data-animate=""

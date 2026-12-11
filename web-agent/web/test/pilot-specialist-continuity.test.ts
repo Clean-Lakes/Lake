@@ -129,52 +129,49 @@ test('a preparing specialist shows its identity without an empty execution entry
  assert.equal(renderToStaticMarkup(createElement(SpecialistLiveReply,{worker:{...row.worker,activity:row.activity}})),'');
 });
 
-test('an active specialist has a real opening stage before the first tool even without a public text event',()=>{
+test('an active specialist shows its identity until the first checklist, tool or public progress',()=>{
  const row=advance([],workspace())[0]!,state=snapshot(row),root=state.ai!.rootTurnId;
  const title=row.worker.task.title;
- const initialHtml=html(row);
- assert.ok(initialHtml.replace(/<[^>]*>/g,'').includes(title),'the title is present before the first tool packet');
- assert.equal((initialHtml.match(/class="specialist-reply-cursor"/g)??[]).length,1,'opening stage keeps specialist cursor visible');
+ const render=(value:PilotSpecialistRow,packet?:SessionSnapshot)=>renderToStaticMarkup(createElement(PilotSpecialistReplyView,{
+  row:value,snapshot:packet,taskLabel:title,
+ }));
+ const initialHtml=render(row);
+ assert.match(initialHtml,/aria-label="服务器专员的回复"/);
+ assert.doesNotMatch(initialHtml,/读取服务器指标|pilot-specialist-task-label|lake-agent-trail|reply-process-status/);
  const calls=[{kind:'integration',id:'sample',text:'get_metrics',status:'completed',stepId:'lookup',at}];
  const data={source:'external_agent',external_agent:'claude-code',external_run_id:'run',
   taskId:row.worker.task.executionGoalId,root_turn_id:root};
  const run={id:'run',type:'operation',at,status:'running',data};
  state.ai!.cards=[run];
  for(const phase of ['thinking','tool'] as const){
-  const active={...row,activity:{...row.activity,phase,label:'正在执行工具…'}};
+  const active={...row,activity:{...row.activity,phase}};
   for(const snapshot of [undefined,state]){
-   const started=html(active,snapshot);
-   assert.ok(started.replace(/<[^>]*>/g,'').includes(title));
-   assert.equal((started.match(/class="specialist-reply-cursor"/g)??[]).length,1);
-   assert.doesNotMatch(started,/reply-process-status|正在执行工具|codex-group-label/);
+   const started=render(active,snapshot);
+   assert.match(started,/aria-label="服务器专员的回复"/);
+   assert.doesNotMatch(started,/读取服务器指标|pilot-specialist-task-label|lake-agent-trail|reply-process-status/);
   }
  }
  state.ai!.cards=[{...run,data:{...data,codex_activity:calls}}];
- const withCall=html(row,state);
- assert.match(withCall.replace(/<[^>]*>/g,''),/读取服务器指标.*已查询信息/s,'opening black stage stays above chronological tool row until prose arrives');
- assert.match(withCall,/pilot-specialist-opening-stage/);
- assert.equal((withCall.match(/class="specialist-reply-cursor"/g)??[]).length,1);
- assert.doesNotMatch(withCall,/get_metrics|specialist-live-step-meta/);
- // Checklist step row is shown while no operations or prose have started yet.
+ const withCall=render(row,state);
+ assert.match(withCall.replace(/<[^>]*>/g,''),/读取服务器指标.*已查询信息/s);
+ assert.match(withCall,/class="ui-atrc lake-agent-trail"/);
+ assert.doesNotMatch(withCall,/pilot-specialist-task-label|reply-process-status|get_metrics|specialist-live-step-meta/);
+ // A checklist can arrive before either an operation or a public message.
  state.ai!.cards=[run];
  state.ai!.specialistSteps={source:'checklist',taskId:row.worker.task.executionGoalId!,rootTurnId:root!,
   steps:[{id:'lookup',title:'查询过去一小时的服务器指标',status:'in_progress'}]};
- const process=html(row,state);
- assert.match(process.replace(/<[^>]*>/g,''),/读取服务器指标.*正在查询过去一小时的服务器指标/s);
- assert.match(process,/pilot-specialist-opening-stage/);
- assert.equal((process.match(/class="specialist-reply-cursor"/g)??[]).length,1);
- assert.match(process,/data-glyph="lakeWorkflow" data-active="true"/);
- assert.match(process,/class="status-text status-text--active[^"]*">正在查询过去一小时的服务器指标/);
- assert.doesNotMatch(process,/reply-process-status|正在执行工具|get_metrics/);
- assert.doesNotMatch(html(row,{...state,ai:{...state.ai!,status:'waiting_input'}}),/正在查询过去一小时的服务器指标/);
- assert.doesNotMatch(html(row,{...state,ai:{...state.ai!,rootTurnId:'foreign'}}),/正在查询过去一小时的服务器指标/);
+ const process=render(row,state);
+ assert.match(process.replace(/<[^>]*>/g,''),/读取服务器指标.*查询过去一小时的服务器指标/s);
+ assert.match(process,/class="ui-atrc lake-agent-trail"/);
+ assert.doesNotMatch(process,/pilot-specialist-task-label|reply-process-status|data-specialist-process|get_metrics/);
+ assert.doesNotMatch(html(row,{...state,ai:{...state.ai!,rootTurnId:'foreign'}}),/查询过去一小时的服务器指标/);
  state.ai!.cards=[{...run,data:{...data,codex_activity:[...calls,{kind:'text',id:'stage-text',text:'主机已找到，接下来核对指标。'}]}}];
  const spoken=html(row,state);
  assert.doesNotMatch(spoken,/pilot-specialist-opening-stage|data-specialist-process/);
  assert.match(spoken,/已查询信息.*主机已找到/s);
 });
 
-test('the first real operation replaces the opening title without a separate execution entry',()=>{
+test('the first real operation uses the trail without a separate execution entry',()=>{
  const initial=advance([],workspace())[0]!;
  const row={...initial,activity:{...initial.activity,phase:'tool' as const}};
  const state=snapshot(row),[publicCard]=state.ai!.cards;
@@ -185,18 +182,17 @@ test('the first real operation replaces the opening title without a separate exe
   codex_activity:[{kind:'integration',id:'call',text:'inspect_fixture',status:'running',at}],
  }};
  const render=()=>renderToStaticMarkup(createElement(ReplyExecutionSource.Provider,{
-  value:{projectId:row.projectId,connected:true},children:createElement(PilotSpecialistReplyView,{row,snapshot:state}),
+  value:{projectId:row.projectId,connected:true},children:createElement(PilotSpecialistReplyView,{row,snapshot:state,taskLabel:row.worker.task.title}),
  }));
  state.ai!.cards=[externalCall];
  const opening=render();
  assert.match(opening.replace(/<[^>]*>/g,''),/读取服务器指标.*正在核对结果/s);
- assert.match(opening,/pilot-specialist-opening-stage/);
- assert.equal((opening.match(/class="specialist-reply-cursor"/g)??[]).length,1);
- assert.doesNotMatch(opening,/inspect_fixture|specialist-waiting-entry|data-specialist-process|执行过程/);
+ assert.match(opening,/class="ui-atrc lake-agent-trail"/);
+ assert.doesNotMatch(opening,/pilot-specialist-task-label|inspect_fixture|specialist-waiting-entry|data-specialist-process|执行过程/);
  state.ai!.cards=[publicCard!];
  const speaking=render();
  assert.match(speaking.replace(/<[^>]*>/g,''),/这是真实公开进度/);
- assert.doesNotMatch(speaking,/specialist-waiting-entry|data-specialist-process|执行过程/);
+ assert.doesNotMatch(speaking,/读取服务器指标|pilot-specialist-task-label|specialist-waiting-entry|data-specialist-process|执行过程/);
 });
 
 test('both specialist surfaces keep one animal on the latest Codex prose through a tool call',()=>{
