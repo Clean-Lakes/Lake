@@ -1,8 +1,8 @@
-import {lazy, Suspense, useEffect, useLayoutEffect, useRef, useState} from 'react';
+import {lazy, Suspense, useEffect, useLayoutEffect, useRef, useState, type CSSProperties} from 'react';
 import type {AgentRun} from '../../shared/contracts';
 import {api} from './api';
 import type {CrewAgent, CrewStatus} from './components/ui/agent-crew-clean';
-import {groupRouteRuns, type GroupRoute, type GroupRouteBranch} from './groupRouting';
+import {groupRouteExecution, type GroupRoute, type GroupRouteBranch} from './groupRouting';
 import {resetInspectorWindow} from './inspectorWindow';
 import {SuperRoleAvatar} from './SuperRoleAvatar';
 import './groupRouting.css';
@@ -22,13 +22,13 @@ const runState: Record<AgentRun['status'], {status: CrewStatus; label: string}> 
 };
 
 type RunTarget = Pick<GroupRouteBranch, 'sessionId' | 'workerId' | 'taskId' | 'roleId' | 'rootTurnId'>;
-type BranchRuns = {key: string; runs: Map<string, AgentRun[]>};
-function useBranchRuns(route: GroupRoute, projectId: string) {
+type BranchExecutions = {key: string; byBranch: Map<string, ReturnType<typeof groupRouteExecution>>};
+function useBranchExecutions(route: GroupRoute, projectId: string) {
   const key = JSON.stringify([...route.branches].flatMap(([id, branch]) => {
     const {sessionId, workerId, taskId, roleId, rootTurnId} = branch;
     return taskId && rootTurnId ? [[id, {sessionId, workerId, taskId, roleId, rootTurnId}]] : [];
   }));
-  const [result, setResult] = useState<BranchRuns>();
+  const [result, setResult] = useState<BranchExecutions>();
   useEffect(() => {
     const targets = JSON.parse(key) as [string, RunTarget][];
     if (!targets.length) return;
@@ -36,16 +36,16 @@ function useBranchRuns(route: GroupRoute, projectId: string) {
     void Promise.all(targets.map(async ([id, target]) => {
       try {
         const snapshot = await api.snapshot(target.sessionId, controller.signal, target.taskId);
-        return [id, groupRouteRuns(target, snapshot, projectId)] as const;
+        return [id, groupRouteExecution(target, snapshot, projectId)] as const;
       } catch {
-        return [id, [] as AgentRun[]] as const;
+        return [id, undefined] as const;
       }
     })).then(entries => {
-      if (!controller.signal.aborted) setResult({key, runs: new Map(entries)});
+      if (!controller.signal.aborted) setResult({key, byBranch: new Map(entries)});
     });
     return () => controller.abort();
   }, [key, projectId]);
-  return result?.key === key ? result.runs : undefined;
+  return result?.key === key ? result.byBranch : undefined;
 }
 
 export function GroupRoutingPanel({id, projectId, route, onClose}: {
@@ -55,7 +55,7 @@ export function GroupRoutingPanel({id, projectId, route, onClose}: {
   onClose: () => void;
 }) {
   const panel = useRef<HTMLElement>(null);
-  const runs = useBranchRuns(route, projectId);
+  const executions = useBranchExecutions(route, projectId);
   useLayoutEffect(() => {
     resetInspectorWindow();
     panel.current?.focus({preventScroll: true});
@@ -63,18 +63,22 @@ export function GroupRoutingPanel({id, projectId, route, onClose}: {
 
   const graph: CrewAgent = {
     id: 'lake', name: 'Lake', status: 'idle', statusLabel: '已派单', activity: '群聊调度',
-    children: [...route.branches].map(([id, branch]) => ({
-      id, name: branch.name, status: branch.status, statusLabel: branch.label,
-      model: branch.execution?.model?.modelId,
-      logo: <SuperRoleAvatar roleId={branch.roleId} name={branch.name} avatarId={branch.avatarId} size={22} motion="still"/>,
-      children: runs?.get(id)?.map(run => ({
-        id: JSON.stringify([id, run.id]), name: run.name ?? run.task, status: runState[run.status].status,
-        statusLabel: runState[run.status].label,
-      })),
-    })),
+    children: [...route.branches].map(([id, branch]) => {
+      const execution = executions?.get(id);
+      const state = execution?.state ?? branch;
+      return {
+        id, name: branch.name, status: state.status, statusLabel: state.label,
+        logo: <SuperRoleAvatar roleId={branch.roleId} name={branch.name} avatarId={branch.avatarId} size={22} motion="still"/>,
+        children: execution?.runs.map(run => ({
+          id: JSON.stringify([id, run.id]), name: run.name ?? run.task, status: runState[run.status].status,
+          statusLabel: runState[run.status].label,
+        })),
+      };
+    }),
   };
 
   return <aside ref={panel} className="group-routing-panel" id={id} aria-label="本次派单路由" tabIndex={-1}
+    style={{'--group-routing-branch-count': route.branches.size} as CSSProperties}
     onKeyDown={event => {
       if (event.key !== 'Escape' || event.defaultPrevented || event.nativeEvent.isComposing) return;
       event.preventDefault();

@@ -5,7 +5,7 @@ import {renderToStaticMarkup} from 'react-dom/server';
 import type {AgentRun, Message, SessionSnapshot, SpecialistConversation, SuperWorkspace} from '../../shared/contracts';
 import {AITranscript} from '../src/AIPanel';
 import {AgentCrew} from '../src/components/ui/agent-crew-clean';
-import {groupRouteBranch, groupRouteRuns, groupRoutes} from '../src/groupRouting';
+import {groupRouteBranch, groupRouteExecution, groupRoutes} from '../src/groupRouting';
 import {groupRouteMark} from '../src/GroupRoutingMark';
 
 const session = {id: 'group', projectId: 'project', workspaceRole: 'group'} as SessionSnapshot['session'];
@@ -93,7 +93,7 @@ test('live worker status is bound to its current request when a task has multipl
     task: {taskId: actor.taskId, sessionId: actor.sessionId, projectId: 'project', state: 'running'},
   }]} as SuperWorkspace;
   const {routes} = groupRoutes({session, messages: [first, followup, saved]}, workspace);
-  assert.equal(groupRouteBranch(routes.get('old'), actor)?.status, 'done');
+  assert.equal(groupRouteBranch(routes.get('old'), actor)?.label, '已回复');
   assert.equal(groupRouteBranch(routes.get('new'), actor)?.status, 'active');
 });
 
@@ -105,12 +105,14 @@ test('only child agent runs from the exact task, worker and replying invocation 
   const run = {id: 'child', source: 'native_subagent', name: '采样', status: 'completed',
     taskId: 'execution-goal', sessionId: branch.sessionId, workerId: branch.workerId, rootTurnId: branch.rootTurnId} as AgentRun;
   const snapshot = {
-    session: {...session, id: branch.sessionId}, superagent: {roleId: branch.roleId, task: {taskId: branch.taskId, executionGoalId: run.taskId}},
-    ai: {agentRuns: [run, {...run, id: 'stale-root', rootTurnId: 'other-root'}, {...run, id: 'different-worker', workerId: 'other'},
+    session: {...session, id: branch.sessionId}, superagent: {roleId: branch.roleId, task: {taskId: branch.taskId, executionGoalId: run.taskId, state: 'paused'}},
+    ai: {rootTurnId: branch.rootTurnId, agentRuns: [run, {...run, id: 'stale-root', rootTurnId: 'other-root'}, {...run, id: 'different-worker', workerId: 'other'},
       {...run, id: 'different-task', taskId: 'other'}, {...run, id: 'unowned', source: undefined}]},
   } as SessionSnapshot;
-  assert.deepEqual(groupRouteRuns(branch, snapshot, 'project'), [run]);
-  assert.deepEqual(groupRouteRuns(branch, snapshot, 'other-project'), []);
+  assert.deepEqual(groupRouteExecution(branch, snapshot, 'project'), {runs: [run], state: {status: 'paused', label: '已暂停'}});
+  assert.equal(groupRouteExecution(branch, snapshot, 'other-project'), undefined);
+  assert.deepEqual(groupRouteExecution(branch, {...snapshot, ai: {...snapshot.ai!, rootTurnId: 'new-root'}}, 'project'),
+    {runs: [run], state: undefined});
 });
 
 test('only dispatched replies in the group transcript get a disclosure next to their author', () => {

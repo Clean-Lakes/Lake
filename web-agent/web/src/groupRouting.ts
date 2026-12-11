@@ -1,5 +1,4 @@
-import type {AgentRun, Message, SessionSnapshot, SpecialistReplyAuthor, SuperWorkspace} from '../../shared/contracts';
-import type {AgentBackendRef} from '../../shared/external-agents';
+import type {Message, SessionSnapshot, SpecialistReplyAuthor, SuperWorkspace} from '../../shared/contracts';
 import type {CrewStatus} from './components/ui/agent-crew-clean';
 
 type BranchIdentity = Pick<SpecialistReplyAuthor, 'workerId' | 'sessionId' | 'roleId' | 'taskId'>;
@@ -8,7 +7,6 @@ type BranchState = {status: CrewStatus; label: string};
 export type GroupRouteBranch = BranchIdentity & BranchState & {
   name: string;
   avatarId?: SpecialistReplyAuthor['avatarId'];
-  execution?: AgentBackendRef;
   conversationId?: string;
   rootTurnId?: string;
 };
@@ -16,7 +14,7 @@ export type GroupRoute = {sourceId: string; branches: Map<string, GroupRouteBran
 
 const branchKey = ({workerId, sessionId}: BranchIdentity) => JSON.stringify([workerId, sessionId]);
 const assigned: BranchState = {status: 'idle', label: '已派单'};
-const replied: BranchState = {status: 'done', label: '已回复'};
+const reported: BranchState = {status: 'idle', label: '已回复'};
 const paused: BranchState = {status: 'paused', label: '已暂停'};
 const failed: BranchState = {status: 'failed', label: '执行失败'};
 const stopped: BranchState = {status: 'paused', label: '已停止'};
@@ -30,7 +28,7 @@ const workerState: Record<SuperWorkspace['workers'][number]['task']['state'], Br
   completed: {status: 'done', label: '已完成'},
 };
 const memberState: Record<NonNullable<SessionSnapshot['chatGroupRounds']>[number]['members'][number]['state'], BranchState> = {
-  queued, running: working, replied, failed, cancelled: stopped,
+  queued, running: working, replied: {status: 'done', label: '已回复'}, failed, cancelled: stopped,
   timed_out: {status: 'failed', label: '回应超时'},
   interrupted: {status: 'paused', label: '回应中断'},
 };
@@ -75,7 +73,7 @@ export function groupRoutes(snapshot: Pick<SessionSnapshot, 'session' | 'message
     if (round.kind !== 'group' || round.sessionId !== session.id || round.projectId !== session.projectId || !round.sourceMessageId) continue;
     for (const member of round.members) {
       add(round.sourceMessageId, {...memberState[member.state], workerId: member.id, sessionId: member.sessionId,
-        roleId: member.roleId, name: member.roleName, avatarId: member.avatarId, execution: member.execution, conversationId: round.id});
+        roleId: member.roleId, name: member.roleName, avatarId: member.avatarId, conversationId: round.id});
     }
   }
 
@@ -94,7 +92,7 @@ export function groupRoutes(snapshot: Pick<SessionSnapshot, 'session' | 'message
     const identity = {workerId: worker.id, sessionId: worker.sessionId, roleId: worker.roleId, taskId: worker.task.taskId};
     if (routes.get(sourceId)?.branches.has(key) && !groupRouteBranch(routes.get(sourceId), identity)) continue;
     add(sourceId, {...(worker.assignmentState === 'queued' ? queued : workerState[worker.task.state]),
-      ...identity, name: worker.roleName, avatarId: worker.avatarId, execution: worker.execution?.backend});
+      ...identity, name: worker.roleName, avatarId: worker.avatarId});
   }
 
   for (const message of messages) {
@@ -108,22 +106,22 @@ export function groupRoutes(snapshot: Pick<SessionSnapshot, 'session' | 'message
     const branch = groupRouteBranch(routes.get(sourceId), author);
     if (!branch || (message.conversation && (message.conversation.kind !== 'reply' || branch.conversationId !== message.conversation.id))) continue;
     replySources.set(message.id, sourceId);
-    if (branch.status === 'idle') Object.assign(branch, replied);
-    branch.execution = author.execution ?? branch.execution;
+    if (branch.status === 'idle') Object.assign(branch, reported);
     branch.avatarId = author.avatarId ?? branch.avatarId;
     branch.rootTurnId = author.rootTurnId;
   }
   return {routes, replySources};
 }
 
-/** Match both the dispatched task and the replying invocation before showing child runs. */
-export function groupRouteRuns(branch: BranchIdentity & {rootTurnId?: string}, snapshot: SessionSnapshot, projectId: string): AgentRun[] {
+/** Match the dispatched task and replying invocation before showing its execution data. */
+export function groupRouteExecution(branch: BranchIdentity & {rootTurnId?: string}, snapshot: SessionSnapshot, projectId: string) {
   const task = snapshot.superagent?.task;
-  if (snapshot.session.id !== branch.sessionId || snapshot.session.projectId !== projectId ||
-      task?.taskId !== branch.taskId || snapshot.superagent?.roleId !== branch.roleId) return [];
   const root = branch.rootTurnId;
-  if (!root) return [];
-  return (snapshot.ai?.agentRuns ?? []).filter(run => ['native_subagent', 'acp_subagent'].includes(run.source ?? '') &&
+  if (snapshot.session.id !== branch.sessionId || snapshot.session.projectId !== projectId ||
+      !task || task.taskId !== branch.taskId || snapshot.superagent?.roleId !== branch.roleId || !root) return;
+  const runs = (snapshot.ai?.agentRuns ?? []).filter(run => ['native_subagent', 'acp_subagent'].includes(run.source ?? '') &&
     run.sessionId === branch.sessionId && run.workerId === branch.workerId && run.rootTurnId === root &&
-    run.taskId === (task?.executionGoalId ?? task?.taskId));
+    run.taskId === (task.executionGoalId ?? task.taskId));
+  const state = snapshot.ai?.rootTurnId === root ? workerState[task.state] : undefined;
+  return {runs, state};
 }
