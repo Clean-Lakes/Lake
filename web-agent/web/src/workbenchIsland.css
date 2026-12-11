@@ -229,10 +229,13 @@ html.lake-windows-chrome .app-shell.has-workbench-island .terminal-session .xter
 }
 .lake-workbench-island.island-conversation[data-island-interactive="true"][data-island-phase="compact"]:not([data-island-collapsing="true"]) {
   transition:
-    left 280ms cubic-bezier(.22,1,.36,1),
-    width 280ms cubic-bezier(.22,1,.36,1),
+    left var(--island-compact-resize-duration,280ms) cubic-bezier(.22,1,.36,1),
+    width var(--island-compact-resize-duration,280ms) cubic-bezier(.22,1,.36,1),
     box-shadow 320ms ease,
     transform 240ms var(--island-spring) !important;
+}
+.island-conversation:has(> .workspace-header[data-chat-group]) {
+  --island-compact-resize-duration:0ms;
 }
 @supports not (transition-timing-function: linear(0,1)) {
   .lake-workbench-island.island-conversation[data-island-interactive="true"] {
@@ -370,6 +373,9 @@ html.lake-windows-chrome .app-shell.has-workbench-island .terminal-session .xter
   overflow:hidden;
   min-width:0;
 }
+.workspace-header[data-chat-group] {
+  --island-status-entry-animation:none;
+}
 .lake-island-compact-text {
   display:inline-block;
   max-width:196px;
@@ -379,7 +385,7 @@ html.lake-windows-chrome .app-shell.has-workbench-island .terminal-session .xter
   font-size:var(--font-size-toolbar);
   font-weight:var(--font-weight-medium);
   color:var(--text-secondary);
-  animation:lake-island-text-roll 220ms cubic-bezier(.2,.85,.25,1) both;
+  animation:var(--island-status-entry-animation,lake-island-text-roll 220ms cubic-bezier(.2,.85,.25,1) both);
 }
 .lake-workbench-island[data-compact-pilot-roster] .lake-island-compact-text,
 .lake-workbench-island[data-compact-pilot-status] .lake-island-compact-text {
@@ -399,7 +405,8 @@ html.lake-windows-chrome .app-shell.has-workbench-island .terminal-session .xter
   -webkit-background-clip:text;
   background-clip:text;
   color:transparent;
-  animation:lake-island-text-roll 220ms cubic-bezier(.2,.85,.25,1) both, lake-island-text-shimmer var(--live-light-period, 2.8s) linear infinite;
+  animation:var(--island-status-entry-animation,lake-island-text-roll 220ms cubic-bezier(.2,.85,.25,1) both),
+    lake-island-text-shimmer var(--live-light-period, 2.8s) linear infinite;
 }
 .lake-island-compact-live[data-stage="waiting"] .lake-island-compact-text {
   color:var(--warning);

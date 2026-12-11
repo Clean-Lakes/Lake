@@ -3,7 +3,6 @@ import {useLayoutEffect, type RefObject} from 'react';
 const pauseMs = 450;
 const sweepMs = 1670;
 const highlightRadius = 42;
-const cursorSelector = '.specialist-reply-cursor';
 const proseSelector = 'p,li,h1,h2,h3,h4,h5,h6';
 const staticTextSelector = 'a,button,code,.object-reference';
 
@@ -53,7 +52,7 @@ function sweepImage(lines: Line[], progress: number, rtl: boolean) {
   return gradients.join(',');
 }
 
-/** Sweep the latest visible paragraph once, then sway its cursor while waiting. */
+/** Sweep the latest painted paragraph once while waiting for more prose. */
 export function useReplyWaitingMotion(body: RefObject<HTMLElement | null>, source: string, active: boolean) {
   useLayoutEffect(() => {
     const root = body.current;
@@ -65,15 +64,17 @@ export function useReplyWaitingMotion(body: RefObject<HTMLElement | null>, sourc
     const forced = win.matchMedia('(forced-colors: active)');
     let timer = 0, frame = 0;
     let paragraph: HTMLElement | undefined;
-    let cursor: HTMLElement | undefined;
     let swept = false;
     let lines: Line[] | undefined;
     const resize = new ResizeObserver(() => { lines = undefined; });
 
     const target = () => {
-      const tail = root.querySelector<HTMLElement>(cursorSelector);
-      const block = tail?.closest<HTMLElement>(proseSelector);
-      return {tail, block: block && root.contains(block) ? block : root};
+      const blocks = root.querySelectorAll<HTMLElement>(proseSelector);
+      for (let index = blocks.length - 1; index >= 0; index--) {
+        const block = blocks[index]!;
+        if (block.textContent?.trim()) return block;
+      }
+      return root;
     };
     const clearSweep = () => {
       resize.disconnect();
@@ -85,17 +86,9 @@ export function useReplyWaitingMotion(body: RefObject<HTMLElement | null>, sourc
       win.clearTimeout(timer);
       win.cancelAnimationFrame(frame);
       clearSweep();
-      cursor?.removeAttribute('data-reply-waiting-sway');
-      cursor = undefined;
-    };
-    const startSway = (tail: HTMLElement | null) => {
-      if (!tail) return;
-      cursor = tail;
-      cursor.setAttribute('data-reply-waiting-sway', '');
     };
     const start = () => {
-      const {tail, block} = target();
-      if (!tail) return;
+      const block = target();
       paragraph = block;
       const rtl = win.getComputedStyle(block).direction === 'rtl';
       lines = undefined;
@@ -106,7 +99,6 @@ export function useReplyWaitingMotion(body: RefObject<HTMLElement | null>, sourc
         if (progress >= 1 || !lines.length) {
           clearSweep();
           swept = true;
-          startSway(tail);
           return;
         }
         const image = sweepImage(lines, progress, rtl);
@@ -119,20 +111,18 @@ export function useReplyWaitingMotion(body: RefObject<HTMLElement | null>, sourc
     };
     const schedule = () => {
       stop();
-      if (doc.hidden || reduced.matches || forced.matches) return;
-      if (swept) startSway(target().tail);
-      else timer = win.setTimeout(start, pauseMs);
+      if (swept || doc.hidden || reduced.matches || forced.matches) return;
+      timer = win.setTimeout(start, pauseMs);
     };
     let previous = target();
-    let displayed = previous.block.textContent;
+    let displayed = previous.textContent;
     const observer = new MutationObserver(() => {
       const next = target();
-      const text = next.block.textContent;
-      if (previous.block === next.block && displayed === text && previous.tail === next.tail) return;
-      const changed = displayed !== text;
+      const text = next.textContent;
+      if (previous === next && displayed === text) return;
       previous = next;
       displayed = text;
-      if (changed) swept = false;
+      swept = false;
       schedule();
     });
     // The Markdown reveal can paint more text after the last transport packet.

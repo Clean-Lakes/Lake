@@ -10,7 +10,7 @@ import {pilotIdentity} from './superAgentPresentation';
 import {ReplyIdentity} from './ReplyIdentity';
 import {AssistantMarkdown} from './AssistantMarkdown';
 import {DeferredDisclosure} from './DisclosureSummary';
-import {specialistReportMarkdown} from './assistantProse';
+import {specialistInterimText,specialistReportMarkdown} from './assistantProse';
 import {ReplyProcessStatus} from './ReplyProcessStatus';
 import {usePageVisible} from './usePageVisible';
 import {conversationPlanEntry} from './planConversation';
@@ -22,13 +22,10 @@ import {quietCoordination} from './coordinationActivity';
 import {executionCard,nativeControlCard} from './workerExecutionModel';
 import {LakeAIAnswer} from './LakeAIAnswer';
 import {turnStatus} from './turnStatus';
-import {useSpecialistAppearance} from './SuperRoleAvatar';
 import {PilotReplyContent,type PilotReplyContentState} from './PilotReplyContent';
 import {buildSpecialistDualSummary,type SpecialistSummaryView} from './specialistReportSummary';
 import {SpecialistSummarySwitch} from './SpecialistSummarySwitch';
-import {specialistInterimText} from './SpecialistReplyCursor';
 import {isPreparationLabel,pilotWorkerFailure} from './superPilotActivity';
-import type {LakeAvatarName} from './lakeAvatarCatalog';
 import type {SubscribePilotWorkerEvents} from './PilotWorkspace';
 
 export async function loadPilotSpecialistSnapshot(row:PilotSpecialistRow,signal?:AbortSignal){
@@ -137,9 +134,9 @@ function PilotSpecialistReply({row,connected,subscribeWorkerEvents,...props}:Spe
   available={connected&&!state?.failed} visible={visible}/>;
 }
 
-function PilotReplyProse({text,active,settled,cursorAvatar,paceBursts,pendingConclusion}:{text:string;active:boolean;settled?:boolean;cursorAvatar?:LakeAvatarName;paceBursts?:boolean;pendingConclusion?:boolean}){
+function PilotReplyProse({text,active,settled,paceBursts,pendingConclusion}:{text:string;active:boolean;settled?:boolean;paceBursts?:boolean;pendingConclusion?:boolean}){
  return <div className="ai-card ai-message">
-  <AssistantMarkdown reveal={settled?false:active} animateInitial={false} finishPending={!!settled} cursorAvatar={settled?undefined:cursorAvatar} paceBursts={paceBursts}>{text}</AssistantMarkdown>
+  <AssistantMarkdown reveal={settled?false:active} animateInitial={false} finishPending={!!settled} waitingSweep={active&&!settled} paceBursts={paceBursts}>{text}</AssistantMarkdown>
   {pendingConclusion&&<p className="lake-concise-pending" role="status">正在整理详细指标并汇总结论…</p>}
  </div>;
 }
@@ -253,7 +250,6 @@ export function PilotSpecialistReplyView({
   preference.addEventListener('change',changed);
   return ()=>preference.removeEventListener('change',changed);
  },[canAnimate,entering]);
- const appearance=useSpecialistAppearance(row.author);
  const previous=useRef<PilotReplyPresentation&{observed:boolean;prose?:PublicProse;timeline?:PublicTimeline}>(undefined),binding=pilotSpecialistBinding(row);
  const entry=pilotSpecialistPresentation(row,snapshot,previous.current);
  const awaitingReport=awaitingPilotReport(row,snapshot);
@@ -423,7 +419,7 @@ export function PilotSpecialistReplyView({
     const isNewStage=!initialProseIdsRef.current!.ids.has(item.id);
     return <LiveProseStageRow key={item.id} enter={isNewStage}><AssistantMarkdown className={hasTrailCard?'specialist-latest-progress':undefined}
      reveal={proseMotion&&current} animateInitial={false} finishPending={false} paceBursts
-     cursorAvatar={proseMotion&&current?appearance.icon:undefined}>{item.text}</AssistantMarkdown></LiveProseStageRow>;
+     waitingSweep={proseMotion&&current}>{item.text}</AssistantMarkdown></LiveProseStageRow>;
    })}
    {earlierProgress.length>0&&<DeferredDisclosure key={JSON.stringify([binding,root])} className="specialist-progress-history"
     summary={<>进展记录 <span>· {earlierProgress.length} 条</span></>}>
@@ -437,7 +433,7 @@ export function PilotSpecialistReplyView({
   </div>;
  }
  else if(displayedText)body=<PilotReplyProse text={displayedText} active={proseMotion} settled={!!report}
-  paceBursts={!!latestSegment} cursorAvatar={proseMotion?appearance.icon:undefined}
+  paceBursts={!!latestSegment}
   pendingConclusion={!report&&!!dualSummary&&summaryView==='concise'&&!dualSummary.hasConclusion&&proseMotion}/>;
  else if(bodyStatus)body=<ReplyProcessStatus>{bodyStatus}</ReplyProcessStatus>;
  const summarySwitch=dualSummary

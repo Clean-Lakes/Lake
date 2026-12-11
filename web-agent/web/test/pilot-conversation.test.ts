@@ -17,6 +17,29 @@ const round:SpecialistConversation={id:'round',projectId:'project',sessionId:'pi
  {id:'c',roleId:'c',roleName:'发布专员',sessionId:'speaker-c',channelSessionId:'channel-c',state:'queued'}]};
 const workspace:SuperWorkspace={active:true,project:{projectId:'project',routerSessionId:'pilot',version:1},workers:[],conversations:[round]};
 
+test('the group transcript initially mounts recent turns and keeps an earlier live turn accessible',()=>{
+ const turns:BrowserGroupTurn[]=Array.from({length:12},(_,index)=>({
+  id:`request-${index}`,text:`提问 ${index}`,createdAt:new Date(Date.UTC(2026,10,13,0,0,index)).toISOString(),
+  state:'answered',replies:[{author:'Lake',text:`回复 ${index}`}],
+ }));
+ const snapshot=browserGroupSnapshot('group','群组',turns,'completed');
+ const render=(view:SessionSnapshot,windowGroupHistory:boolean)=>renderToStaticMarkup(
+  createElement(AITranscript,{snapshot:view,windowGroupHistory,assistantIdentity:{name:'Lake',pilot:true}}),
+ );
+ const windowed=render(snapshot,true);
+ assert.equal((windowed.match(/class="ai-turn"/g)??[]).length,4);
+ assert.match(windowed,/查看更早消息/);
+ assert.doesNotMatch(windowed,/id="conversation-turn-group-request-7"/);
+ assert.match(windowed,/id="conversation-turn-group-request-8"/);
+ assert.equal((render(snapshot,false).match(/class="ai-turn"/g)??[]).length,12);
+
+ const active=render({...snapshot,chatGroupRounds:[{
+  ...round,projectId:'group',sessionId:'group',sourceMessageId:'request-1',
+ }]},true);
+ assert.equal((active.match(/class="ai-turn"/g)??[]).length,11);
+ assert.match(active,/id="conversation-turn-group-request-1"/);
+});
+
 test('the guest snapshot shows a single specialist inline with scoped text and stable reply ownership',()=>{
  const invited:BrowserGroupTurn={
   id:'invited',text:'请运维专员回复',createdAt:round.createdAt,state:'answered',

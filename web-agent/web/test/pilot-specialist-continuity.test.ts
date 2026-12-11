@@ -195,7 +195,7 @@ test('the first real operation uses the trail without a separate execution entry
  assert.doesNotMatch(speaking,/读取服务器指标|pilot-specialist-task-label|specialist-waiting-entry|data-specialist-process|执行过程/);
 });
 
-test('both specialist surfaces keep one animal on the latest Codex prose through a tool call',()=>{
+test('both specialist surfaces keep Codex prose and tool progress without an inline avatar',()=>{
  const row=advance([],workspace())[0]!,state=snapshot(row),turnId=state.ai!.rootTurnId;
  state.ai!.cards.push({id:'run',type:'operation',at,status:'running',data:{
   source:'external_agent',external_agent:'codex',external_run_id:'run',taskId:row.worker.task.executionGoalId,root_turn_id:turnId,
@@ -207,8 +207,8 @@ test('both specialist surfaces keep one animal on the latest Codex prose through
   for(const html of [pilot,channel]){
    assert.doesNotMatch(html,/>date<\/code>/);
    assert.match(html,/aria-expanded="false"/);
-   assert.equal((html.match(/class="specialist-reply-cursor"/g)??[]).length,connected?1:0);
-   if(connected)assert.match(html,/class="specialist-reply-cursor-tail">录<span/);
+   assert.doesNotMatch(html,/class="specialist-reply-cursor/);
+   assert.match(html,/<p>接着核对记录<\/p>/);
   }
   assert.match(pilot.replace(/<[^>]*>/g,''),connected?/正在运行 date.*接着核对记录.*进展记录 · 1 条/s:/运行了命令.*接着核对记录.*进展记录 · 1 条/s);
   assert.doesNotMatch(pilot,/第一阶段/);
@@ -451,24 +451,24 @@ test('published stage prose keeps working motion and trims only its terminal ful
   cards:ai.cards.map(card=>({...card,status:'completed',content:'先核对版本 1.4。正在查看样例记录。'}))}});
  assert.match(rendered,/data-motion="working"/);
  assert.match(rendered.replace(/<[^>]*>/g,''),/先核对版本 1\.4。正在查看样例记录(?!。)/);
- assert.match(rendered,/class="specialist-reply-cursor-tail">录<span class="specialist-reply-cursor" data-cursor-avatar="[a-z-]+" aria-hidden="true"/);
+ assert.doesNotMatch(rendered,/class="specialist-reply-cursor/);
 
  const paused=renderToStaticMarkup(createElement(PilotSpecialistReplyView,{row,snapshot:live,available:false}));
  assert.doesNotMatch(paused,/class="specialist-reply-cursor"/);
 });
 
-test('Pilot uses the speaking specialist’s avatar for the cursor and removes it on delivery',()=>{
- for(const [avatar,feature] of [['rabbit','ear'],['kingfisher','plume'],['owl','eyes'],['beaver','artwork']] as const){
+test('Pilot keeps the speaker avatar in the identity row during streaming and after delivery',()=>{
+ for(const avatar of ['rabbit','kingfisher','owl','beaver'] as const){
   const initial=advance([],workspace())[0]!;
   const row={...initial,author:{...initial.author,avatarId:avatar}};
   const live=snapshot(row);
   const rendered=html(row,live);
   assert.match(rendered,new RegExp(`class="super-role-avatar" data-role="${avatar}"`));
-  assert.match(rendered,new RegExp(`class="specialist-reply-cursor" data-cursor-avatar="${avatar}" aria-hidden="true"`));
-  assert.match(rendered,new RegExp(`class="specialist-cursor-${feature}"`));
-  if(avatar==='beaver')assert.match(rendered,/class="specialist-cursor-artwork" data-family="otter" data-part="tail"/);
+  assert.equal((rendered.match(/class="response-avatar"/g)??[]).length,1);
+  assert.doesNotMatch(rendered,/class="specialist-reply-cursor/);
   const delivered=html({...row,finalReport:{...report(row),text:'核对已完成。'}},live);
   assert.doesNotMatch(delivered,/class="specialist-reply-cursor"/);
+  assert.match(delivered,new RegExp(`class="super-role-avatar" data-role="${avatar}"`));
   assert.match(delivered,/核对已完成。/);
  }
 });

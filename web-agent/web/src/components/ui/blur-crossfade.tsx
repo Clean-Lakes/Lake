@@ -51,7 +51,7 @@ export function BlurCrossfade({
   const lastId = useRef(id);
   // Children and size of what is on screen, kept for the moment it has to leave
   const lastNode = useRef<ReactNode>(children);
-  const size = useRef({ w: 0, h: 0 });
+  const size = useRef<{ w: number; h: number } | null>(null);
   const busy = useRef(false);
   const timer = useRef(0);
   const counter = useRef(0);
@@ -80,8 +80,10 @@ export function BlurCrossfade({
 
     // Mid-swap the box is already animating – start from where it is right now
     const r = root.getBoundingClientRect();
-    const from = busy.current || size.current.h <= 0 ? { w: r.width, h: r.height } : size.current;
-    setExit({ id: lastId.current, node: leaving, n: ++counter.current, w: size.current.w, h: size.current.h });
+    // A measured empty layer is a real zero-height starting point.
+    const previous = size.current;
+    const from = busy.current || !previous ? { w: r.width, h: r.height } : previous;
+    setExit({ id: lastId.current, node: leaving, n: ++counter.current, w: previous?.w ?? 0, h: previous?.h ?? 0 });
     size.current = to;
     busy.current = true;
     root.setAttribute("data-busy", "");

@@ -1,11 +1,10 @@
-import type {AICard, Message, SpecialistReplyAuthor} from '../../shared/contracts';
+import type {AICard, Message, SpecialistReplyAuthor, SuperTask} from '../../shared/contracts';
 import type {CodexActivityItem} from '../../shared/codex-activity';
 import type {SpecialistSteps} from '../../shared/specialist-steps';
-import {specialistReportMarkdown} from './assistantProse';
+import {specialistInterimText,specialistReportMarkdown} from './assistantProse';
 import type {CitedSegment, CitedSource} from './components/ui/cited-answer-clean';
 import {planMarkdown} from './PlanMode';
 import {buildSpecialistDualSummary} from './specialistReportSummary';
-import {specialistInterimText} from './SpecialistReplyCursor';
 
 export type UnifiedSpecialistSourceInput = {
   id: string;
@@ -31,7 +30,7 @@ export type UnifiedLiveSpecialistInput = {
   avatarId?: string;
   execution?: SpecialistReplyAuthor['execution'];
   taskTitle: string;
-  status: 'thinking' | 'running' | 'waiting' | 'done' | 'failed';
+  status: 'thinking' | 'running' | 'waiting' | 'done' | 'reported' | 'incomplete' | 'failed';
   statusLabel: string;
   doneSteps: number;
   totalSteps: number;
@@ -41,19 +40,39 @@ export type UnifiedLiveSpecialistInput = {
   nativeCalls: readonly AICard[];
   concluding?: boolean;
   findingText?: string;
-  findingSeverity?: 'normal' | 'warning' | 'critical';
   elapsedMs?: number;
   updatedAt?: string;
   settled: boolean;
 };
 
 export type UnifiedLifecycleStage = 'thinking' | 'executing' | 'synthesizing' | 'settled';
+export type JointSummaryProgress = 'awaiting' | 'summarizing';
+
+const pausedReportNotice = /^这次检查还没完成[，,]?\s*已暂停[。.]?$/u;
+
+/** Report delivery and completion of the assigned work are independent. */
+export function unifiedSpecialistOutcome(
+  task: Pick<SuperTask,'state'|'reportedOutcome'> | undefined,
+  report: Pick<Message,'text'> | undefined,
+  failure?: string,
+): Pick<UnifiedLiveSpecialistInput,'status'|'statusLabel'> | undefined {
+  if (failure || task?.state === 'failed') return {status:'failed', statusLabel:failure || '执行未完成'};
+  if (task?.state === 'cancelled') return {status:'incomplete', statusLabel:'已停止'};
+  const lead = report?.text.trim().split(/\r?\n\s*\r?\n/, 1)[0];
+  if (task?.state === 'paused' || (lead && pausedReportNotice.test(lead))) {
+    return {status:'incomplete', statusLabel:'已暂停'};
+  }
+  if (task?.state === 'blocked') return {status:'incomplete', statusLabel:'暂无法继续'};
+  if (task?.reportedOutcome === 'partial') return {status:'incomplete', statusLabel:'部分完成'};
+  if (task?.state === 'completed') return {status:'done', statusLabel:'已完成'};
+  if (report) return {status:'reported', statusLabel:'报告已收到'};
+}
 
 export type UnifiedLiveFinding = {
   id: string;
   workerId: string;
   name: string;
-  severity: 'normal' | 'warning' | 'critical';
+  tone: 'progress' | 'success' | 'warning' | 'critical' | 'neutral';
   badge: string;
   text: string;
 };
@@ -143,7 +162,7 @@ function formatConciseTakeaway(concise: string, stripConclusionPrefix = false): 
     .map((b) => b.trim())
     .filter(Boolean);
   if (!blocks.length) return {paused: false, text: ''};
-  const paused = /^这次检查还没完成[，,]?\s*已暂停[。.]?$/u.test(blocks[0]!) && blocks.length > 1;
+  const paused = pausedReportNotice.test(blocks[0]!) && blocks.length > 1;
   const rest = paused ? blocks.slice(1) : blocks;
   const nonTable = stripConclusionPrefix ? rest.filter((b) => !b.startsWith('|')) : rest;
   const selected = nonTable.length ? nonTable : rest;
@@ -159,7 +178,7 @@ function stripPausedLead(markdown: string): string {
     .split(/\n{2,}/)
     .map((b) => b.trim())
     .filter(Boolean);
-  if (blocks.length >= 2 && /^这次检查还没完成[，,]?\s*已暂停[。.]?$/u.test(blocks[0]!)) {
+  if (blocks.length >= 2 && pausedReportNotice.test(blocks[0]!)) {
     return blocks.slice(1).join('\n\n').trim();
   }
   return markdown.trim();
@@ -338,76 +357,40 @@ export function buildUnifiedCitedReport(
 
 /** Extracts a single factual live finding from an active specialist row without inventing facts. */
 export function deriveLiveSpecialistFinding(input: UnifiedLiveSpecialistInput): UnifiedLiveFinding | undefined {
+  const identity = {id: input.workerId, workerId: input.workerId, name: input.name};
   if (input.status === 'waiting') {
-    return {
-      id: input.workerId,
-      workerId: input.workerId,
-      name: input.name,
-      severity: 'warning',
-      badge: '待确认',
-      text: input.statusLabel || '等待确认后继续执行',
-    };
+    return {...identity, tone: 'warning', badge: '待确认', text: input.statusLabel || '等待确认后继续执行'};
   }
   if (input.status === 'failed') {
-    return {
-      id: input.workerId,
-      workerId: input.workerId,
-      name: input.name,
-      severity: 'critical',
-      badge: '未完成',
-      text: input.statusLabel || '执行未完成',
-    };
+    return {...identity, tone: 'critical', badge: '执行失败', text: input.statusLabel || '执行未完成'};
   }
 
-  const rawText = input.findingText?.trim();
-  if (rawText) {
-    const clean = cleanPlainMarkdown(specialistInterimText(rawText));
-    const lead = trimLeadSentences(clean, 1, 120);
-    if (lead) {
-      const warnRe = /警告|告警|异常|瓶颈|阻塞|锁等待|超时|不足|failed|error/i;
-      const severity: UnifiedLiveFinding['severity'] = input.findingSeverity
-        ?? (warnRe.test(lead) ? 'warning' : 'normal');
-      const badge = severity === 'critical' ? '定位' : severity === 'warning' ? '提示' : input.settled ? '已完成' : '进展';
-      return {
-        id: input.workerId,
-        workerId: input.workerId,
-        name: input.name,
-        severity,
-        badge,
-        text: lead,
-      };
-    }
+  if (input.status === 'done') {
+    return {...identity, tone: 'success', badge: '已完成', text: input.taskTitle};
   }
-
-  const lastDoneOp = [...input.activity].reverse().find((item) => item.kind !== 'text' && item.kind !== 'task' && item.status === 'completed');
-  if (input.settled && !lastDoneOp) {
-    return {
-      id: input.workerId,
-      workerId: input.workerId,
-      name: input.name,
-      severity: 'normal',
-      badge: '已完成',
-      text: input.taskTitle || '已完成核查',
-    };
+  if (input.status === 'reported' || input.status === 'incomplete') {
+    return {...identity, tone: 'neutral', badge: input.statusLabel, text: input.taskTitle};
   }
-
-  return undefined;
+  const text=input.findingText?trimLeadSentences(cleanPlainMarkdown(specialistInterimText(input.findingText)),1,120):'';
+  if (text) return {...identity, tone: 'progress', badge: '进展', text};
 }
 
 /** Determines the shared 4-stage lifecycle phase for a unified multi-specialist turn. */
 export function computeUnifiedLifecycleStage(
   items: readonly UnifiedLiveSpecialistInput[],
-  options?: {hasJointConclusion?: boolean; jointSummarizing?: boolean},
+  options?: {hasJointConclusion?: boolean; jointSummaryProgress?: JointSummaryProgress},
 ): UnifiedLifecycleStage {
+  if (options?.hasJointConclusion) return 'settled';
   if (!items.length) return 'thinking';
+  if (options?.jointSummaryProgress === 'summarizing') return 'synthesizing';
   const allSettled = items.every((item) => item.settled || item.status === 'failed');
-  if (allSettled && !options?.jointSummarizing) {
-    return 'settled';
+  if (allSettled) {
+    return options?.jointSummaryProgress === 'awaiting' ? 'synthesizing' : 'settled';
   }
   const allReadyToSynthesize = items.every(
-    (item) => item.settled || item.concluding || (item.status === 'done'),
+    (item) => item.settled || item.concluding || item.status === 'done' || item.status === 'failed',
   );
-  if (options?.jointSummarizing || allReadyToSynthesize) {
+  if (allReadyToSynthesize) {
     return 'synthesizing';
   }
   const hasAnyExecutionSignal = items.some(

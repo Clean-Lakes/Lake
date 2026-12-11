@@ -1,7 +1,22 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {acceptSnapshot,applyConversationMode,applySessionModel,reuseUnchanged} from '../src/snapshotUpdates';
-import type {SessionSnapshot} from '../../shared/contracts';
+import {acceptSnapshot,applyConversationMode,applyMessageReceipt,applySessionModel,reuseUnchanged} from '../src/snapshotUpdates';
+import type {Message,SessionSnapshot} from '../../shared/contracts';
+
+test('a saved user message is visible before its full snapshot and survives an older refresh',()=>{
+ const message:Message={id:'sent',role:'user',sessionId:'group',text:'继续核查',createdAt:'2026-12-08T06:00:00Z'};
+ const receipt={message,cursor:11};
+ const before={session:{id:'group'},cursor:10,serverSnapshotCursor:10,messages:[],ai:{cards:[]}} as unknown as SessionSnapshot;
+ const next=applyMessageReceipt(before,receipt)!;
+ assert.deepEqual(next.messages,[message]);
+ assert.equal(next.cursor,11);
+ assert.equal(next.ai,before.ai);
+ assert.equal(acceptSnapshot(next,structuredClone(before)),next);
+ assert.equal(applyMessageReceipt(next,receipt),next);
+ assert.equal(applyMessageReceipt(before,{...receipt,message:{...message,sessionId:'other'}}),before);
+ const canonical={...next,serverSnapshotCursor:12,cursor:12,messages:[]};
+ assert.equal(applyMessageReceipt(canonical,receipt),canonical,'a later authoritative view may omit the old message');
+});
 
 test('a saved Plan mode only updates mode and cursor, retaining resource, terminal and transcript objects',()=>{
  const before={session:{id:'s'},cursor:10,conversationMode:'default',resources:[{id:'host'}],resourceTree:[{id:'folder'}],terminals:[{id:'terminal'}],messages:[{id:'question'}],ai:{cards:[{id:'reply',content:'正文'}]}} as unknown as SessionSnapshot;

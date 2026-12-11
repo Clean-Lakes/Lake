@@ -141,7 +141,7 @@ test('Pilot begins with the specialist identity and displays public prose in the
  assert.doesNotMatch(html(),/animal-thinking-bubble|pilot-specialist-thinking-label|reply-process-status|正在压缩上下文/);
  snapshot.ai!.cards=[{id:'reply',type:'message',status:'running',content:'这是本次检查结果。',at,data:{root_turn_id:'root'}}];
  assert.match(html().replace(/<[^>]*>/g,''),/这是本次检查结果(?!。)/);assert.doesNotMatch(html(),/animal-thinking-bubble|pilot-specialist-thinking-label|turn-activity-mark|正在生成回复/);
- assert.match(html(),/class="specialist-reply-cursor"/);
+ assert.doesNotMatch(html(),/class="specialist-reply-cursor/);
  assert.match(html(),/reply-author-name-motion" data-live-motion="active" data-live-glow="active"/);
  const identity=(value:string)=>value.match(/<div class="response-identity">[\s\S]*?<\/div>/)?.[0];
  assert.equal(identity(html()),identity(thinking),'the identity keeps its author and motion when the prose appears');
@@ -187,7 +187,7 @@ test('Pilot public prose keeps its original specialist entry and execution logo 
   assert.ok(html.includes(`data-agent-type="${backend.kind==='native'?'native':'codex'}"`),'branding follows the real execution binding');
   assert.ok(html.indexOf('<button')<html.indexOf('class="ai-card ai-message"'));
   assert.match(html.replace(/<[^>]*>/g,''),/这是专员真正公开的回复(?!。)/);
-  assert.match(html,/class="specialist-reply-cursor"/);
+  assert.doesNotMatch(html,/class="specialist-reply-cursor/);
   assert.match(html,/reply-author-name-motion" data-live-motion="active" data-live-glow="active"/);
   assert.equal((html.match(/role="status"/g)??[]).length,0,'public prose does not add a synthetic thinking announcement');
  }
@@ -230,7 +230,7 @@ test('Pilot public text stays intact through waits and termination',()=>{
   row.activity.phase=phase;
   const html=renderReply();
   assert.match(html,/reply-author-name-motion" data-live-motion="active" data-live-glow="active"/);
-  assert.match(html,/class="specialist-reply-cursor"/);
+  assert.doesNotMatch(html,/class="specialist-reply-cursor/);
   assert.doesNotMatch(html,/animal-thinking-bubble|turn-activity-mark|status-text--active/);
  }
  assertStill(renderReply({available:false}));assert.match(renderReply({available:false}),/进度暂未更新，正在重连/);

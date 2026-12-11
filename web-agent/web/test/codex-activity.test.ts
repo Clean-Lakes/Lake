@@ -168,13 +168,12 @@ test('only the latest successful specialist summary keeps moving as work continu
   assert.doesNotMatch(render(props),/data-active="true"|data-stage-transition="true"/);
  }
 });
-test('the active cursor stays on the latest paragraph when tool motion is paused',()=>{
+test('pausing tool motion keeps both public paragraphs free of trailing markers',()=>{
  const items:CodexActivityItem[]=[{id:'opening',kind:'text',text:'先整理材料'},{id:'current',kind:'text',text:'继续核对'},
    {id:'tool',kind:'integration',text:'查阅记录',status:'running',at}];
- const html=renderToStaticMarkup(createElement(CodexActivity,{items,cursorAvatar:'kingfisher'}));
- assert.equal(html.match(/class="specialist-reply-cursor"/g)?.length,1);
- assert.match(html,/继续核<span class="specialist-reply-cursor-tail">对<span class="specialist-reply-cursor" data-cursor-avatar="kingfisher"/);
- assert.doesNotMatch(renderToStaticMarkup(createElement(CodexActivity,{items})),/class="specialist-reply-cursor"/);
+ const html=renderToStaticMarkup(createElement(CodexActivity,{items,live:true,waitingSweep:true,animateOperations:false}));
+ assert.match(html,/<p>先整理材料<\/p>.*<p>继续核对<\/p>/s);
+ assert.doesNotMatch(html,/class="specialist-reply-cursor|data-active="true"/);
 });
 test('a newly streamed Codex paragraph starts immediately while existing prose reads in full',()=>{
  const items:CodexActivityItem[]=[{id:'earlier',kind:'text',text:'这一段已完整呈现。'},
@@ -195,12 +194,11 @@ test('a checklist completion is a separate checked row and a legacy tool success
  assert.equal(html.match(/标记为已完成/g)?.length,1);
   assert.match(html,/更新了任务.*?旧任务记录/s);
 });
-test('a tool-only live timeline keeps one active cursor on its trailing tool row',()=>{
+test('a tool-only live timeline shows the active operation without a trailing avatar',()=>{
  const items:CodexActivityItem[]=[
   {id:'op-1',kind:'command',text:'uptime',status:'running',at},
  ];
- const html=renderToStaticMarkup(createElement(CodexActivity,{items,live:true,stageSummary:true,cursorAvatar:'kingfisher'}));
- assert.equal(html.match(/class="specialist-reply-cursor"/g)?.length,1);
- assert.match(html,/正在运行 uptime[\s\S]*class="specialist-reply-cursor" data-cursor-avatar="kingfisher"/);
- assert.doesNotMatch(renderToStaticMarkup(createElement(CodexActivity,{items,live:false,stageSummary:true,cursorAvatar:'kingfisher'})),/class="specialist-reply-cursor"/);
+ const html=renderToStaticMarkup(createElement(CodexActivity,{items,live:true,stageSummary:true,waitingSweep:true}));
+ assert.match(html,/data-active="true".*正在运行 uptime/s);
+ assert.doesNotMatch(html,/class="specialist-reply-cursor/);
 });
