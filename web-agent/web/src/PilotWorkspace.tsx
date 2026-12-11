@@ -97,6 +97,7 @@ export function usePilotWorkspace(projectId:string|undefined,connected:boolean,v
   const stream=new EventSource(api.eventsUrl(routerId,cursor.current,[...workers]),{withCredentials:true});
   let cooldown:number|undefined;
   let pendingRefresh=false;
+  let reconnecting=false;
   const refresh=()=>{
    if(cooldown===undefined){
     void refreshRef.current();
@@ -129,9 +130,14 @@ export function usePilotWorkspace(projectId:string|undefined,connected:boolean,v
    }
   };
   for(const type of ['specialist','message','session'])stream.addEventListener(type,receive as EventListener);
-  stream.addEventListener('open',refresh);
+  // The current workspace cursor already covers the first connection.
+  stream.addEventListener('open',()=>{
+   if(!reconnecting)return;
+   reconnecting=false;
+   refresh();
+  });
   stream.addEventListener('worker-subscriptions',()=>ready(true));
-  stream.onerror=()=>ready(false);
+  stream.onerror=()=>{reconnecting=true;ready(false);};
   return()=>{stream.close();ready(false);window.clearTimeout(cooldown);};
  },[routerId,connected,workerScope]);
  useEffect(()=>{const refresh=()=>refreshRef.current();window.addEventListener('lake:conversation-read',refresh);return()=>window.removeEventListener('lake:conversation-read',refresh);},[]);
