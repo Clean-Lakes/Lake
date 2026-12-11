@@ -11,6 +11,7 @@ import {
   useState,
   type KeyboardEvent,
   type ReactNode,
+  type Ref,
 } from "react";
 
 import { splitRevealTokens, type RevealToken } from "../../answerRevealTokens";
@@ -99,6 +100,8 @@ export type CitedAnswerProps = {
   onOpenSource?: (source: CitedSource) => void;
   /** Called when the open preview changes (null = closed) */
   onPreviewChange?: (id: string | null) => void;
+  /** Ref to the expanding preview region. */
+  previewRef?: Ref<HTMLDivElement>;
   /** A button in the last row of the card, e.g. { label: "Follow up", onClick } */
   action?: { label: string; onClick: () => void };
   /** Omit outer card frame when rendering inline inside Lake's frameless chat thread */
@@ -376,6 +379,7 @@ export function CitedAnswer({
   defaultOpen,
   onOpenSource,
   onPreviewChange,
+  previewRef,
   action,
   frameless = false,
   hideHead = false,
@@ -392,6 +396,7 @@ export function CitedAnswer({
   const uid = useId();
   const canAnimate = typeof window !== "undefined" && animate && !reducedMotion();
   const tokenPlan = useMemo(() => {
+    if (!canAnimate) return { plans: [], totalTokens: 0 };
     let cursor = 0;
     const plans: SegTokenPlan[] = segments.map((seg) => {
       const [, lead, body, trail] = seg.text.match(/^(\s*)([\s\S]*?)(\s*)$/) ?? ["", "", seg.text, ""];
@@ -401,7 +406,7 @@ export function CitedAnswer({
       return { lead, trail, tokens, tokenStart, tokenEnd: cursor };
     });
     return { plans, totalTokens: cursor };
-  }, [segments]);
+  }, [canAnimate, segments]);
 
   const [revealPhase, setRevealPhase] = useState<RevealPhase>(() =>
     canAnimate ? (sources.length > 0 ? "reading" : "writing") : "done",
@@ -495,6 +500,7 @@ export function CitedAnswer({
   const measureRef = useRef<HTMLDivElement>(null);
   const [fit, setFit] = useState(sources.length);
   const [allChips, setAllChips] = useState(false);
+  const chipLabels = JSON.stringify(sources.map(source => source.site));
 
   const at = useMemo(() => new Map(sources.map((s, i) => [s.id, i])), [sources]);
   const number = (id: string) => (at.get(id) ?? -1) + 1;
@@ -517,7 +523,9 @@ export function CitedAnswer({
     const row = chipsRef.current;
     const ruler = measureRef.current;
     if (!row || !ruler) return;
+    let disposed = false;
     const measure = () => {
+      if (disposed) return;
       const widths = [...ruler.querySelectorAll<HTMLElement>("[data-chip]")].map((el) => el.offsetWidth);
       const more = ruler.querySelector<HTMLElement>("[data-more]")?.offsetWidth ?? 36;
       const width = row.clientWidth;
@@ -533,13 +541,16 @@ export function CitedAnswer({
       }
       setFit(Math.max(1, k));
     };
-    measure();
-    if (typeof ResizeObserver === "undefined") return;
+    if (typeof ResizeObserver === "undefined") {
+      measure();
+      return;
+    }
+    // Measure chips after layout, once their labels or available width change.
     const ro = new ResizeObserver(measure);
     ro.observe(row);
-    document.fonts?.ready.then(measure).catch(() => {});
-    return () => ro.disconnect();
-  }, [sources]);
+    if (document.fonts?.status === "loading") document.fonts.ready.then(measure).catch(() => {});
+    return () => { disposed = true; ro.disconnect(); };
+  }, [chipLabels]);
   const visible = allChips ? sources.length : Math.min(fit, sources.length);
   const hidden = sources.length - visible;
 
@@ -839,6 +850,7 @@ export function CitedAnswer({
         )}
 
         <div
+          ref={previewRef}
           id={previewId}
           className="ui-cac__fold"
           data-open={open ? "" : undefined}

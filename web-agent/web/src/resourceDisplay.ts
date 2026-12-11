@@ -8,7 +8,7 @@ export type ResourceNicknameResolver = {
 
 export type ResourceNicknamePart =
   | {kind: 'text'; text: string}
-  | {kind: 'resource'; resource: Resource};
+  | {kind: 'resource'; resource: Resource; alias: string};
 
 const NON_HOST_HYPHEN_TOKENS = new Set([
   'read-only',
@@ -45,37 +45,51 @@ function boundaryOk(text: string, start: number, end: number): boolean {
   return true;
 }
 
-/** Builds an unambiguous lookup from hostnames / resource IDs / observed bindings to Lake display names. */
-export function buildResourceNicknameResolver(options: {
-  resources?: readonly Resource[];
-  messages?: readonly Message[];
+type ReplyResourceScope = {
   targetResourceIds?: readonly string[];
   dispatchText?: string;
-}): ResourceNicknameResolver {
-  const resources = options.resources ?? [];
-  const aliases = new Map<string, Resource | null>();
+};
+
+export type ResourceNicknameLookup = (scope: ReplyResourceScope) => ResourceNicknameResolver;
+
+function nicknamePattern(aliases: ReadonlyMap<string, Resource | null>) {
+  const keys = [...aliases.entries()]
+    .filter(([, value]) => value !== null)
+    .map(([key]) => key)
+    .sort((a, b) => b.length - a.length);
+  return keys.length ? new RegExp(keys.map(escapePattern).join('|'), 'gi') : null;
+}
+
+/** Scan a conversation's observations once, then apply each reply's resource scope. */
+export function prepareResourceNicknameResolver(
+  resources: readonly Resource[] = [],
+  messages: readonly Message[] = [],
+): ResourceNicknameLookup {
+  const sessionAliases = new Map<string, Resource | null>();
 
   for (const resource of resources) {
-    addAlias(aliases, resource.id, resource, 6);
+    addAlias(sessionAliases, resource.id, resource, 6);
     if (resource.id.length >= 8) {
-      addAlias(aliases, resource.id.slice(0, 8), resource, 8);
+      addAlias(sessionAliases, resource.id.slice(0, 8), resource, 8);
     }
-    addAlias(aliases, resource.ssh?.host, resource, 3);
-    addAlias(aliases, resource.settings?.host, resource, 3);
-    addAlias(aliases, resource.settings?.hostname, resource, 3);
-    addAlias(aliases, resource.settings?.hostName, resource, 3);
-    addAlias(aliases, resource.settings?.alias, resource, 2);
-    addAlias(aliases, resource.jumpServer?.assetId, resource, 6);
+    addAlias(sessionAliases, resource.ssh?.host, resource, 3);
+    addAlias(sessionAliases, resource.settings?.host, resource, 3);
+    addAlias(sessionAliases, resource.settings?.hostname, resource, 3);
+    addAlias(sessionAliases, resource.settings?.hostName, resource, 3);
+    addAlias(sessionAliases, resource.settings?.alias, resource, 2);
+    addAlias(sessionAliases, resource.jumpServer?.assetId, resource, 6);
   }
 
-  // Learn observed hostnames bound to a unique resource ID in session messages (e.g. "jdy-4c8g-host（资源 37ba131d...").
-  const observedTexts: string[] = [];
-  if (options.dispatchText) observedTexts.push(options.dispatchText);
-  for (const msg of options.messages ?? []) {
-    if (msg.text) observedTexts.push(msg.text);
-  }
+  const nameBindings = resources.filter(resource => resource.name).map(resource => {
+    const name = escapePattern(resource.name);
+    return {
+      resource,
+      nameAfterHost: new RegExp(`\\b([a-z0-9][a-z0-9._-]{2,63})\\s*[（(]\\s*${name}\\s*[）)]`, 'gi'),
+      hostAfterName: new RegExp(`${name}\\s*[（(]\\s*([a-z0-9][a-z0-9._-]{2,63})\\s*[）)]`, 'gi'),
+    };
+  });
   const bindingRe = /\b([a-z0-9][a-z0-9._-]{2,63})\s*[（(]\s*资源\s*([a-z0-9]{6,64})/gi;
-  for (const text of observedTexts) {
+  function observeBindings(text: string, aliases: Map<string, Resource | null>) {
     for (const m of text.matchAll(bindingRe)) {
       const host = m[1]!;
       const idPrefix = m[2]!.toLowerCase();
@@ -84,46 +98,51 @@ export function buildResourceNicknameResolver(options: {
         addAlias(aliases, host, matched[0]!, 3);
       }
     }
-    for (const resource of resources) {
-      if (!resource.name) continue;
-      const escName = escapePattern(resource.name);
-      const nameAfterHostRe = new RegExp(`\\b([a-z0-9][a-z0-9._-]{2,63})\\s*[（(]\\s*${escName}\\s*[）)]`, 'gi');
-      for (const m of text.matchAll(nameAfterHostRe)) {
+    for (const {resource, nameAfterHost, hostAfterName} of nameBindings) {
+      for (const m of text.matchAll(nameAfterHost)) {
         addAlias(aliases, m[1]!, resource, 3);
       }
-      const hostAfterNameRe = new RegExp(`${escName}\\s*[（(]\\s*([a-z0-9][a-z0-9._-]{2,63})\\s*[）)]`, 'gi');
-      for (const m of text.matchAll(hostAfterNameRe)) {
+      for (const m of text.matchAll(hostAfterName)) {
         addAlias(aliases, m[1]!, resource, 3);
       }
     }
   }
 
-  // Also allow matching canonical resource.name so splitResourceNicknameParts can style chips consistently.
+  // Every observed binding uses an opening parenthesis.
+  const observedTexts = new Set(messages.map(message => message.text).filter(text => /[（(]/.test(text)));
+  for (const text of observedTexts) observeBindings(text, sessionAliases);
   for (const resource of resources) {
-    addAlias(aliases, resource.name, resource, 2);
+    addAlias(sessionAliases, resource.name, resource, 2);
   }
+  const sessionPattern = nicknamePattern(sessionAliases);
+  const remote = resources.filter(resource => resource.kind !== 'local');
 
-  let fallbackResource: Resource | undefined;
-  const targetIds = [...new Set((options.targetResourceIds ?? []).filter(Boolean))];
-  if (targetIds.length === 1) {
-    fallbackResource = resources.find((r) => r.id === targetIds[0]);
-  }
-  if (!fallbackResource && options.dispatchText) {
-    const mentioned = resources.filter((r) => r.name && options.dispatchText!.includes(r.name));
-    if (mentioned.length === 1) fallbackResource = mentioned[0];
-  }
-  if (!fallbackResource) {
-    const remote = resources.filter((r) => r.kind !== 'local');
-    if (remote.length === 1) fallbackResource = remote[0];
-  }
+  return ({targetResourceIds, dispatchText}) => {
+    let aliases = sessionAliases;
+    let pattern = sessionPattern;
+    if (dispatchText && /[（(]/.test(dispatchText) && !observedTexts.has(dispatchText)) {
+      aliases = new Map(sessionAliases);
+      observeBindings(dispatchText, aliases);
+      pattern = nicknamePattern(aliases);
+    }
 
-  const keys = [...aliases.entries()]
-    .filter(([, value]) => value !== null)
-    .map(([key]) => key)
-    .sort((a, b) => b.length - a.length);
-  const pattern = keys.length ? new RegExp(keys.map(escapePattern).join('|'), 'gi') : null;
+    const targetIds = [...new Set((targetResourceIds ?? []).filter(Boolean))];
+    let fallbackResource = targetIds.length === 1 ? resources.find(resource => resource.id === targetIds[0]) : undefined;
+    if (!fallbackResource && dispatchText) {
+      const mentioned = resources.filter(resource => resource.name && dispatchText.includes(resource.name));
+      if (mentioned.length === 1) fallbackResource = mentioned[0];
+    }
+    fallbackResource ??= remote.length === 1 ? remote[0] : undefined;
+    return {aliases, pattern, fallbackResource};
+  };
+}
 
-  return {aliases, pattern, fallbackResource};
+/** Builds an unambiguous lookup for a single reply. */
+export function buildResourceNicknameResolver({resources, messages, ...scope}: ReplyResourceScope & {
+  resources?: readonly Resource[];
+  messages?: readonly Message[];
+}): ResourceNicknameResolver {
+  return prepareResourceNicknameResolver(resources, messages)(scope);
 }
 
 const HYPHEN_HOST_WITH_CONTEXT_RE =
@@ -135,6 +154,28 @@ function isLikelyHostToken(token: string): boolean {
     return false;
   }
   return /\d/.test(lower) || lower.split('-').length >= 3 || /(?:host|node|srv|server|db|web|prod|staging|dev)$/.test(lower);
+}
+
+function resourceMentionBounds(text: string, start: number, end: number) {
+  // Include Markdown backticks only when the reference is the entire code span.
+  let opening = start;
+  while (text[opening - 1] === '`') opening--;
+  const ticks = text.slice(opening, start);
+  if (ticks && text[opening - 1] !== '\\' && text.startsWith(ticks, end) && text[end + ticks.length] !== '`') {
+    start = opening;
+    end += ticks.length;
+  }
+  // A parenthesis can be dropped with a duplicate only if it contains just the alias.
+  let left = start;
+  let right = end;
+  while (text[left - 1] === ' ' || text[left - 1] === '\t') left--;
+  while (text[right] === ' ' || text[right] === '\t') right++;
+  const open = text[left - 1];
+  const close = text[right];
+  if ((open === '(' && close === ')') || (open === '（' && close === '）')) {
+    return {start: left - 1, end: right + 1};
+  }
+  return {start, end};
 }
 
 /** Splits text into literal segments and matched Resource nickname segments without guessing ambiguous resources. */
@@ -155,7 +196,7 @@ export function splitResourceNicknameParts(text: string, resolver: ResourceNickn
   if (resolver.fallbackResource) {
     for (const match of text.matchAll(HYPHEN_HOST_WITH_CONTEXT_RE)) {
       const token = match[2] ?? match[3];
-      if (!token || !isLikelyHostToken(token)) continue;
+      if (!token || !isLikelyHostToken(token) || resolver.aliases.get(token.toLowerCase()) === null) continue;
       const tokenOffset = match[2]
         ? match.index! + (match[1]?.length ?? 0) + match[0].slice(match[1]?.length ?? 0).indexOf(token)
         : match.index!;
@@ -171,31 +212,21 @@ export function splitResourceNicknameParts(text: string, resolver: ResourceNickn
 
   const parts: ResourceNicknamePart[] = [];
   let cursor = 0;
+  let previousResourceId: string | undefined;
   for (const hit of hits) {
     if (hit.start < cursor) continue;
-    if (hit.start > cursor) {
-      parts.push({kind: 'text', text: text.slice(cursor, hit.start)});
+    const mention = resourceMentionBounds(text, hit.start, hit.end);
+    const hasSeparateBounds = mention.start >= cursor;
+    const end = hasSeparateBounds ? mention.end : hit.end;
+    const duplicate = hasSeparateBounds && previousResourceId === hit.resource.id &&
+      /^[ \t\u00a0\u3000/·:：-]*$/u.test(text.slice(cursor, mention.start));
+    if (!duplicate) {
+      if (hit.start > cursor) parts.push({kind: 'text', text: text.slice(cursor, hit.start)});
+      parts.push({kind: 'resource', resource: hit.resource, alias: text.slice(hit.start, hit.end)});
+      if (end > hit.end) parts.push({kind: 'text', text: text.slice(hit.end, end)});
     }
-    const lastPart = parts.at(-1);
-    const prevResource = lastPart?.kind === 'resource'
-      ? lastPart
-      : lastPart?.kind === 'text' && /^[\s/·\-:：]+$/.test(lastPart.text) && parts.at(-2)?.kind === 'resource'
-        ? (parts.at(-2) as Extract<ResourceNicknamePart, {kind: 'resource'}>)
-        : undefined;
-    if (prevResource && prevResource.resource.id === hit.resource.id) {
-      if (lastPart?.kind === 'text') parts.pop();
-    } else {
-      parts.push({kind: 'resource', resource: hit.resource});
-    }
-    let nextCursor = hit.end;
-    if (hit.resource.name) {
-      const dupParenRe = new RegExp(`^\\s*[（(]\\s*${escapePattern(hit.resource.name)}\\s*[）)]`);
-      const dupMatch = text.slice(nextCursor).match(dupParenRe);
-      if (dupMatch) {
-        nextCursor += dupMatch[0].length;
-      }
-    }
-    cursor = nextCursor;
+    cursor = end;
+    previousResourceId = hit.resource.id;
   }
   if (cursor < text.length) {
     parts.push({kind: 'text', text: text.slice(cursor)});
@@ -208,5 +239,10 @@ export function resolveResourceNicknamesText(text: string, resolver: ResourceNic
   if (!text) return text;
   const parts = splitResourceNicknameParts(text, resolver);
   if (parts.length === 1 && parts[0]!.kind === 'text') return text;
-  return parts.map((p) => (p.kind === 'resource' ? p.resource.name : p.text)).join('');
+  return parts.map((part) => {
+    if (part.kind === 'text') return part.text;
+    const {name, id} = part.resource;
+    // A shared display name would hide the identity of both exact aliases in Markdown.
+    return resolver.aliases.get(name.trim().toLowerCase())?.id === id ? name : part.alias;
+  }).join('');
 }

@@ -4,12 +4,10 @@ import type {Message} from '../../shared/contracts';
 import {AssistantMarkdown} from './AssistantMarkdown';
 import {Glyph,type GlyphName} from './Icons';
 import {bindConversationFollow} from './followScroll';
-import type {LakeAvatarName} from './lakeAvatarCatalog';
 import {PilotReportFold} from './PilotReportFold';
 import {PilotCoordinationRecords,ReplyFooter,ReplyProcessContext} from './ReplyFooter';
 import {ExecutionDetailsOpen} from './InlineExecutionRecords';
 import {StatusText} from './StatusText';
-import {SpecialistReplyCursor} from './SpecialistReplyCursor';
 import {specialistElapsed} from './replyDurationState';
 import {shellDescription,toolLabels} from './activity';
 
@@ -167,7 +165,7 @@ export function CodexOperationIcon({glyph,active=false}:{glyph:GlyphName;active?
   </span>;
 }
 
-function ToolGroup({calls,live,activeId,motionId,stageSummary,animateStageChange,trailingCursor}:{calls:Call[];live:boolean;activeId?:string;motionId?:string;stageSummary:boolean;animateStageChange:boolean;trailingCursor?:LakeAvatarName}){
+function ToolGroup({calls,live,activeId,motionId,stageSummary,animateStageChange}:{calls:Call[];live:boolean;activeId?:string;motionId?:string;stageSummary:boolean;animateStageChange:boolean}){
   const featured=calls.find(call=>call.id===activeId)??calls.filter(call=>call.status==='running').at(-1)??calls.at(-1)!;
   const [details,setDetails]=useState<'closed'|'live'|'saved'>('closed');
   const open=details!=='closed';
@@ -190,7 +188,7 @@ function ToolGroup({calls,live,activeId,motionId,stageSummary,animateStageChange
       data-running={isRunning?'true':undefined} data-fade={fadeLabel||undefined}
       data-stage-transition={animateStageChange||undefined} onClick={()=>setDetails(open?'closed':live?'live':'saved')}>
       <OperationIcon key={stageSummary?actionFor(featured).glyph:undefined} call={featured} active={featured.id===motionId}/>
-      <span key={stageSummary?label:undefined} className="codex-group-label">{isRunning?<StatusText active={featured.id===motionId} text={label}/>:label}</span>{trailingCursor&&<SpecialistReplyCursor avatar={trailingCursor}/>}<Glyph name="chevron" size={13} className="codex-group-chevron"/>
+      <span key={stageSummary?label:undefined} className="codex-group-label">{isRunning?<StatusText active={featured.id===motionId} text={label}/>:label}</span><Glyph name="chevron" size={13} className="codex-group-chevron"/>
     </button>
     <ul ref={list} id={bodyId} hidden={!open} aria-label="调用明细" tabIndex={details==='live'?0:undefined} className={details==='live'?'codex-live-details':undefined}>{open&&calls.map(call=>{
       const body=call.text==='内容已隐藏'?'旧记录未保存可展示的正文':call.text;
@@ -230,7 +228,7 @@ function TaskEvent({call}:{call:Call}){
   </div>;
 }
 
-export function CodexActivity({items,live=false,animateInitial,finishPending=false,reportText,cursorAvatar,stageTextFirst=false,stageSummary=false,animateOperations=true}:{items:CodexActivityItem[];live?:boolean;animateInitial?:boolean;finishPending?:boolean;reportText?:string;cursorAvatar?:LakeAvatarName;stageTextFirst?:boolean;stageSummary?:boolean;animateOperations?:boolean}){
+export function CodexActivity({items,live=false,animateInitial,finishPending=false,reportText,waitingSweep=false,stageTextFirst=false,stageSummary=false,animateOperations=true}:{items:CodexActivityItem[];live?:boolean;animateInitial?:boolean;finishPending?:boolean;reportText?:string;waitingSweep?:boolean;stageTextFirst?:boolean;stageSummary?:boolean;animateOperations?:boolean}){
   const groups:(CodexActivityItem|Call[])[]=[];
   let latestProse:CodexActivityItem|undefined;
   let currentCall:Call|undefined;
@@ -287,12 +285,11 @@ export function CodexActivity({items,live=false,animateInitial,finishPending=fal
   return <div className="codex-activity" aria-label="专员执行记录">{rows.map(group=>{
     if(Array.isArray(group)){
       return <ToolGroup key={keys.get(group[0]!.id)} calls={group} live={live} activeId={activeId} motionId={motionId} stageSummary={stageSummary}
-        animateStageChange={transitionStage&&group===lastCallGroup} trailingCursor={live&&!latestProse&&group===lastCallGroup?cursorAvatar:undefined}/>;
+        animateStageChange={transitionStage&&group===lastCallGroup}/>;
     }
-    // The caller owns the current cursor. Tool timers can pause separately.
     if(group.kind==='text'){
       const current=group===latestProse;
-      return <AssistantMarkdown key={group.id} reveal={live&&current} animateInitial={current&&animateInitial} finishPending={current&&finishPending} paceBursts cursorAvatar={current?cursorAvatar:undefined}>{group.text}</AssistantMarkdown>;
+      return <AssistantMarkdown key={group.id} reveal={live&&current} animateInitial={current&&animateInitial} finishPending={current&&finishPending} paceBursts waitingSweep={live&&current&&waitingSweep}>{group.text}</AssistantMarkdown>;
     }
     return <TaskEvent key={group.id} call={group}/>;
   })}</div>;

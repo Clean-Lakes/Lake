@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import {readFileSync} from 'node:fs';
 import test from 'node:test';
 import {createElement} from 'react';
 import {renderToStaticMarkup} from 'react-dom/server';
@@ -10,6 +11,16 @@ import {ReplyIdentity} from '../src/ReplyIdentity';
 import {ReplyDuration} from '../src/ReplyDuration';
 
 const view=(status:string,extra:Partial<AIView>={}):AIView=>({session:'pilot',status,cards:[],usage:{},profile:'',turns:1,cardsOffset:0,totalCards:0,...extra} as AIView);
+test('idle avatars animate once in the viewport and only working avatars loop',()=>{
+ const css=readFileSync(new URL('../src/specialistAvatars.css',import.meta.url),'utf8');
+ const idleRules=[...css.matchAll(/([^{}]+)\{([^{}]*\banimation:[^{}]*)\}/g)].filter(([,selector])=>selector.includes('[data-motion=idle]'));
+ assert.ok(idleRules.length>0);
+ for(const [,selector,body] of idleRules){
+  assert.match(selector,/:where\(:not\(\[data-offscreen\]\)\)/);
+  assert.doesNotMatch(body,/\binfinite\b|\bforwards\b|\bboth\b/);
+ }
+ assert.match(css,/\[data-motion=working\]\s+\.avatar-eye\s*\{[^}]*\binfinite\b/);
+});
 test('actual replies work despite old blocked goals; questions and operation approvals stop the work action',()=>{
  assert.equal(conversationAvatarMotion(conversationActivity(view('blocked',{replyStatus:'running'})),'blocked'),'working');
  for(const waiting of [{status:'waiting_approval'},{status:'waiting_input'},{question:{}},{pending:{}},{pendingApprovals:[{}]}]){

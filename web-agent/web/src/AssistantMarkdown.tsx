@@ -14,9 +14,8 @@ import {MarkdownCodeBlock} from './MarkdownCodeBlock';
 import {remarkReplyInfo} from './replyInfo';
 import {replyInfoComponents, ReplyInfoSpan} from './ReplyInfoElements';
 import {LiveTextMotionBoundary,LiveTextMotionText,pilotSummaryCursorComponents,remarkLiveTextMotion,remarkPilotSummaryCursor} from './liveTextMotion';
-import {MarkdownReveal,markdownRevealComponents,remarkRevealText,remarkSpecialistReplyCursor} from './markdownReveal';
+import {MarkdownReveal,markdownRevealComponents,remarkRevealText} from './markdownReveal';
 import {useReplyWaitingMotion} from './replyWaitingMotion';
-import type {LakeAvatarName} from './lakeAvatarCatalog';
 
 const emptyCatalog = objectCatalog();
 const References = createContext<{catalog: ObjectCatalog; open?: (reference: ObjectReference) => void}>({catalog: emptyCatalog});
@@ -122,12 +121,12 @@ const plainLink=({children}:ExtraProps&{children?:ReactNode})=><>{children}</>;
 
 const textOnlyComponents:Components={...textImageComponents,a:plainLink};
 
-export const AssistantMarkdown = memo(function AssistantMarkdown({children, className = '', allowImages = true,liveMotion,reveal,animateInitial,finishPending,paceBursts,cursorAvatar,pilotCursor=false,arrive=false}: {children: string; className?: string; allowImages?: boolean;liveMotion?:boolean;reveal?:boolean;animateInitial?:boolean;finishPending?:boolean;paceBursts?:boolean;cursorAvatar?:LakeAvatarName;pilotCursor?:boolean;arrive?:boolean}) {
+export const AssistantMarkdown = memo(function AssistantMarkdown({children, className = '', allowImages = true,liveMotion,reveal,animateInitial,finishPending,paceBursts,waitingSweep=false,pilotCursor=false,arrive=false}: {children: string; className?: string; allowImages?: boolean;liveMotion?:boolean;reveal?:boolean;animateInitial?:boolean;finishPending?:boolean;paceBursts?:boolean;waitingSweep?:boolean;pilotCursor?:boolean;arrive?:boolean}) {
   const {catalog} = useContext(References);
   const textOnly=useContext(TextOnlyReplies);
   const body = useRef<HTMLDivElement>(null);
   useReplyEntrance(body,arrive);
-  useReplyWaitingMotion(body,children,!!cursorAvatar);
+  useReplyWaitingMotion(body,children,waitingSweep);
   const decorateObjects = useMemo(() => remarkObjectReferences(catalog), [catalog]);
   const proseClass=`ai-markdown assistant-prose${className ? ` ${className}` : ''}`;
   const decorateMotion=liveMotion!==undefined;
@@ -136,10 +135,9 @@ export const AssistantMarkdown = memo(function AssistantMarkdown({children, clas
     remarkGfm, remarkAssistantProse, remarkReplyInfo, decorateObjects,
     ...(decorateMotion?[remarkLiveTextMotion]:[]),
     ...(paintedThrough===undefined?[]:[remarkRevealText(paintedThrough)]),
-    ...(cursorAvatar?[remarkSpecialistReplyCursor(cursorAvatar)]:[]),
     ...(pilotCursor?[remarkPilotSummaryCursor]:[]),
   ]} components={renderers} skipHtml>{children}</Markdown>,
-  [children,decorateObjects,decorateMotion,renderers,cursorAvatar,pilotCursor]);
+  [children,decorateObjects,decorateMotion,renderers,pilotCursor]);
   const prose=reveal===undefined?render():<MarkdownReveal source={children} active={reveal} animateInitial={animateInitial} finishPending={finishPending} paceBursts={paceBursts} render={render}/>;
   return liveMotion===undefined?<div ref={body} className={proseClass}>{prose}</div>:<LiveTextMotionBoundary ref={body} active={liveMotion} className={proseClass}>{prose}</LiveTextMotionBoundary>;
 });
