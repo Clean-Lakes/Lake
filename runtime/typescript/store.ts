@@ -136,6 +136,8 @@ export class LakeStore {
       CREATE TABLE IF NOT EXISTS records(kind TEXT NOT NULL,id TEXT NOT NULL,value TEXT NOT NULL,PRIMARY KEY(kind,id));
       CREATE TABLE IF NOT EXISTS events(seq INTEGER PRIMARY KEY AUTOINCREMENT,session TEXT NOT NULL,value TEXT NOT NULL);
       CREATE INDEX IF NOT EXISTS messages_by_session ON records(json_extract(value,'$.sessionId')) WHERE kind='messages';
+      CREATE INDEX IF NOT EXISTS pending_inputs_by_session ON records(json_extract(value,'$.sessionId'))
+        WHERE kind='superInputs' AND json_extract(value,'$.disposition')='pending';
       CREATE INDEX IF NOT EXISTS unsettled_ops_by_goal ON records(json_extract(value,'$.goalId'))
         WHERE kind='superOperations' AND json_extract(value,'$.status') IN ('unknown','dispatched');
       CREATE INDEX IF NOT EXISTS acp_runs_by_project_worker ON records(json_extract(value,'$.projectId'),json_extract(value,'$.workerId'))

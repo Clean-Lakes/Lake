@@ -7,11 +7,13 @@ import {replyElapsed} from './replyDurationState';
 import {turnStatus} from './turnStatus';
 import {quietCoordination} from './coordinationActivity';
 import {recoveredRouteFailures} from './routeDispatchPresentation';
+import {GroupDispatchHandoff,type GroupDispatchStage} from './GroupDispatchThinking';
 import type {UserMessageProcess} from './UserMessageCopy';
 export const RoutingRecoveryContext=createContext<ReadonlySet<string>>(new Set());
-export function TurnExecutionDetails({details,processNotices,onInspect,presentingReply=false,hideLive=false,hideStatus=false,delegated=false,quietGroupRouting=false,compactIdentity=false,renderUser,children,specialistReplies,collaboration,conclusions,footerReportId,coordinationWorkerId,replyHeaderId,...timing}:{
+export function TurnExecutionDetails({details,processNotices,onInspect,presentingReply=false,hideLive=false,hideStatus=false,delegated=false,quietGroupRouting=false,compactIdentity=false,renderUser,children,specialistReplies,collaboration,conclusions,groupDispatch,footerReportId,coordinationWorkerId,replyHeaderId,...timing}:{
  hideStatus?:boolean;hideLive?:boolean;delegated?:boolean;quietGroupRouting?:boolean;renderUser?:(process?:UserMessageProcess)=>ReactNode;
  children?:ReactNode;specialistReplies?:ReactNode;collaboration?:(footer:ReactNode)=>ReactNode;conclusions?:ReactNode;
+ groupDispatch?:{stage?:GroupDispatchStage;animate:boolean};
  footerReportId?:string;coordinationWorkerId?:string;replyHeaderId?:string;details:ReactNode[];processNotices?:readonly {status:string;label:string}[];onInspect?:()=>void;presentingReply?:boolean;compactIdentity?:boolean;
 }&ReplyDurationProps){
  const id=useId();
@@ -63,11 +65,16 @@ export function TurnExecutionDetails({details,processNotices,onInspect,presentin
   {showPilotOutcome?<ReplyIdentity identity={timing.assistantIdentity} compact={compactIdentity} motion="still" metadata={summary}/>:summary}
   {executionRecords}
  </div>;
+ const specialistProgress=<>{specialistReplies}{collaboration?.(live?undefined:standalone)}</>;
  return <RoutingRecoveryContext.Provider value={recoveredRouting}><ReplyProcessContext.Provider value={{
   footer:!processOnRequest&&(combinedReportId||coordinationWorkerId)?{reportId:combinedReportId,workerId:coordinationWorkerId,status:footerStatus,records:disclosure?records:undefined}:undefined,header
  }}>
   {renderUser?.(requestProcess)}
   {processOnRequest&&executionRecords&&<div className="reply-execution" hidden={!open}>{executionRecords}</div>}
-  {children}{(!collaboration||live)&&standalone}{specialistReplies}{collaboration?.(live?undefined:standalone)}{conclusions}
+  {children}{(!collaboration||live)&&standalone}
+  {groupDispatch?<GroupDispatchHandoff {...groupDispatch} hasProgress={!!(specialistReplies||collaboration)}>
+    {specialistProgress}
+  </GroupDispatchHandoff>:specialistProgress}
+  {conclusions}
  </ReplyProcessContext.Provider></RoutingRecoveryContext.Provider>;
 }

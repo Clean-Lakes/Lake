@@ -96,6 +96,71 @@ test('group routing keeps the transcript quiet from submission until there is ac
  assert.doesNotMatch(startedReply,/<strong>Pilot<\/strong>/);
 });
 
+test('only the accepted group message shows pending thinking until real output takes over',()=>{
+ const snapshot=pilot('idle');
+ snapshot.session.workspaceRole='group';
+ snapshot.ai!.cards=[];
+ const following={...user,id:'next',text:'群聊样例',createdAt:'2026-11-16T00:00:01Z'};
+ snapshot.messages.push(following);
+ snapshot.groupRoutingMessageIds=[following.id];
+ const render=(props:{connected?:boolean;stopping?:boolean;pilotWorkspace?:SuperWorkspace}={})=>renderToStaticMarkup(createElement(AITranscript,{
+  ...props,snapshot,assistantIdentity:{name:'Lake',pilot:true},
+ }));
+ const count=(html:string)=>(html.match(/class="ui-thinkc group-dispatch-thinking"/g)??[]).length;
+ const queued=render();
+ assert.equal(count(queued),1);
+ assert.match(queued,/群聊样例.*role="status".*等待处理/s);
+ assert.match(queued,/group-dispatch-thinking" data-still="true"/);
+ assert.equal(count(render({connected:false})),0);
+ assert.equal(count(render({stopping:true})),0);
+
+ snapshot.ai!.status='running';
+ snapshot.ai!.sourceMessageIds=[following.id];
+ snapshot.replyTimings=[{messageId:following.id,startedAt:following.createdAt,finishedAt:'',status:'running'}];
+ assert.match(render(),/群聊样例.*role="status".*正在思考/s);
+ for(const card of [
+  {id:'tool',type:'operation',title:'inspect_host',status:'running',at:following.createdAt},
+  {id:'reply',type:'message',status:'running',content:'这是实际回复。',at:following.createdAt},
+ ]){
+  snapshot.ai!.cards=[{...card,data:{source_message_id:following.id}}];
+  assert.equal(count(render()),0,card.id);
+ }
+ snapshot.ai!.cards=[];
+ snapshot.ai!.status='waiting_approval';
+ assert.equal(count(render()),0);
+ snapshot.ai!.status='failed';
+ assert.equal(count(render()),0);
+ snapshot.ai!.status='running';
+ snapshot.messages.push({
+  ...following,id:'receipt',role:'assistant',text:'真实派单',dispatch:{id:'dispatch',sourceMessageId:following.id,
+   workerId:'worker',sessionId:'worker-session',taskId:'task',roleId:'role',roleName:'检查专员',channelSessionId:'channel',
+   instruction:'检查样例',action:'create'},
+ });
+ const dispatched=render();
+ assert.equal(count(dispatched),1);
+ assert.match(dispatched,/group-dispatch-thinking" data-still="true".*role="status".*已派单/s);
+ assert.doesNotMatch(dispatched,/data-text="正在思考"/);
+ assert.equal(count(render({stopping:true})),0);
+
+ snapshot.groupRoutingMessageIds=[];
+ snapshot.ai!.status='completed';
+ snapshot.replyTimings[0]={...snapshot.replyTimings[0]!,status:'completed',finishedAt:following.createdAt};
+ snapshot.pilotWorkPending=true;
+ assert.match(render(),/data-text="已派单"/,'the handoff stays present if the coordinator settles before the specialist roster arrives');
+ snapshot.pilotWorkPending=undefined;
+ assert.equal(count(render()),0,'restored history does not replay the handoff');
+
+ const worker:SuperWorkspace['workers'][number]={id:'worker',roleId:'role',roleName:'检查专员',sessionId:'worker-session',assignmentState:'active',
+  task:{taskId:'task',sessionId:'worker-session',projectId:'project',title:'样例检查',state:'running',acceptanceState:'not_evaluated',revision:1,originRootTurnId:'task-origin',deadlineAt:at},
+  activity:{phase:'thinking',label:'正在分析',updatedAt:following.createdAt,sourceSessionId:'pilot',sourceMessageId:following.id},
+ };
+ snapshot.pilotWorkPending=true;
+ const withProgress=render({pilotWorkspace:{...workspace,conversations:[],workers:[worker]}});
+ assert.match(withProgress,/data-worker-id="worker"/);
+ assert.equal(count(withProgress),0);
+ assert.doesNotMatch(withProgress,/class="[^"]*group-dispatch-handoff/,'already available progress mounts without an entrance');
+});
+
 test('the current Pilot turn keeps a compact live status and preserves task-specific disclosures',t=>{
  t.mock.method(Date,'now',()=>Date.parse(at)+23000);
  const snapshot=pilot('running');

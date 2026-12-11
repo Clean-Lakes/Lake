@@ -327,6 +327,11 @@ function AITranscriptContent({ history,windowGroupHistory,proseInChannel=false,p
   const latestUserAt = replyUser?.createdAt || "";
   const currentTurn=replyUser?turns.find(turn=>turn.some(entry=>entry.message?.id===replyUser.id))??[]:[];
   const currentTiming=timingForTurn(currentTurn,snapshot);
+  const groupDialogue=mode==='conversation'&&assistantIdentity?.pilot&&snapshot.session.workspaceRole==='group';
+  const groupDispatchEnabled=groupDialogue&&connected&&!stopping;
+  const groupRoutingSources=groupDispatchEnabled&&snapshot.groupRoutingMessageIds?.length
+    ? new Set(snapshot.groupRoutingMessageIds) : undefined;
+  const routingSource=snapshot.ai?.sourceMessageIds?.[0];
   const liveConversation=['running','waiting_approval'].includes(snapshot.ai?.status||'')&&(!currentTiming||currentTiming.status==='running');
   const groupHistoryEnabled = mode === 'conversation' && snapshot.session.workspaceRole === 'group';
   const activeHistorySources = new Set<string>();
@@ -645,10 +650,21 @@ function AITranscriptContent({ history,windowGroupHistory,proseInChannel=false,p
         pilotTurnStatus?.phase==='settled'&&pilotTurnStatus.state&&pilotTurnStatus.state!=='回复结束';
       const hideDelegationStatus=dispatchOnly&&!pilotNeedsAttention&&
         (pilotTurnLive||turn===currentTurn&&!!snapshot.pilotWorkPending||turnDispatchRows.length>0||turnConversations.length>0||!!footerReport);
-      // Lake Island carries group routing even before the first tool or receipt.
+      // Group routing has its own pending indicator and an on-demand process entry.
       const quietGroupRouting=snapshot.session.workspaceRole==='group'&&!!assistantIdentity?.pilot&&!!sourceUser&&!replyHeaderId&&
         (pilotTurnStatus?.phase==='thinking'||pilotTurnStatus?.phase==='compacting'||
          pilotTurnStatus?.phase==='settled'&&pilotTurnStatus.state==='回复结束');
+      const routingPhase=sourceUser===routingSource?pilotTurnStatus?.phase:undefined;
+      const routingInProgress=routingPhase==='thinking'||routingPhase==='compacting';
+      const pendingGroupInput=!!sourceUser&&groupRoutingSources?.has(sourceUser);
+      const confirmedDispatch=!!sourceUser&&dispatchesBySource.has(sourceUser);
+      const awaitingGroupDispatch=pendingGroupInput&&(!timing||timing.status==='running')&&
+        (!routingPhase||routingInProgress)&&!replyHeaderId&&!delegated&&!confirmedDispatch&&
+        !turnDispatchRows.length&&!turnRounds.length;
+      const awaitingSpecialistProgress=groupDispatchEnabled&&confirmedDispatch&&!replyHeaderId&&!pilotNeedsAttention&&
+        (!routingPhase||routingInProgress||routingPhase==='settled'&&pilotTurnStatus?.state==='回复结束')&&
+        (!timing||timing.status==='running'||timing.status==='completed')&&
+        (pendingGroupInput||sourceUser===routingSource&&!!snapshot.pilotWorkPending);
       const placedSummaries=new Set<string>();
       const renderSummary=(slot:PilotSummarySlot)=>{
         placedSummaries.add(slot.id);
@@ -693,6 +709,10 @@ function AITranscriptContent({ history,windowGroupHistory,proseInChannel=false,p
           key={entry.id} sessionId={snapshot.session.id} message={entry.message!} resources={snapshot.resources} assistantIdentity={assistantIdentity}
           onSpecialist={onSpecialist} hideIdentity={hideReplyIdentity} requestProcess={requestProcess}
           arrive={entry.id===latestUser?.id&&!restoredMessageIds.current.has(entry.id)}/>)}
+        groupDispatch={groupDialogue&&sourceUser?{
+          stage:awaitingGroupDispatch?(routingInProgress?'thinking':'queued'):awaitingSpecialistProgress?'dispatched':undefined,
+          animate:!!(groupDispatchEnabled&&pilotConnected&&!pilotNeedsAttention),
+        }:undefined}
         assistantIdentity={assistantIdentity} compactIdentity={compactLakeReplies} showThinkingAvatar={!compactLakeReplies}
         presentingReply={presentingReply} hideStatus={hideDialogueStatus||hideDelegationStatus} hideLive={turn.some(entry=>entry.sre?.task.pilot)}
         processNotices={pilotLive?undefined:notices} details={pilotLive?[]:executionDetails} onInspect={onInspect}

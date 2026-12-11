@@ -20,6 +20,7 @@ import {useTerminalPopover} from './useTerminalPopover';
 import {useMenuMotion} from './useMenuMotion';
 import {WorkbenchIsland,useWideWorkbench,type WorkbenchIslandHeaderControls} from './WorkbenchIsland';
 import {ConversationComposer,ConversationDock,ConversationHeader,ConversationPane,ConversationSendButton} from './ConversationView';
+import {GroupDispatchThinking} from './GroupDispatchThinking';
 import {LakeIslandCompactLive,LakeIslandDrawer} from './LakeIslandDrawer';
 import {deriveLakeIslandPresentation,resolveIslandQuestionTarget} from './lakeIslandStage';
 import {useInspectorWindow} from './inspectorWindow';
@@ -367,7 +368,7 @@ function AppContent() {
   const messageInputRef = useRef<ComposerInputHandle>(null);
   const [pendingOperation, setPendingOperation] = useState("");
   const messageSending=useRef(false);
-  const [messageSubmission,setMessageSubmission]=useState<{session:string;accepted:boolean}|null>(null);
+  const [messageSubmission,setMessageSubmission]=useState<{session:string;accepted:boolean;messageId?:string}|null>(null);
   const syncModels = useAutoRefresh(async signal => {
     const sessionId = routeRef.current.sessionId;
     return {sessionId, state: await api.modelState(signal, sessionId)};
@@ -1109,7 +1110,14 @@ function AppContent() {
   const waitingForHistory=isChatGroup?!historyDataReady:historyVisibleId!==sessionId;
   const historyPending=groupHistoryPending||(waitingForHistory&&!visibleSessionError);
   const hasMessageDraft = !!(messageDraft.trim() || mentionRefs.length || imageDraft.length || fileDraft.length);
-  const sendFeedback=messageSubmission?.session===sessionId?(messageSubmission.accepted?"已发送，正在更新":"正在发送"):null;
+  const submittingHere=messageSubmission?.session===sessionId?messageSubmission:null;
+  const sendFeedback=submittingHere?(submittingHere.accepted?"已发送，正在更新":"正在发送"):null;
+  const groupSendFeedback=isChatGroup&&conversationMode==='conversation';
+  const submittingMessageId=submittingHere?.messageId;
+  const groupSubmissionLabel=groupSendFeedback&&submittingHere&&
+    (!submittingMessageId||!activeSnapshot?.messages.some(message=>message.id===submittingMessageId))
+    ? submittingHere.accepted?"等待处理":"正在发送"
+    : undefined;
   const continuousPilot=continuousPilotInput(activeSnapshot,bootstrap?.backendRuntime);
   const queueMode = queuesComposerMessage(activeSnapshot,bootstrap?.backendRuntime,turnActive);
   const messageBlocked = selectedSession?.status === "investigating" || bootstrap?.aiRuntime === "go" && activeSnapshot?.ai?.status === "waiting_approval";
@@ -1823,7 +1831,7 @@ function AppContent() {
         setSnapshot(current=>applyMessageReceipt(current,receipt));
         return;
       }
-      setMessageSubmission({session:targetSession,accepted:true});
+      setMessageSubmission({session:targetSession,accepted:true,messageId:accepted.id});
       if (destination && destination !== targetSession) {
         await refreshCatalog();
         if (activeSession.current === targetSession&&!isWorkspacePageView(routeRef.current.view)) navigate({sessionId:destination,resourceId:null});
@@ -2604,7 +2612,10 @@ function AppContent() {
         </>}
         dock={isLegacyHistory?<div className="pilot-history-notice"><span>历史记录只读，原操作与证据保留。</span><button type="button" className="button secondary" onClick={()=>void openProjectPilot(selectedSession.projectId)}>前往 Pilot 继续沟通<Glyph name="arrow" size={14}/></button></div>:!canCompose?null:<ConversationDock conversation={conversationRef} assistantHome={assistantHome} latestKey={`${sessionId}:${conversationMode}`} onLatest={isSpecialistTasks?undefined:jumpToLatest}>{activeSnapshot?.ai && <div className="composer-session-controls">{selectedSuperPilot&&(!detachedConversation||!activeIslandQuestion?.isSpecialist)&&<PilotSpecialistQuestions questions={pilotConversation?.questions} connected={pilotWorkspaceConnected} onAnswered={pilotWorkspace.refresh}/>}<AIControls snapshot={activeSnapshot} refresh={refreshCurrent} hideQuestion={detachedConversation&&!!activeIslandQuestion&&!activeIslandQuestion.isSpecialist} optionsOpen={agentOptionsOpen} onCloseOptions={() => setAgentOptionsOpen(false)} permissionsOpen={permissionsOpen&&activeSnapshot.session.workspaceRole!=="role"&&activeSnapshot.session.workspaceRole!=="worker"} permissionAnchor={permissionButtonRef} onClosePermissions={() => setPermissionsOpen(false)}/></div>}<PendingMessages key={sessionId} supplementRootTurnId={conversationMode==='conversation'?activeSnapshot?.ai?.rootTurnId:undefined} sessionId={sessionId} queue={activeSnapshot?.messageQueue ?? {paused:false,revision:0,lastError:"",items:[]}} disabled={!sessionConnected} active={turnActive} sendShortcut={sendShortcut} resourceIds={mentionedResourceIds} onUpdated={messageQueue => setSnapshot(current => current?.session.id===sessionId && messageQueue.revision>=(current.messageQueue?.revision ?? 0) ? {...current,messageQueue} : current)}/>{activeSnapshot?.conversationMode==='plan'&&<p className="plan-mode-hint" role="status">Plan 模式 · 只读调查与制定方案，确认计划后再执行。{activeSnapshot.sre?.enabled?'SRE 协作将在退出 Plan 模式后恢复。':''}</p>}<ConversationComposer onSubmit={sendMessage} sessionId={sessionId} dragging={attachmentDragOver}
           pinnedOpen={showAssistantHome||composerPinnedOpen} modelBrand={composerPreviewBrand} running={executionStoppable}
-          beforeSurface={!showAssistantHome&&groupStart}
+          beforeSurface={<>
+            {!showAssistantHome&&groupStart}
+            {groupSubmissionLabel&&<GroupDispatchThinking label={groupSubmissionLabel} animate={!submittingHere?.accepted}/>}
+          </>}
           beforeInput={<>
           {pilotTaskReference&&!pilotTaskReference.sent&&<div className="composer-task-context" aria-live="polite"><PilotTaskReferenceChip task={pilotTaskReference} members={pilotTaskMembers} onClear={()=>selectPilotTask()}/></div>}
           {mention && <ComposerMentions rows={mentionRows} allOptions={allMentionOptions}
@@ -2681,7 +2692,7 @@ function AppContent() {
             }:undefined}/>
         </div>{!specialistComposer&&activeSnapshot?.ai && <ContextUsage view={activeSnapshot.ai} model={composerModel ?? undefined} status={headerPilot?.status==='paused'?'idle':currentSessionStatus} compact presentation="warning"/>}</>}
           sendActions={<>
-          {sendFeedback && <span className="composer-send-feedback" role="status">{sendFeedback}</span>}
+          {sendFeedback&&!groupSendFeedback&&<span className="composer-send-feedback" role="status">{sendFeedback}</span>}
           {executionStoppable && <button
             type="button"
             className="send-button stop-button"
