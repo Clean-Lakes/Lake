@@ -5,6 +5,7 @@
 .group-dispatch-thinking .ui-thinkc__head { height:30px; padding-inline:0; }
 
 .group-dispatch-handoff > .ui-bx__layer { display:flex; flex-direction:column; gap:var(--turn-entry-gap); min-width:0; transform-origin:top left; }
+.group-dispatch-handoff:not([data-busy]):has(> .ui-bx__layer:only-child:empty) { display:none; }
 .group-dispatch-handoff > .ui-bx__layer--out .ui-thinkc__shimmer::after { animation-play-state:paused; }
 .group-dispatch-handoff > .ui-bx__layer--in .reply-arrival { animation-duration:1ms; }
 .group-dispatch-handoff[data-busy]:is(.is-still,:focus-within) { height:auto!important; transition:none!important; overflow:visible; }
