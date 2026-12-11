@@ -6,6 +6,10 @@ type ProseNode = {
   data?: {hProperties?: Record<string, unknown>};
 };
 
+export function specialistInterimText(text: string) {
+  return text.replace(/(?:。|(?<![.\d])\.)(?=\s*$)/u, '');
+}
+
 /** Give long, single-line legacy reports paragraph breaks at sentence boundaries. */
 export function specialistReportMarkdown(text: string): string {
   if (text.length < 240 || /[\r\n`*\[\]<>\\]/u.test(text)) return text;

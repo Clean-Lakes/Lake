@@ -1,11 +1,10 @@
 import type {AICard, Message, SpecialistReplyAuthor, SuperTask} from '../../shared/contracts';
 import type {CodexActivityItem} from '../../shared/codex-activity';
 import type {SpecialistSteps} from '../../shared/specialist-steps';
-import {specialistReportMarkdown} from './assistantProse';
+import {specialistInterimText,specialistReportMarkdown} from './assistantProse';
 import type {CitedSegment, CitedSource} from './components/ui/cited-answer-clean';
 import {planMarkdown} from './PlanMode';
 import {buildSpecialistDualSummary} from './specialistReportSummary';
-import {specialistInterimText} from './SpecialistReplyCursor';
 
 export type UnifiedSpecialistSourceInput = {
   id: string;
