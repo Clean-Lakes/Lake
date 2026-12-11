@@ -112,6 +112,7 @@
 }
 
 .ui-cac.lake-cited-answer[data-frameless] .ui-cac__body { padding-bottom: 0; }
+.ui-cac.lake-cited-answer .ui-cac__swap-item:not([data-out]) { animation-fill-mode: backwards; }
 /* Keep the citation and copy announcements available to assistive technology. */
 .ui-cac.lake-cited-answer[data-frameless] .ui-cac__foot:not(:has(.ui-cac__action)) {
   position: absolute;

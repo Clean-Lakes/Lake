@@ -98,6 +98,15 @@
   font-variant-numeric: tabular-nums;
 }
 
+/* The base styles already match the end of the entrance effect. */
+.ui-ansc.lake-ai-answer :is(.ui-ansc__action, .ui-ansc__status) {
+  animation-fill-mode: backwards;
+}
+
+.ui-ansc.lake-ai-answer:not([data-animate]) :is(.ui-ansc__action, .ui-ansc__status) {
+  animation-name: none;
+}
+
 .ui-ansc.lake-ai-answer .ui-ansc__reasons > div {
   gap: 6px;
 }
