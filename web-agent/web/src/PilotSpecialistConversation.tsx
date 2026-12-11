@@ -398,6 +398,8 @@ export function PilotSpecialistReplyView({
  const hasToolStages=stages.some(item=>item.kind!=='text'&&item.kind!=='task');
  const hasChecklist=!!progress?.steps.length;
  const hasTrailCard=showTimeline&&(hasChecklist||hasToolStages);
+ const trailTitle=hasTrailCard&&!showOpeningStage?row.worker.task.title.trim()||undefined:undefined;
+ const taskHeading=taskLabel?.trim();
  if(!initialTrailRef.current||initialTrailRef.current.binding!==binding){
   initialTrailRef.current={binding,hadTrail:hasTrailCard};
  }
@@ -413,7 +415,6 @@ export function PilotSpecialistReplyView({
   if(!initialProseIdsRef.current||initialProseIdsRef.current.binding!==binding){
    initialProseIdsRef.current={binding,ids:new Set(visibleProseStages.map(item=>item.id))};
   }
-  const trailTitle=!showOpeningStage?(row.worker.task.title.trim()||undefined):undefined;
   body=<div className="ai-card ai-message">
    {showOpeningStage&&<OpeningStageProse key="opening-stage" text={openingStageTitle} cursorAvatar={proseMotion?appearance.icon:undefined}/>}
    {(hasChecklist||hasToolStages)&&<LiveTrailSlot key="agent-trail" enter={trailEnters}><LakeAgentTrail
@@ -484,7 +485,7 @@ export function PilotSpecialistReplyView({
    renderHeader={(metadata,mergedBackend=false)=><>
     <ReplyIdentity identity={pilotIdentity} author={author} showBackendName={!mergedBackend&&(hasActivity||!!progress?.steps.length)} hideBackend={mergedBackend} authorMotion={moving?'working':'still'}
      nameMotion={statusMotion} onSpecialist={onSpecialist} metadata={metadata} trailing={summarySwitch}/>
-    {taskLabel&&taskLabel!==openingStageTitle&&<small className="pilot-specialist-task-label">{taskLabel}</small>}
+    {taskHeading&&taskHeading!==openingStageTitle&&taskHeading!==trailTitle&&<small className="pilot-specialist-task-label">{taskHeading}</small>}
    </>}>{reply}</SpecialistReplyFlow>
   {!report&&text&&(!available||updating&&!awaitingReport)&&<small className="pilot-specialist-connection" role="status">{label}</small>}
  </section>;

@@ -32,11 +32,14 @@ test('the running reply shows the latest public progress and keeps history colla
  ];
  state.ai!.cards=[{id:'run',type:'operation',at,status:'running',data:{source:'external_agent',external_agent:'claude-code',
   external_run_id:'run',taskId:row.worker.task.executionGoalId,root_turn_id:root,codex_activity:activity}}];
- const running=html(row,state);
+ const running=renderToStaticMarkup(createElement(PilotSpecialistReplyView,{row,snapshot:state,taskLabel:` ${row.worker.task.title} `}));
  assert.match(running,/class="ui-atrc lake-agent-trail"/);
  assert.match(running.replace(/<[^>]*>/g,''),/读取了文件.*正在运行 示例命令.*第二阶段开始比对记录.*进展记录 · 1 条/s);
  assert.match(running,/<details class="specialist-progress-history"><summary[^>]*>/);
  assert.doesNotMatch(running,/第一阶段已核对样例|fixture\.yml|项失败|已处理/);
+ assert.doesNotMatch(running,/pilot-specialist-task-label/,'the step card already shows this task title');
+ const distinct=renderToStaticMarkup(createElement(PilotSpecialistReplyView,{row,snapshot:state,taskLabel:'独立任务说明'}));
+ assert.match(distinct,/<small class="pilot-specialist-task-label">独立任务说明<\/small>/);
  const final={...report(row),author:{...row.author,rootTurnId:root,durationMs:23000},codexActivity:activity};
  const finished=html({...row,finalReport:final},state);
  assert.match(finished,/aria-expanded="false".*用时 23 秒.*正式结果/s);
