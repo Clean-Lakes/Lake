@@ -249,7 +249,8 @@ export type Catalog = {
 export type QueuedMessage = {supplementRootTurnId?:string; id: string; text: string; resourceIds: string[]; references?: Record<string,unknown>[]; mentions?: MessageMention[]; images: Pick<AIImage,"id" | "name" | "mimeType">[]; files: TextFileAttachment[]; createdAt: string};
 export type MessageQueue = {pushSupported?:boolean; paused: boolean; revision: number; lastError: string; items: QueuedMessage[]};
 export type QueueOperation = {operation:"pause" | "resume"; revision:number} | {operation:"remove" | "push"; revision:number; id:string} | {operation:"edit"; revision:number; id:string; text:string; resourceIds:string[]; references?:Record<string,unknown>[]; mentions?:MessageMention[]} | {operation:"reorder"; revision:number; ids:string[]};
-export type SendMessageResult = {id?:string;pilotSessionId?:string;queued?: boolean; queuedMessageId?: string; messageQueue?: MessageQueue};
+export type SavedMessageReceipt = {message: Message; cursor: number};
+export type SendMessageResult = {id?:string;pilotSessionId?:string;queued?: boolean; queuedMessageId?: string; messageQueue?: MessageQueue; messageReceipt?: SavedMessageReceipt};
 
 export type ReplyTiming = {messageId:string;startedAt:string;finishedAt:string;status:"running" | "completed" | "cancelled" | "failed" | "interrupted"};
 

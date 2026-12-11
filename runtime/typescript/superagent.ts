@@ -701,7 +701,7 @@ export class LakeSuperagent implements AgentHost {
       deadlineAt: goal.deadlineAt, summary: goal.summary, updatedAt: goal.updatedAt,
       ...(goal.status==="paused"&&goal.summary==="model_round_limit"&&{reason:"round_limit_removed",summary:"轮次限制已取消，可继续当前任务。"}) };
   }
-  private workerView(worker: Worker,runs?:ExternalRun[],pilotSessionId?:string): SuperWorker {
+  private workerView(worker: Worker,runs?:Omit<ExternalRun,'events'>[],pilotSessionId?:string): SuperWorker {
     const sourceEvent = worker.sourceEventId ? this.store.get<InputEvent>("superInputs", worker.sourceEventId) : undefined;
     const groupId=this.groupOfEvent(sourceEvent);
     const destination=groupId??pilotSessionId;
@@ -722,14 +722,19 @@ export class LakeSuperagent implements AgentHost {
       ...(destination && sourceEvent?.sessionId === destination && {pilotSourceMessageId:sourceEvent.messageId}),
       ...(sourceEvent?.external && { sourceExternal: true }),
       ...(sourceEvent?.projectId===worker.projectId && {sourceSessionId:sourceEvent.sessionId}),
-      activity: this.workerActivity(worker),execution:this.workerExecution(worker,this.workerRuns(worker,runs)) };
+      activity: this.workerActivity(worker,goal),execution:this.workerExecution(worker,runs ? this.runsForWorker(worker,runs) : this.workerRuns(worker)) };
   }
-  private workerRuns(worker:Worker,externalRuns=this.store.list<ExternalRun>('acpRuns')) {
+  private runsForWorker<T extends Omit<ExternalRun,'events'>>(worker:Worker,externalRuns:T[]) {
     return externalRuns.filter(run=>run.schemaVersion===1&&run.projectId===worker.projectId&&
       run.workerId===worker.id&&run.taskId===worker.taskId&&run.sessionId===worker.sessionId)
       .sort((a,b)=>a.createdAt.localeCompare(b.createdAt)||a.id.localeCompare(b.id));
   }
-  private workerExecution(worker:Worker,runs:ExternalRun[]):AgentExecutionSummary {
+  private workerRuns(worker:Worker) {
+    const records=this.store.db.prepare(`SELECT value FROM records WHERE kind='acpRuns'
+      AND json_extract(value,'$.projectId')=? AND json_extract(value,'$.workerId')=?`).all(worker.projectId,worker.id);
+    return this.runsForWorker(worker,records.map(row=>JSON.parse(String(row.value)) as ExternalRun));
+  }
+  private workerExecution(worker:Worker,runs:Omit<ExternalRun,'events'>[]):AgentExecutionSummary {
     const backend=this.workerBackend(worker);
     const direct=runs.filter(run=>run.purpose==='worker'&&!run.childSessionId&&!run.agentRunId);
     const current=backend.kind==='acp'?direct.findLast(run=>run.agent===backend.agent&&
@@ -746,8 +751,7 @@ export class LakeSuperagent implements AgentHost {
         createdAt:run.createdAt,updatedAt:run.updatedAt,summary:run.summary&&this.agents.redact(run.summary).slice(0,32768),
         error:run.error&&this.agents.redact(run.error).slice(0,4096),usage:run.usage}))};
   }
-  private workerActivity(worker: Worker): SuperWorker["activity"] {
-    const goal = this.ledger.get(worker.taskId);
+  private workerActivity(worker: Worker,goal=this.ledger.get(worker.taskId)): SuperWorker["activity"] {
     if (terminal(goal.status) || worker.state === "stopped") return;
     if (worker.state === "queued" && Date.parse(goal.deadlineAt) <= Date.now()) return;
     const acceptedIds = new Set([...(worker.invocationInputIds ?? []), ...(worker.deliveredInputIds ?? [])]);
@@ -805,7 +809,11 @@ export class LakeSuperagent implements AgentHost {
     });
   }
   workers(projectId: string,pilotSessionId?:string) {
-    const runs=this.store.list<ExternalRun>('acpRuns').filter(run=>run.projectId===projectId);
+    // The workspace uses execution metadata. The potentially large event log
+    // is read for the selected worker only, when its execution details are opened.
+    const runs=this.store.db.prepare(`SELECT json_remove(value,'$.events') AS summary FROM records
+      WHERE kind='acpRuns' AND json_extract(value,'$.projectId')=?`).all(projectId)
+      .map(row=>JSON.parse(String(row.summary)) as Omit<ExternalRun,'events'>);
     return [...this.legacyWorkerViews(projectId), ...this.store.list<Worker>("superWorkers").filter((worker) => worker.projectId === projectId).map((worker) => this.workerView(worker,runs,pilotSessionId))];
   }
   workspace(projectId: string): SuperWorkspace {
@@ -1748,7 +1756,10 @@ export class LakeSuperagent implements AgentHost {
       this.agents.memory?.captureUser(sessionId, accepted.message.id, preferredRoleId, ignoreMemory);
       this.schedule();
     }
-    return { ...accepted.message, pilotSessionId: group?.sessionId ?? channel?.sessionId ?? project.routerSessionId, ...(accepted.duplicate && {duplicate: true}) };
+    const pilotSessionId=group?.sessionId??channel?.sessionId??project.routerSessionId;
+    const messageReceipt=(group||project.routerSessionId===sessionId)
+      ?{message:accepted.message,cursor:this.store.cursor(sessionId)}:undefined;
+    return { ...accepted.message, pilotSessionId, messageReceipt, ...(accepted.duplicate && {duplicate: true}) };
   }
   private schedule() {
     if (this.closed || this.scheduled) return;
@@ -1855,13 +1866,23 @@ export class LakeSuperagent implements AgentHost {
         for (const row of this.store.db.prepare(`SELECT json_extract(value,'$.goalId') AS goalId, count(*) AS total FROM records
           WHERE kind='superOperations' AND json_extract(value,'$.status') IN ('unknown','dispatched') GROUP BY goalId`).all())
           unresolvedByGoal.set(String(row.goalId), Number(row.total));
+        // Routing uses the current task and scope. Build it from the ledger
+        // without opening the display projection or historical executor runs.
+        const taskViews = [
+          ...(!group&&!external?this.legacyWorkerViews(project.projectId):[]),
+          ...this.store.list<Worker>("superWorkers")
+            .filter(worker=>worker.projectId===project.projectId&&(!external||threadWorkerIds.has(worker.id))&&
+              this.groupOfSource(worker.sourceEventId)===group?.sessionId)
+            .map(worker=>({id:worker.id,roleId:worker.roleId,sessionId:worker.sessionId,createdAt:worker.createdAt,
+              assignmentState:worker.state,task:this.taskView(this.ledger.get(worker.taskId))})),
+        ];
         const context = buildRouterContext({ projectId: project.projectId, now: now(),
           specialists: this.store.list<Role>("superRoles").filter(role => role.projectId === project.projectId && !role.deletedAt && (!group||group.roleIds.includes(role.id)))
             .map(role => ({id: role.id, projectId: role.projectId, name: this.agents.redact(role.name), revision: role.revision, duties: this.agents.redact(role.duties ?? "")})),
           events: events.map((event) => {const parent=event.replyTo&&event.external?.connectionId ? this.gatewayEvent(event.external.connectionId,event.replyTo) : undefined;
             return { ...event, hash: digest(this.eventObject(event)), ...(parent&&{replyContext:{messageId:parent.messageId,eventId:parent.id,text:parent.payload,
               pilotReply:this.store.get<GatewayReply>('superGatewayReplies',parent.id)?.text}}) };}), messages,
-          tasks: this.workers(project.projectId).filter(worker=>worker.pilotSessionId===group?.sessionId&&(!external||threadWorkerIds.has(worker.id))).map((worker) => {
+          tasks: taskViews.map((worker) => {
             const goal = this.store.get<Goal>("superGoals", worker.task.executionGoalId ?? worker.task.taskId) ?? this.store.require<any>("legacyGoals", worker.task.taskId);
             const owner = goal.reportedOutcome === "partial" ? this.store.get<Worker>("superWorkers", worker.id) : undefined;
             return { ...worker.task, jointState: worker.task.collaboration?.state, jointAcceptanceState: worker.task.collaboration?.acceptanceState, projectId: project.projectId, sessionId: worker.sessionId, revision: goal.revision,

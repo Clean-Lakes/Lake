@@ -40,7 +40,7 @@ test('Pilot combines multiple dispatched workers into a single unified card insi
  assert.equal(JSON.stringify(snapshot),before,'live progress must never be persisted as a reply or report');
  const standalone=renderToStaticMarkup(createElement(AITranscript,{snapshot:{...snapshot,messages:[user]},pilotWorkspace:state,assistantIdentity:{name:'Pilot',pilot:true},onSpecialist(){}}));
  assert.doesNotMatch(standalone,/data-embedded|<strong>Pilot<\/strong>|class="response-avatar"/);
- assert.match(standalone,/class="response-identity without-avatar"><span>准备并行核查/);
+ assert.match(standalone,/class="response-identity without-avatar"><span class="status-text status-text--active lake-unified-working-status">准备并行核查/);
 });
 
 test('queued, human confirmation, questions and external waits stay static; only current work moves',()=>{
@@ -252,15 +252,16 @@ test('a delivered report folds its own process independently of other active wor
  assert.match(renderedReport([releaseReport],'completed',workspace([settling])),collapsedExecution);
 });
 
-test('multiple saved reports combine into one unified settled reply with closed process disclosure',()=>{
+test('multiple saved reports without a Lake conclusion retain their source controls',()=>{
  const second:Message={...releaseReport,id:'report-database',text:'数据库核对完成。',files:[],
+  createdAt:new Date(Date.parse(releaseReport.createdAt)+1000).toISOString(),
   author:{...releaseReport.author!,name:'数据库专员',roleId:'database',workerId:'database',sessionId:'worker-database',taskId:'task-database'},
   codexActivity:[{kind:'integration',id:'db-read',text:'读取数据库样例',status:'completed',at}],
  };
  const html=renderedReport([releaseReport,second]);
  assert.doesNotMatch(html,/2 份专员报告|查看 2 位专员的执行过程/);
  assert.match(html,/data-unified-stage="settled"/);
- assert.match(html,/发布记录核对完成。[\s\S]*数据库核对完成。/);
+ assert.doesNotMatch(html,/发布记录核对完成。|数据库核对完成。/);
  assert.match(html,/ui-cac__chip[^>]*aria-expanded="false"[^>]*aria-controls="[^"]+-preview"[^>]*aria-label="1: 发布专员/);
  assert.match(html,/ui-cac__chip[^>]*aria-expanded="false"[^>]*aria-controls="[^"]+-preview"[^>]*aria-label="2: 数据库专员/);
 });

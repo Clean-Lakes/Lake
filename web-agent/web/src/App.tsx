@@ -44,7 +44,7 @@ import {SidebarWorkspaceNavigation} from './SidebarWorkspaceNavigation';
 import {planComposerDraft} from './PlanMode';
 import './planMode.css';
 import {DisclosureSummary} from './DisclosureSummary';
-import {acceptSnapshot,applyConversationMode,applySessionModel,reuseUnchanged} from './snapshotUpdates';
+import {acceptSnapshot,applyConversationMode,applyMessageReceipt,applySessionModel,reuseUnchanged} from './snapshotUpdates';
 import {NaturalMemoryNotice} from './NaturalMemoryNotice';
 import {useAutoRefresh} from './useAutoRefresh';
 import {applyLiveText} from './liveTextUpdates';
@@ -89,7 +89,7 @@ import {JumpServerSettings, JumpServerAccounts} from "./JumpServerSettings";
 import { ResourceImport } from "./ResourceImport";
 import { SSHResourceFields, emptySSH } from "./SSHResourceFields";
 import type { PilotTaskReference,SSHConnectionInput,SuperWorker,SpecialistChannelInfo,SpecialistChannelPage } from "../../shared/contracts";
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type FormEvent } from "react";
+import { useCallback, useDeferredValue, useEffect, useLayoutEffect, useMemo, useRef, useState, type FormEvent } from "react";
 import type {
   Action,
   Catalog,
@@ -458,7 +458,11 @@ function AppContent() {
     conversationFollower.current?.setFollowing(true);
     conversationFollower.current?.follower.request();
   }, []);
-  const conversationResume=useRef(new Map<string,{top:number;following:boolean}>());
+  const conversationResume=useRef(new Map<string,{
+    top:number;
+    following:boolean;
+    groupAnchor?:{id:string;offset:number};
+  }>());
   const inspectConversation = useCallback(() => {
     const box = conversationRef.current;
     if (box && conversationCanScroll(box)) pauseFollowing();
@@ -633,7 +637,15 @@ function AppContent() {
   const isPlansPage=(route.view==='plans'||route.returnView==='plans')&&!route.resourceId&&!!route.sessionId&&!!catalog?.sessions.some(session=>session.id===route.sessionId&&(isUserWorkspaceSession(session)||session.workspaceRole==='group'));
   const openSessionPlans=useCallback((targetSession:string)=>{
     const box=conversationRef.current;
-    if(box&&activeSession.current===targetSession)conversationResume.current.set(targetSession,{top:box.scrollTop,following:conversationScroll.current.following});
+    if(box&&activeSession.current===targetSession){
+      const following=conversationScroll.current.following;
+      const top=box.getBoundingClientRect().top;
+      const turn=!following&&box.closest('[data-instant-entrance]')
+        ? [...box.querySelectorAll<HTMLElement>('.ai-turn')].find(item=>item.getBoundingClientRect().bottom>top)
+        : undefined;
+      const groupAnchor=turn?{id:turn.id,offset:turn.getBoundingClientRect().top-top}:undefined;
+      conversationResume.current.set(targetSession,{top:box.scrollTop,following,groupAnchor});
+    }
     pauseFollowing();
     setConversationMode("conversation");
     setAgentOptionsOpen(false);setPermissionsOpen(false);setModelMenuOpen(false);
@@ -662,6 +674,7 @@ function AppContent() {
     let requestedReplyRoot:string|undefined;
     let pilotRoutingCursor=0;
     let terminalRefreshTimer: ReturnType<typeof setTimeout> | null = null;
+    let streamGraceTimer: ReturnType<typeof setTimeout> | undefined;
     let pollTimer: ReturnType<typeof setInterval> | null = null;
     const requests = new AbortController();
     const fetchSnapshot = () => api.snapshot(sessionId, AbortSignal.any([requests.signal, AbortSignal.timeout(12000)]));
@@ -762,9 +775,15 @@ function AppContent() {
         }, delay);
       } catch { /* Keep the current snapshot if an unrelated SSE frame arrives. */ }
     };
-    const stopPolling = () => { if (pollTimer) clearInterval(pollTimer); pollTimer = null; };
+    const stopPolling = () => {
+      clearTimeout(streamGraceTimer);
+      streamGraceTimer = undefined;
+      if (pollTimer) clearInterval(pollTimer);
+      pollTimer = null;
+    };
     const startPolling = () => {
       if (disposed || document.hidden || pollTimer) return;
+      stopPolling();
       queuedRevision = true;
       void refresh();
       pollTimer = setInterval(() => { queuedRevision = true; void refresh(); }, 2000);
@@ -816,8 +835,11 @@ function AppContent() {
         streamCursor.current = first.cursor;
         setCatalog(current => current ? { ...current, sessions: current.sessions.map(session => session.id === first.session.id ? first.session : session) } : current);
         ready = true;
-        startPolling();
-        connectStream();
+        if (!document.hidden) {
+          // Let the stream catch up from the fresh snapshot before polling again.
+          streamGraceTimer = setTimeout(startPolling, 2000);
+          connectStream();
+        }
       } catch (error) {
         if (disposed) return;
         setStreamState("disconnected");
@@ -941,6 +963,10 @@ function AppContent() {
   const isSpecialistTasks=selectedSession?.workspaceRole==='role';
   const isSpecialistExecution=selectedSession?.workspaceRole==='worker'||selectedSession?.workspaceRole==='legacy'&&!!activeSnapshot?.superagent?.task;
   const isChatGroup=selectedSession?.workspaceRole==='group';
+  const groupSessionId = isChatGroup ? sessionId : null;
+  // Commit the selected row and header before rendering a cached group transcript.
+  const deferredGroupSessionId = useDeferredValue(groupSessionId);
+  const groupHistoryPending = groupSessionId !== null && groupSessionId !== deferredGroupSessionId;
   const isPilotConversation=isChatGroup||selectedSession?.workspaceRole==='router';
   const canCompose=!!selectedSession&&(isUserWorkspaceSession(selectedSession)||isChatGroup)&&selectedSession.workspaceRole!=='legacy';
   const currentSessionPresentation = selectedSession ? workGoalPresentation(activeSnapshot)??sreSessionPresentation(selectedSession,activeSnapshot?.sre?.tasks,activeSnapshot?.ai?.turnStartedAt) : {};
@@ -1080,8 +1106,9 @@ function AppContent() {
   const canConfigurePlan=isPilotConversation;
   const roleBusy=activeSnapshot?.session.workspaceRole==='role'&&roleReplyActivity?.sessionId===sessionId&&roleReplyActivity.state!=='idle';
   const turnActive = !isLegacyHistory&&(!!roleBusy||conversationActive(activeSnapshot, selectedSession?.status));
-  const historyDataReady=!!activeSnapshot&&(activeSnapshot.session.workspaceRole!=='role'||roleContentReady===sessionId);
-  const historyPending=historyVisibleId!==sessionId&&!visibleSessionError;
+  const historyDataReady=!!activeSnapshot&&!groupHistoryPending&&(activeSnapshot.session.workspaceRole!=='role'||roleContentReady===sessionId);
+  const waitingForHistory=isChatGroup?!historyDataReady:historyVisibleId!==sessionId;
+  const historyPending=groupHistoryPending||(waitingForHistory&&!visibleSessionError);
   const hasMessageDraft = !!(messageDraft.trim() || mentionRefs.length || imageDraft.length || fileDraft.length);
   const submittingHere=messageSubmission?.session===sessionId?messageSubmission:null;
   const sendFeedback=submittingHere?(submittingHere.accepted?"已发送，正在更新":"正在发送"):null;
@@ -1108,7 +1135,7 @@ function AppContent() {
 
   useLayoutEffect(() => {
     const container = conversationBox;
-    if (!container || !activeSnapshot || route.resourceId || isPlansPage || isSpecialistTasks || isSpecialistExecution) {
+    if (!container || !activeSnapshot || groupHistoryPending || route.resourceId || isPlansPage || isSpecialistTasks || isSpecialistExecution) {
       conversationScroll.current = { key: "", following: true };
       return;
     }
@@ -1119,10 +1146,14 @@ function AppContent() {
       conversationResume.current.delete(key);
       conversationScroll.current={key,following:resume.following};
     }
-    const scroll=bindConversationFollow(container,conversationScroll.current,()=>historyVisible.current!==key);
+    const scroll=bindConversationFollow(container,conversationScroll.current,()=>!isChatGroup&&historyVisible.current!==key);
     conversationFollower.current=scroll;
-    if(resume&&!resume.following)container.scrollTop=resume.top;
-    else scroll.follower.jump();
+    if(resume&&!resume.following){
+      const turn=resume.groupAnchor&&document.getElementById(resume.groupAnchor.id);
+      if(turn&&resume.groupAnchor&&container.contains(turn)){
+        container.scrollTop+=turn.getBoundingClientRect().top-container.getBoundingClientRect().top-resume.groupAnchor.offset;
+      }else container.scrollTop=resume.top;
+    }else scroll.follower.jump();
     let resizeFrame=0;
     const beforeSidebarResize=()=>{
       const restore=retainConversation(container);
@@ -1136,12 +1167,17 @@ function AppContent() {
       scroll.dispose();
       conversationFollower.current=null;
     };
-  }, [conversationBox,activeSnapshot?.session.id,route.resourceId,isPlansPage,isSpecialistTasks,isSpecialistExecution]);
+  }, [conversationBox,activeSnapshot?.session.id,groupHistoryPending,route.resourceId,isPlansPage,isChatGroup,isSpecialistTasks,isSpecialistExecution]);
 
   useLayoutEffect(()=>{
+    // Group history is visible as soon as its layout effect has restored scroll.
+    if(isChatGroup){
+      if(historyVisible.current!==null)setHistoryVisibleId(null);
+      return;
+    }
     if(!conversationBox||!sessionId||!historyDataReady||route.resourceId||isPlansPage||historyVisible.current===sessionId)return;
     return prepareSessionEntrance(()=>conversationFollower.current?.follower.jump(),()=>setHistoryVisibleId(sessionId));
-  },[conversationBox,sessionId,historyDataReady,route.resourceId,isPlansPage]);
+  },[conversationBox,sessionId,historyDataReady,isChatGroup,route.resourceId,isPlansPage]);
 
   useLayoutEffect(()=>{
     if(!conversationBox||!sessionId||historyPending||route.resourceId||isPlansPage)return;
@@ -1788,9 +1824,14 @@ function AppContent() {
           new Map(current).set(targetSession,{...pilotTaskReference,sent:true}):current);
       }
       if(currentAssignment)specialistModel.accepted();
-      setMessageSubmission({session:targetSession,accepted:true,messageId:accepted.id});
       if (activeSession.current !== targetSession) return;
       const destination = accepted.pilotSessionId;
+      const receipt=accepted.messageReceipt;
+      if ((!destination||destination===targetSession)&&receipt?.message.sessionId===targetSession) {
+        setSnapshot(current=>applyMessageReceipt(current,receipt));
+        return;
+      }
+      setMessageSubmission({session:targetSession,accepted:true,messageId:accepted.id});
       if (destination && destination !== targetSession) {
         await refreshCatalog();
         if (activeSession.current === targetSession&&!isWorkspacePageView(routeRef.current.view)) navigate({sessionId:destination,resourceId:null});
@@ -2180,7 +2221,7 @@ function AppContent() {
   const islandSweepActive=selectedSuperPilot
     ?(lakeIsland.stage==='intake'||lakeIsland.stage==='working'||lakeIsland.stage==='summarizing')
     :(pilotHeaderActivity?.animated??(avatarActivity?.state==='running'));
-  const headerSweep=sessionHeader&&<HeaderSweep key={`sweep-${selectedSession.id}`} active={islandSweepActive}/>;
+  const headerSweep=sessionHeader&&!isChatGroup&&<HeaderSweep key={`sweep-${selectedSession.id}`} active={islandSweepActive}/>;
   const lakeIslandStageTone=lakeIsland.stage==='waiting'?'attention':lakeIsland.stage==='idle'?undefined:'active';
   const pilotTone=sessionHeader&&selectedSuperPilot&&!headerPilot&&!headerPilotMode?
     (lakeIslandStageTone??sessionBadgeState(superHeaderPresentation?.status??selectedSession.status,superHeaderPresentation?.label).tone):undefined;
@@ -2194,7 +2235,7 @@ function AppContent() {
       <button type="button" className="crumb-project grafana-project-crumb" title="返回工作台"
         onClick={()=>navigate({sessionId,resourceId:null})}>{projectList.find(project=>project.id===selectedResource.projectId)?.name??"项目"}</button>
     </div></header>
-    :<ConversationHeader controls={controls} sessionId={sessionId??undefined} tone={pilotTone} stage={activeCompactStage} navigation={mobileNavigation}
+    :<ConversationHeader controls={controls} sessionId={sessionId??undefined} chatGroup={isChatGroup} tone={pilotTone} stage={activeCompactStage} navigation={mobileNavigation}
       glass={sessionHeader&&!detachedConversation} activity={!detachedConversation&&headerSweep}
       title={superHeaderIdentity&&!selectedSuperPilot?selectedRoleName:headerTitle} titleHint={headerTitle}
       projectCrumb={!sessionHeader&&<><Glyph name="panel" size={17}/><span className="crumb-project">{projectList.find(project=>project.id===(selectedResource?.projectId??selectedSession?.projectId))?.name??"项目"}</span><span className="crumb-slash">/</span></>}
@@ -2552,9 +2593,9 @@ function AppContent() {
 
       {selectedResource ? <><ResourceDetail serviceEditing={bootstrap?.backendRuntime==='typescript'} resource={selectedResource} pilotSessionId={pilotWorkspace.workspace?.active&&pilotWorkspace.workspace.project.projectId===selectedResource.projectId?pilotWorkspace.workspace.project.routerSessionId:undefined} project={projectList.find(project => project.id === selectedResource.projectId)} sessions={catalog.sessions.filter(session => session.projectId === selectedResource.projectId)} selectedSession={selectedSession} terminalList={resourceTerminals} disabled={!connected || !!pendingOperation} onBack={() => navigate({ sessionId, resourceId: null })} onNewSession={() => openSessionDialog(selectedResource.projectId)} onSession={id => navigate({ sessionId: id, resourceId: null })} onEdit={() => selectedResource.jumpServer ? setJumpAccount(selectedResource) : setEditTerminalResource(selectedResource)} />
         </> : sessionId && selectedSession ? isPlansPage ? <SessionPlansPage key={sessionId} session={selectedSession} snapshot={activeSnapshot} error={visibleSessionError} disabled={!sessionConnected||turnActive||!!pendingOperation||modeSaving.has(sessionId)} onBack={returnToConversation} onRetry={()=>setSessionReload(value=>value+1)} onRevise={()=>{returnToConversation();requestAnimationFrame(()=>messageInputRef.current?.focus());}} onExecuted={async()=>{await refreshCurrent();returnToConversation();}}/> : <ConversationPane viewRef={attachInspectorView} conversationRef={attachConversation}
-        backdrop={sessionHeader} pending={historyPending} specialistTasks={specialistTaskPage} assistantHome={showAssistantHome} inspector={inspectorView}
+        backdrop={sessionHeader} pending={historyPending} instantEntrance={isChatGroup} specialistTasks={specialistTaskPage} assistantHome={showAssistantHome} inspector={inspectorView}
         content={<>
-          {!activeSnapshot ? visibleSessionError ? <div className="timeline-empty"><div className="empty-icon"><Glyph name="refresh" size={24}/></div><h2>会话未能加载</h2><p>{visibleSessionError}</p><button className="button secondary" onClick={() => setSessionReload(value => value + 1)}><Glyph name="refresh" size={16}/>重新获取</button></div> : <div className="session-loading" aria-busy="true"/> : selectedSession.workspaceRole==='role'?<div className="timeline-list"><SpecialistChannel key={sessionId} snapshot={activeSnapshot} connected={sessionConnected}
+          {groupHistoryPending ? null : !activeSnapshot ? visibleSessionError ? <div className="timeline-empty"><div className="empty-icon"><Glyph name="refresh" size={24}/></div><h2>会话未能加载</h2><p>{visibleSessionError}</p><button className="button secondary" onClick={() => setSessionReload(value => value + 1)}><Glyph name="refresh" size={16}/>重新获取</button></div> : <div className="session-loading" aria-busy="true"/> : selectedSession.workspaceRole==='role'?<div className="timeline-list"><SpecialistChannel key={sessionId} snapshot={activeSnapshot} connected={sessionConnected}
             sources={specialistSources} initialFilters={taskListVisits.current.get(sessionId)} onTask={openSpecialistTask} onOpenSource={openSpecialistTaskSource}
             onTasks={updateRoleTasks} onActivity={updateRoleReplyActivity} onReady={updateRoleContentReady}/></div>: isSpecialistExecution ?
             <SpecialistTaskDetail key={JSON.stringify([sessionId,activeSnapshot.superagent?.task.taskId])} snapshot={activeSnapshot} worker={selectedSuperWorker}
@@ -2563,7 +2604,8 @@ function AppContent() {
              onContinue={isLegacyHistory?undefined:()=>void openProjectPilot(selectedSession.projectId,activeSnapshot.superagent?.task,activeSnapshot.superagent?.pilotSessionId)} onUpdated={()=>void refreshCurrent()}
              resultsFooter={detailChannelRead&&detailResultRead?<ConversationReadMarker session={detailChannelRead.channel.sessionId} state={detailChannelRead.channel.messageRead} enabled={sessionConnected}/>:undefined}/> : (hasConversationItems||pilotTaskContinuation) ? <div className="timeline-list">
             {!hasConversationItems&&emptyConversation}
-            {useConversationTranscript ? <AITranscript key={sessionId} pilotWorkspace={selectedSuperPilot?pilotConversation:undefined} pilotConnected={pilotActivityConnected} pilotTaskDirectory={pilotTaskContinuation?{currentTaskId:pilotTaskReference?.taskId,error:pilotWorkspace.error,onContinue:selectPilotTask}:undefined} subscribeWorkerEvents={pilotWorkspace.subscribeWorkerEvents} presentedPilotReports={presentedReports} onPilotReportsPresented={selectedSuperPilot?onPilotReportsPresented:undefined} connected={!isLegacyHistory&&sessionConnected} superTask={selectedSuperWorker?.task} onSpecialist={author=>{const worker=pilotWorkspace.workspace?.workers.find(row=>row.id===author.workerId);const channel=pilotWorkspace.workspace?.channels?.find(row=>row.roleId===worker?.roleId);void api.superWorkspace(selectedSession.projectId).then(()=>refreshCatalog()).then(()=>navigate({sessionId:author.channelSessionId??channel?.sessionId??author.sessionId,resourceId:null})).catch(handleFailure);}} assistantIdentity={selectedSuperWorker?{name:selectedSuperWorker.roleName,roleId:selectedSuperWorker.roleId}:selectedSuperPilot?pilotIdentity:undefined} refresh={refreshCurrent} snapshot={activeSnapshot} mode={conversationMode} onOpenPlans={openPlans} onInspect={inspectConversation} onFollowLatest={jumpToLatest} onStopTurn={() => void stopCurrentTurn()} stopping={stoppingTurn} disabled={isLegacyHistory||!sessionConnected || modeSaving.has(sessionId)} renderAction={action => <TimelineNode entry={{ kind: "action", at: action.createdAt, id: action.id, item: action }} resourceMap={resourceMap} sessionTitle={selectedSession.title} disabled={isLegacyHistory||!sessionConnected || !!pendingOperation} pendingOperation={pendingOperation} terminals={conversationTerminals} onDecision={decide} onHandoff={handoffAction} persistentMode={persistentMode} onResource={resourceId => navigate({ sessionId, resourceId })}/>} /> : itemList.map(entry => <TimelineNode key={`${entry.kind}:${entry.id}`} entry={entry} resourceMap={resourceMap} sessionTitle={selectedSession.title} disabled={!sessionConnected || messageBlocked || !!pendingOperation} pendingOperation={pendingOperation} terminals={conversationTerminals} onDecision={decide} onHandoff={handoffAction} persistentMode={persistentMode} onResource={resourceId => navigate({ sessionId, resourceId })} />)}
+            {useConversationTranscript ? <AITranscript key={sessionId} windowGroupHistory={isChatGroup&&conversationResume.current.get(sessionId)?.following!==false}
+              pilotWorkspace={selectedSuperPilot?pilotConversation:undefined} pilotConnected={pilotActivityConnected} pilotTaskDirectory={pilotTaskContinuation?{currentTaskId:pilotTaskReference?.taskId,error:pilotWorkspace.error,onContinue:selectPilotTask}:undefined} subscribeWorkerEvents={pilotWorkspace.subscribeWorkerEvents} presentedPilotReports={presentedReports} onPilotReportsPresented={selectedSuperPilot?onPilotReportsPresented:undefined} connected={!isLegacyHistory&&sessionConnected} superTask={selectedSuperWorker?.task} onSpecialist={author=>{const worker=pilotWorkspace.workspace?.workers.find(row=>row.id===author.workerId);const channel=pilotWorkspace.workspace?.channels?.find(row=>row.roleId===worker?.roleId);void api.superWorkspace(selectedSession.projectId).then(()=>refreshCatalog()).then(()=>navigate({sessionId:author.channelSessionId??channel?.sessionId??author.sessionId,resourceId:null})).catch(handleFailure);}} assistantIdentity={selectedSuperWorker?{name:selectedSuperWorker.roleName,roleId:selectedSuperWorker.roleId}:selectedSuperPilot?pilotIdentity:undefined} refresh={refreshCurrent} snapshot={activeSnapshot} mode={conversationMode} onOpenPlans={openPlans} onInspect={inspectConversation} onFollowLatest={jumpToLatest} onStopTurn={() => void stopCurrentTurn()} stopping={stoppingTurn} disabled={isLegacyHistory||!sessionConnected || modeSaving.has(sessionId)} renderAction={action => <TimelineNode entry={{ kind: "action", at: action.createdAt, id: action.id, item: action }} resourceMap={resourceMap} sessionTitle={selectedSession.title} disabled={isLegacyHistory||!sessionConnected || !!pendingOperation} pendingOperation={pendingOperation} terminals={conversationTerminals} onDecision={decide} onHandoff={handoffAction} persistentMode={persistentMode} onResource={resourceId => navigate({ sessionId, resourceId })}/>} /> : itemList.map(entry => <TimelineNode key={`${entry.kind}:${entry.id}`} entry={entry} resourceMap={resourceMap} sessionTitle={selectedSession.title} disabled={!sessionConnected || messageBlocked || !!pendingOperation} pendingOperation={pendingOperation} terminals={conversationTerminals} onDecision={decide} onHandoff={handoffAction} persistentMode={persistentMode} onResource={resourceId => navigate({ sessionId, resourceId })} />)}
             {!isChatGroup && selectedSession.status === "investigating" && !activeSnapshot.ai && <div className="timeline-item item-thinking" role="status" aria-live="polite"><span className="timeline-point"><Glyph name="spark" size={15}/></span><div className="timeline-content"><div className="thinking-line"><span className="thinking-dots" aria-hidden="true"><i/><i/><i/></span><span>正在处理…</span></div></div></div>}
           </div> : emptyConversation}
           {isPilotConversation&&activeSnapshot&&<ConversationReadMarker session={activeSnapshot.session.id} state={activeSnapshot.messageRead} enabled={sessionConnected&&!historyPending}/>}

@@ -6,6 +6,8 @@ import {ReplyIdentity,type AssistantIdentity} from './ReplyIdentity';
 import type {SpecialistReplyAuthor,SuperTask,SuperWorkspace} from '../../shared/contracts';
 import {PilotSpecialistConversation} from './PilotSpecialistConversation';
 import {LakeUnifiedSpecialistReply} from './LakeUnifiedSpecialistReply';
+import type {JointSummaryProgress} from './unifiedSpecialistModel';
+import {prepareResourceNicknameResolver,type ResourceNicknameLookup} from './resourceDisplay';
 import {pilotWorkerFailure} from './superPilotActivity';
 import type {SubscribePilotWorkerEvents} from './PilotWorkspace';
 import {PilotReportGroup} from './PilotReportGroup';
@@ -15,6 +17,7 @@ import {pilotReportParticipants,pilotSpecialistCount,redundantJointReports,type 
 import {hasTaskProcess,SpecialistProcessLink} from './SpecialistProcessLink';
 import {ReplyExecutionSource,TaskExecutionRecords} from './TaskExecutionRecords';
 import {usePilotSpecialistRows} from './usePilotSpecialistRows';
+import {useGroupTranscriptHistory} from './useGroupTranscriptHistory';
 import {PilotConversationProgress} from './PilotConversationProgress';
 import {pendingUserSupplements} from "./messageQueue";
 import {canonicalGoalForExecution} from './sessionInspectorModel';
@@ -242,20 +245,23 @@ export function TranscriptMessage({
           {message.role==='user'&&(!!message.text||requestProcess)&&<UserMessageCopy text={message.text} process={requestProcess}/>}
         </div>;
 }
-type TranscriptProps = {connected?:boolean;history?:{loadOlder?:()=>void;loading:boolean};proseInChannel?:boolean;pilotWorkspace?:SuperWorkspace|null;pilotTaskDirectory?:Pick<PilotTaskDirectoryData,'currentTaskId'|'error'|'onContinue'>;pilotConnected?:boolean;subscribeWorkerEvents?:SubscribePilotWorkerEvents;workerSnapshots?:ReadonlyMap<string,SessionSnapshot>;presentedPilotReports?:ReadonlySet<string>;onPilotReportsPresented?:(sessionId:string,ids:readonly string[])=>void;superTask?:SuperTask;onSpecialist?:(author:SpecialistReplyAuthor)=>void;assistantIdentity?:AssistantIdentity;onOpenMemory?:()=>void;onOpenPlans?:()=>void; refresh?: () => Promise<unknown>; mode?: "conversation" | "activity" | "evidence"; snapshot: SessionSnapshot; renderAction?: (action: SessionSnapshot["actions"][number]) => ReactNode; onInspect?: () => void; onFollowLatest?: () => void; onStopTurn?: () => void; stopping?: boolean; disabled?: boolean};
+type TranscriptProps = {connected?:boolean;history?:{loadOlder?:()=>void;loading:boolean};windowGroupHistory?:boolean;proseInChannel?:boolean;pilotWorkspace?:SuperWorkspace|null;pilotTaskDirectory?:Pick<PilotTaskDirectoryData,'currentTaskId'|'error'|'onContinue'>;pilotConnected?:boolean;subscribeWorkerEvents?:SubscribePilotWorkerEvents;workerSnapshots?:ReadonlyMap<string,SessionSnapshot>;presentedPilotReports?:ReadonlySet<string>;onPilotReportsPresented?:(sessionId:string,ids:readonly string[])=>void;superTask?:SuperTask;onSpecialist?:(author:SpecialistReplyAuthor)=>void;assistantIdentity?:AssistantIdentity;onOpenMemory?:()=>void;onOpenPlans?:()=>void; refresh?: () => Promise<unknown>; mode?: "conversation" | "activity" | "evidence"; snapshot: SessionSnapshot; renderAction?: (action: SessionSnapshot["actions"][number]) => ReactNode; onInspect?: () => void; onFollowLatest?: () => void; onStopTurn?: () => void; stopping?: boolean; disabled?: boolean};
 export function AITranscript(props: TranscriptProps) {
   const {snapshot} = props;
   const resources = useMemo(() => (snapshot.resources ?? []).filter(resource => !resource.projectId || resource.projectId === snapshot.session.projectId), [snapshot.resources, snapshot.session.projectId]);
+  const isPilotConversation=props.assistantIdentity?.pilot&&(!props.mode||props.mode==='conversation');
+  const resourceNicknames=useMemo(()=>isPilotConversation?prepareResourceNicknameResolver(resources,snapshot.messages):undefined,
+    [isPilotConversation,resources,snapshot.messages]);
   return <ObjectReferencesProvider key={snapshot.session.id} resources={resources} tasks={snapshot.ai?.agentRuns}>
     <ReplyExecutionSource.Provider value={{
       projectId:snapshot.session.projectId,connected:props.connected??!props.disabled,
       workspace:props.pilotWorkspace,workerSnapshots:props.workerSnapshots
     }}>
-      <PilotReportFoldScope><AITranscriptContent {...props}/></PilotReportFoldScope>
+      <PilotReportFoldScope><AITranscriptContent {...props} resourceNicknames={resourceNicknames}/></PilotReportFoldScope>
     </ReplyExecutionSource.Provider>
   </ObjectReferencesProvider>;
 }
-function AITranscriptContent({ history,proseInChannel=false,pilotWorkspace,pilotTaskDirectory,subscribeWorkerEvents,workerSnapshots,presentedPilotReports,onPilotReportsPresented,superTask,onSpecialist,assistantIdentity,onOpenMemory,snapshot, renderAction, onInspect, onFollowLatest, onStopTurn, stopping = false, disabled = false, connected = !disabled, pilotConnected = connected, mode = "conversation", refresh, onOpenPlans }: TranscriptProps) {
+function AITranscriptContent({ history,windowGroupHistory,proseInChannel=false,pilotWorkspace,pilotTaskDirectory,subscribeWorkerEvents,workerSnapshots,presentedPilotReports,onPilotReportsPresented,superTask,onSpecialist,assistantIdentity,onOpenMemory,snapshot, renderAction, onInspect, onFollowLatest, onStopTurn, stopping = false, disabled = false, connected = !disabled, pilotConnected = connected, mode = "conversation", refresh, onOpenPlans,resourceNicknames }: TranscriptProps&{resourceNicknames?:ResourceNicknameLookup}) {
   const {rows:dispatchRows,arriving:arrivingSpecialists,onObservedTurn}=usePilotSpecialistRows(
     mode==='conversation'&&assistantIdentity?.pilot?pilotWorkspace:undefined,snapshot.session.id,snapshot.messages,connected&&pilotConnected);
   const dispatchesBySource=new Map<string,PilotSpecialistParticipant[]>();
@@ -294,13 +300,6 @@ function AITranscriptContent({ history,proseInChannel=false,pilotWorkspace,pilot
   const visibleSources=new Set(ordered.flatMap(entry=>entry.message?.role==='user'?[entry.id]:[]));
   const slottedReports=new Set(dispatchRows.flatMap(row=>row.finalReport&&visibleSources.has(row.sourceMessageId)?[row.finalReport.id]:[]));
   const onReportPresented=useCallback((id:string)=>onPilotReportsPresented?.(snapshot.session.id,[id]),[onPilotReportsPresented,snapshot.session.id]);
-  // Restored or fast replies that have no live slot enter the transcript in
-  // this commit. Slotted replies acknowledge after their replacement finishes.
-  const standaloneReportIds=JSON.stringify(onPilotReportsPresented&&mode==='conversation'?snapshot.messages.flatMap(message=>
-    message.role==='assistant'&&message.author?.kind==='specialist'&&!slottedReports.has(message.id)?[message.id]:[]):[]);
-  useLayoutEffect(()=>{
-    if(standaloneReportIds!=='[]')onPilotReportsPresented?.(snapshot.session.id,JSON.parse(standaloneReportIds));
-  },[onPilotReportsPresented,snapshot.session.id,standaloneReportIds]);
   const jointCopies=useMemo(()=>redundantJointReports(snapshot.messages),[snapshot.messages]);
   const entries = ordered.filter(entry=>!slottedReports.has(entry.message?.id??'')).filter(entry=>mode!=='conversation'||!isNativeAgentSource(entry.agentRun?.source)&&!(assistantIdentity?.pilot&&jointCopies.has(entry.id))&&!(entry.message?.conversation?.kind==='summary'&&entry.message.conversation.summaryRequested!==true)).map(entry=>mode==='conversation'?conversationPlanEntry(entry,{planMode:snapshot.conversationMode==='plan',live:snapshot.ai?.status==='running',currentPlanId:snapshot.ai?.proposedPlan?.id}):entry);
   const loadOlderSRE=async()=>{onInspect?.();const session=snapshot.session.id;setLoadingSRE(true);try{const page=await api.sreTasks(session,sreCursor??snapshot.sre?.tasks.at(-1)?.id??'');if(selectedSession.current===session){setOlderSRE(old=>[...old,...page.items]);setSRECursor(page.nextCursor)}}catch(e){setError(readableError(e))}finally{setLoadingSRE(false)}};
@@ -313,7 +312,7 @@ function AITranscriptContent({ history,proseInChannel=false,pilotWorkspace,pilot
   const filteredEntries=mode==='activity'&&sreTaskFilter?entries.filter(entry=>entry.sre&&(entry.sre.task.id===sreTaskFilter||entry.sre.task.status==='waiting_approval'||entry.sre.task.attempts.some(a=>a.operations?.some(o=>['unknown','dispatched'].includes(o.status))))):entries;
   const turns = workerConversationTurns(transcriptTurns(filteredEntries),projected.reported).filter(turn => mode !== "activity" || turn.some(activityEntry));
   const directoryItems = conversationDirectoryItems(snapshot.messages, new Set(turns.flatMap(turn => turn.filter(entry => entry.message?.role === "user").map(entry => entry.id))),new Map(turns.flatMap(turn=>{const user=turn.find(entry=>entry.message?.role==='user');return user?[[user.id,conversationPreview(turn)] as const]:[]})));
-  function jumpTo(entryId?: string) {
+  function scrollToTurn(entryId?: string) {
     onInspect?.();
     const container = transcript.current?.closest<HTMLElement>(".conversation");
     const target = entryId ? document.getElementById(conversationTurnId(snapshot.session.id, entryId)) : null;
@@ -334,6 +333,38 @@ function AITranscriptContent({ history,proseInChannel=false,pilotWorkspace,pilot
     ? new Set(snapshot.groupRoutingMessageIds) : undefined;
   const routingSource=snapshot.ai?.sourceMessageIds?.[0];
   const liveConversation=['running','waiting_approval'].includes(snapshot.ai?.status||'')&&(!currentTiming||currentTiming.status==='running');
+  const groupHistoryEnabled = mode === 'conversation' && snapshot.session.workspaceRole === 'group';
+  const activeHistorySources = new Set<string>();
+  if (groupHistoryEnabled) {
+    if (liveConversation && replyUser) activeHistorySources.add(replyUser.id);
+    for (const row of dispatchRows) {
+      if (row.continuity === 'updating' || ['queued','running','waiting_external','waiting_user'].includes(row.worker.task.state)) {
+        activeHistorySources.add(row.sourceMessageId);
+      }
+    }
+    for (const round of pilotWorkspace?.conversations ?? snapshot.chatGroupRounds ?? []) {
+      if (round.sessionId === snapshot.session.id && ['queued','running','summarizing'].includes(round.state)) {
+        activeHistorySources.add(round.sourceMessageId);
+      }
+    }
+  }
+  const groupHistory = useGroupTranscriptHistory({
+    turns,enabled:groupHistoryEnabled,limitOnMount:!!windowGroupHistory,activeSources:activeHistorySources,transcript,onInspect,
+  });
+  const firstVisibleTurn = groupHistory.start;
+  const displayedTurns = firstVisibleTurn > 0 ? turns.slice(firstVisibleTurn) : turns;
+  function jumpTo(entryId?:string) {
+    const index = entryId ? turns.findIndex(turn => turn[0]?.id === entryId) : -1;
+    if (firstVisibleTurn && groupHistory.revealFrom(index,() => scrollToTurn(entryId))) return;
+    scrollToTurn(entryId);
+  }
+  // Saved standalone reports are available in history even outside the
+  // mounted group page. Live slots acknowledge when their handoff finishes.
+  const standaloneReportIds=JSON.stringify(onPilotReportsPresented&&mode==='conversation'?snapshot.messages.flatMap(message=>
+    message.role==='assistant'&&message.author?.kind==='specialist'&&!slottedReports.has(message.id)?[message.id]:[]):[]);
+  useLayoutEffect(()=>{
+    if(standaloneReportIds!=='[]')onPilotReportsPresented?.(snapshot.session.id,JSON.parse(standaloneReportIds));
+  },[onPilotReportsPresented,snapshot.session.id,standaloneReportIds]);
   const conversationTurnEntries=(turn:typeof entries)=>turn.filter(entry=>!isFileChangeCard(entry.card)
     &&(!isCompactionFailureEntry(entry)||entry===turn.find(isCompactionFailureEntry))
     &&!isCompactionFallbackEntry(entry)
@@ -354,7 +385,7 @@ function AITranscriptContent({ history,proseInChannel=false,pilotWorkspace,pilot
     data-reply-avatar={hideReplyIdentity?"hidden":compactLakeReplies?"inline":undefined} ref={transcript}>
     {(snapshot.sre?.tasks.length??0)>=20&&sreCursor!==''&&<button type="button" disabled={loadingSRE} onClick={()=>void loadOlderSRE()}>{loadingSRE?'正在加载…':'加载更早的 SRE 任务'}</button>}
     {mode==='activity'&&mergedSRE.length>1&&<label className="sre-task-filter">任务<AppSelect label="筛选 SRE 任务" value={sreTaskFilter} onChange={event=>setSRETaskFilter(event.target.value)}><option value="">全部任务</option>{mergedSRE.map(task=><option key={task.id} value={task.id}>{task.goal}</option>)}</AppSelect></label>}
-    <ConversationDirectory key={snapshot.session.id} sessionId={snapshot.session.id} items={directoryItems} onJump={jumpTo} onLatest={onFollowLatest??(() => jumpTo())} onLoadOlder={history?history.loadOlder:before > 0 ? () => void loadOlder() : undefined} loading={history?.loading??loading}
+    <ConversationDirectory key={snapshot.session.id} sessionId={snapshot.session.id} items={directoryItems} onJump={jumpTo} onLatest={onFollowLatest??(() => jumpTo())} onLoadOlder={firstVisibleTurn?groupHistory.revealEarlier:history?history.loadOlder:before > 0 ? () => void loadOlder() : undefined} loading={history?.loading??loading}
       runningNow={mode==='conversation'&&pilotWorkspace?.active?{workspace:pilotWorkspace,projectId:snapshot.session.projectId,workerSnapshots,
         onOpenTask:workerId=>{
           const worker=pilotWorkspace.workers.find(item=>item.id===workerId);
@@ -369,11 +400,14 @@ function AITranscriptContent({ history,proseInChannel=false,pilotWorkspace,pilot
     {mode === 'activity' && <OperationOutcomes session={snapshot.session.id} operations={snapshot.ai?.operationOutcomes ?? []} running={['running', 'waiting_approval'].includes(snapshot.ai?.status ?? '')} disabled={disabled} refresh={refresh}/>}
     {mode === "activity" && !turns.length && !snapshot.ai?.operationOutcomes?.some(operation => operation.status === "unknown") && <div className="record-empty"><h2>暂无执行记录</h2><p>工具调用、子 Agent 任务和文件变更会按轮次保留在这里。</p></div>}
     {error && <p role="alert">{error}</p>}
-    {turns.map((turn, index) => {
+    {firstVisibleTurn > 0&&<button type="button" className="button secondary group-history-older" onClick={groupHistory.revealEarlier}>查看更早消息</button>}
+    {displayedTurns.map((turn, offset) => {
+      const index = firstVisibleTurn + offset;
       const canFoldPilotProcess=mode==='conversation'&&assistantIdentity?.pilot&&!(index===0&&before>0)&&!(turn===currentTurn&&(snapshot.ai?.pending||snapshot.ai?.question));
       const turnRounds=mode==='conversation'&&assistantIdentity?.pilot&&turn[0]?.message?.role==='user'
         ?(pilotWorkspace?.conversations??snapshot.chatGroupRounds)?.filter(round=>round.projectId===snapshot.session.projectId&&round.sessionId===snapshot.session.id&&round.sourceMessageId===turn[0]!.id)??[]:[];
       const turnConversations=turnRounds.filter(round=>round.kind!=='task-summary');
+      const taskSummaryRounds=turnRounds.filter(round=>round.kind==='task-summary');
       const handoffInterim=canFoldPilotProcess?pilotHandoffInterimIds(turn):new Set<string>();
       const delegation=canFoldPilotProcess?pilotDelegationPresentation(turn,turnConversations):undefined;
       const groups=mode==='conversation'?conversationDisplayGroups(sreConversationRoles(conversationTurnEntries(turn)),turn===currentTurn&&liveConversation,snapshot.resources):transcriptGroups(turn.filter(entry=>!isFileChangeCard(entry.card)&&activityEntry(entry))).map(entries=>({progress:false,entries}));
@@ -387,7 +421,22 @@ function AITranscriptContent({ history,proseInChannel=false,pilotWorkspace,pilot
       const dialogueSummaries=summarySlots.filter(slot=>!isTaskConclusion(slot));
       const taskSummaries=summarySlots.filter(isTaskConclusion);
       const taskSummaryIds=new Set(taskSummaries.map(slot=>slot.id));
-      const jointSummarizing=taskSummaries.some(slot=>!slot.final&&slot.round?.state==='summarizing');
+      const jointConclusionSlot=taskSummaries.find(slot=>slot.final?.jointReport?.kind==='summary');
+      const jointSummaryNotice=taskSummaries.some(slot=>slot.final?.jointReport?.kind==='notice');
+      // The worker reports and the summary round can reach this view in
+      // different snapshots, even though they belong to the same user turn.
+      let jointSummaryProgress:JointSummaryProgress|undefined;
+      if(!jointConclusionSlot&&!jointSummaryNotice){
+        if(taskSummaryRounds.some(round=>['queued','running','summarizing'].includes(round.state)||
+          round.state==='completed'&&!!round.summaryMessageId&&turnDispatchRows.length>0)){
+          jointSummaryProgress='summarizing';
+        }else if(!taskSummaryRounds.length&&!turn[0]?.message?.external&&turnDispatchRows.some(({worker})=>{
+          const participants=worker.task.collaboration?.participants;
+          return !!participants&&participants.length>1&&participants.every(member=>!['failed','cancelled','blocked'].includes(member.state));
+        })){
+          jointSummaryProgress='awaiting';
+        }
+      }
       const specialistRowsSettled=turnDispatchRows.every(row=>row.finalReport&&(['completed','failed','cancelled'].includes(row.worker.task.state)||pilotWorkerFailure(row.worker))&&
         row.worker.pilotReport?.executionSettled!==false);
       const unifiedRowsSettled=turnDispatchRows.every(row=>!!row.finalReport&&(['completed','failed','cancelled','paused'].includes(row.worker.task.state)||!!pilotWorkerFailure(row.worker))&&
@@ -406,7 +455,7 @@ function AITranscriptContent({ history,proseInChannel=false,pilotWorkspace,pilot
       const singleSpecialist=!!sourceUser&&pilotSpecialistCount(knownSpecialists)===1;
       const turnSpecialistReports=mode==='conversation'&&assistantIdentity?.pilot&&turn.some(entry=>entry.message?.role==='user')
         ?turn.flatMap(entry=>entry.message?.role==='assistant'&&entry.message.author?.kind==='specialist'&&entry.message.conversation?.kind!=='reply'?[entry.message]:[]):[];
-      const hasSettledMultiSpecialist=!singleSpecialist&&!jointSummarizing&&
+      const hasSettledMultiSpecialist=!singleSpecialist&&!jointSummaryProgress&&
         (turnDispatchRows.length>=2?unifiedRowsSettled:turnSpecialistReports.length>=2);
       const summaryById=new Map(dialogueSummaries.map(slot=>[slot.id,slot]));
       const summaryByAnchor=new Map(dialogueSummaries.flatMap(slot=>slot.acknowledgement?[[slot.acknowledgement.id,slot] as const]:[]));
@@ -417,7 +466,10 @@ function AITranscriptContent({ history,proseInChannel=false,pilotWorkspace,pilot
       for(const id of handoffInterim)interimProse.add(id);
       for(const id of delegation?.acknowledgements??[])interimProse.add(id);
       let retiredUnifiedAck=false;
-      for(const slot of taskSummaries)if(slot.acknowledgement){interimProse.add(slot.acknowledgement.id);if(hasSettledMultiSpecialist)retiredUnifiedAck=true;}
+      for(const slot of taskSummaries)if(slot.acknowledgement&&(slot.final||!jointSummaryProgress)){
+        interimProse.add(slot.acknowledgement.id);
+        if(hasSettledMultiSpecialist)retiredUnifiedAck=true;
+      }
       for(const slot of summarySlots)for(const card of slot.acknowledgements?.slice(0,-1)??[])interimProse.add(card.id);
       if(canFoldPilotProcess&&hasSettledMultiSpecialist){
         const settledTaskIds=new Set([
@@ -556,30 +608,24 @@ function AITranscriptContent({ history,proseInChannel=false,pilotWorkspace,pilot
         (!onPilotReportsPresented||turnDispatchRows.every(row=>row.finalReport&&presentedPilotReports?.has(row.finalReport.id)));
       const lastMessage=reports.at(-1)??visibleGroups.filter(group=>!taskSummaryIds.has(group.entries[0]!.id)).at(-1)?.entries.at(-1)?.message;
       const footerReport=lastMessage?.role==='assistant'&&snapshot.session.projectId&&hasTaskProcess(lastMessage.author)?lastMessage:undefined;
-      const jointConclusionSlot=taskSummaries.find(slot=>slot.final?.jointReport?.kind!=='notice');
-      const jointConclusionText=jointConclusionSlot?.final?.text??jointConclusionSlot?.round?.summary?.preview?.text;
-      const unifiedLiveTurn=mode==='conversation'&&assistantIdentity?.pilot&&turnDispatchRows.length>=2;
-      const unifiedSavedTurn=mode==='conversation'&&assistantIdentity?.pilot&&!unifiedLiveTurn&&savedReports.length>=2&&!singleSpecialist;
-      const unifiedTurn=unifiedLiveTurn||unifiedSavedTurn;
-      const projectResources=(snapshot.resources??[]).filter(resource=>!resource.projectId||resource.projectId===snapshot.session.projectId);
+      const specialistWorkers=new Set([
+        ...turnDispatchRows.map(row=>row.worker.id),
+        ...savedReports.map(report=>report.author!.workerId),
+      ]);
+      const unifiedTurn=mode==='conversation'&&assistantIdentity?.pilot&&
+        (turnDispatchRows.length>=2||!singleSpecialist&&specialistWorkers.size>=2);
       const replyGroups=visibleGroups.filter(group=>!dialogueGroups.has(group)&&!groupedReports.includes(group)&&!taskSummaryIds.has(group.entries[0]!.id));
       const finalEntry=replyGroups.flatMap(group=>group.entries).filter(isAssistantProse).at(-1);
       const dispatchText=finalEntry?.message?.text??finalEntry?.card?.content;
       const hasLakeReplyBody=!hideReplyIdentity&&(dialogueSummaries.length>0||replyGroups.some(({entries:[entry]})=>
         entry&&isAssistantProse(entry)&&!continuations.has(entry.id)));
-      const specialistReplies=unifiedLiveTurn
-        ?<LakeUnifiedSpecialistReply rows={turnDispatchRows} savedReports={savedReports} jointSummaryText={jointConclusionText} jointSummarizing={jointSummarizing}
+      const specialistReplies=unifiedTurn
+        ?<LakeUnifiedSpecialistReply rows={turnDispatchRows} savedReports={savedReports} jointSummaryText={jointConclusionSlot?.final?.text} jointSummaryProgress={jointSummaryProgress}
             conclusionEntryId={jointConclusionSlot?.final?.id} footerReportId={footerReport?.id}
-            embeddedInLakeReply={hasLakeReplyBody} assistantIdentity={assistantIdentity} resources={projectResources} sessionMessages={snapshot.messages} dispatchText={dispatchText}
+            embeddedInLakeReply={hasLakeReplyBody} assistantIdentity={assistantIdentity} resourceNicknames={resourceNicknames} dispatchText={dispatchText}
             sessionId={snapshot.session.id} connected={pilotConnected&&connected} subscribeWorkerEvents={subscribeWorkerEvents} workerSnapshots={workerSnapshots}
             onObservedTurn={onObservedTurn} onReportPresented={onPilotReportsPresented?onReportPresented:undefined} onSpecialist={onSpecialist} onInspectProcess={onInspect} taskLabels={taskLabels}/>
-        :unifiedSavedTurn
-          ?<LakeUnifiedSpecialistReply rows={[]} savedReports={savedReports} jointSummaryText={jointConclusionText} jointSummarizing={jointSummarizing}
-              conclusionEntryId={jointConclusionSlot?.final?.id} footerReportId={footerReport?.id}
-              embeddedInLakeReply={hasLakeReplyBody} assistantIdentity={assistantIdentity} resources={projectResources} sessionMessages={snapshot.messages} dispatchText={dispatchText}
-              sessionId={snapshot.session.id} connected={pilotConnected&&connected}
-              onSpecialist={onSpecialist} onInspectProcess={onInspect} taskLabels={taskLabels}/>
-          :(turnDispatchRows.length>0||savedReports.length>0)&&
+        :(turnDispatchRows.length>0||savedReports.length>0)&&
             <PilotReportGroup members={participants} count={reports.length} fold={fold} connected={pilotConnected&&connected}>
               <PilotSpecialistConversation rows={turnDispatchRows} arriving={arrivingSpecialists} onSpecialist={onSpecialist} connected={pilotConnected} subscribeWorkerEvents={subscribeWorkerEvents} workerSnapshots={workerSnapshots} onObservedTurn={onObservedTurn} onReportPresented={onPilotReportsPresented?onReportPresented:undefined} reportArrives={replyArrives} taskLabels={taskLabels} onInspectProcess={onInspect}/>
               {savedReports.map(message=><TranscriptMessage key={message.id} message={message} sessionId={snapshot.session.id} arrive={replyArrives(message.id)} assistantIdentity={assistantIdentity} onSpecialist={onSpecialist} hideIdentity={hideReplyIdentity} taskLabel={taskLabels.get(message.author!.workerId)}
