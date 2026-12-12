@@ -31,6 +31,7 @@ import {applySpecialistInspectionText,InspectionRequestGuard,matchesSpecialistIn
 import {ServiceResourceFields} from "./ServiceResourceFields";
 import {ServiceConfigEdit} from "./ServiceConfigEdit";
 import {GrafanaResourceWebhook} from "./GrafanaEventSource";
+import {GrafanaEventFlows} from "./GrafanaEventFlows";
 import {GrafanaResourceRead} from "./GrafanaResourceRead";
 import {emptyServiceDraft, resourceTypeOptions, resourceTypeLabel, serviceResourceType, serviceResourceInput, type ResourceInputType} from "./serviceResourceModel";
 
@@ -268,6 +269,7 @@ function AppContent() {
   const [serviceSettings, setServiceSettings] = useState(emptyServiceDraft());
   const [sshProject, setSshProject] = useState<string | null>(null);
   const [sshParent, setSshParent] = useState<string | null>(null);
+  const [eventFlowEditor, setEventFlowEditor] = useState<{project:Project; initialResourceId?:string; trigger:HTMLButtonElement} | null>(null);
   const [workflowProject, setWorkflowProject] = useState<Project | null>(null);
   const [memoryProject, setMemoryProject] = useState<Project | null>(null);
   const [jumpProject,setJumpProject]=useState<Project|null>(null);
@@ -2441,6 +2443,11 @@ function AppContent() {
   return <SpecialistAvatarProvider channels={pilotWorkspace.workspace?.channels}><WorkbenchShell
     className={`app-shell has-workbench-navigation${terminalVisible ? " terminal-is-open" : ""}${detachedConversation?" has-workbench-conversation":""}${dockedConversation?" has-docked-conversation":""}${sharedIsland?" has-workbench-island":""}`}
     compact={compactNavigation} inspectorOpen={inspectorOpen} back={historyAvailable.back} forward={historyAvailable.forward} onStep={stepHistory}>
+    {typescriptBackend && eventFlowEditor && <GrafanaEventFlows key={eventFlowEditor.project.id} {...eventFlowEditor} resources={catalog.resources}
+      onClose={resourceId => {
+        setEventFlowEditor(null);
+        if (resourceId) navigate({resourceId, sessionId:null});
+      }}/>}
     {showWorkflows && workflowProject && <Workflows key={workflowProject.id} project={workflowProject} resources={catalog.resources.filter(resource => resource.projectId === workflowProject.id)} modelConfigured={modelConfigured} onClose={() => setWorkflowProject(null)} onOpenRun={async run => { await refreshCatalog(); setWorkflowProject(null); navigate({sessionId:run.sessionId,resourceId:null}); }}/>}
     {mobileMenu && <button className="mobile-scrim" aria-label="关闭项目导航" onClick={() => setMobileMenu(false)}/>}
     {navigationSearchOpen && <WorkspaceSearch projects={projectList} sessions={catalog.sessions} resources={catalog.resources} canCreate={!!sidebarProject && connected && !pendingOperation} onClose={() => setNavigationSearchOpen(false)} onNewSession={() => afterSettings(()=>{
@@ -2512,6 +2519,8 @@ function AppContent() {
           const projectResources = catalog.resources.filter(resource => resource.projectId === project.id);
           return <div className="project-group" key={project.id}>
             <div className="project-contents">
+              {typescriptBackend && <button type="button" className="workflow-entry" disabled={!connected}
+                onClick={event => setEventFlowEditor({project, trigger:event.currentTarget})}><Glyph name="network" size={15}/>事件流</button>}
               {showWorkflows && <button type="button" className="workflow-entry" onClick={() => setWorkflowProject(project)} disabled={!connected}><Glyph name="layers" size={15}/>运维工作流</button>}
               {<ResourceTree navigationPanel
                 onEditConnection={pendingOperation ? undefined : resource => resource.jumpServer ? setJumpAccount(resource) : setEditTerminalResource(resource)}
@@ -2591,7 +2600,8 @@ function AppContent() {
       {activeSnapshot?.ai?.memoryStatus === "capture_gap" && <div className="system-banner model-banner" role="status"><Glyph name="alert" size={18}/><span>Lake Memory 的部分来源尚未完整采集；原始会话与操作记录保留，不影响任务完成。</span></div>}
       {activeSnapshot?.ai?.memoryStatus === "backlog_full" && <div className="system-banner model-banner" role="status"><Glyph name="alert" size={18}/><span>项目记忆待处理队列已满，本轮未自动学习。请在项目记忆中查看任务状态。</span>{selectedProjectId && <button onClick={() => {const project = projectList.find(item => item.id === selectedProjectId); if (project) setMemoryProject(project);}}>查看项目记忆</button>}</div>}
 
-      {selectedResource ? <><ResourceDetail serviceEditing={bootstrap?.backendRuntime==='typescript'} resource={selectedResource} pilotSessionId={pilotWorkspace.workspace?.active&&pilotWorkspace.workspace.project.projectId===selectedResource.projectId?pilotWorkspace.workspace.project.routerSessionId:undefined} project={projectList.find(project => project.id === selectedResource.projectId)} sessions={catalog.sessions.filter(session => session.projectId === selectedResource.projectId)} selectedSession={selectedSession} terminalList={resourceTerminals} disabled={!connected || !!pendingOperation} onBack={() => navigate({ sessionId, resourceId: null })} onNewSession={() => openSessionDialog(selectedResource.projectId)} onSession={id => navigate({ sessionId: id, resourceId: null })} onEdit={() => selectedResource.jumpServer ? setJumpAccount(selectedResource) : setEditTerminalResource(selectedResource)} />
+      {selectedResource ? <><ResourceDetail onEventFlows={typescriptBackend ? setEventFlowEditor : undefined}
+        serviceEditing={bootstrap?.backendRuntime==='typescript'} resource={selectedResource} pilotSessionId={pilotWorkspace.workspace?.active&&pilotWorkspace.workspace.project.projectId===selectedResource.projectId?pilotWorkspace.workspace.project.routerSessionId:undefined} project={projectList.find(project => project.id === selectedResource.projectId)} sessions={catalog.sessions.filter(session => session.projectId === selectedResource.projectId)} selectedSession={selectedSession} terminalList={resourceTerminals} disabled={!connected || !!pendingOperation} onBack={() => navigate({ sessionId, resourceId: null })} onNewSession={() => openSessionDialog(selectedResource.projectId)} onSession={id => navigate({ sessionId: id, resourceId: null })} onEdit={() => selectedResource.jumpServer ? setJumpAccount(selectedResource) : setEditTerminalResource(selectedResource)} />
         </> : sessionId && selectedSession ? isPlansPage ? <SessionPlansPage key={sessionId} session={selectedSession} snapshot={activeSnapshot} error={visibleSessionError} disabled={!sessionConnected||turnActive||!!pendingOperation||modeSaving.has(sessionId)} onBack={returnToConversation} onRetry={()=>setSessionReload(value=>value+1)} onRevise={()=>{returnToConversation();requestAnimationFrame(()=>messageInputRef.current?.focus());}} onExecuted={async()=>{await refreshCurrent();returnToConversation();}}/> : <ConversationPane viewRef={attachInspectorView} conversationRef={attachConversation}
         backdrop={sessionHeader} pending={historyPending} instantEntrance={isChatGroup} specialistTasks={specialistTaskPage} assistantHome={showAssistantHome} inspector={inspectorView}
         content={<>
@@ -2753,13 +2763,15 @@ function Brand({ large = false, icon = true }: { large?: boolean; icon?: boolean
   return <div className={`brand ${large ? "brand-large" : ""}`}>{icon && <LakeLogo size={large ? 40 : 27} decorative/>}<strong>Lake</strong></div>;
 }
 
-function ResourceDetail({ serviceEditing, resource, project, sessions, selectedSession, terminalList, disabled, onBack, onNewSession, onSession, onEdit,pilotSessionId }: {
+function ResourceDetail({ onEventFlows, serviceEditing, resource, project, sessions, selectedSession, terminalList, disabled, onBack, onNewSession, onSession, onEdit,pilotSessionId }: {
+  onEventFlows?:(editor:{project:Project; initialResourceId:string; trigger:HTMLButtonElement}) => void;
   serviceEditing?:boolean; resource: Resource; project?: Project; sessions: WorkSession[]; selectedSession?: WorkSession;pilotSessionId?:string;
   terminalList: TerminalSession[]; disabled: boolean; onBack: () => void; onNewSession: () => void;
   onSession: (sessionId: string) => void; onEdit: () => void;
 }) {
   if (resource.kind === "grafana") return <div className="resource-detail grafana-resource-detail">
-    <GrafanaResourceRead key={resource.id + ":" + (resource.configurationRevision ?? 1)} resource={resource} disabled={disabled}/>
+    <GrafanaResourceRead onEventFlows={project && onEventFlows ? trigger => onEventFlows({project, initialResourceId:resource.id, trigger}) : undefined}
+      key={resource.id + ":" + (resource.configurationRevision ?? 1)} resource={resource} disabled={disabled}/>
     <GrafanaResourceWebhook key={resource.id} resource={resource} disabled={disabled} onEdit={onEdit}/>
   </div>;
   const inScope = selectedSession?.projectId === resource.projectId;

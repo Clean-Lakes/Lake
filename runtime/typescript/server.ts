@@ -705,6 +705,17 @@ export async function startLakeServer(options: ServerOptions) {
         store.project(path[2]);
         result = { enabled: false, autoAdvance: false, revision: 0 };
         if (method !== "GET") throw new HttpError(501, "Pilot 与长期专员调度尚未迁移完成");
+      } else if (path[1] === 'projects' && path[3] === 'event-flows' && path.length === 4) {
+        if (!superagent.eventFlows || draining) throw new HttpError(503, '事件流尚未就绪');
+        if (method === 'GET') result = {flows:superagent.eventFlows.list(path[2])};
+        else if (method === 'PUT') {
+          const cancel = new AbortController(), abort = () => cancel.abort();
+          response.once('close', abort);
+          try {
+            await agents.prepareRedaction();
+            result = await superagent.eventFlows.update(path[2], data, cancel.signal);
+          } finally { response.off('close', abort); }
+        } else throw new HttpError(405, '不支持此事件流操作');
       } else if (path[1] === "projects" && path[3] === 'workflows') {
         store.project(path[2]); await agents.prepareRedaction(); const workflows = new LakeWorkflowCatalog(store, value => agents!.redact(value));
         if (path.length === 4 && method === 'GET') result = workflows.list(path[2]);
@@ -1195,8 +1206,6 @@ export async function startLakeServer(options: ServerOptions) {
     // Preparation must not start Workers, Watchdog, queued inputs or Memory
     // extraction. The actual application launch owns those runtime services.
     if(options.importOnly)return {origin,token,store,agents,superagent,memory,mysql,services,execution,close};
-    eventReceiver = new LakeEventReceiver(store, security, value => ssh!.scrub(extensions!.scrub(value)), () => draining);
-    await eventReceiver.restoreLocalReceivers();
     execution=new LakeExecution(store,security,ssh,value=>agents!.redact(ssh!.scrub(value)));
     const resourceNavigation=new LakeResourceNavigation(store,(projectId,actorSessionId)=>store!.list<any>('sessions').some(session=>session.projectId===projectId&&session.id!==actorSessionId&&agents!.isRunning(session.id)));
     resourceManagement=new LakeResourceManagement(store,security,ssh,services,resourceNavigation);
@@ -1204,6 +1213,8 @@ export async function startLakeServer(options: ServerOptions) {
     const configuration=new PilotConfiguration(store,security,extensions,resourceManagement,value=>agents!.redact(ssh!.scrub(extensions!.scrub(value))));
     const allowAutomationOverrides = options.allowAutomationOverrides === true;
     superagent = new LakeSuperagent(store, agents, security, extensions,ssh,mysql,execution,Date.now,configuration,services,allowAutomationOverrides,catalogChanged,postgres);
+    eventReceiver = new LakeEventReceiver(store, security, value => ssh!.scrub(extensions!.scrub(value)), () => draining,
+      (projectId, resourceId, receipt, alerts) => superagent!.receiveGrafana(projectId, resourceId, receipt, alerts));
     browserGroups = new BrowserGroupAccess(store, superagent, security, options.staticRoot, request => body(request, 64 * 1024));
     memory = new LakeMemory(store, () => security!.check(), value => agents!.redact(ssh!.scrub(extensions!.scrub(value))), allowAutomationOverrides);
     try { await memory.initialize(); } catch { memory.disable("记忆文件需要核实，当前暂停记忆功能；原记录保留，普通新任务仍可运行"); }
@@ -1216,6 +1227,7 @@ export async function startLakeServer(options: ServerOptions) {
     memory.isForegroundBusy = () => agents!.foregroundBusy();
     memory.validateOperation = operation => superagent!.ledger.revalidate?.(operation);
     memory.wake();
+    await eventReceiver.restoreLocalReceivers();
     await new Promise<void>((resolveListen, reject) => {
       server.once("error", reject);
       server.listen(options.port, "localhost", () => resolveListen());

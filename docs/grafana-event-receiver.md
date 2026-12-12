@@ -45,8 +45,20 @@ Lake 页面显示的 `localhost` 地址适用于能访问同一回环接口的 G
 bin/lake web --dev --home "$HOME/.lake-grafana-dev" --port 4182
 ```
 
-每次有效请求保存一条投递。不同投递可包含同一告警。列表的「触发通知」「恢复通知」来自 Grafana 批次状态，批次中各告警的原始状态也会保留。Lake 完成 SQLite 提交后返回 HTTP 200，响应提供 `id` 和 `receivedAt`。本期链路到接收记录为止。
+每次有效请求保存一条投递。不同投递可包含同一告警。列表的「触发通知」「恢复通知」来自 Grafana 批次状态，批次中各告警的原始状态也会保留。Lake 完成 SQLite 提交后返回 HTTP 200，响应提供 `id` 和 `receivedAt`。默认只记录投递，启用下方的事件流后才会派单。
 
 如果收件失败，先确认 Grafana 进程能访问该地址。HTTP 401 对应来源凭据错误，403 对应来源停用，400 对应通知格式不匹配，413 对应请求超过 1 MiB。遇到超时或存储失败时应依据 Grafana 发送结果和 Lake 收件记录核对实际投递。
 
 接口适配依据为 Grafana 11.1.4 固定依赖中的 Webhook 配置和发送逻辑。 [认证字段](https://github.com/grafana/alerting/blob/02e012d6dd7f/receivers/webhook/config.go) · [通知发送](https://github.com/grafana/alerting/blob/02e012d6dd7f/receivers/webhook/webhook.go)
+
+## 事件流
+
+TypeScript 版 Lake 支持把当前项目中一条 Grafana 告警规则绑定给一位专员。可以先保存草稿，再接入 Webhook 并启用。Lake 后端需要保持运行，Grafana 需要能访问接收地址。
+
+1. 在「资源」侧栏或 Grafana 详情打开「事件流」。从左栏选择告警规则。服务账号需能读取 [Grafana 管理的告警规则](https://grafana.com/docs/grafana/latest/developer-resources/api-reference/http-api/api-legacy/alerting_provisioning/)（`GET /api/v1/provisioning/alert-rules`）。
+2. 在画布点击「选择专员」，从当前项目选择负责的专员。窄窗口下点击画布工具栏的「任务」打开配置。
+3. 在「要做的事」中直接写任务，例如「检查告警前后 15 分钟的 CPU、负载和请求延迟，列出异常实例、可能原因及排查建议」。这里不要填写令牌或密码。点击「保存草稿」，同一规则下各专员保存过的内容会分别保留。
+4. 确认专员执行连接已验证，Grafana 通知策略已指向此资源的 Webhook，然后点击「启用事件流」。任务会出现在专员频道。自动任务只可查询绑定的 Grafana，仍遵守项目权限和审批要求。修改启用中的任务时，点击「更新并启用」后才会替换原配置。
+5. 点击「暂停」撤回该规则的自动派单权限。Grafana 离线时也可以暂停。归档资源或项目会暂停相关事件流，恢复后需要手动启用。若更换专员配置、Grafana 连接或 Webhook，先刷新并核对配置，再重新启用。
+
+Lake 逐条处理 [Grafana Webhook](https://grafana.com/docs/grafana/latest/alerting/configure-notifications/manage-contact-points/integrations/webhook-notifier/) 中的告警。按资源和 `generatorURL` 中的规则 UID 匹配，不按规则名匹配。同一条规则下相同 `fingerprint` 和 `startsAt` 的重复通知只派单一次。`resolved` 会补充到仍在运行或排队的任务，单独恢复、缺少必要标识的通知以及未绑定的规则只保留收件记录。启用时不补发旧通知。需要核对最近派单时，点击左栏的刷新按钮。

@@ -197,6 +197,11 @@ export const api = {
   revealGrafanaToken: (id: string, revision: number, signal: AbortSignal) =>
     request<{token: string}>(`/api/resources/${encodeURIComponent(id)}/grafana-token`,
       {method: 'POST', body: JSON.stringify({revision}), signal}),
+  eventFlows: (projectId: string, signal?: AbortSignal) =>
+    request<{flows: import('../../shared/contracts').GrafanaEventFlow[]}>(`/api/projects/${encodeURIComponent(projectId)}/event-flows`, {signal}),
+  updateEventFlow: (projectId: string, input: import('../../shared/contracts').GrafanaEventFlowUpdate) =>
+    request<import('../../shared/contracts').GrafanaEventFlow>(`/api/projects/${encodeURIComponent(projectId)}/event-flows`,
+      {method:'PUT', body:JSON.stringify(input)}),
   grafanaRead: (id: string, revision: number, input: import('../../shared/contracts').GrafanaReadInput, signal?: AbortSignal) =>
     request<import('../../shared/contracts').GrafanaReadResult>(`/api/resources/${encodeURIComponent(id)}/grafana-read`,
       {method:'POST',body:JSON.stringify({...input,revision}),signal}),

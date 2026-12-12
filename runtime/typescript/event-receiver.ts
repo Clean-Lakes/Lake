@@ -79,6 +79,7 @@ export class LakeEventReceiver {
     private readonly security: {check(): void},
     private readonly redact: (value: string) => string,
     private readonly isDraining: () => boolean,
+    private readonly onResourceDelivery?: (projectId: string, resourceId: string, receipt: {id: string; receivedAt: string}, alerts: unknown[]) => void,
   ) {
     store.db.exec(`
       CREATE TABLE IF NOT EXISTS event_deliveries (
@@ -291,7 +292,8 @@ export class LakeEventReceiver {
       (isObject(firstLabels) && typeof firstLabels.alertname === 'string' && firstLabels.alertname.trim()) ||
       'Grafana 告警通知',
     ).slice(0, 200);
-    const data = JSON.stringify(scrubJSON(payload, value => this.scrub(value)));
+    const sanitized = scrubJSON(payload, value => this.scrub(value)) as {alerts: unknown[]};
+    const data = JSON.stringify(sanitized);
     if (Buffer.byteLength(data) > bodyLimit) throw new HttpError(413, 'Grafana 通知超过 1 MiB');
     if (isStopping()) throw new HttpError(503, 'Lake 正在退出');
     const receipt = {id: id(), receivedAt: now()};
@@ -303,6 +305,8 @@ export class LakeEventReceiver {
          (id, source_id, received_at, status, title, alert_count, truncated_alerts, payload)
          VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
       ).run(receipt.id, sourceId, receipt.receivedAt, status, title, alerts.length, (truncated as number | undefined) ?? null, data);
+      if (current.resourceId === sourceId && this.onResourceDelivery)
+        this.onResourceDelivery(current.projectId, sourceId, receipt, sanitized.alerts);
       return receipt;
     });
   }

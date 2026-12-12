@@ -1,5 +1,6 @@
 import type {NavigationTrashItem, Resource, ResourceTreeNode} from '../../web-agent/shared/contracts';
 import {HttpError, id, LakeStore, now} from './store';
+import {pauseGrafanaFlows} from './grafana-event-flows';
 
 const trashKey = (kind: string, key: string) => `${kind}:${key}`;
 export const hiddenItem = (store: LakeStore, kind: string, key: string) =>
@@ -76,6 +77,7 @@ export class LakeResourceNavigation {
       throw new HttpError(409, '请先停止项目活动任务和终端，再移入回收站');
   }
   private record(kind: NavigationTrashItem['kind'], key: string, projectId: string, title: string, group: string) {
+    if (kind === 'project' || kind === 'resource') pauseGrafanaFlows(this.store, projectId, kind === 'resource' ? key : undefined);
     this.store.put('navigationTrash', trashKey(kind, key), {kind, id: key, projectId, name: title, projectName: this.store.project(projectId).name, deletedAt: now()} satisfies NavigationTrashItem);
     this.store.put('navigationTrashGroups', trashKey(kind, key), group);
   }

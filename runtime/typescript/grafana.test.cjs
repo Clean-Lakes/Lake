@@ -51,6 +51,12 @@ async function fixture(t, grafanaReceiverBase) {
       return reply({},202);
     }
     switch (url.pathname) {
+      case '/grafana/api/v1/provisioning/alert-rules': return reply([
+        {uid:'cpu', title:'CPU 高', ruleGroup:'主机'},
+        {uid:'duplicate', title:'CPU 高', ruleGroup:'其他'},
+        {uid:'recording', title:'记录规则', record:{metric:'total'}},
+        {title:'没有稳定标识'},
+      ]);
       case '/grafana/api/alertmanager/grafana/config/api/v1/receivers/test': {
         if (!transport.callback) return reply({});
         if (bearer !== writeCredential) return reply({},403);
@@ -345,4 +351,174 @@ test('one-click Grafana injection uses the saved connection, survives a lost rep
   await delivery(manual.token);
   assert.equal((await f.api('/api/settings/event-sources/'+resource.id+'/deliveries')).deliveries.length,3);
   assert.equal(f.points.get(first.uid).name,first.name);
+});
+
+async function eventFlowFixture(t) {
+  const f = await fixture(t);
+  const {project, api, app} = f;
+  const resource = await f.create();
+  const route = '/api/projects/'+project.id+'/event-flows';
+  const webhook = await api('/api/resources/'+resource.id+'/grafana-webhook',{method:'POST',data:{},status:201});
+  const {registry} = app.agents.external;
+  const agent = {...registry.get(project.id,'codex'),enabled:true,revision:1};
+  t.mock.method(registry,'get',()=>agent);
+  t.mock.method(registry,'probe',()=>({...agent,authenticated:true,ready:true}));
+  const assignments = [];
+  t.mock.method(app.agents,'send',async (sessionId, title, options) => {
+    assignments.push({sessionId,title,options,input:JSON.parse(options.input)});
+  });
+  const specialist = requestId => app.superagent.createSpecialist(project.id,{
+    requestId,name:'专员 '+requestId,duties:'分析告警',avatarId:'beaver',
+  });
+  const role = specialist('monitoring');
+  const input = {
+    action:'enable',expectedRevision:0,resourceId:resource.id,resourceRevision:resource.configurationRevision,
+    sourceRevision:webhook.source.revision,roleId:role.roleId,roleRevision:role.roleRevision,
+    ruleUid:'cpu',instruction:'检查告警前后 15 分钟的 CPU 用量，指出异常实例。',
+  };
+  const update = (changes={},status=200) => api(route,{method:'PUT',data:{...input,...changes},status});
+  const list = async () => (await api(route)).flows;
+  const notify = (changes={},status=200) => api(new URL(webhook.source.webhookUrl).pathname,{
+    method:'POST',token:webhook.token,status,data:{version:'1',status:changes.status ?? 'firing',alerts:[{
+      status:'firing',fingerprint:'aabbaabb',startsAt:'2026-01-01T08:00:00+08:00',
+      generatorURL:'https://grafana.invalid/sub/alerting/grafana/cpu/view?orgId=1',
+      labels:{alertname:'CPU 高'},annotations:{summary:'EXTERNAL_UNTRUSTED_TEXT'},...changes,
+    }]},
+  });
+  return {f,resource,specialist,role,agent,input,assignments,notify,update,list};
+}
+
+test('Grafana event flow drafts are per specialist, scoped and inactive until explicitly enabled', async t => {
+  const {f,resource,specialist,role,input,update,list,notify} = await eventFlowFixture(t);
+  const rules = await f.read(resource,{operation:'event-rules'});
+  assert.deepEqual(rules.items.map(item => item.uid),['cpu','duplicate']);
+  const second = specialist('network');
+  await update({roleRevision:9999},409);
+  await update({instruction:' '},400);
+  await update({instruction:'x'.repeat(2001)},400);
+  await update({ruleUid:'not-found'},409);
+  await update({resourceRevision:9999},409);
+  const foreign = await f.api('/api/projects',{method:'POST',data:{name:'Other'}});
+  await f.api('/api/projects/'+foreign.id+'/event-flows',{method:'PUT',data:input,status:404});
+  assert.deepEqual(await list(),[]);
+  const one = await update({action:'save'});
+  assert.equal(one.enabled,false);
+  await update({},409);
+  const two = await update({action:'save',expectedRevision:one.revision,roleId:second.roleId,
+    roleRevision:second.roleRevision,instruction:'检查流量'});
+  assert.deepEqual(two.instructions,{[role.roleId]:input.instruction,[second.roleId]:'检查流量'});
+  await notify();
+  assert.equal(f.app.store.list('grafanaFlowIncidents').length,0);
+  assert.deepEqual(await list(),[two]);
+  await f.restart();
+  assert.deepEqual(await list(),[two]);
+});
+
+test('one bound Grafana occurrence dispatches one scoped specialist task and recovery stays on that task', async t => {
+  const {f,resource,role,input,update,list,assignments,notify} = await eventFlowFixture(t);
+  const enabled = await update();
+  assert.equal(enabled.enabled,true);
+  await notify({generatorURL:'https://example.invalid/alerting/duplicate/view'});
+  await notify({generatorURL:''});
+  await notify({fingerprint:''});
+  await notify({startsAt:'invalid'});
+  await notify({fingerprint:'late',status:'resolved'});
+  await notify({fingerprint:'late'});
+  assert.equal(f.app.store.list('grafanaFlowPending').length,0);
+  assert.equal(f.app.store.list('superWorkers').length,0);
+  await notify();
+  await notify({startsAt:'2026-01-01T00:00:00Z'});
+  for (let i=0; !assignments.length && i<100; i++) await new Promise(resolve=>setTimeout(resolve,10));
+  const [worker] = f.app.store.list('superWorkers');
+  assert.equal(assignments.length,1,JSON.stringify((await list())[0].lastRun));
+  const assignment = assignments[0];
+  assert.deepEqual(assignment.input.assignment.targetResourceIds,[resource.id]);
+  assert.equal(assignment.input.assignment.roleId,role.roleId);
+  assert.equal(assignment.input.assignedDeliverable,input.instruction);
+  assert.equal(assignment.input.grafanaAlert.ruleUid,'cpu');
+  assert.equal(assignment.input.grafanaAlert.status,'firing');
+  assert.equal(assignment.options.ignoreMemory,true);
+  assert.doesNotMatch(JSON.stringify(assignment),/EXTERNAL_UNTRUSTED_TEXT/);
+  const profile = f.app.superagent.profile(worker.sessionId);
+  assert.equal(profile.subagents,false);
+  assert.ok(profile.allowlist.includes('query_grafana'));
+  assert.ok(profile.allowlist.includes('list_assets'));
+  assert.ok(!profile.allowlist.some(tool=>['Bash','Write','call_mcp_tool','WebFetch'].includes(tool)));
+  const tool = name => profile.tools.find(entry => entry.metadata.name === name);
+  const other = await f.create();
+  const context = {abortSignal:new AbortController().signal,toolCallId:'event-read'};
+  const {assets} = await tool('list_assets').handler({},context);
+  assert.deepEqual(assets.map(asset=>asset.asset_ref),[resource.id]);
+  const query = {asset_ref:resource.id,configuration_revision:assets[0].configuration_pin,operation:'alerts'};
+  assert.equal((await tool('query_grafana').handler(query,context)).data[0].labels.alertname,'GrafanaActive');
+  await assert.rejects(async()=>tool('query_grafana').handler({...query,asset_ref:other.id},context));
+  await notify({status:'resolved'});
+  await notify({status:'resolved'});
+  await notify();
+  const [binding] = await list();
+  assert.equal(binding.lastRun.taskId,worker.taskId);
+  assert.equal(binding.lastRun.resolved,true);
+  assert.equal(f.app.store.list('superWorkers').length,1);
+  assert.equal(f.app.store.list('superInputs').filter(i=>i.grafanaAlert?.status==='resolved').length,1);
+  await update({action:'save',expectedRevision:enabled.revision},409);
+  await update({action:'pause',expectedRevision:enabled.revision});
+  assert.throws(()=>profile.validateExecution(),/暂停|失效/);
+  await notify({fingerprint:'after-pause'});
+  assert.equal(f.app.store.list('superWorkers').length,1);
+});
+
+test('disabled Grafana webhook revokes the binding and an offline rule can still be paused',async t=>{
+  const {f,resource,input,update,list,notify} = await eventFlowFixture(t);
+  const enabled = await update();
+  await f.api('/api/settings/event-sources/'+resource.id,{method:'PATCH',data:{expectedRevision:input.sourceRevision,enabled:false}});
+  await notify({},403);
+  assert.match((await list())[0].blocker,/Webhook/);
+  await update({expectedRevision:enabled.revision},409);
+  const count = f.requests.length;
+  const paused = await update({action:'pause',expectedRevision:enabled.revision});
+  assert.equal(paused.enabled,false);
+  assert.equal(f.requests.length,count);
+});
+
+test('changed specialist configuration cannot silently take over unattended tasks',async t=>{
+  const {f,agent,notify,update,list,assignments} = await eventFlowFixture(t);
+  await update();
+  agent.revision++;
+  await notify();
+  for (let i=0; f.app.superagent.eventFlows.hasPending() && i<100; i++) await new Promise(resolve=>setTimeout(resolve,10));
+  const [binding] = await list();
+  assert.match(binding.blocker,/执行配置已变更/);
+  assert.match(binding.lastRun.error,/执行配置已变更/);
+  assert.equal(assignments.length,0);
+  assert.equal(f.app.store.list('superWorkers').length,0);
+});
+
+test('restoring an archived Grafana resource preserves drafts without restoring execution',async t=>{
+  const {f,resource,input,notify,update,list} = await eventFlowFixture(t);
+  await update();
+  const {resourceTree} = await f.api('/api/catalog');
+  const node = resourceTree.find(item=>item.resourceId===resource.id);
+  await f.api('/api/projects/'+f.project.id+'/resource-tree',{method:'POST',data:{operation:'delete',nodeId:node.id}});
+  assert.deepEqual(await list(),[]);
+  await f.api('/api/navigation-trash',{method:'POST',data:{kind:'resource',id:resource.id}});
+  const [binding] = await list();
+  assert.equal(binding.enabled,false);
+  assert.equal(binding.instructions[input.roleId],input.instruction);
+  await notify();
+  assert.equal(f.app.store.list('grafanaFlowIncidents').length,0);
+});
+
+test('a paused binding cannot dispatch a committed receipt waiting across a restart',async t=>{
+  const {f,notify,update,list} = await eventFlowFixture(t);
+  const enabled = await update();
+  // Simulate a shutdown after the inbox commit but before the scheduler tick.
+  t.mock.method(f.app.superagent,'schedule',()=>{});
+  await notify();
+  assert.equal(f.app.superagent.eventFlows.hasPending(),true);
+  await update({action:'pause',expectedRevision:enabled.revision});
+  await f.restart();
+  for (let i=0; f.app.superagent.eventFlows.hasPending() && i<100; i++) await new Promise(resolve=>setTimeout(resolve,10));
+  assert.match((await list())[0].lastRun.error,/已暂停/);
+  assert.equal(f.app.store.list('superWorkers').length,0);
+  assert.equal(f.app.superagent.eventFlows.hasPending(),false);
 });

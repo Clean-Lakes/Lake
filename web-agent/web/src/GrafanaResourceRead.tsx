@@ -46,7 +46,9 @@ function ActiveAlertList({alerts}: {alerts: unknown[]}) {
   </ul>;
 }
 
-export function GrafanaResourceRead({resource, disabled}: {resource: Resource; disabled: boolean}) {
+export function GrafanaResourceRead({resource, disabled, onEventFlows}: {
+  resource: Resource; disabled: boolean; onEventFlows?: (trigger: HTMLButtonElement) => void;
+}) {
   const [overview, setOverview] = useState<{values: (string | undefined)[]; alerts?: unknown[]; error?: string}>();
   const [alertsOpen, setAlertsOpen] = useState(false);
   const alertsId = useId();
@@ -85,6 +87,8 @@ export function GrafanaResourceRead({resource, disabled}: {resource: Resource; d
           {url && <p title={url.href}>{url.host + (url.pathname === '/' ? '' : url.pathname)}</p>}
         </div>
       </div>
+      {onEventFlows && <button type="button" className="button grafana-flow-entry" disabled={disabled}
+        onClick={event => onEventFlows(event.currentTarget)}><Glyph name="network" size={15}/>事件流</button>}
       {url && <a className="button primary grafana-open" href={url.href} target="_blank" rel="noopener noreferrer">
         打开 Grafana<Glyph name="outbound" size={15}/>
       </a>}

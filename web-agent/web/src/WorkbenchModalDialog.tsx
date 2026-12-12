@@ -9,13 +9,14 @@ export const workbenchModalMotion: KeyframeAnimationOptions = {
 };
 
 /** Modal dialog sharing WorkspaceConsole's entrance and reverse-on-close motion. */
-export function WorkbenchModalDialog({className, labelledBy, busy = false, returnFocus, initialFocus, onClose, children}: {
+export function WorkbenchModalDialog({className, labelledBy, busy = false, returnFocus, initialFocus, onClose, beforeClose, children}: {
   className: string;
   labelledBy: string;
   busy?: boolean;
   returnFocus: RefObject<HTMLElement | null>;
   initialFocus?: RefObject<HTMLElement | null>;
   onClose: () => void;
+  beforeClose?: () => boolean;
   children: (requestClose: (force?: boolean) => void) => ReactNode;
 }) {
   const dialog = useRef<HTMLDialogElement>(null);
@@ -27,6 +28,8 @@ export function WorkbenchModalDialog({className, labelledBy, busy = false, retur
   const finishedRef = useRef(false);
   const busyRef = useRef(busy);
   busyRef.current = busy;
+  const beforeCloseRef = useRef(beforeClose);
+  beforeCloseRef.current = beforeClose;
   const onCloseRef = useRef(onClose);
   onCloseRef.current = onClose;
   const returnFocusRef = useRef(returnFocus);
@@ -90,6 +93,7 @@ export function WorkbenchModalDialog({className, labelledBy, busy = false, retur
 
   const requestClose = useCallback((force = false) => {
     if ((!force && busyRef.current) || closingRef.current || finishedRef.current) return;
+    if (!force && beforeCloseRef.current?.() === false) return;
     closingRef.current = true;
     setClosing(true);
     const shouldSkip = document.hidden || window.matchMedia(reducedMotion).matches;

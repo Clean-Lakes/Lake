@@ -99,6 +99,7 @@
   border-radius: var(--radius-settings-control);
   corner-shape: var(--corner-window);
 }
+.grafana-flow-entry { margin-left: auto; flex: none; }
 .grafana-open { flex: none; text-decoration: none; }
 .grafana-overview {
   padding: 25px 0 22px;

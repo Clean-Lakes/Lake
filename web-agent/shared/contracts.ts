@@ -561,12 +561,27 @@ export type GrafanaDelivery = {
 };
 export type GrafanaDeliveryPage = {deliveries: GrafanaDelivery[]; nextCursor?: string};
 export type GrafanaDeliveryDetail = GrafanaDelivery & {payload: Record<string, unknown>};
+export type GrafanaEventRule = {uid: string; title: string; group: string};
+export type GrafanaEventFlow = {
+  resourceId: string; ruleUid: string; ruleTitle: string; roleId: string; revision: number;
+  instructions: Record<string, string>;
+  enabled: boolean; blocker?: string;
+  lastRun?: {receivedAt: string; taskId?: string; resolved?: boolean; error?: string};
+};
+export type GrafanaEventFlowUpdate = {
+  resourceId: string; ruleUid: string; expectedRevision: number;
+} & ({action: 'pause'} | {
+  action: 'save' | 'enable'; resourceRevision: number; roleId: string; roleRevision: number;
+  instruction: string; sourceRevision?: number;
+});
 export type GrafanaReadInput =
+  | {operation:'event-rules'}
   | {operation:'folders'|'dashboards';search?:string;page?:number}
   | {operation:'dashboard';uid:string}
   | {operation:'datasources'|'rules'|'alerts'}
   | {operation:'metrics'|'logs';datasourceUid:string;expression:string;start:number;end:number};
 export type GrafanaReadResult =
+  | {operation:'event-rules';items:GrafanaEventRule[]}
   | {operation:'folders'|'dashboards';items:{uid:string;title:string;folderTitle:string}[];nextPage?:number}
   | {operation:'datasources';items:{uid:string;name:string;type:string}[]}
   | {operation:'dashboard'|'rules'|'alerts'|'metrics'|'logs';data:unknown};
