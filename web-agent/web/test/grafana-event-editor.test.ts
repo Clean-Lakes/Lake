@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import type {GrafanaEventFlow} from '../../shared/contracts';
-import {bindDraft, filterRules, ruleEntries, withDraft, type GrafanaRuleGroup} from '../src/grafanaEventEditor';
+import {bindDraft, editorRules, filterFlows, filterRules, flowKey, flowState, ruleEntries, withDraft, type GrafanaRuleGroup} from '../src/grafanaEventEditor';
 
 function group(id: string): GrafanaRuleGroup {
   return {
@@ -18,22 +18,45 @@ const flow: GrafanaEventFlow = {
   enabled:true, instructions:{ops:'分析内存'},
 };
 
+test('事件流列表按资源、名称、专员及规则组合筛选，同名规则不会串项目或被合并', () => {
+  const a = {...flow, name:'告警排查'};
+  const b = {...flow, resourceId:'b', enabled:false};
+  const filters = new Map([['a','南京 Grafana'],['b','杭州 Grafana']]);
+  const people = new Map([['ops','Linux 运维']]);
+  assert.deepEqual(filterFlows([a,b], '全部', 'gRaFaNa LINUX 内存', filters, people), [a,b]);
+  assert.deepEqual(filterFlows([a,b], '全部', '告警排查 运维', filters, people), [a]);
+  assert.deepEqual(filterFlows([a,b], '草稿', '内存', filters, people), [b]);
+  assert.deepEqual(filterFlows([a,b], '全部', '', new Map([['a','南京']]), people), [a]);
+  assert.notEqual(flowKey(a.resourceId, a.ruleUid),flowKey(b.resourceId, b.ruleUid));
+});
+
+test('草稿、启用、暂停和待核对互斥，未配置的规则不进入事件流列表', () => {
+  assert.equal(flowState(flow),'已启用');
+  assert.equal(flowState({...flow, enabled:false}),'草稿');
+  assert.equal(flowState({...flow, enabled:false, paused:true}),'已暂停');
+  assert.equal(flowState({...flow, blocker:'连接已改变'}),'待核对');
+  assert.deepEqual(filterFlows([], '全部', '', new Map([['a','Grafana']]), new Map()), []);
+});
+
 test('规则与已配置筛选限定在选中的 Grafana，即使不同资源的 UID 相同', () => {
   const entries = ruleEntries([group('a'), group('b')], [flow]);
   assert.notEqual(entries[0].key, entries[3].key);
   assert.equal(entries[0].rule.title, 'Linux 内存使用率超过90%');
   assert.equal(entries[0].flow, flow);
   assert.equal(entries[3].flow, undefined);
-  assert.deepEqual(filterRules(entries, 'a', '', true), [['主机监控', [entries[0]]]]);
-  assert.deepEqual(filterRules(entries, 'b', '', true), []);
+  assert.deepEqual(editorRules(entries, 'a', false, new Set()), [entries[0]]);
+  assert.deepEqual(editorRules(entries, 'b', false, new Set()), []);
+  assert.deepEqual(editorRules(entries, 'a', true, new Set()), [entries[1], entries[2]]);
+  assert.deepEqual(editorRules(entries, 'b', true, new Set()), entries.slice(3));
+  assert.deepEqual(editorRules(entries, 'a', false, new Set([entries[2].key])), [entries[0], entries[2]]);
 });
 
 test('可按分组、标题和 UID 组合搜索，未分组规则可见', () => {
   const entries = ruleEntries([group('a')], []);
-  assert.deepEqual(filterRules(entries, 'a', ' 主机  cpu R2 ', false), [['主机监控', [entries[1]]]]);
-  assert.deepEqual(filterRules(entries, 'a', 'api', false), [['未分组', [entries[2]]]]);
-  assert.deepEqual(filterRules(entries, 'a', '内存 r2', false), []);
-  assert.deepEqual(filterRules(entries, 'a', '  ', false).map(([, rows]) => rows.length), [2, 1]);
+  assert.deepEqual(filterRules(entries, ' 主机  cpu R2 '), [['主机监控', [entries[1]]]]);
+  assert.deepEqual(filterRules(entries, 'api'), [['未分组', [entries[2]]]]);
+  assert.deepEqual(filterRules(entries, '内存 r2'), []);
+  assert.deepEqual(filterRules(entries, '  ').map(([, rows]) => rows.length), [2, 1]);
 });
 
 test('Grafana 离线或规则删除时保留已绑定的规则，仍能找到并暂停派单', () => {
@@ -42,7 +65,8 @@ test('Grafana 离线或规则删除时保留已绑定的规则，仍能找到并
   assert.equal(missing.available, false);
   assert.equal(missing.flow?.enabled, true);
   assert.equal(missing.rule.title, flow.ruleTitle);
-  assert.deepEqual(filterRules([missing], 'a', '', true), [['规则不可用', [missing]]]);
+  assert.deepEqual(filterRules([missing], ''), [['规则不可用', [missing]]]);
+  assert.deepEqual(editorRules([missing], 'a', true, new Set()), []);
 });
 
 test('先写的任务只交给首次选择的专员，切换规则和专员不串草稿', () => {

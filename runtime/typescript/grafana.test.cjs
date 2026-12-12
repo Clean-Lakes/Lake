@@ -414,6 +414,32 @@ test('Grafana event flow drafts are per specialist, scoped and inactive until ex
   assert.deepEqual(await list(),[two]);
 });
 
+test('event flow names survive edits, pause, and restart without changing rule identity', async t => {
+  const {f,update,list} = await eventFlowFixture(t);
+  await update({name:'x'.repeat(81)},400);
+  await update({name:'line\nbreak'},400);
+  await update({name:'lake_event_' + 'b'.repeat(64)},400);
+  const draft = await update({action:'save',name:'  主机排查  '});
+  assert.equal(draft.name,'主机排查');
+  assert.equal(draft.paused,undefined);
+  await update({action:'save',name:'不能覆盖'},409);
+  const other = await update({action:'save',ruleUid:'duplicate'});
+  assert.equal(other.name,undefined);
+  assert.equal((await list()).length,2);
+  const renamed = await update({action:'save',expectedRevision:draft.revision,name:'检查主机'});
+  const active = await update({expectedRevision:renamed.revision});
+  assert.equal(active.name,'检查主机');
+  const paused = await update({action:'pause',expectedRevision:active.revision});
+  assert.equal(paused.paused,true);
+  assert.equal(paused.enabled,false);
+  await f.restart();
+  assert.deepEqual((await list()).find(flow=>flow.ruleUid===paused.ruleUid),paused);
+  const reset = await update({action:'save',expectedRevision:paused.revision,name:''});
+  assert.equal(reset.name,undefined);
+  assert.equal(reset.paused,undefined);
+  assert.equal(reset.ruleTitle,draft.ruleTitle);
+});
+
 test('one bound Grafana occurrence dispatches one scoped specialist task and recovery stays on that task', async t => {
   const {f,resource,role,input,update,list,assignments,notify} = await eventFlowFixture(t);
   const enabled = await update();

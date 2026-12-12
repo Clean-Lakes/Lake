@@ -7,6 +7,27 @@ export type GrafanaRuleGroup = {
   error?: string;
 };
 
+export const flowKey = (resourceId: string, ruleUid: string) => JSON.stringify([resourceId, ruleUid]);
+
+export function flowState(flow: GrafanaEventFlow) {
+  if (flow.blocker) return '待核对';
+  if (flow.enabled) return '已启用';
+  return flow.paused ? '已暂停' : '草稿';
+}
+
+export type FlowFilter = '全部' | ReturnType<typeof flowState>;
+
+export function filterFlows(flows: GrafanaEventFlow[], status: FlowFilter, query: string,
+  resources: Map<string, string>, specialists: Map<string, string>) {
+  const words = query.toLowerCase().trim().split(/\s+/);
+  return flows.filter(flow => {
+    if (!resources.has(flow.resourceId) || (status !== '全部' && status !== flowState(flow))) return false;
+    const text = [flow.name, flow.ruleTitle, flow.ruleUid, resources.get(flow.resourceId),
+      specialists.get(flow.roleId)].join(' ').toLowerCase();
+    return words.every(word => text.includes(word));
+  });
+}
+
 export function ruleEntries(groups: GrafanaRuleGroup[], flows: GrafanaEventFlow[]) {
   return groups.flatMap(group => {
     const saved = new Map(flows.filter(f => f.resourceId === group.resource.id).map(f => [f.ruleUid, f]));
@@ -15,7 +36,7 @@ export function ruleEntries(groups: GrafanaRuleGroup[], flows: GrafanaEventFlow[
     const missing = [...saved.values()].filter(f => !seen.has(f.ruleUid))
       .map(f => ({uid:f.ruleUid, title:f.ruleTitle, group:'规则不可用'}));
     return [...group.rules, ...missing].map(rule => ({
-      key:JSON.stringify([group.resource.id, rule.uid]), group, rule,
+      key:flowKey(group.resource.id, rule.uid), group, rule,
       available:seen.has(rule.uid), flow:saved.get(rule.uid),
     }));
   });
@@ -23,11 +44,14 @@ export function ruleEntries(groups: GrafanaRuleGroup[], flows: GrafanaEventFlow[
 
 export type RuleEntry = ReturnType<typeof ruleEntries>[number];
 
-export function filterRules(entries: RuleEntry[], resourceId: string, query: string, configured: boolean) {
+export function editorRules(entries: RuleEntry[], resourceId: string, creating: boolean, pending: Set<string>) {
+  return entries.filter(e => e.group.resource.id === resourceId && (creating ? !e.flow : e.flow || pending.has(e.key)));
+}
+
+export function filterRules(entries: RuleEntry[], query: string) {
   const words = query.trim().toLowerCase().split(/\s+/);
   const result = new Map<string, RuleEntry[]>();
   for (const entry of entries) {
-    if (entry.group.resource.id !== resourceId || (configured && !entry.flow)) continue;
     const {title, group, uid} = entry.rule;
     const text = [title, group, uid].join(' ').toLowerCase();
     if (!words.every(word => text.includes(word))) continue;

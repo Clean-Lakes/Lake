@@ -564,6 +564,7 @@ export type GrafanaDeliveryDetail = GrafanaDelivery & {payload: Record<string, u
 export type GrafanaEventRule = {uid: string; title: string; group: string};
 export type GrafanaEventFlow = {
   resourceId: string; ruleUid: string; ruleTitle: string; roleId: string; revision: number;
+  name?: string; paused?: boolean;
   instructions: Record<string, string>;
   enabled: boolean; blocker?: string;
   lastRun?: {receivedAt: string; taskId?: string; resolved?: boolean; error?: string};
@@ -572,7 +573,7 @@ export type GrafanaEventFlowUpdate = {
   resourceId: string; ruleUid: string; expectedRevision: number;
 } & ({action: 'pause'} | {
   action: 'save' | 'enable'; resourceRevision: number; roleId: string; roleRevision: number;
-  instruction: string; sourceRevision?: number;
+  instruction: string; sourceRevision?: number; name?: string;
 });
 export type GrafanaReadInput =
   | {operation:'event-rules'}

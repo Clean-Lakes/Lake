@@ -8,9 +8,10 @@ import {Glyph} from './Icons';
 import {SuperRoleAvatar} from './SuperRoleAvatar';
 import {WorkbenchModalDialog} from './WorkbenchModalDialog';
 import {WorkflowBuilderScreen} from './components/workflow-builder';
+import {GrafanaEventFlowList} from './GrafanaEventFlowList';
 
 import {
-  bindDraft, filterRules, ruleEntries, taskTemplates, withDraft,
+  bindDraft, editorRules, filterRules, flowKey, flowState, ruleEntries, taskTemplates, withDraft,
   type EditorDrafts, type GrafanaRuleGroup as Group, type RuleEntry,
 } from './grafanaEventEditor';
 
@@ -20,6 +21,7 @@ type Props = {
   initialResourceId?: string;
   trigger: HTMLButtonElement;
   onClose: (resourceId?: string) => void;
+  onAddResource: () => void;
 };
 
 async function loadGroup(resource: Resource, signal: AbortSignal): Promise<Group> {
@@ -44,7 +46,7 @@ function RuleRow({entry, selected, pending, disabled, onSelect}: {
   entry: RuleEntry; selected: boolean; pending: boolean; disabled: boolean; onSelect: () => void;
 }) {
   const {rule, flow, available} = entry;
-  const state = flow?.blocker || !available ? '待核对' : pending ? '未保存' : flow?.enabled ? '已启用' : flow ? '已保存' : '';
+  const state = flow?.blocker || !available ? '待核对' : pending ? '未保存' : flow ? flowState(flow) : '';
   return <button type="button" className="ui-wf-pal__item" disabled={disabled}
     title={[rule.title, rule.group, rule.uid, state].filter(Boolean).join(' · ')}
     aria-pressed={selected} onClick={onSelect}>
@@ -88,16 +90,21 @@ function SpecialistNode({role, roles, disabled, onChange}: {
   </>;
 }
 
-export function GrafanaEventFlows({project, initialResourceId, resources, trigger, onClose}: Props) {
+export function GrafanaEventFlows({project, initialResourceId, resources, trigger, onClose, onAddResource}: Props) {
   const title = useId();
   const returnFocus = useRef(trigger);
   const destination = useRef<string>(undefined);
+  const addResource = useRef(false);
+  const [screen, setScreen] = useState<'list' | 'create' | 'edit'>('list');
+  const inEditor = screen !== 'list';
+  const [notice, setNotice] = useState('');
+  const [names, setNames] = useState<Record<string, string>>({});
   const [reload, setReload] = useState(0);
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
   const [loadError, setLoadError] = useState('');
   const [error, setError] = useState('');
-  const [groups, setGroups] = useState<Group[]>([]);
+  const [loaded, setLoaded] = useState<Group>();
   const [flows, setFlows] = useState<GrafanaEventFlow[]>([]);
   const [roles, setRoles] = useState<SpecialistChannelInfo[]>([]);
   const [selection, setSelection] = useState('');
@@ -105,14 +112,20 @@ export function GrafanaEventFlows({project, initialResourceId, resources, trigge
   const [drafts, setDrafts] = useState<EditorDrafts>({});
   const [resourceId, setResourceId] = useState(initialResourceId);
   const [query, setQuery] = useState('');
-  const [configured, setConfigured] = useState(false);
   const input = useRef<HTMLTextAreaElement>(null);
   const search = useRef<HTMLInputElement>(null);
-  const [leaving, setLeaving] = useState(false);
+  const [leaving, setLeaving] = useState<'list' | 'close'>();
 
   // Catalog refreshes on task progress. Only re-read Grafana when its configuration changes.
   const grafanas = resources.filter(r => r.kind === 'grafana' && r.projectId === project.id);
+  const resource = grafanas.find(r => r.id === resourceId) ?? grafanas[0];
+  const scope = inEditor ? resource?.id ?? '' : '';
   const resourceKey = JSON.stringify(grafanas.map(r => [r.id, r.name, r.configurationRevision]));
+  useEffect(() => {
+    if (inEditor || !notice) return;
+    const timeout = window.setTimeout(() => setNotice(''), 3500);
+    return () => window.clearTimeout(timeout);
+  }, [notice, inEditor]);
   useEffect(() => {
     const request = new AbortController();
     const {signal} = request;
@@ -120,16 +133,15 @@ export function GrafanaEventFlows({project, initialResourceId, resources, trigge
     setLoadError('');
     setError('');
     async function load() {
-      const [saved, workspace] = await Promise.all([api.eventFlows(project.id, signal), api.superWorkspace(project.id, signal)]);
-      const result: Group[] = [];
-      for (let i = 0; i < grafanas.length; i += 3) {
-        signal.throwIfAborted();
-        result.push(...await Promise.all(grafanas.slice(i, i + 3).map(resource => loadGroup(resource, signal))));
-      }
+      // Listing is local. Only an editor needs the selected Grafana's rules.
+      const [saved, workspace, result] = await Promise.all([
+        api.eventFlows(project.id, signal), api.superWorkspace(project.id, signal),
+        scope && resource ? loadGroup(resource, signal) : undefined,
+      ]);
       if (signal.aborted) return;
       setRoles(workspace.channels ?? []);
-      setFlows(saved.flows);
-      setGroups(result);
+      setFlows([...saved.flows].reverse());
+      setLoaded(result);
     }
     void load().catch(e => {
       if (!signal.aborted) setLoadError(readableError(e));
@@ -137,23 +149,43 @@ export function GrafanaEventFlows({project, initialResourceId, resources, trigge
       if (!signal.aborted) setLoading(false);
     });
     return () => request.abort();
-  }, [project.id, resourceKey, reload]);
+  }, [project.id, resourceKey, reload, scope]);
 
-  const entries = useMemo(() => ruleEntries(groups, flows), [groups, flows]);
-  const group = groups.find(g => g.resource.id === resourceId) ?? groups[0];
-  const scope = group?.resource.id ?? '';
-  const rules = useMemo(() => entries.filter(e => e.group.resource.id === scope), [entries, scope]);
-  const matches = useMemo(() => filterRules(rules, scope, query, configured), [rules, scope, query, configured]);
-  const current = rules.find(e => e.key === selection) ?? rules[0];
+  function openEditor(id?: string, target?: GrafanaEventFlow) {
+    setLoading(true);
+    setLoaded(undefined);
+    setNotice('');
+    setResourceId(id ?? initialResourceId);
+    setSelection(target ? flowKey(target.resourceId, target.ruleUid) : '');
+    setScreen(target ? 'edit' : 'create');
+  }
+
+  function backToList(message = '') {
+    setNotice(message);
+    setLeaving(undefined);
+    setNames({});
+    setBindings({});
+    setDrafts({});
+    setQuery('');
+    setError('');
+    setScreen('list');
+  }
+
+  const group = loaded?.resource.id === scope ? loaded : undefined;
+  const scoped = useMemo(() => group ? ruleEntries([group], flows) : [], [group, flows]);
+  const pending = new Set([...Object.keys(drafts), ...Object.keys(names), ...Object.keys(bindings)]);
+  const rules = editorRules(scoped, scope, screen === 'create', pending);
+  const matches = filterRules(rules, query);
+  const current = selection ? rules.find(e => e.key === selection) : rules[0];
   const {flow, rule, available} = current ?? {};
   const binding = current?.key ?? '';
   const role = roles.find(r => r.roleId === (bindings[binding] ?? flow?.roleId));
   const roleId = role?.roleId ?? '';
   const savedText = flow?.instructions[roleId] ?? '';
   const instruction = drafts[binding]?.[roleId] ?? savedText;
-  const modified = instruction !== savedText || (!!role && roleId !== flow?.roleId);
-  const dirty = !!Object.keys(drafts).length || Object.entries(bindings).some(([id, person]) =>
-    person !== entries.find(entry => entry.key === id)?.flow?.roleId);
+  const name = names[binding] ?? flow?.name ?? '';
+  const modified = name !== (flow?.name ?? '') || instruction !== savedText || (!!role && roleId !== flow?.roleId);
+  const dirty = pending.size > 0;
   const locked = loading || saving || !!loadError;
   const editable = available && !locked;
   const canSave = editable && !!role?.roleRevision && !!instruction.trim();
@@ -162,7 +194,7 @@ export function GrafanaEventFlows({project, initialResourceId, resources, trigge
   const webhook = !source ? '未配置' : !source.enabled ? '已停用' : receiverDown ? '接收端未就绪' :
     source.contactPoint ? '已接入' : '已生成接收地址';
   const status = saving ? '保存中…' : loading ? '读取中…' : modified ? '未保存' :
-    flow?.blocker ? '待核对' : flow?.enabled ? '已启用' : flow ? '已保存' : '未配置';
+    flow ? flowState(flow) : '待配置';
 
   function selectRule(id: string) {
     setSelection(id);
@@ -170,20 +202,25 @@ export function GrafanaEventFlows({project, initialResourceId, resources, trigge
   }
 
   function chooseRole(id: string) {
-    setBindings(prev => ({...prev, [binding]:id}));
+    setSelection(binding);
+    setBindings(prev => {
+      const next = {...prev, [binding]:id};
+      if (id === flow?.roleId) delete next[binding];
+      return next;
+    });
     setDrafts(prev => bindDraft(prev, binding, id));
     setError('');
     input.current?.focus({preventScroll:true});
   }
 
   function writeTask(value: string) {
+    setSelection(binding);
     setDrafts(prev => withDraft(prev, binding, roleId, value, savedText));
     setError('');
   }
 
   function clearFilters() {
     setQuery('');
-    setConfigured(false);
   }
 
   async function update(action: 'save' | 'enable' | 'pause') {
@@ -193,13 +230,26 @@ export function GrafanaEventFlows({project, initialResourceId, resources, trigge
     setError('');
     try {
       const next = await api.updateEventFlow(project.id, action === 'pause' ? {...target, action} : {
-        ...target, action, instruction, roleId, roleRevision:role!.roleRevision!,
+        ...target, action, name:name.trim(), instruction, roleId, roleRevision:role!.roleRevision!,
         resourceRevision:group.resource.configurationRevision ?? 1, sourceRevision:source?.revision,
       });
-      setFlows(values => [...values.filter(f => f.resourceId !== next.resourceId || f.ruleUid !== next.ruleUid), next]);
+      setFlows(values => [next, ...values.filter(f => f.resourceId !== next.resourceId || f.ruleUid !== next.ruleUid)]);
+      const message = action === 'pause' ? '已暂停事件流' : action === 'enable' ? '已启用事件流' :
+        flow ? '已保存草稿' : '已创建事件流草稿';
+      const otherDrafts = [...pending].some(id => id !== binding) ||
+        Object.keys(drafts[binding] ?? {}).some(id => id !== roleId);
       if (action !== 'pause') {
         setDrafts(prev => withDraft(prev, binding, roleId, ''));
         setBindings(({[binding]:_, ...rest}) => rest);
+        setNames(({[binding]:_, ...rest}) => rest);
+      }
+      if (otherDrafts || (action === 'pause' && dirty)) {
+        setScreen('edit');
+        setSelection(binding);
+        setNotice(message + '，还有未保存的修改。');
+      } else {
+        setResourceId(group.resource.id);
+        backToList(message);
       }
     } catch (e) {
       setError(readableError(e));
@@ -210,28 +260,56 @@ export function GrafanaEventFlows({project, initialResourceId, resources, trigge
 
   function cancelLeaving() {
     destination.current = undefined;
-    setLeaving(false);
+    setLeaving(undefined);
   }
   return <WorkbenchModalDialog className="grafana-flow-dialog" labelledBy={title} busy={saving}
     beforeClose={() => {
       if (!dirty) return true;
       if (leaving) cancelLeaving();
-      else setLeaving(true);
+      else setLeaving('close');
       return false;
     }}
-    returnFocus={returnFocus} onClose={() => onClose(destination.current)}>
+    returnFocus={returnFocus} onClose={() => {
+      onClose(destination.current);
+      if (addResource.current) onAddResource();
+    }}>
     {requestClose => {
       function leave(resourceId?: string) {
         destination.current = resourceId;
         requestClose();
       }
+      if (!inEditor) return <GrafanaEventFlowList titleId={title} project={project} resources={grafanas}
+        flows={flows} roles={roles} initialResourceId={initialResourceId && resourceId}
+        loading={loading} error={loadError} notice={notice} onOpen={openEditor}
+        onRefresh={() => {setNotice(''); setReload(n => n + 1);}}
+        onClose={() => leave()} onAddResource={() => {addResource.current = true; leave();}}/>;
+      function goBack() {
+        if (dirty) setLeaving('list');
+        else backToList();
+      }
       return <>
-        <div className="wf-editor" inert={leaving}>
+        <div className="wf-editor" inert={!!leaving}>
           <WorkflowBuilderScreen selection={binding} onRevealSelection={clearFilters}
             header={<>
-              <div className="ui-wf-path">
-                <Glyph name="workflow" size={18}/><strong id={title}>事件流</strong>
-                <span className="wf-project" title={project.name}>{project.name}</span>
+              <div className="ui-wf-path wf-editor-path">
+                <button type="button" className="wf-icon" autoFocus aria-label="返回事件流列表" title="返回事件流列表"
+                  disabled={saving} onClick={goBack}><Glyph name="previous" size={17}/></button>
+                <strong id={title}>{screen === 'create' ? '创建事件流' : '编辑事件流'}</strong>
+                <label className="wf-name">
+                  <Glyph name="edit" size={13}/>
+                  <input type="text" maxLength={80} aria-label="事件流名称" title="留空时使用告警规则名"
+                    value={name} disabled={!editable} placeholder="事件流名称（选填）"
+                    onChange={event => {
+                      const value = event.target.value;
+                      setSelection(binding);
+                      setNames(prev => {
+                        const next = {...prev, [binding]:value};
+                        if (value === (flow?.name ?? '')) delete next[binding];
+                        return next;
+                      });
+                      setError('');
+                    }}/>
+                </label>
               </div>
               <span className="wf-state" role="status" data-state={status}>{status}</span>
               {flow?.enabled
@@ -242,7 +320,7 @@ export function GrafanaEventFlows({project, initialResourceId, resources, trigge
               <button type="button" className="ui-wf-btn ui-wf-btn--primary"
                 disabled={!canSave || !source?.enabled || (flow?.enabled && !modified && !flow.blocker)}
                 onClick={() => void update('enable')}>
-                <Glyph name="play" size={13} filled/>{flow?.enabled ? '更新并启用' : modified ? '保存并启用' : '启用事件流'}
+                <Glyph name="play" size={13} filled/>{flow?.enabled ? '更新并启用' : !flow ? '创建并启用' : modified ? '保存并启用' : '启用事件流'}
               </button>
               <span className="wf-divider"/>
               <button type="button" className="wf-icon wf-close" disabled={saving} aria-label="关闭事件流"
@@ -251,14 +329,14 @@ export function GrafanaEventFlows({project, initialResourceId, resources, trigge
             palette={<>
               <div className="ui-wf-pal__top">
                 <Glyph name="grafana" size={19}/>
-                {groups.length > 1 ? <AppSelect label="Grafana 资源" value={scope} disabled={saving}
+                {grafanas.length > 1 ? <AppSelect label="Grafana 资源" value={scope} disabled={saving}
                   onChange={event => {
                     setResourceId(event.target.value);
                     clearFilters();
                     selectRule('');
                   }}>
-                  {groups.map(g => <option key={g.resource.id} value={g.resource.id}>{g.resource.name}</option>)}
-                </AppSelect> : <strong dir="auto" title={group?.resource.name}>{group?.resource.name ?? 'Grafana'}</strong>}
+                  {grafanas.map(r => <option key={r.id} value={r.id}>{r.name}</option>)}
+                </AppSelect> : <strong dir="auto" title={resource?.name}>{resource?.name ?? 'Grafana'}</strong>}
                 <button type="button" className="wf-icon" disabled={loading || saving} onClick={() => setReload(n => n + 1)}
                   aria-label="刷新告警规则" title="刷新告警规则"><Glyph name={loading ? 'loader' : 'refresh'} size={15}/></button>
               </div>
@@ -275,25 +353,26 @@ export function GrafanaEventFlows({project, initialResourceId, resources, trigge
                 {query && <button type="button" className="wf-icon" aria-label="清空搜索"
                   onClick={() => {setQuery(''); search.current?.focus();}}><Glyph name="close" size={13}/></button>}
               </div>
-              <div className="wf-filters" role="group" aria-label="筛选告警规则">
-                <button type="button" aria-pressed={!configured} onClick={() => setConfigured(false)}>
-                  全部规则<span>{rules.length}</span></button>
-                <button type="button" aria-pressed={configured} onClick={() => setConfigured(true)}>
-                  已配置<span>{rules.filter(e => e.flow).length}</span></button>
+              <div className="wf-rule-heading">
+                <strong>{screen === 'create' ? '可用规则' : '已配置规则'} · {rules.length}</strong>
+                {screen === 'create' && scoped.length > rules.length &&
+                  <span>{scoped.length - rules.length} 条已绑定</span>}
               </div>
               <div className="ui-wf-pal__scroll" aria-busy={loading} key={scope}>
                 {(loadError || group?.error) && <p className="wf-error" role="alert">{loadError || group?.error}</p>}
                 {matches.map(([name, items]) => <section className="ui-wf-pal__group" key={name}>
                   <div className="ui-wf-pal__head"><Glyph name="folder" size={13}/><span dir="auto" title={name}>{name}</span></div>
                   {items.map(entry => <RuleRow key={entry.key} entry={entry} selected={entry.key === binding}
-                    pending={!!drafts[entry.key] || (!!bindings[entry.key] && bindings[entry.key] !== entry.flow?.roleId)}
+                    pending={pending.has(entry.key)}
                     disabled={saving} onSelect={() => selectRule(entry.key)}/>)}
                 </section>)}
                 {!matches.length && !loadError && !group?.error && <div className="wf-empty" role="status">
                   {loading ? '正在读取告警规则…' : !group ? '请先在当前项目添加 Grafana 资源。' :
-                    query ? '没有匹配的规则' : configured ? '还没有配置事件流' : '暂无告警规则'}
-                  {!loading && (query || configured) && <button type="button" className="wf-link"
+                    query ? '没有匹配的规则' : screen === 'edit' ? '此资源还没有事件流' :
+                    scoped.length ? '此资源的规则都已绑定事件流' : '暂无告警规则'}
+                  {!loading && query && <button type="button" className="wf-link"
                     onClick={clearFilters}>查看全部规则</button>}
+                  {!loading && !query && <button type="button" className="wf-link" onClick={goBack}>返回事件流列表</button>}
                 </div>}
               </div>
             </>}
@@ -330,6 +409,10 @@ export function GrafanaEventFlows({project, initialResourceId, resources, trigge
                   })}
                 </div>
               </div>
+              {notice && dirty && <p className="wf-note" role="status">{notice}</p>}
+              {!loading && !loadError && !!selection && !current && <p className="wf-error" role="alert">
+                这条规则已变更或已被绑定，请重新选择规则或返回列表。
+              </p>}
               {modified && !role && <p className="wf-note">选择专员后即可保存任务。</p>}
               {flow?.enabled && modified && <p className="wf-note">更新前仍按原配置派单。</p>}
               {flow?.roleId && !role && <p className="wf-note">原专员已不可用，请重新选择。</p>}
@@ -355,10 +438,11 @@ export function GrafanaEventFlows({project, initialResourceId, resources, trigge
             </>}/>
         </div>
         {leaving && <div className="ui-wf wf-confirm" role="alertdialog" aria-label="有未保存的任务">
-          <div>有未保存的专员任务，确定放弃修改吗？
+          <div>有未保存的修改，确定放弃并{leaving === 'list' ? '返回列表' : '离开'}吗？
             <div className="wf-actions">
               <button type="button" autoFocus className="ui-wf-btn" onClick={cancelLeaving}>继续编辑</button>
-              <button type="button" className="ui-wf-btn ui-wf-btn--primary" onClick={() => requestClose(true)}>放弃修改</button>
+              <button type="button" className="ui-wf-btn ui-wf-btn--primary"
+                onClick={() => leaving === 'list' ? backToList() : requestClose(true)}>放弃修改</button>
             </div>
           </div>
         </div>}

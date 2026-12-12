@@ -36,7 +36,7 @@ function failure(error: unknown) {
 export function pauseGrafanaFlows(store: LakeStore, projectId: string, resourceId?: string) {
   for (const flow of store.list<Flow>(flows)) {
     if (flow.enabled && flow.projectId === projectId && (!resourceId || flow.resourceId === resourceId))
-      store.put(flows, flow.id, {...flow, enabled:false, revision:flow.revision + 1});
+      store.put(flows, flow.id, {...flow, enabled:false, paused:true, revision:flow.revision + 1});
   }
 }
 
@@ -91,6 +91,9 @@ export class GrafanaEventFlows {
   private view(flow: Flow): GrafanaEventFlow {
     const {resourceId, ruleUid, ruleTitle, roleId, revision, instructions, enabled} = flow;
     const result: GrafanaEventFlow = {resourceId, ruleUid, ruleTitle, roleId, revision, instructions, enabled};
+    if (flow.name) result.name = flow.name;
+    // Older paused records kept their webhook revision but had no explicit state.
+    if (!enabled && (flow.paused || flow.sourceRevision !== undefined)) result.paused = true;
     if (enabled) {
       try { this.check(flow); } catch (error) { result.blocker = failure(error); }
     }
@@ -125,13 +128,16 @@ export class GrafanaEventFlows {
     const prior = current();
     // Revocation must work when the Grafana server or the specialist is offline.
     if (action === 'pause' && prior) {
-      return this.view(this.store.put<Flow>(flows, id, {...prior, enabled:false, revision:prior.revision + 1}));
+      return this.view(this.store.put<Flow>(flows, id, {...prior, enabled:false, paused:true, revision:prior.revision + 1}));
     }
     if (action !== 'save' && action !== 'enable' || typeof resourceRevision !== 'number' ||
         !Number.isSafeInteger(resourceRevision) || !/^[a-zA-Z0-9_-]{1,128}$/.test(ruleUid))
       throw new HttpError(400, '事件流配置无效');
     const roleId = text(input.roleId, 'roleId', 128);
     const roleRevision = this.checkRole(projectId, roleId, input.roleRevision);
+    const name = input.name === undefined ? prior?.name : input.name === '' ? undefined : text(input.name, '事件流名称', 320).trim();
+    if (name && (name.length > 80 || /[\r\n]|lake_event_[0-9a-f]{64}/i.test(name) || this.redact(name) !== name))
+      throw new HttpError(400, '事件流名称限 80 字，请使用单行文字并移除凭据');
     const instruction = text(input.instruction, '要做的事', 8192).trim();
     if (instruction.length > 2000 || this.redact(instruction) !== instruction || /lake_event_[0-9a-f]{64}/i.test(instruction))
       throw new HttpError(400, '任务内容限 2000 字，请移除凭据');
@@ -144,7 +150,7 @@ export class GrafanaEventFlows {
     const enabled = action === 'enable';
     if (previous?.enabled && !enabled) throw new HttpError(409, '请先暂停已启用的事件流，再保存草稿');
     const next: Flow = {
-      id, projectId, resourceId, ruleUid, ruleTitle:rule.title, roleId, roleRevision,
+      id, projectId, resourceId, ruleUid, ruleTitle:rule.title, roleId, roleRevision, name,
       instructions:{...previous?.instructions, [roleId]:instruction},
       revision:(previous?.revision ?? 0) + 1, enabled, resourceRevision,
       connectionHash:this.services.grafanaRevision(this.resource(projectId, resourceId)),

@@ -55,10 +55,12 @@ bin/lake web --dev --home "$HOME/.lake-grafana-dev" --port 4182
 
 TypeScript 版 Lake 支持把当前项目中一条 Grafana 告警规则绑定给一位专员。可以先保存草稿，再接入 Webhook 并启用。Lake 后端需要保持运行，Grafana 需要能访问接收地址。
 
-1. 在「资源」侧栏或 Grafana 详情打开「事件流」。在左栏选 Grafana，按名称、分组或 UID 搜索告警规则。「已配置」只显示保存过的规则。窄窗口点击「告警触发」卡片打开列表。服务账号需能读取 [Grafana 管理的告警规则](https://grafana.com/docs/grafana/latest/developer-resources/api-reference/http-api/api-legacy/alerting_provisioning/)（`GET /api/v1/provisioning/alert-rules`）。
-2. 点击「选择专员」查看当前项目的专员及职责，也可直接点击头像。任务编辑区在画布下方，宽窗口中显示在右侧。
-3. 在「要做的事」中写任务，也可以点击「排查原因」「评估影响」或「生成简报」插入可编辑的文本。可以先写任务再选择专员。不要填写令牌或密码。点击顶栏「保存草稿」保存当前专员的任务，同一规则下各专员的内容分别保留。
-4. 确认专员执行连接已验证，Grafana 通知策略已指向此资源的 Webhook，然后点击「启用事件流」。任务会出现在专员频道。自动任务只可查询绑定的 Grafana，仍遵守项目权限和审批要求。修改启用中的任务时，点击「更新并启用」后才会替换原配置。
+从「资源」侧栏打开「事件流」查看当前项目的列表。从 Grafana 详情进入时，列表默认筛选该资源。可以按状态、名称、规则或专员查找，点击任意一行即可编辑。列表只读取 Lake 已保存的配置，打开编辑器才会向所选 Grafana 请求告警规则。
+
+1. 点击右上角「创建事件流」。没有 Grafana 资源时先点击「添加 Grafana」。选择资源后，可按名称、分组或 UID 搜索规则。每个资源下的一条规则只能绑定一个事件流，创建时自动排除已绑定规则。服务账号需能读取 [Grafana 管理的告警规则](https://grafana.com/docs/grafana/latest/developer-resources/api-reference/http-api/api-legacy/alerting_provisioning/)（`GET /api/v1/provisioning/alert-rules`）。
+2. 可在顶栏填写事件流名称，最多 80 字。留空时显示告警规则名。点击「选择专员」查看当前项目的专员及职责，也可直接点击头像。任务编辑区在画布下方，宽窗口中显示在右侧。
+3. 在「要做的事」中写任务，也可以点击「排查原因」「评估影响」或「生成简报」插入可编辑的文本。可以先写任务再选择专员。不要填写令牌或密码。点击顶栏「保存草稿」保存当前专员的任务，同一规则下各专员的内容分别保留。没有其他未保存修改时会自动返回列表。
+4. 确认专员执行连接已验证，Grafana 通知策略已指向此资源的 Webhook，然后在创建页点击「创建并启用」，或在列表中打开草稿点击「启用事件流」。任务会出现在专员频道。自动任务只可查询绑定的 Grafana，仍遵守项目权限和审批要求。修改启用中的任务时，点击「更新并启用」后才会替换原配置。
 5. 点击「暂停」撤回该规则的自动派单权限。Grafana 离线时也可以暂停。归档资源或项目会暂停相关事件流，恢复后需要手动启用。若更换专员配置、Grafana 连接或 Webhook，先刷新并核对配置，再重新启用。
 
 Lake 逐条处理 [Grafana Webhook](https://grafana.com/docs/grafana/latest/alerting/configure-notifications/manage-contact-points/integrations/webhook-notifier/) 中的告警。按资源和 `generatorURL` 中的规则 UID 匹配，不按规则名匹配。同一条规则下相同 `fingerprint` 和 `startsAt` 的重复通知只派单一次。`resolved` 会补充到仍在运行或排队的任务，单独恢复、缺少必要标识的通知以及未绑定的规则只保留收件记录。启用时不补发旧通知。需要核对最近派单时，点击左栏的刷新按钮。

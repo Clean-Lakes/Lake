@@ -2444,6 +2444,15 @@ function AppContent() {
     className={`app-shell has-workbench-navigation${terminalVisible ? " terminal-is-open" : ""}${detachedConversation?" has-workbench-conversation":""}${dockedConversation?" has-docked-conversation":""}${sharedIsland?" has-workbench-island":""}`}
     compact={compactNavigation} inspectorOpen={inspectorOpen} back={historyAvailable.back} forward={historyAvailable.forward} onStep={stepHistory}>
     {typescriptBackend && eventFlowEditor && <GrafanaEventFlows key={eventFlowEditor.project.id} {...eventFlowEditor} resources={catalog.resources}
+      onAddResource={() => {
+        setResourceKind("grafana");
+        setSshProject(eventFlowEditor.project.id);
+        setSshParent(null);
+        setSshName("");
+        setSshDraft(emptySSH());
+        setServiceSettings(emptyServiceDraft());
+        setSshError("");
+      }}
       onClose={resourceId => {
         setEventFlowEditor(null);
         if (resourceId) navigate({resourceId, sessionId:null});
