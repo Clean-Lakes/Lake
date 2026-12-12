@@ -1,0 +1,65 @@
+import type {GrafanaEventFlow, GrafanaEventRule, LakeEventSource, Resource} from '../../shared/contracts';
+
+export type GrafanaRuleGroup = {
+  resource: Resource;
+  rules: GrafanaEventRule[];
+  source?: LakeEventSource | null;
+  error?: string;
+};
+
+export function ruleEntries(groups: GrafanaRuleGroup[], flows: GrafanaEventFlow[]) {
+  return groups.flatMap(group => {
+    const saved = new Map(flows.filter(f => f.resourceId === group.resource.id).map(f => [f.ruleUid, f]));
+    const seen = new Set(group.rules.map(rule => rule.uid));
+    // Keep saved bindings accessible for pausing if a rule disappears or Grafana goes offline.
+    const missing = [...saved.values()].filter(f => !seen.has(f.ruleUid))
+      .map(f => ({uid:f.ruleUid, title:f.ruleTitle, group:'规则不可用'}));
+    return [...group.rules, ...missing].map(rule => ({
+      key:JSON.stringify([group.resource.id, rule.uid]), group, rule,
+      available:seen.has(rule.uid), flow:saved.get(rule.uid),
+    }));
+  });
+}
+
+export type RuleEntry = ReturnType<typeof ruleEntries>[number];
+
+export function filterRules(entries: RuleEntry[], resourceId: string, query: string, configured: boolean) {
+  const words = query.trim().toLowerCase().split(/\s+/);
+  const result = new Map<string, RuleEntry[]>();
+  for (const entry of entries) {
+    if (entry.group.resource.id !== resourceId || (configured && !entry.flow)) continue;
+    const {title, group, uid} = entry.rule;
+    const text = [title, group, uid].join(' ').toLowerCase();
+    if (!words.every(word => text.includes(word))) continue;
+    const label = group || '未分组';
+    if (!result.has(label)) result.set(label, []);
+    result.get(label)!.push(entry);
+  }
+  return [...result.entries()];
+}
+
+export type EditorDrafts = Record<string, Record<string, string>>;
+
+export function withDraft(drafts: EditorDrafts, binding: string, roleId: string, value: string, saved = '') {
+  const tasks = {...drafts[binding]};
+  if (value === saved) delete tasks[roleId];
+  else tasks[roleId] = value;
+  const next = {...drafts, [binding]:tasks};
+  if (!Object.keys(tasks).length) delete next[binding];
+  return next;
+}
+
+// A task can be written before a specialist is chosen. Only the first binding
+// takes that text. Changing specialists later never copies another role's draft.
+export function bindDraft(drafts: EditorDrafts, binding: string, roleId: string) {
+  const tasks = drafts[binding];
+  if (!tasks?.[''] || !roleId || Object.hasOwn(tasks, roleId)) return drafts;
+  const {'':text, ...others} = tasks;
+  return {...drafts, [binding]:{...others, [roleId]:text}};
+}
+
+export const taskTemplates = [
+  {label:'排查原因', icon:'search', text:'对比告警前后 15 分钟的指标和日志，定位异常开始的时间和涉及的实例。列出最可能的原因，附上证据和下一步排查建议。'},
+  {label:'评估影响', icon:'chart', text:'检查哪些实例和服务受到影响，对比告警前后的请求量、错误率和延迟。说明影响范围、持续时间及当前恢复情况。'},
+  {label:'生成简报', icon:'document', text:'整理一份告警简报，包含触发时间、异常指标、影响范围和当前状态。将已确认的事实和仍需核实的推测分开列出。'},
+];

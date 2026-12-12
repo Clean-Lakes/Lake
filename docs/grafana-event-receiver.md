@@ -55,9 +55,9 @@ bin/lake web --dev --home "$HOME/.lake-grafana-dev" --port 4182
 
 TypeScript 版 Lake 支持把当前项目中一条 Grafana 告警规则绑定给一位专员。可以先保存草稿，再接入 Webhook 并启用。Lake 后端需要保持运行，Grafana 需要能访问接收地址。
 
-1. 在「资源」侧栏或 Grafana 详情打开「事件流」。从左栏选择告警规则。服务账号需能读取 [Grafana 管理的告警规则](https://grafana.com/docs/grafana/latest/developer-resources/api-reference/http-api/api-legacy/alerting_provisioning/)（`GET /api/v1/provisioning/alert-rules`）。
-2. 在画布点击「选择专员」，从当前项目选择负责的专员。窄窗口下点击画布工具栏的「任务」打开配置。
-3. 在「要做的事」中直接写任务，例如「检查告警前后 15 分钟的 CPU、负载和请求延迟，列出异常实例、可能原因及排查建议」。这里不要填写令牌或密码。点击「保存草稿」，同一规则下各专员保存过的内容会分别保留。
+1. 在「资源」侧栏或 Grafana 详情打开「事件流」。在左栏选 Grafana，按名称、分组或 UID 搜索告警规则。「已配置」只显示保存过的规则。窄窗口点击「告警触发」卡片打开列表。服务账号需能读取 [Grafana 管理的告警规则](https://grafana.com/docs/grafana/latest/developer-resources/api-reference/http-api/api-legacy/alerting_provisioning/)（`GET /api/v1/provisioning/alert-rules`）。
+2. 点击「选择专员」查看当前项目的专员及职责，也可直接点击头像。任务编辑区在画布下方，宽窗口中显示在右侧。
+3. 在「要做的事」中写任务，也可以点击「排查原因」「评估影响」或「生成简报」插入可编辑的文本。可以先写任务再选择专员。不要填写令牌或密码。点击顶栏「保存草稿」保存当前专员的任务，同一规则下各专员的内容分别保留。
 4. 确认专员执行连接已验证，Grafana 通知策略已指向此资源的 Webhook，然后点击「启用事件流」。任务会出现在专员频道。自动任务只可查询绑定的 Grafana，仍遵守项目权限和审批要求。修改启用中的任务时，点击「更新并启用」后才会替换原配置。
 5. 点击「暂停」撤回该规则的自动派单权限。Grafana 离线时也可以暂停。归档资源或项目会暂停相关事件流，恢复后需要手动启用。若更换专员配置、Grafana 连接或 Webhook，先刷新并核对配置，再重新启用。
 
