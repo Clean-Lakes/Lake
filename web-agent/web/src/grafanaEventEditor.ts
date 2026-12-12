@@ -1,4 +1,26 @@
 import type {GrafanaEventFlow, GrafanaEventRule, LakeEventSource, Resource} from '../../shared/contracts';
+import {resourceTypeLabel} from './serviceResourceModel';
+
+export function supportsEventFlows(resource: Resource) {
+  return resource.kind === 'grafana';
+}
+
+export function projectFlowResources(resources: Resource[], projectId: string) {
+  return resources.filter(r => r.projectId === projectId)
+    .sort((a, b) => Number(supportsEventFlows(b)) - Number(supportsEventFlows(a)));
+}
+
+export function resourceOptions(resources: Resource[], query: string) {
+  const words = query.trim().normalize('NFKC').toLowerCase().split(/\s+/);
+  return resources.filter(r => {
+    const text = [r.name, r.kind, resourceTypeLabel(r)].join(' ').normalize('NFKC').toLowerCase();
+    return words.every(word => text.includes(word));
+  });
+}
+
+export function selectedEventSource(resources: Resource[], id: string) {
+  return resources.find(r => r.id === id && supportsEventFlows(r));
+}
 
 export type GrafanaRuleGroup = {
   resource: Resource;
@@ -13,6 +35,12 @@ export function flowState(flow: GrafanaEventFlow) {
   if (flow.blocker) return '待核对';
   if (flow.enabled) return '已启用';
   return flow.paused ? '已暂停' : '草稿';
+}
+
+export function dispatchLabel(run: NonNullable<GrafanaEventFlow['lastRun']>) {
+  if (run.error) return run.taskId && run.resolved ? '恢复通知处理失败' : '派单失败';
+  if (run.taskId) return '已派单';
+  return run.resolved ? '已恢复，未派单' : '等待派单';
 }
 
 export type FlowFilter = '全部' | ReturnType<typeof flowState>;

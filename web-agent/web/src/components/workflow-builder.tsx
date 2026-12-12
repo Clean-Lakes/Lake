@@ -52,6 +52,11 @@ export function WorkflowBuilderScreen({header, palette, trigger, agent, settings
   const drawer = narrow && open;
   const restore = useRef<HTMLElement | null>(null);
 
+  function firstField() {
+    return panel.current?.querySelector<HTMLElement>('input[type="search"]') ??
+      panel.current?.querySelector<HTMLElement>('.app-select-trigger');
+  }
+
   useLayoutEffect(() => {
     const observer = new ResizeObserver(([entry]) => {
       const compact = entry.contentRect.width < 800;
@@ -63,7 +68,7 @@ export function WorkflowBuilderScreen({header, palette, trigger, agent, settings
   }, []);
 
   useLayoutEffect(() => {
-    if (drawer) panel.current?.querySelector<HTMLInputElement>('input[type="search"]')?.focus();
+    if (drawer) firstField()?.focus();
     else if (restore.current) {
       (restore.current.isConnected ? restore.current : triggerButton.current)?.focus();
       restore.current = null;
@@ -82,7 +87,7 @@ export function WorkflowBuilderScreen({header, palette, trigger, agent, settings
       setOpen(true);
     } else {
       requestAnimationFrame(() => {
-        (selected() ?? panel.current?.querySelector<HTMLInputElement>('input[type="search"]'))?.focus();
+        (selected() ?? firstField())?.focus();
       });
     }
   }
@@ -95,18 +100,18 @@ export function WorkflowBuilderScreen({header, palette, trigger, agent, settings
       }
     }}>
     <header className="ui-wf-top" inert={drawer}>
-      {narrow && <button type="button" className="wf-icon" aria-label="选择告警规则" title="选择告警规则"
+      {narrow && <button type="button" className="wf-icon" aria-label="选择资源和规则" title="选择资源和规则"
         onClick={event => showPalette(event.currentTarget)}><Glyph name="panel" size={17}/></button>}
       {header}
     </header>
     <div className="ui-wf__area">
       {drawer && <div className="ui-wf-scrim" onClick={() => setOpen(false)}/>}
-      <aside ref={panel} className="ui-wf-pal" data-open={drawer || undefined} aria-label="Grafana 告警规则"
+      <aside ref={panel} className="ui-wf-pal" data-open={drawer || undefined} aria-label="选择资源和规则"
         onKeyDown={moveSelection}
         onClick={event => {
-          if (drawer && (event.target as Element).closest('.ui-wf-pal__item')) setOpen(false);
+          if (drawer && (event.target as Element).closest('.ui-wf-pal__item[aria-pressed]')) setOpen(false);
         }}>
-        {drawer && <button className="wf-icon wf-drawer-close" type="button" aria-label="关闭告警规则"
+        {drawer && <button className="wf-icon wf-drawer-close" type="button" aria-label="关闭资源和规则"
           onClick={() => setOpen(false)}><Glyph name="close" size={16}/></button>}
         {palette}
       </aside>
@@ -114,7 +119,7 @@ export function WorkflowBuilderScreen({header, palette, trigger, agent, settings
         <section className="ui-wf-vp" aria-label="事件流画布">
           <div className="ui-wf-world">
             <button className="ui-wf-node" type="button" data-kind="trigger" ref={triggerButton}
-              title="在列表中切换告警规则" onClick={event => showPalette(event.currentTarget)}>
+              title="选择资源和规则" onClick={event => showPalette(event.currentTarget)}>
               {trigger}
             </button>
             <Connection/>

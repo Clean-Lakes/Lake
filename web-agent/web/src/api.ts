@@ -199,6 +199,12 @@ export const api = {
       {method: 'POST', body: JSON.stringify({revision}), signal}),
   eventFlows: (projectId: string, signal?: AbortSignal) =>
     request<{flows: import('../../shared/contracts').GrafanaEventFlow[]}>(`/api/projects/${encodeURIComponent(projectId)}/event-flows`, {signal}),
+  eventFlowRuns: (projectId: string, resourceId: string, ruleUid: string, cursor: string | undefined, signal: AbortSignal) => {
+    const query = new URLSearchParams({resourceId, ruleUid});
+    if (cursor) query.set('cursor', cursor);
+    return request<import('../../shared/contracts').GrafanaFlowRunPage>(
+      `/api/projects/${encodeURIComponent(projectId)}/event-flows/runs?${query}`, {signal});
+  },
   updateEventFlow: (projectId: string, input: import('../../shared/contracts').GrafanaEventFlowUpdate) =>
     request<import('../../shared/contracts').GrafanaEventFlow>(`/api/projects/${encodeURIComponent(projectId)}/event-flows`,
       {method:'PUT', body:JSON.stringify(input)}),

@@ -1,7 +1,8 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import type {GrafanaEventFlow} from '../../shared/contracts';
-import {bindDraft, editorRules, filterFlows, filterRules, flowKey, flowState, ruleEntries, withDraft, type GrafanaRuleGroup} from '../src/grafanaEventEditor';
+import type {GrafanaEventFlow, Resource} from '../../shared/contracts';
+import {bindDraft, dispatchLabel, editorRules, filterFlows, filterRules, flowKey, flowState, projectFlowResources,
+  resourceOptions, ruleEntries, selectedEventSource, withDraft, type GrafanaRuleGroup} from '../src/grafanaEventEditor';
 
 function group(id: string): GrafanaRuleGroup {
   return {
@@ -17,6 +18,40 @@ const flow: GrafanaEventFlow = {
   resourceId:'a', ruleUid:'r1', ruleTitle:'内存告警', roleId:'ops', revision:1,
   enabled:true, instructions:{ops:'分析内存'},
 };
+
+test('创建时不默认选择唯一 Grafana，资源菜单按项目隔离并可搜索名称和类型', () => {
+  const grafana = {...group('g').resource, name:'南京监控'};
+  const database: Resource = {...grafana, id:'db', name:'订单库 2', kind:'database', settings:{driver:'postgres'}};
+  const other = {...grafana, id:'other', projectId:'foreign'};
+  const resources = projectFlowResources([database,other,grafana], 'project');
+  assert.deepEqual(resources, [grafana,database]);
+  assert.deepEqual(resourceOptions(resources, 'PostgreSQL ２'), [database]);
+  assert.deepEqual(resourceOptions(resources, '南京 grAfana'), [grafana]);
+  assert.deepEqual(resourceOptions(resources, 'missing'), []);
+  assert.equal(selectedEventSource(resources,''), undefined);
+  assert.equal(selectedEventSource(resources,'other'), undefined);
+  assert.equal(selectedEventSource(resources,'db'), undefined);
+  assert.equal(selectedEventSource(resources,'g'), grafana);
+  assert.equal(selectedEventSource([group('b').resource], 'g'), undefined);
+});
+
+test('切换资源后同 UID 的专员草稿互相隔离，未选资源不显示任何规则', () => {
+  const a = group('a'), b = group('b');
+  const entries = ruleEntries([a,b], []);
+  const draft = withDraft({}, entries[0].key, 'ops', '仅查南京');
+  assert.deepEqual(editorRules(entries, '', true, new Set()), []);
+  assert.equal(draft[entries[3].key], undefined);
+  assert.equal(draft[entries[0].key].ops, '仅查南京');
+});
+
+test('告警恢复与任务完成相互独立，派单失败和恢复通知失败使用不同提示', () => {
+  const start = {receivedAt:'2026-01-01T00:00:00.000Z'};
+  assert.equal(dispatchLabel(start), '等待派单');
+  assert.equal(dispatchLabel({...start, error:'变更'}), '派单失败');
+  assert.equal(dispatchLabel({...start, resolved:true}), '已恢复，未派单');
+  assert.equal(dispatchLabel({...start, taskId:'task', resolved:true}), '已派单');
+  assert.equal(dispatchLabel({...start, taskId:'task', resolved:true, error:'重新核对'}), '恢复通知处理失败');
+});
 
 test('事件流列表按资源、名称、专员及规则组合筛选，同名规则不会串项目或被合并', () => {
   const a = {...flow, name:'告警排查'};

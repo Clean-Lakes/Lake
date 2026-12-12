@@ -562,6 +562,11 @@ export type GrafanaDelivery = {
 export type GrafanaDeliveryPage = {deliveries: GrafanaDelivery[]; nextCursor?: string};
 export type GrafanaDeliveryDetail = GrafanaDelivery & {payload: Record<string, unknown>};
 export type GrafanaEventRule = {uid: string; title: string; group: string};
+export type GrafanaFlowRun = {
+  id: string; receivedAt: string; startsAt: string; fingerprint: string;
+  resolved: boolean; resolvedAt?: string; taskId?: string; error?: string;
+};
+export type GrafanaFlowRunPage = {runs: GrafanaFlowRun[]; nextCursor?: string};
 export type GrafanaEventFlow = {
   resourceId: string; ruleUid: string; ruleTitle: string; roleId: string; revision: number;
   name?: string; paused?: boolean;

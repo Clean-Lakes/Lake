@@ -1,17 +1,19 @@
 import {useEffect, useId, useMemo, useRef, useState} from 'react';
 import type {
-  GrafanaEventFlow, Project, Resource, SpecialistChannelInfo,
+  GrafanaEventFlow, Project, Resource, SpecialistChannelInfo, SuperWorker,
 } from '../../shared/contracts';
 import {api, readableError} from './api';
 import {AppSelect} from './AppSelect';
-import {Glyph} from './Icons';
+import {Glyph, ResourceIcon} from './Icons';
+import {EventFlowResourceSelect} from './EventFlowResourceSelect';
 import {SuperRoleAvatar} from './SuperRoleAvatar';
 import {WorkbenchModalDialog} from './WorkbenchModalDialog';
 import {WorkflowBuilderScreen} from './components/workflow-builder';
 import {GrafanaEventFlowList} from './GrafanaEventFlowList';
 
 import {
-  bindDraft, editorRules, filterRules, flowKey, flowState, ruleEntries, taskTemplates, withDraft,
+  bindDraft, editorRules, filterRules, flowKey, flowState, projectFlowResources,
+  ruleEntries, selectedEventSource, supportsEventFlows, taskTemplates, withDraft,
   type EditorDrafts, type GrafanaRuleGroup as Group, type RuleEntry,
 } from './grafanaEventEditor';
 
@@ -22,6 +24,7 @@ type Props = {
   trigger: HTMLButtonElement;
   onClose: (resourceId?: string) => void;
   onAddResource: () => void;
+  onOpenTask: (worker: SuperWorker) => void;
 };
 
 async function loadGroup(resource: Resource, signal: AbortSignal): Promise<Group> {
@@ -90,11 +93,12 @@ function SpecialistNode({role, roles, disabled, onChange}: {
   </>;
 }
 
-export function GrafanaEventFlows({project, initialResourceId, resources, trigger, onClose, onAddResource}: Props) {
+export function GrafanaEventFlows({project, initialResourceId, resources, trigger, onClose, onAddResource, onOpenTask}: Props) {
   const title = useId();
   const returnFocus = useRef(trigger);
   const destination = useRef<string>(undefined);
   const addResource = useRef(false);
+  const task = useRef<SuperWorker>(undefined);
   const [screen, setScreen] = useState<'list' | 'create' | 'edit'>('list');
   const inEditor = screen !== 'list';
   const [notice, setNotice] = useState('');
@@ -107,18 +111,22 @@ export function GrafanaEventFlows({project, initialResourceId, resources, trigge
   const [loaded, setLoaded] = useState<Group>();
   const [flows, setFlows] = useState<GrafanaEventFlow[]>([]);
   const [roles, setRoles] = useState<SpecialistChannelInfo[]>([]);
+  const [workers, setWorkers] = useState<SuperWorker[]>([]);
   const [selection, setSelection] = useState('');
   const [bindings, setBindings] = useState<Record<string, string>>({});
   const [drafts, setDrafts] = useState<EditorDrafts>({});
-  const [resourceId, setResourceId] = useState(initialResourceId);
+  const [resourceId, setResourceId] = useState('');
+  const [listResourceId, setListResourceId] = useState(initialResourceId ?? '');
   const [query, setQuery] = useState('');
   const input = useRef<HTMLTextAreaElement>(null);
   const search = useRef<HTMLInputElement>(null);
   const [leaving, setLeaving] = useState<'list' | 'close'>();
 
   // Catalog refreshes on task progress. Only re-read Grafana when its configuration changes.
-  const grafanas = resources.filter(r => r.kind === 'grafana' && r.projectId === project.id);
-  const resource = grafanas.find(r => r.id === resourceId) ?? grafanas[0];
+  const projectResources = useMemo(() => projectFlowResources(resources, project.id), [resources, project.id]);
+  const grafanas = projectResources.filter(supportsEventFlows);
+  const resource = selectedEventSource(projectResources, resourceId);
+  const unsupported = !resource && projectResources.some(r => r.id === resourceId);
   const scope = inEditor ? resource?.id ?? '' : '';
   const resourceKey = JSON.stringify(grafanas.map(r => [r.id, r.name, r.configurationRevision]));
   useEffect(() => {
@@ -140,6 +148,7 @@ export function GrafanaEventFlows({project, initialResourceId, resources, trigge
       ]);
       if (signal.aborted) return;
       setRoles(workspace.channels ?? []);
+      setWorkers(workspace.workers);
       setFlows([...saved.flows].reverse());
       setLoaded(result);
     }
@@ -151,11 +160,11 @@ export function GrafanaEventFlows({project, initialResourceId, resources, trigge
     return () => request.abort();
   }, [project.id, resourceKey, reload, scope]);
 
-  function openEditor(id?: string, target?: GrafanaEventFlow) {
-    setLoading(true);
+  function openEditor(target?: GrafanaEventFlow) {
+    setLoading(!!target);
     setLoaded(undefined);
     setNotice('');
-    setResourceId(id ?? initialResourceId);
+    setResourceId(target?.resourceId ?? '');
     setSelection(target ? flowKey(target.resourceId, target.ruleUid) : '');
     setScreen(target ? 'edit' : 'create');
   }
@@ -199,6 +208,13 @@ export function GrafanaEventFlows({project, initialResourceId, resources, trigge
   function selectRule(id: string) {
     setSelection(id);
     setError('');
+  }
+
+  function selectResource(id: string) {
+    setLoaded(undefined);
+    setResourceId(id);
+    setQuery('');
+    selectRule('');
   }
 
   function chooseRole(id: string) {
@@ -248,7 +264,7 @@ export function GrafanaEventFlows({project, initialResourceId, resources, trigge
         setSelection(binding);
         setNotice(message + '，还有未保存的修改。');
       } else {
-        setResourceId(group.resource.id);
+        setListResourceId(filter => filter ? group.resource.id : '');
         backToList(message);
       }
     } catch (e) {
@@ -260,6 +276,7 @@ export function GrafanaEventFlows({project, initialResourceId, resources, trigge
 
   function cancelLeaving() {
     destination.current = undefined;
+    addResource.current = false;
     setLeaving(undefined);
   }
   return <WorkbenchModalDialog className="grafana-flow-dialog" labelledBy={title} busy={saving}
@@ -272,17 +289,23 @@ export function GrafanaEventFlows({project, initialResourceId, resources, trigge
     returnFocus={returnFocus} onClose={() => {
       onClose(destination.current);
       if (addResource.current) onAddResource();
+      if (task.current) onOpenTask(task.current);
     }}>
     {requestClose => {
       function leave(resourceId?: string) {
         destination.current = resourceId;
         requestClose();
       }
+      function addGrafana() {
+        addResource.current = true;
+        leave();
+      }
       if (!inEditor) return <GrafanaEventFlowList titleId={title} project={project} resources={grafanas}
-        flows={flows} roles={roles} initialResourceId={initialResourceId && resourceId}
+        flows={flows} roles={roles} workers={workers} resourceId={listResourceId} onResourceChange={setListResourceId}
         loading={loading} error={loadError} notice={notice} onOpen={openEditor}
         onRefresh={() => {setNotice(''); setReload(n => n + 1);}}
-        onClose={() => leave()} onAddResource={() => {addResource.current = true; leave();}}/>;
+        onClose={() => leave()} onAddResource={addGrafana} onViewResource={leave}
+        onOpenTask={worker => {task.current = worker; leave();}}/>;
       function goBack() {
         if (dirty) setLeaving('list');
         else backToList();
@@ -328,62 +351,74 @@ export function GrafanaEventFlows({project, initialResourceId, resources, trigge
             </>}
             palette={<>
               <div className="ui-wf-pal__top">
-                <Glyph name="grafana" size={19}/>
-                {grafanas.length > 1 ? <AppSelect label="Grafana 资源" value={scope} disabled={saving}
-                  onChange={event => {
-                    setResourceId(event.target.value);
-                    clearFilters();
-                    selectRule('');
-                  }}>
-                  {grafanas.map(r => <option key={r.id} value={r.id}>{r.name}</option>)}
-                </AppSelect> : <strong dir="auto" title={resource?.name}>{resource?.name ?? 'Grafana'}</strong>}
-                <button type="button" className="wf-icon" disabled={loading || saving} onClick={() => setReload(n => n + 1)}
-                  aria-label="刷新告警规则" title="刷新告警规则"><Glyph name={loading ? 'loader' : 'refresh'} size={15}/></button>
+                <EventFlowResourceSelect resources={projectResources} value={resourceId} disabled={saving}
+                  onChange={selectResource}/>
+                {resource && <button type="button" className="wf-icon" disabled={loading || saving} onClick={() => setReload(n => n + 1)}
+                  aria-label="刷新告警规则" title="刷新告警规则"><Glyph name={loading ? 'loader' : 'refresh'} size={15}/></button>}
               </div>
-              <div className="wf-search">
-                <Glyph name="search" size={15}/>
-                <input type="search" placeholder="搜索规则或分组" aria-label="搜索告警规则" value={query} ref={search}
-                  onChange={event => setQuery(event.target.value)}
-                  onKeyDown={event => {
-                    if (event.key === 'Escape' && query) {
-                      event.preventDefault();
-                      setQuery('');
-                    }
-                  }}/>
-                {query && <button type="button" className="wf-icon" aria-label="清空搜索"
-                  onClick={() => {setQuery(''); search.current?.focus();}}><Glyph name="close" size={13}/></button>}
-              </div>
-              <div className="wf-rule-heading">
-                <strong>{screen === 'create' ? '可用规则' : '已配置规则'} · {rules.length}</strong>
-                {screen === 'create' && scoped.length > rules.length &&
-                  <span>{scoped.length - rules.length} 条已绑定</span>}
-              </div>
-              <div className="ui-wf-pal__scroll" aria-busy={loading} key={scope}>
-                {(loadError || group?.error) && <p className="wf-error" role="alert">{loadError || group?.error}</p>}
-                {matches.map(([name, items]) => <section className="ui-wf-pal__group" key={name}>
-                  <div className="ui-wf-pal__head"><Glyph name="folder" size={13}/><span dir="auto" title={name}>{name}</span></div>
-                  {items.map(entry => <RuleRow key={entry.key} entry={entry} selected={entry.key === binding}
-                    pending={pending.has(entry.key)}
-                    disabled={saving} onSelect={() => selectRule(entry.key)}/>)}
-                </section>)}
-                {!matches.length && !loadError && !group?.error && <div className="wf-empty" role="status">
-                  {loading ? '正在读取告警规则…' : !group ? '请先在当前项目添加 Grafana 资源。' :
-                    query ? '没有匹配的规则' : screen === 'edit' ? '此资源还没有事件流' :
-                    scoped.length ? '此资源的规则都已绑定事件流' : '暂无告警规则'}
-                  {!loading && query && <button type="button" className="wf-link"
-                    onClick={clearFilters}>查看全部规则</button>}
-                  {!loading && !query && <button type="button" className="wf-link" onClick={goBack}>返回事件流列表</button>}
-                </div>}
-              </div>
+              {!resource ? <>
+                <div className="wf-rule-heading"><strong>可用资源 · {grafanas.length}</strong><span>目前仅支持 Grafana</span></div>
+                <div className="ui-wf-pal__scroll">
+                  {unsupported && <p className="wf-source-note" role="status">所选资源暂不支持事件流，请更换资源。</p>}
+                  {grafanas.map(r => <button type="button" className="ui-wf-pal__item wf-source-choice"
+                    key={r.id} title={r.name} onClick={() => selectResource(r.id)}>
+                    <ResourceIcon kind={r.kind} size={17}/><span className="wf-rule-title" dir="auto">{r.name}</span>
+                    <Glyph name="next" size={14}/>
+                  </button>)}
+                  {!grafanas.length && <div className="wf-empty">
+                    项目中还没有可用资源
+                    <button type="button" className="wf-link" onClick={addGrafana}><Glyph name="plus" size={14}/>添加 Grafana</button>
+                  </div>}
+                </div>
+              </> : <>
+                <div className="wf-search">
+                  <Glyph name="search" size={15}/>
+                  <input type="search" placeholder="搜索规则或分组" aria-label="搜索告警规则" value={query} ref={search}
+                    onChange={event => setQuery(event.target.value)}
+                    onKeyDown={event => {
+                      if (event.key === 'Escape' && query) {
+                        event.preventDefault();
+                        setQuery('');
+                      }
+                    }}/>
+                  {query && <button type="button" className="wf-icon" aria-label="清空搜索"
+                    onClick={() => {setQuery(''); search.current?.focus();}}><Glyph name="close" size={13}/></button>}
+                </div>
+                <div className="wf-rule-heading">
+                  <strong>{screen === 'create' ? '可用规则' : '已配置规则'} · {rules.length}</strong>
+                  {screen === 'create' && scoped.length > rules.length &&
+                    <span>{scoped.length - rules.length} 条已绑定</span>}
+                </div>
+                <div className="ui-wf-pal__scroll" aria-busy={loading} key={scope}>
+                  {(loadError || group?.error) && <p className="wf-error" role="alert">{loadError || group?.error}</p>}
+                  {matches.map(([name, items]) => <section className="ui-wf-pal__group" key={name}>
+                    <div className="ui-wf-pal__head"><Glyph name="folder" size={13}/><span dir="auto" title={name}>{name}</span></div>
+                    {items.map(entry => <RuleRow key={entry.key} entry={entry} selected={entry.key === binding}
+                      pending={pending.has(entry.key)}
+                      disabled={saving} onSelect={() => selectRule(entry.key)}/>)}
+                  </section>)}
+                  {!matches.length && !loadError && !group?.error && <div className="wf-empty" role="status">
+                    {loading || !group ? '正在读取告警规则…' :
+                      query ? '没有匹配的规则' : screen === 'edit' ? '此资源还没有事件流' :
+                      scoped.length ? '此资源的规则都已绑定事件流' : '暂无告警规则'}
+                    {!loading && query && <button type="button" className="wf-link"
+                      onClick={clearFilters}>查看全部规则</button>}
+                    {!loading && group && !query && <button type="button" className="wf-link" onClick={goBack}>返回事件流列表</button>}
+                  </div>}
+                </div>
+              </>}
             </>}
             trigger={<>
               <span className="ui-wf-node__head">
-                <span className="ui-wf-node__tile"><Glyph name="grafana" size={17}/></span>告警触发
-                <span className="wf-node-action">切换<Glyph name="layers" size={14}/></span>
+                <span className="ui-wf-node__tile">{resource ? <ResourceIcon kind={resource.kind} size={17}/> :
+                  <Glyph name="layers" size={17}/>}</span>{resource ? '告警触发' : '触发来源'}
+                <span className="wf-node-action">{resource ? '切换' : '选择'}<Glyph name="layers" size={14}/></span>
               </span>
-              <b className="ui-wf-node__title" dir="auto" title={rule?.title}>{rule?.title ?? '选择告警规则'}</b>
+              <b className="ui-wf-node__title" dir="auto" title={rule?.title}>{rule?.title ??
+                (resource ? '选择告警规则' : unsupported ? '更换资源' : '选择资源')}</b>
               <span className="ui-wf-node__meta" title={rule?.uid}>
-                {group ? [group.resource.name, rule?.group].filter(Boolean).join(' / ') : 'Grafana'}
+                {resource ? [resource.name, rule?.group].filter(Boolean).join(' / ') :
+                  unsupported ? '此类型暂不支持事件流' : '选择资源后查看触发规则'}
               </span>
             </>}
             agent={<SpecialistNode role={role} roles={roles} disabled={locked || !available} onChange={chooseRole}/>}
@@ -394,7 +429,7 @@ export function GrafanaEventFlows({project, initialResourceId, resources, trigge
               </div>
               <div className="wf-composer">
                 <textarea id={title + '-instruction'} disabled={!editable} ref={input} rows={5} maxLength={2000} value={instruction}
-                  placeholder="收到告警后，希望专员检查什么、给出什么结论？"
+                  placeholder={resource ? '收到告警后，希望专员检查什么、给出什么结论？' : '选择资源和触发规则后，填写专员要做的事。'}
                   onChange={event => writeTask(event.target.value)}/>
                 <div className="wf-templates" role="group" aria-label="插入任务模板">
                   {taskTemplates.map(template => {
@@ -410,7 +445,7 @@ export function GrafanaEventFlows({project, initialResourceId, resources, trigge
                 </div>
               </div>
               {notice && dirty && <p className="wf-note" role="status">{notice}</p>}
-              {!loading && !loadError && !!selection && !current && <p className="wf-error" role="alert">
+              {resource && !loading && !loadError && !!selection && !current && <p className="wf-error" role="alert">
                 这条规则已变更或已被绑定，请重新选择规则或返回列表。
               </p>}
               {modified && !role && <p className="wf-note">选择专员后即可保存任务。</p>}

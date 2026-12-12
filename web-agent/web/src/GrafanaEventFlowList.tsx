@@ -1,10 +1,11 @@
 import {useState} from 'react';
-import type {GrafanaEventFlow, Project, Resource, SpecialistChannelInfo} from '../../shared/contracts';
+import type {GrafanaEventFlow, Project, Resource, SpecialistChannelInfo, SuperWorker} from '../../shared/contracts';
 import {AppSelect} from './AppSelect';
 import {Glyph} from './Icons';
 import {SuperRoleAvatar} from './SuperRoleAvatar';
 import {SegmentedControl} from './components/ui/segmented-control';
-import {filterFlows, flowKey, flowState, type FlowFilter} from './grafanaEventEditor';
+import {dispatchLabel, filterFlows, flowKey, flowState, type FlowFilter} from './grafanaEventEditor';
+import {GrafanaFlowHistory} from './GrafanaFlowHistory';
 import './grafanaEventFlowList.css';
 
 type Props = {
@@ -13,11 +14,15 @@ type Props = {
   resources: Resource[];
   flows: GrafanaEventFlow[];
   roles: SpecialistChannelInfo[];
-  initialResourceId?: string;
+  workers: SuperWorker[];
+  resourceId: string;
+  onResourceChange: (resourceId: string) => void;
   loading: boolean;
   error: string;
   notice: string;
-  onOpen: (resourceId?: string, flow?: GrafanaEventFlow) => void;
+  onOpen: (flow?: GrafanaEventFlow) => void;
+  onViewResource: (resourceId: string) => void;
+  onOpenTask: (worker: SuperWorker) => void;
   onRefresh: () => void;
   onClose: () => void;
   onAddResource: () => void;
@@ -26,7 +31,7 @@ type Props = {
 function LastRun({run}: {run: GrafanaEventFlow['lastRun']}) {
   if (!run) return <span className="wf-list-last">尚未触发</span>;
   const date = new Date(run.receivedAt);
-  const label = run.error ? '派单失败' : run.resolved ? '已恢复' : run.taskId ? '已派单' : '等待派单';
+  const label = run.resolved && !run.error ? '已恢复' : dispatchLabel(run);
   return <span className="wf-list-last" title={run.error || date.toLocaleString()}>
     <time dateTime={run.receivedAt}>{date.toLocaleString('zh-CN', {
       month:'2-digit', day:'2-digit', hour:'2-digit', minute:'2-digit', hour12:false,
@@ -37,7 +42,7 @@ function LastRun({run}: {run: GrafanaEventFlow['lastRun']}) {
 
 function EmptyDiagram() {
   return <div className="wf-list-empty-art" aria-hidden="true">
-    <span><Glyph name="grafana" size={25}/></span>
+    <span><Glyph name="layers" size={23}/></span>
     <i/><span><Glyph name="users" size={23}/></span>
     <i/><span><Glyph name="document" size={21}/></span>
   </div>;
@@ -49,11 +54,11 @@ function FlowColumns() {
   </div>;
 }
 
-export function GrafanaEventFlowList({titleId, project, resources, flows, roles, initialResourceId,
-  loading, error, notice, onOpen, onRefresh, onClose, onAddResource}: Props) {
-  const [resourceId, setResourceId] = useState(initialResourceId ?? '');
+export function GrafanaEventFlowList({titleId, project, resources, flows, roles, workers, resourceId, onResourceChange,
+  loading, error, notice, onOpen, onRefresh, onClose, onAddResource, onViewResource, onOpenTask}: Props) {
   const [query, setQuery] = useState('');
   const [status, setStatus] = useState<FlowFilter>('全部');
+  const [history, setHistory] = useState('');
   const scope = resources.find(r => r.id === resourceId);
   const sources = new Map(resources.filter(r => !scope || r.id === scope.id).map(r => [r.id, r.name]));
   const people = new Map(roles.map(role => [role.roleId, role]));
@@ -62,8 +67,6 @@ export function GrafanaEventFlowList({titleId, project, resources, flows, roles,
   const filters: FlowFilter[] = ['全部', '已启用', '草稿', '已暂停'];
   if (status === '待核对' || scoped.some(flow => flow.blocker)) filters.push('待核对');
   const hasResource = resources.length > 0;
-  const open = () => hasResource ? onOpen(scope?.id) : onAddResource();
-  const firstResource = scope ?? (resources.length === 1 ? resources[0] : undefined);
   return <div className="ui-wf wf-list">
     <header className="ui-wf-top">
       <div className="ui-wf-path">
@@ -71,8 +74,8 @@ export function GrafanaEventFlowList({titleId, project, resources, flows, roles,
         <span className="wf-project" title={project.name}>{project.name}</span>
       </div>
       {notice && <span className="wf-list-notice" role="status"><Glyph name="check" size={14}/>{notice}</span>}
-      <button type="button" className="ui-wf-btn ui-wf-btn--primary wf-create" onClick={open}
-        disabled={!hasResource || loading || !!error} title={!hasResource ? '请先添加 Grafana 资源' : undefined}>
+      <button type="button" className="ui-wf-btn ui-wf-btn--primary wf-create" onClick={() => onOpen()}
+        disabled={loading || !!error}>
         <Glyph name="plus" size={15}/>创建事件流
       </button>
       <span className="wf-divider"/>
@@ -86,9 +89,9 @@ export function GrafanaEventFlowList({titleId, project, resources, flows, roles,
           value, label:value, count:value === '全部' ? scoped.length : scoped.filter(flow => flowState(flow) === value).length,
         }))}/>
       <div className="wf-list-tools">
-        {resources.length > 1 && <AppSelect label="筛选 Grafana 资源" value={scope?.id ?? ''}
-          onChange={e => setResourceId(e.target.value)}>
-          <option value="">全部 Grafana</option>
+        {resources.length > 1 && <AppSelect label="筛选资源" value={scope?.id ?? ''}
+          onChange={e => onResourceChange(e.target.value)}>
+          <option value="">全部资源</option>
           {resources.map(r => <option key={r.id} value={r.id}>{r.name}</option>)}
         </AppSelect>}
         <div className="wf-search">
@@ -111,11 +114,11 @@ export function GrafanaEventFlowList({titleId, project, resources, flows, roles,
     : !scoped.length ? <div className="wf-list-empty">
       <EmptyDiagram/>
       <h2>{scope ? '此资源还没有事件流' : '还没有事件流'}</h2>
-      <p>{hasResource ? '选择一条 Grafana 告警规则，指定处理专员，再写下要做的事。' :
+      <p>{hasResource ? '选择资源和触发规则，指定处理专员，再写下要做的事。' :
         '先给当前项目添加 Grafana 资源，再选择告警规则和处理专员。'}</p>
-      <button type="button" className="ui-wf-btn wf-list-start" onClick={open}>
-        <Glyph name="grafana" size={16}/>
-        <span>{!hasResource ? '添加 Grafana' : firstResource ? '从 ' + firstResource.name + ' 开始' : '选择告警规则'}</span>
+      <button type="button" className="ui-wf-btn wf-list-start" onClick={() => hasResource ? onOpen() : onAddResource()}>
+        <Glyph name={hasResource ? 'layers' : 'grafana'} size={16}/>
+        <span>{hasResource ? '选择资源' : '添加 Grafana'}</span>
         <Glyph name="arrow" size={14}/>
       </button>
     </div> : !rows.length ? <div className="wf-list-empty" role="status">
@@ -129,20 +132,32 @@ export function GrafanaEventFlowList({titleId, project, resources, flows, roles,
         const state = flowState(flow);
         const source = sources.get(flow.resourceId);
         const context = [source, flow.name && flow.name !== flow.ruleTitle ? flow.ruleTitle : flow.instructions[flow.roleId]].filter(Boolean).join(' · ');
-        return <button key={flowKey(flow.resourceId, flow.ruleUid)} className="wf-flow-row" type="button"
-          onClick={() => onOpen(flow.resourceId, flow)}>
-          <span className="wf-list-title">
-            <span className="ui-wf-node__tile"><Glyph name="grafana" size={19}/></span>
-            <span><strong dir="auto" title={name}>{name}</strong><small title={context}>{context}</small></span>
-          </span>
-          <span className="wf-list-role">
-            {role && <SuperRoleAvatar roleId={role.roleId} name={role.roleName} avatarId={role.avatarId} size={21}/>}
-            <span>{role?.roleName ?? '原专员不可用'}</span>
-          </span>
-          <span className="wf-state" data-state={state} title={flow.blocker}>{state}</span>
-          <LastRun run={flow.lastRun}/>
-          <span className="wf-list-edit">编辑<Glyph name="next" size={14}/></span>
-        </button>;
+        const key = flowKey(flow.resourceId, flow.ruleUid);
+        const expanded = history === key;
+        return <div key={key}>
+          <div className="wf-flow-row" data-expanded={expanded || undefined}>
+            <span className="wf-list-title">
+              <span className="ui-wf-node__tile"><Glyph name="grafana" size={19}/></span>
+              <span><strong dir="auto" title={name}>{name}</strong><small title={context}>{context}</small></span>
+            </span>
+            <span className="wf-list-role">
+              {role && <SuperRoleAvatar roleId={role.roleId} name={role.roleName} avatarId={role.avatarId} size={21}/>}
+              <span>{role?.roleName ?? '原专员不可用'}</span>
+            </span>
+            <span className="wf-state" data-state={state} title={flow.blocker}>{state}</span>
+            <LastRun run={flow.lastRun}/>
+            <div className="wf-flow-actions">
+              <button type="button" className="wf-history-toggle" aria-expanded={expanded}
+                aria-label={'触发记录 · ' + name} onClick={() => setHistory(expanded ? '' : key)}>
+                触发记录<Glyph name="chevron" size={13}/>
+              </button>
+              <button type="button" className="wf-list-edit" aria-label={'编辑 · ' + name}
+                onClick={() => onOpen(flow)}>编辑<Glyph name="next" size={14}/></button>
+            </div>
+          </div>
+          {expanded && <GrafanaFlowHistory projectId={project.id} flow={flow} workers={workers}
+            onViewResource={onViewResource} onOpenTask={onOpenTask}/>}
+        </div>;
       })}
     </section>}
   </div>;

@@ -1,4 +1,4 @@
-import type {GrafanaEventFlow, LakeEventSource, Resource} from '../../web-agent/shared/contracts';
+import type {GrafanaEventFlow, GrafanaFlowRunPage, LakeEventSource, Resource} from '../../web-agent/shared/contracts';
 import type {LakeSecurity} from './security';
 import type {LakeServiceResources} from './service-resources';
 import {HttpError, LakeStore} from './store';
@@ -109,6 +109,43 @@ export class GrafanaEventFlows {
       .filter(item => item.projectId === projectId && item.kind === 'grafana').map(item => item.id));
     return this.store.list<Flow>(flows).filter(flow => flow.projectId === projectId && resources.has(flow.resourceId))
       .map(flow => this.view(flow));
+  }
+
+  runs(projectId: string, query: URLSearchParams): GrafanaFlowRunPage {
+    const resourceId = text(query.get('resourceId'), 'resourceId', 128);
+    const ruleUid = text(query.get('ruleUid'), 'ruleUid', 128);
+    this.resource(projectId, resourceId);
+    const flowId = digest([projectId, resourceId, ruleUid]);
+    this.store.require<Flow>(flows, flowId);
+    const limit = Number(query.get('limit') ?? 20);
+    if (!Number.isSafeInteger(limit) || limit < 1 || limit > 50)
+      throw new HttpError(400, '每页须为 1 至 50 条触发记录');
+
+    // The first delivery owns the row. A resolution received first is only a
+    // deduplication marker, and later updates must not reorder previous runs.
+    const scope = `kind='grafanaFlowIncidents' AND json_extract(value,'$.flowId')=?
+      AND json_extract(value,'$.resolvedBy') IS NOT json_extract(value,'$.deliveryId')`;
+    const cursor = query.get('cursor');
+    let before = Number.MAX_SAFE_INTEGER;
+    if (cursor !== null) {
+      const point = this.store.db.prepare(`SELECT rowid FROM records WHERE ${scope} AND id=?`).get(flowId, cursor);
+      if (typeof point?.rowid !== 'number') throw new HttpError(400, '无效的触发记录分页位置');
+      before = point.rowid;
+    }
+    const rows = this.store.db.prepare(`
+      SELECT value, (SELECT received_at FROM event_deliveries
+        WHERE source_id=? AND id=json_extract(records.value,'$.resolvedBy')) AS recovered
+      FROM records WHERE ${scope} AND rowid<? ORDER BY rowid DESC LIMIT ?
+    `).all(resourceId, flowId, before, limit + 1);
+    const runs = rows.slice(0, limit).map(row => {
+      const run = JSON.parse(String(row.value)) as GrafanaIncident;
+      return {
+        id:run.id, receivedAt:run.receivedAt, startsAt:run.startsAt, fingerprint:this.redact(run.fingerprint),
+        taskId:run.taskId, resolved:!!run.resolvedBy, error:run.error && this.redact(run.error),
+        resolvedAt:typeof row.recovered === 'string' ? row.recovered : undefined,
+      };
+    });
+    return {runs, nextCursor:rows.length > limit ? runs.at(-1)!.id : undefined};
   }
 
   async update(projectId: string, input: Record<string, unknown>, signal: AbortSignal) {

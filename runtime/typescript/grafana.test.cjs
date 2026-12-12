@@ -378,6 +378,9 @@ async function eventFlowFixture(t) {
   };
   const update = (changes={},status=200) => api(route,{method:'PUT',data:{...input,...changes},status});
   const list = async () => (await api(route)).flows;
+  const runs = (query={},options={}) => api(route+'/runs?'+new URLSearchParams({
+    resourceId:resource.id, ruleUid:input.ruleUid, ...query,
+  }),options);
   const notify = (changes={},status=200) => api(new URL(webhook.source.webhookUrl).pathname,{
     method:'POST',token:webhook.token,status,data:{version:'1',status:changes.status ?? 'firing',alerts:[{
       status:'firing',fingerprint:'aabbaabb',startsAt:'2026-01-01T08:00:00+08:00',
@@ -385,8 +388,55 @@ async function eventFlowFixture(t) {
       labels:{alertname:'CPU 高'},annotations:{summary:'EXTERNAL_UNTRUSTED_TEXT'},...changes,
     }]},
   });
-  return {f,resource,specialist,role,agent,input,assignments,notify,update,list};
+  return {f,resource,specialist,role,agent,input,assignments,notify,update,list,runs};
 }
+
+test('trigger history pages actual occurrences, retains order on recovery and isolates flows and projects', async t => {
+  const {f,resource,notify,update,runs} = await eventFlowFixture(t);
+  const enabled = await update();
+  await update({ruleUid:'duplicate'});
+  const foreign = await f.api('/api/projects',{method:'POST',data:{name:'Other'}});
+  await f.api('/api/projects/'+foreign.id+'/event-flows/runs?resourceId='+resource.id+'&ruleUid=cpu',{status:404});
+  await runs({ruleUid:'missing'},{status:404});
+  await runs({resourceId:(await f.create()).id},{status:404});
+  await runs({}, {method:'PUT',data:{},status:405});
+  await runs({}, {token:'',status:401});
+  for (const limit of [0,51,1.5]) await runs({limit},{status:400});
+  t.mock.method(f.app.superagent,'schedule',()=>{});
+  await notify({status:'resolved',fingerprint:'closed-first'});
+  await notify({fingerprint:'closed-first'});
+  await notify({generatorURL:''});
+  assert.deepEqual(await runs(),{runs:[]});
+  await notify({fingerprint:'first'});
+  await notify({fingerprint:'first'});
+  await notify({fingerprint:'second'});
+  await notify({generatorURL:'https://example.invalid/alerting/duplicate/view'});
+  const head = await runs({limit:1});
+  assert.equal(head.runs.length,1);
+  assert.equal(head.runs[0].fingerprint,'second');
+  assert.equal(head.runs[0].taskId,undefined);
+  assert.equal(head.nextCursor,head.runs[0].id);
+  await runs({cursor:head.nextCursor,ruleUid:'duplicate'},{status:400});
+  await runs({cursor:'bad'},{status:400});
+  await notify({fingerprint:'third'});
+  const recovery = await notify({status:'resolved',fingerprint:'first'});
+  await notify({status:'resolved',fingerprint:'first'});
+  const tail = await runs({limit:1,cursor:head.nextCursor});
+  assert.equal(tail.nextCursor,undefined);
+  assert.equal(tail.runs.length,1);
+  assert.equal(tail.runs[0].resolved,true);
+  assert.equal(tail.runs[0].fingerprint,'first');
+  assert.equal(tail.runs[0].resolvedAt,recovery.receivedAt);
+  assert.equal(tail.runs[0].startsAt,'2026-01-01T00:00:00.000Z');
+  await update({action:'pause',expectedRevision:enabled.revision});
+  await notify({fingerprint:'after-pause'});
+  const count = f.requests.length;
+  const page = await runs();
+  assert.equal(f.requests.length,count);
+  assert.deepEqual(page.runs.map(run=>run.fingerprint),['third','second','first']);
+  assert.doesNotMatch(JSON.stringify(page),/EXTERNAL_UNTRUSTED_TEXT|generatorURL|deliveryId|flowId|instruction|payload/);
+  assert.equal((await runs({ruleUid:'duplicate'})).runs.length,1);
+});
 
 test('Grafana event flow drafts are per specialist, scoped and inactive until explicitly enabled', async t => {
   const {f,resource,specialist,role,input,update,list,notify} = await eventFlowFixture(t);
@@ -441,7 +491,7 @@ test('event flow names survive edits, pause, and restart without changing rule i
 });
 
 test('one bound Grafana occurrence dispatches one scoped specialist task and recovery stays on that task', async t => {
-  const {f,resource,role,input,update,list,assignments,notify} = await eventFlowFixture(t);
+  const {f,resource,role,input,update,list,assignments,notify,runs} = await eventFlowFixture(t);
   const enabled = await update();
   assert.equal(enabled.enabled,true);
   await notify({generatorURL:'https://example.invalid/alerting/duplicate/view'});
@@ -484,6 +534,11 @@ test('one bound Grafana occurrence dispatches one scoped specialist task and rec
   const [binding] = await list();
   assert.equal(binding.lastRun.taskId,worker.taskId);
   assert.equal(binding.lastRun.resolved,true);
+  const history = await runs();
+  assert.equal(history.runs.length,1);
+  assert.equal(history.runs[0].taskId,worker.taskId);
+  assert.equal(history.runs[0].resolved,true);
+  assert.ok(history.runs[0].resolvedAt);
   assert.equal(f.app.store.list('superWorkers').length,1);
   assert.equal(f.app.store.list('superInputs').filter(i=>i.grafanaAlert?.status==='resolved').length,1);
   await update({action:'save',expectedRevision:enabled.revision},409);
@@ -520,12 +575,13 @@ test('changed specialist configuration cannot silently take over unattended task
 });
 
 test('restoring an archived Grafana resource preserves drafts without restoring execution',async t=>{
-  const {f,resource,input,notify,update,list} = await eventFlowFixture(t);
+  const {f,resource,input,notify,update,list,runs} = await eventFlowFixture(t);
   await update();
   const {resourceTree} = await f.api('/api/catalog');
   const node = resourceTree.find(item=>item.resourceId===resource.id);
   await f.api('/api/projects/'+f.project.id+'/resource-tree',{method:'POST',data:{operation:'delete',nodeId:node.id}});
   assert.deepEqual(await list(),[]);
+  await runs({},{status:404});
   await f.api('/api/navigation-trash',{method:'POST',data:{kind:'resource',id:resource.id}});
   const [binding] = await list();
   assert.equal(binding.enabled,false);
@@ -535,7 +591,7 @@ test('restoring an archived Grafana resource preserves drafts without restoring 
 });
 
 test('a paused binding cannot dispatch a committed receipt waiting across a restart',async t=>{
-  const {f,notify,update,list} = await eventFlowFixture(t);
+  const {f,notify,update,list,runs} = await eventFlowFixture(t);
   const enabled = await update();
   // Simulate a shutdown after the inbox commit but before the scheduler tick.
   t.mock.method(f.app.superagent,'schedule',()=>{});
@@ -545,6 +601,7 @@ test('a paused binding cannot dispatch a committed receipt waiting across a rest
   await f.restart();
   for (let i=0; f.app.superagent.eventFlows.hasPending() && i<100; i++) await new Promise(resolve=>setTimeout(resolve,10));
   assert.match((await list())[0].lastRun.error,/已暂停/);
+  assert.match((await runs()).runs[0].error,/已暂停/);
   assert.equal(f.app.store.list('superWorkers').length,0);
   assert.equal(f.app.superagent.eventFlows.hasPending(),false);
 });

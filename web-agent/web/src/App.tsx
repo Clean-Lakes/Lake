@@ -1282,8 +1282,8 @@ function AppContent() {
     saveTaskListVisit(filters,worker);
     navigate({sessionId:origin.id,resourceId:null},origin.projectId);
   };
-  const openSpecialistTask=(worker:SuperWorker,filters?:SpecialistTaskFilters)=>{
-    const identity=workerInspectionTarget(worker,activeSnapshot?.session.projectId??'');
+  const openSpecialistTask=(worker:SuperWorker,filters?:SpecialistTaskFilters,projectId=activeSnapshot?.session.projectId??'')=>{
+    const identity=workerInspectionTarget(worker,projectId);
     const target=catalog?.sessions.find(session=>session.id===identity?.sessionId);
     if(!identity||identity.sessionId===pilotWorkspace.workspace?.project.routerSessionId||
       target&&(target.projectId!==identity.projectId||target.workspaceRole!=='worker'&&!(target.workspaceRole==='legacy'&&worker.assignmentState==='archived'))){
@@ -2444,6 +2444,7 @@ function AppContent() {
     className={`app-shell has-workbench-navigation${terminalVisible ? " terminal-is-open" : ""}${detachedConversation?" has-workbench-conversation":""}${dockedConversation?" has-docked-conversation":""}${sharedIsland?" has-workbench-island":""}`}
     compact={compactNavigation} inspectorOpen={inspectorOpen} back={historyAvailable.back} forward={historyAvailable.forward} onStep={stepHistory}>
     {typescriptBackend && eventFlowEditor && <GrafanaEventFlows key={eventFlowEditor.project.id} {...eventFlowEditor} resources={catalog.resources}
+      onOpenTask={worker => openSpecialistTask(worker, undefined, eventFlowEditor.project.id)}
       onAddResource={() => {
         setResourceKind("grafana");
         setSshProject(eventFlowEditor.project.id);

@@ -705,6 +705,10 @@ export async function startLakeServer(options: ServerOptions) {
         store.project(path[2]);
         result = { enabled: false, autoAdvance: false, revision: 0 };
         if (method !== "GET") throw new HttpError(501, "Pilot 与长期专员调度尚未迁移完成");
+      } else if (path[1] === 'projects' && path[3] === 'event-flows' && path[4] === 'runs' && path.length === 5) {
+        if (method !== 'GET') throw new HttpError(405, '触发记录仅支持查询');
+        if (!superagent.eventFlows || draining) throw new HttpError(503, '事件流尚未就绪');
+        result = superagent.eventFlows.runs(path[2], url.searchParams);
       } else if (path[1] === 'projects' && path[3] === 'event-flows' && path.length === 4) {
         if (!superagent.eventFlows || draining) throw new HttpError(503, '事件流尚未就绪');
         if (method === 'GET') result = {flows:superagent.eventFlows.list(path[2])};
