@@ -8,7 +8,7 @@ import {dutyPending} from './localDutyModel';
 type DutyList = {projectId: string; duties: LocalDuty[]; error?: string};
 export type DutyRailTarget = {
   sessionId: string; roleId: string; dutyId: string; caseId: string; reportId?: string;
-};
+} | {projectId: string; sessionId: string; noticeId: string; reportId?: never};
 export type DutyWorkspace = DutyList & {
   railTarget?: DutyRailTarget;
   unreadReports?: ReadonlyMap<string,string>;

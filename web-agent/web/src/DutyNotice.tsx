@@ -6,6 +6,7 @@ import {sshMetricName} from './localDutyModel';
 import {buildSpecialistDualSummary} from './specialistReportSummary';
 import type {DutyChatCard} from './dutyChat';
 import {ConversationReadMarker} from './ConversationReadMarker';
+import {canAnimateControls} from './controlMotion';
 import type {DutyWorkspace} from './useLocalDuties';
 
 function stamp(value:string) {
@@ -42,8 +43,14 @@ function useDutyJump({railTarget,onRailTargetHandled,onInspect}:DutyRailVisit) {
     const frame=requestAnimationFrame(()=>{
       if (!surface.current?.isConnected) return;
       onInspect?.();
-      surface.current.scrollIntoView({block:'start',behavior:'instant'});
+      const fromNotification='noticeId' in railTarget;
+      surface.current.scrollIntoView({block:fromNotification?'center':'start',behavior:'instant'});
       onRailTargetHandled?.(railTarget);
+      if (fromNotification && canAnimateControls()) {
+        const tint='color-mix(in srgb,var(--info) 16%,var(--surface-subtle))';
+        surface.current.querySelector('.duty-notice,.duty-recovered')?.animate?.(
+          [{backgroundColor:tint},{backgroundColor:tint,offset:0.35},{}],1400);
+      }
     });
     return ()=>cancelAnimationFrame(frame);
   },[railTarget,onInspect,onRailTargetHandled]);
@@ -54,7 +61,8 @@ function useDutyJump({railTarget,onRailTargetHandled,onInspect}:DutyRailVisit) {
 export function DutyReportText({visit,report,children}:{
   visit:DutyRailVisit;report:NonNullable<DutyChatCard['report']>;children:ReactNode;
 }) {
-  const surface=useDutyJump(visit);
+  // An expanded report must not intercept a click targeting its parent card.
+  const surface=useDutyJump({...visit,railTarget:visit.railTarget?.reportId?visit.railTarget:undefined});
   return <div ref={surface}>
     {children}
     {visit.onReportSeen&&<ConversationReadMarker session={report.sessionId} state={{cursor:report.id,seenCursor:''}}
@@ -88,7 +96,7 @@ export function DutyNotice({card,createdAt,onAsk,onSpecialist,children,visit}:{
   const identity=<ReplyIdentity author={author} identity={{name:'Lake',pilot:true}}
     onSpecialist={author.channelSessionId||author.workerId?onSpecialist:undefined}
     metadata={<><span className="duty-author-tag">自动值守</span><time dateTime={createdAt}>{stamp(createdAt)}</time></>}/>;
-  if (n.kind==='recovered') return <div className="ai-chat-message ai-role-assistant duty-chat" data-duty-notice="recovered">
+  if (n.kind==='recovered') return <div ref={surface} className="ai-chat-message ai-role-assistant duty-chat" data-duty-notice="recovered">
     {identity}
     <div className="duty-recovered">
       <span><Glyph name="check" size={15}/>告警已恢复</span>

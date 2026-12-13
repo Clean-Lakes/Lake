@@ -396,6 +396,7 @@ function AITranscriptContent({ dutyWorkspace,history,windowGroupHistory,proseInC
   }
   const groupHistory = useGroupTranscriptHistory({
     turns,enabled:groupHistoryEnabled,limitOnMount:!!windowGroupHistory,activeSources:activeHistorySources,transcript,onInspect,
+    centeredSource:requestedDuty&&'noticeId' in requestedDuty?duty?.railTargetId:undefined,
   });
   const firstVisibleTurn = groupHistory.start;
   const displayedTurns = firstVisibleTurn > 0 ? turns.slice(firstVisibleTurn) : turns;

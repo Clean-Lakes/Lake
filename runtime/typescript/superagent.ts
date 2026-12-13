@@ -31,7 +31,7 @@ import type { AgentHost, HostProfile, HostToolContext, TurnOutcome } from "./age
 import {TaskDeadlineReached} from "./task-deadline";
 import {chooseSpecialistExecution,isExternalModelId,specialistExecutionOptions,type SpecialistExecutionOption} from './specialist-execution';
 import { LakeAgents } from "./agent";
-import {LocalDuties, type Duty, type DutyCase, type DutyGrant} from './local-duties';
+import {LocalDuties, dutyNoticeMessageId, type Duty, type DutyCase, type DutyGrant} from './local-duties';
 import type {SshDutyMetric, SshDutySample} from '../../web-agent/shared/local-duty';
 import { HttpError, id, LakeStore, now, type StoredSession } from "./store";
 import { canonical, digest, TaskLedger, terminal, text, type Goal, type Operation } from "./tasks";
@@ -1926,7 +1926,7 @@ export class LakeSuperagent implements AgentHost {
     if (goal && (goal.projectId!==duty.projectId || this.groupOfSource(goal.sourceEventId)!==groupId))
       throw new HttpError(409,'值守任务与通知群聊不一致');
     for (const sessionId of groupId?[groupId]:[channel.sessionId,project.routerSessionId]) {
-      const messageId='duty_notice_'+digest([duty.id,duty.revision,item.id,kind,sessionId]);
+      const messageId=dutyNoticeMessageId({dutyId:duty.id,revision:duty.revision,caseId:item.id},kind,sessionId);
       if (this.store.get('messages',messageId)) continue;
       this.store.put<Message>('messages',messageId,{id:messageId,sessionId,role:'system',text:body,createdAt:now(),dutyCard,
         ...(groupId&&{dutyNotice:dutyCard.kind}),

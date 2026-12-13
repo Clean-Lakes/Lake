@@ -72,7 +72,7 @@ import LakeDesktopCore
     private let backend = Backend()
     private var groupNotifications: GroupNotifications?
     private var notificationBridgeReady = false
-    private var pendingGroup: (projectId: String, sessionId: String)?
+    private var pendingGroup: GroupNotificationTarget?
     private let updater = Updater()
     private let profile = DesktopProfile(bundleIdentifier: Bundle.main.bundleIdentifier)
     private var modelPanel: ModelPanelHosting?
@@ -103,8 +103,8 @@ import LakeDesktopCore
             return NSApp.isActive && window.isKeyWindow && window.isVisible && !window.isMiniaturized
                 && window.occlusionState.contains(.visible)
         }
-        notifications.open = { [weak self] projectId, sessionId in
-            self?.pendingGroup = (projectId, sessionId)
+        notifications.open = { [weak self] group in
+            self?.pendingGroup = group
             self?.openPendingGroup()
         }
         groupNotifications = notifications
@@ -304,8 +304,9 @@ import LakeDesktopCore
         showWorkbench()
         guard notificationBridgeReady, sameOrigin(webView?.url) else { return }
         pendingGroup = nil
-        webView.callAsyncJavaScript("return window.lakeOpenNotificationGroup?.(projectId, sessionId) === true",
-                                    arguments: ["projectId": group.projectId, "sessionId": group.sessionId],
+        webView.callAsyncJavaScript("return window.lakeOpenNotificationGroup?.(projectId, sessionId, noticeId) === true",
+                                    arguments: ["projectId": group.projectId, "sessionId": group.sessionId,
+                                                "noticeId": group.noticeId as Any? ?? NSNull()],
                                     in: nil, in: .page, completionHandler: nil)
     }
     @objc private func checkUpdates() {

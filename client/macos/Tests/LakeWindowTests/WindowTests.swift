@@ -13,7 +13,7 @@ import LakeDesktopCore
         let json = #"{"id":"alert_1","projectId":"project-1","sessionId":"chat_1","groupTitle":"运维群","kind":"alert","author":"运维专员","text":"私密告警内容"}"#
         let alert = try! JSONDecoder().decode(GroupNotificationEvent.self, from: Data(json.utf8))
         let single = banners([alert])
-        precondition(single.count == 1 && single[0].title == "运维群" && single[0].body == "运维专员 · 有新的值守告警")
+        precondition(single.count == 1 && single[0].title == "值守告警 · 运维群" && single[0].body == "运维专员")
         precondition(single[0].id == GroupNotificationPolicy.identifier(projectId: "project-1", sessionId: "chat_1"))
         precondition(single[0].id.utf8.count < 100)
         precondition(banners([alert, alert]) == single)
@@ -24,12 +24,12 @@ import LakeDesktopCore
         let batch = [alert, second, third, report, report]
         let groups = banners(batch)
         precondition(groups.count == 3 && groups[0].id == single[0].id && groups[1].id != groups[0].id)
-        precondition(groups[0].title == "服务器 运维群" && groups[0].body == "运维专员 · 2 条更新 · 值守告警、任务汇报")
-        precondition(groups[1].projectId == "project-2" && groups[1].body == "运维专员 · 值守告警已恢复")
-        precondition(groups[2].sessionId == "chat_2" && groups[2].body == "有新的群消息")
+        precondition(groups[0].title == "值守告警 · 服务器 运维群" && groups[0].body == "运维专员 · 另 1 条")
+        precondition(groups[1].target.projectId == "project-2" && groups[1].title == "告警恢复 · 运维群")
+        precondition(groups[2].target.sessionId == "chat_2" && groups[2].body == "有新的群消息")
         precondition(GroupNotificationPolicy.banners(for: batch, visibleSessionID: "chat_1") == [groups[2]])
         precondition(banners([report, event("report_2", "report", author: "数据库专员")]).first?.body == "2 条任务汇报")
-        precondition(banners([event("f", "failure")]).first?.body == "运维专员 · 自动排查暂不可用，请查看详情")
+        precondition(banners([event("f", "failure")]).first?.title == "自动排查异常 · 运维群")
 
         let invalid = [event("", "message"), event("a", "unknown"), event("b", "alert", session: "../other"),
                        event("c", "report", project: " "), event("d", "message", title: "\n\t"),
@@ -40,8 +40,67 @@ import LakeDesktopCore
         precondition(banners([long]).first?.title.count == 48 && banners([long]).first?.body == "有新的群消息")
     }
 
+    static func checkDutyNotifications() {
+        typealias Event = GroupNotificationEvent
+        let json = #"{"id":"duty_notice_a","projectId":"p","sessionId":"g","groupTitle":"服务器运维群","author":"服务器运维排查专员","kind":"alert","noticeId":"duty_notice_a","metric":{"name":"memory","value":92,"threshold":85,"strict":true},"text":"私密内容","title":"原始告警","resourceName":"私密主机"}"#
+        let alert = try! JSONDecoder().decode(Event.self, from: Data(json.utf8))
+        func sample(_ kind: String, _ name: String, _ value: Double, strict: Bool = false) -> Event {
+            Event(id: "duty_notice_b", projectId: "p", sessionId: "g", groupTitle: "服务器运维群", author: "专员",
+                  kind: kind, noticeId: "duty_notice_b", metric: .init(name: name, value: value, threshold: 85, strict: strict))
+        }
+        func preview(_ events: Event...) -> GroupNotificationBanner {
+            let banners = GroupNotificationPolicy.banners(for: events, visibleSessionID: nil, showMetrics: true)
+            precondition(banners.count == 1)
+            return banners[0]
+        }
+        let hidden = GroupNotificationPolicy.banners(for: [alert], visibleSessionID: nil).first!
+        let shown = preview(alert)
+        precondition(hidden.title == "值守告警 · 服务器运维群" && hidden.body == "服务器运维排查专员")
+        precondition(shown.title == "内存超限 · 92%（阈值 85%）" && shown.body == "服务器运维排查专员 · 服务器运维群")
+        precondition(hidden.target == shown.target && hidden.id == shown.id)
+        precondition(preview(sample("recovery", "memory", 68)).title == "内存已恢复 · 68%")
+        precondition(preview(sample("recovery", "memory", 85, strict: true)).title == "内存已恢复 · 85%")
+        precondition(preview(sample("recovery", "memory", 85)).title == "告警恢复 · 服务器运维群")
+        precondition(preview(sample("alert", "cpu", 95.124)).title == "CPU超限 · 95.12%（阈值 85%）")
+        precondition(preview(sample("alert", "disk", 85)).title == "根分区达到阈值 · 85%（阈值 85%）")
+        for invalid in [sample("alert", "memory", 85, strict: true), sample("alert", "raw-title", 95),
+                        sample("alert", "memory", 101), sample("alert", "cpu", .nan)] {
+            precondition(preview(invalid).title == hidden.title)
+        }
+        precondition(preview(sample("failure", "memory", 92)).title == "自动排查异常 · 服务器运维群")
+        let critical = Event(id: "duty_notice_z", projectId: "p", sessionId: "g", groupTitle: "服务器运维群",
+                             author: "值班专员", kind: "alert", noticeId: "duty_notice_z", critical: true)
+        let report = Event(id: "report_c", projectId: "p", sessionId: "g", groupTitle: "服务器运维群",
+                           author: "专员", kind: "report", noticeId: "duty_notice_b")
+        let together = preview(alert, report)
+        precondition(together.title == shown.title && together.body == shown.body + " · 另 1 条" && together.target == shown.target)
+        let urgent = preview(critical, alert, report)
+        precondition(urgent.title == "严重告警 · 服务器运维群" && urgent.target.noticeId == "duty_notice_z")
+        precondition(urgent.body == "值班专员 · 另 2 条")
+        precondition(preview(report).target.noticeId == "duty_notice_b")
+        let message = Event(id: "reply_d", projectId: "p", sessionId: "g", groupTitle: "服务器运维群",
+                            author: "其他人", kind: "message")
+        let lateReport = preview(report, message)
+        precondition(lateReport.title == "值守报告 · 服务器运维群" && lateReport.body == "专员 · 另 1 条")
+        precondition(lateReport.target.noticeId == "duty_notice_b")
+        precondition(preview(sample("recovery", "cpu", 66)).target.noticeId == "duty_notice_b")
+
+        let info = shown.target.userInfo
+        precondition(info == ["projectId": "p", "sessionId": "g", "noticeId": "duty_notice_a"])
+        precondition(GroupNotificationPolicy.target(identifier: shown.id, userInfo: info) == shown.target)
+        let old = ["projectId": "p", "sessionId": "g"]
+        precondition(GroupNotificationPolicy.target(identifier: shown.id, userInfo: old)?.userInfo == old)
+        for (key, value) in [("sessionId", "other"), ("projectId", "other"), ("noticeId", "report_a"),
+                             ("noticeId", "duty_notice_"), ("noticeId", "duty_notice_../other")] {
+            var bad = info
+            bad[key] = value
+            precondition(GroupNotificationPolicy.target(identifier: shown.id, userInfo: bad) == nil)
+        }
+    }
+
     @MainActor static func main() {
         checkGroupNotifications()
+        checkDutyNotifications()
         print("Passed native group notification routing, deduplication, visibility, aggregation and privacy checks")
         _ = NSApplication.shared
         let visible = NSRect(x: 100, y: 50, width: 900, height: 650)
