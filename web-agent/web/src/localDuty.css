@@ -67,6 +67,16 @@
 .duty-editor .workbench-dialog-body { border-top:1px solid var(--border); }
 .duty-field { display:grid; gap:7px; font-size:var(--font-size-ui); font-weight:var(--font-weight-medium); min-width:0; }
 .duty-field .app-select { margin-top:0; }
+.duty-resource-search {
+  display:flex; align-items:center; gap:8px; margin:3px 3px 5px; padding-inline:8px;
+  border:1px solid var(--border); border-radius:var(--radius-settings-control); corner-shape:var(--corner-window);
+  background:var(--surface-subtle); color:var(--text-secondary);
+}
+.duty-resource-search:focus-within { border-color:var(--focus-outline); }
+.duty-resource-search input {
+  flex:1; min-width:0; height:34px; border:0; outline:0; padding:0;
+  font:inherit; color:var(--foreground); background:transparent;
+}
 .duty-editor :is(input:not([type=checkbox]),textarea) {
   width:100%; min-width:0; padding:9px 11px; border:1px solid var(--border);
   border-radius:var(--radius-settings-control); corner-shape:var(--corner-window);

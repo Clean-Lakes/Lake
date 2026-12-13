@@ -5,6 +5,30 @@ export function supportsDuty(resource: Resource) {
   return resource.kind==='grafana'||(resource.kind==='ssh'&&!resource.jumpServer);
 }
 
+function dutyResourceHost(resource:Resource) {
+  if (resource.kind==='ssh') return resource.ssh?.host??'';
+  const endpoint=resource.settings?.endpoint;
+  if (resource.kind==='grafana'&&typeof endpoint==='string') {
+    // Only the host and port belong in the picker, never credentials, paths or query strings.
+    try { return new URL(endpoint).host; } catch { return ''; }
+  }
+  return '';
+}
+
+export function dutyResourceOptions(resources:Resource[],query:string) {
+  const normalize=(text:string)=>text.normalize('NFKC').toLowerCase();
+  const words=normalize(query).split(/\s+/).filter(Boolean);
+  return resources.flatMap(resource=>{
+    const host=dutyResourceHost(resource);
+    const text=normalize([resource.name,host,resource.kind].join(' '));
+    if (!words.every(word=>text.includes(word))) return [];
+    const disabled=!supportsDuty(resource);
+    const address=host&&!resource.name.includes(host)?' · '+host:'';
+    const suffix=disabled?'（暂不支持值守）':resource.kind==='ssh'?' · SSH':'';
+    return [{value:resource.id,label:resource.name+address+suffix,disabled}];
+  });
+}
+
 export const sshMetrics: readonly SshDutyMetric[] = ['cpu','memory','disk'];
 export const sshMetricName: Record<SshDutyMetric,string> = {cpu:'CPU',memory:'内存',disk:'根分区'};
 export const defaultSshScope: SshDutyScope = {kind:'ssh',thresholds:{cpu:90,memory:90,disk:90}};

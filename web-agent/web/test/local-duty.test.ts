@@ -5,7 +5,7 @@ import {renderToStaticMarkup} from 'react-dom/server';
 import type {LocalDuty, LocalDutyCase, SshDutyScope} from '../../shared/local-duty';
 import type {LakeEventSource, SpecialistChannelInfo, SuperWorker, SuperWorkspace} from '../../shared/contracts';
 import type {DutyWorkspace} from '../src/useLocalDuties';
-import {defaultSshScope,dutyMatches,dutyMinutes,dutyPending,dutyScopeName,dutyStatus,dutySuggestion,receiverAction,receiverWarning,sshThresholdError,supportsDuty} from '../src/localDutyModel';
+import {defaultSshScope,dutyMatches,dutyMinutes,dutyPending,dutyResourceOptions,dutyScopeName,dutyStatus,dutySuggestion,receiverAction,receiverWarning,sshThresholdError,supportsDuty} from '../src/localDutyModel';
 import {parseSshDuty} from '../src/sshDutyLanguage';
 import {SshDutyFields, sshDutyExample} from '../src/SshDutyFields';
 import {SpecialistDuty,DutyDraftAction,ResourceDuties} from '../src/LocalDuty';
@@ -133,6 +133,25 @@ test('a duty recap only links tasks from its own assigned specialist',()=>{
 const host={...workspace.resources[0],id:'ssh1',name:'业务主机',kind:'ssh' as const};
 const sshScope:SshDutyScope={kind:'ssh',thresholds:{memory:85,disk:95}};
 const sample={cpu:12.5,memory:89,disk:67,observedAt:at};
+
+test('the duty picker filters by name, host and type without changing availability or exposing settings',()=>{
+  const direct={...host,ssh:{host:'10.44.5.6',port:22,username:'private-login'}};
+  const grafana={...workspace.resources[0],settings:{endpoint:'https://metrics.example:8443/private-path?hidden=true'}};
+  const list=[direct,grafana,{...host,id:'local',kind:'local' as const}];
+  const visible=(query:string)=>dutyResourceOptions(list,query).map(o=>o.value);
+  assert.deepEqual(visible('   '),['ssh1','gra1','local']);
+  assert.deepEqual(visible('  业务  ＳｓＨ '),['ssh1']);
+  assert.deepEqual(visible('10.44.5'),['ssh1']);
+  assert.deepEqual(visible('南京 gra'),['gra1']);
+  assert.deepEqual(visible('METRICS.example:8443'),['gra1']);
+  assert.deepEqual(visible('private'),[]);
+  assert.deepEqual(visible('hidden'),[]);
+  assert.deepEqual(visible('无匹配'),[]);
+  assert.equal(dutyResourceOptions(list,'local')[0].disabled,true);
+  assert.equal(dutyResourceOptions(list,'ssh')[0].label,'业务主机 · 10.44.5.6 · SSH');
+  assert.equal(dutyResourceOptions(list,'gra')[0].label,'南京 Grafana · metrics.example:8443');
+  assert.deepEqual(visible(''),['ssh1','gra1','local']);
+});
 
 test('SSH opt-in only allows direct hosts and thresholds are independent of Grafana',()=>{
   assert.ok(supportsDuty(host));

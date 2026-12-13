@@ -1,8 +1,8 @@
 import {useEffect, useId, useLayoutEffect, useRef, useState, type RefObject} from 'react';
-import type {LakeEventSource} from '../../shared/contracts';
+import type {LakeEventSource, Resource} from '../../shared/contracts';
 import type {DutyChange, DutyRule, DutyScope, LocalDuty} from '../../shared/local-duty';
 import type {DutyWorkspace} from './useLocalDuties';
-import {defaultSshScope, dutyMatches, dutyMinutes, dutyScopeName, receiverAction, receiverWarning, sshThresholdError, supportsDuty} from './localDutyModel';
+import {defaultSshScope, dutyMatches, dutyMinutes, dutyResourceOptions, dutyScopeName, receiverAction, receiverWarning, sshThresholdError, supportsDuty} from './localDutyModel';
 import {SshDutyFields, sshDutyExample} from './SshDutyFields';
 import {parseSshDuty} from './sshDutyLanguage';
 import {api, ApiRequestError, readableError} from './api';
@@ -21,6 +21,27 @@ type EditorProps = {
   workspace:DutyWorkspace; existing?:LocalDuty; owner?:string; initialResource?:string; initialInstruction?:string;
   returnFocus:RefObject<HTMLElement|null>; onClose:()=>void; onSaved?:(duty: LocalDuty)=>void;
 };
+
+function DutyResourceSelect({resources,resource,disabled,onChange}:{
+  resources:Resource[]; resource?:Resource; disabled:boolean; onChange:(id:string)=>void;
+}) {
+  const [query,setQuery]=useState<string|null>(null);
+  const options=dutyResourceOptions(resources,query??'');
+  return <AppSelect label="关注资源" value={resource?.id??''} disabled={disabled}
+    icon={resource&&<ResourceIcon kind={resource.kind} size={16}/>}
+    renderValue={resource?resource.name+(resource.kind==='ssh'?' · SSH':''):'选择资源'}
+    onChange={event=>onChange(event.target.value)}
+    onOpenChange={open=>setQuery(open?'':null)}
+    popupHeader={({listId,activeId})=>query!==null&&<label className="duty-resource-search">
+      <Glyph name="search" size={16}/>
+      <input type="search" autoFocus role="combobox" aria-label="搜索资源" placeholder="搜索资源名称、IP 或类型"
+        aria-expanded="true" aria-controls={listId} aria-activedescendant={activeId} aria-autocomplete="list"
+        autoComplete="off" value={query} onChange={event=>setQuery(event.target.value)}/>
+    </label>}
+    emptyMessage={query?.trim()?'没有匹配的资源':'暂无资源'}>
+    {options.map(option=><option key={option.value} value={option.value} disabled={option.disabled}>{option.label}</option>)}
+  </AppSelect>;
+}
 
 function ScopePreview({rules, scope}:{rules:DutyRule[];scope:DutyScope}) {
   const matches = rules.filter(rule=>dutyMatches(rule,scope));
@@ -285,16 +306,12 @@ export function DutyEditor({workspace,existing,owner,initialResource,initialInst
               onChange={event=>setInstruction(event.target.value)}/>
           </label>
           <label className="duty-field">关注资源
-            <AppSelect label="关注资源" value={resourceId} disabled={busy||!!existing}
-              icon={resource&&<ResourceIcon kind={resource.kind} size={16}/>}
-              onChange={event=>{
-                if(event.target.value===resourceId)return;
-                setResourceId(event.target.value);setScope(undefined);setError('');setPreview(undefined);
+            <DutyResourceSelect resources={resources} resource={resource} disabled={busy||!!existing}
+              onChange={id=>{
+                if(id===resourceId)return;
+                setResourceId(id);setScope(undefined);setError('');setPreview(undefined);
                 setMinutes(undefined);setManualSsh(false);
-              }}>
-              <option value="" disabled>选择资源</option>
-              {resources.map(r=><option key={r.id} value={r.id} disabled={!supportsDuty(r)}>{r.name}{!supportsDuty(r)?'（暂不支持值守）':r.kind==='ssh'?' · SSH':''}</option>)}
-            </AppSelect>
+              }}/>
           </label>
           {!resources.some(supportsDuty)&&<p className="duty-meta">请先添加 Grafana 或 SSH 直连的 Linux 服务器。</p>}
           {sshBlocked&&<p role="alert" data-tone="warning">{sshBlocked}</p>}
