@@ -1145,6 +1145,7 @@ test('a normal Grafana alert sends an early report to the group only once the al
   await mark(forwarded.id);
   assert.deepEqual(await receipt(),{messageId:forwarded.id,seen:true});
   const updates=await f.api(feed+'?after='+baseline.cursor);
+  assert.deepEqual(updates.events.map(e=>e.noticeId),[notice.id,notice.id]);
   assert.deepEqual(updates.events.map(e=>[e.sessionId,e.groupTitle,e.kind,e.author]),[
     [group.groupSessionId,'告警确认群','alert',role.roleName],
     [group.groupSessionId,'告警确认群','report',role.roleName],
@@ -1156,6 +1157,7 @@ test('a normal Grafana alert sends an early report to the group only once the al
   assert.equal(messages().filter(m=>m.id.startsWith('duty_notice_')).length,2);
   const recovery=await f.api(feed+'?after='+updates.cursor);
   assert.deepEqual(recovery.events.map(e=>e.kind),['recovery']);
+  assert.equal(recovery.events[0].noticeId,messages().find(m=>m.dutyNotice==='recovered').id);
 });
 
 test('membership changes block queued duty work without falling back to any other conversation',async t=>{
@@ -1184,11 +1186,19 @@ test('an SSH duty reports to its group and only that group can reference the tas
   const {f,role,probe,grant,poll,list,calls}=await sshDutyFixture(t,{model:true});
   const group=await dutyGroup(f,'服务器值守群',[role.roleId]);
   const other=await dutyGroup(f,'其他群',[role.roleId]);
+  const feed='/api/desktop/group-notifications';
+  const {cursor}=await f.api(feed);
   await grant((await probe()).probeId,{...group,minutes:0});
   await poll(0);
   const {routerSessionId}=f.app.store.require('superProjects',f.project.id);
   const reports=id=>f.app.store.messages(id).filter(m=>m.author?.kind==='specialist');
   const report=await waitForDuty(()=>reports(group.groupSessionId)[0]);
+  const notice=f.app.store.messages(group.groupSessionId).find(m=>m.dutyNotice==='triggered');
+  const updates=await f.api(feed+'?after='+cursor+'&metrics=1');
+  assert.deepEqual(updates.events.map(e=>[e.kind,e.author,e.noticeId]),[
+    ['alert',role.roleName,notice.id],['report',role.roleName,notice.id],
+  ]);
+  assert.deepEqual(updates.events[0].metric,{name:'memory',value:notice.dutyCard.value,threshold:90,strict:false});
   const [item]=(await list())[0].cases;
   const {workers}=await f.api('/api/projects/'+f.project.id+'/superagent');
   assert.equal(workers.length,1);
@@ -1222,6 +1232,7 @@ test('an SSH duty reports to its group and only that group can reference the tas
   assert.ok(prompt.includes(item.taskId));
   assert.match(prompt,/需人工核对/);
   await waitForDuty(()=>f.app.store.messages(group.groupSessionId).filter(m=>m.text.includes('根据原值守报告')).length===2);
+  assert.ok((await f.api(feed+'?after='+updates.cursor)).events.every(e=>!e.noticeId));
   assert.equal(f.app.store.list('superWorkers').length,1);
 });
 

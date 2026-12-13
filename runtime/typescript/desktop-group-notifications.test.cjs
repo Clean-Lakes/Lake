@@ -15,9 +15,10 @@ async function fixture(t) {
     await app.close();
     await rm(home, {recursive: true, force: true});
   });
-  const read = async (after, {method = 'GET', status = 200, headers = {Authorization: 'Bearer ' + app.token}} = {}) => {
+  const read = async (after, {method = 'GET', status = 200, metrics, headers = {Authorization: 'Bearer ' + app.token}} = {}) => {
     const url = new URL('/api/desktop/group-notifications', app.origin);
     if (after !== undefined) url.searchParams.set('after', after);
+    if (metrics !== undefined) url.searchParams.set('metrics', metrics);
     const response = await fetch(url, {method, headers});
     assert.equal(response.status, status);
     assert.equal(response.headers.get('cache-control'), 'no-store');
@@ -110,6 +111,43 @@ test('only committed inbound messages in active groups surface, with safe labels
   store.delete('messages', 'external');
   post('external', {...two, role: 'user', external: {kind: 'mcp'}});
   assert.deepEqual(await read(result.cursor), {cursor: result.cursor, events: []});
+});
+
+test('duty previews require opt-in and only expose consistent numeric samples and card identities', async t => {
+  const {app, read, group} = await fixture(t);
+  const {sessionId} = group('巡检群');
+  const {cursor} = await read();
+  const post = (key, kind, fields) => {
+    const id = 'duty_notice_' + key;
+    app.store.put('messages', id, {id, sessionId, role: 'system', text: '原始告警', dutyNotice: kind,
+      dutyCard: {kind, roleName: '服务器运维排查专员', title: '私有规则', instance: '10.1.2.3',
+        resourceName: '资源名称', ...fields}});
+  };
+  const sample = {sshMetric: 'memory', value: 92.32, threshold: 85};
+  post('memory', 'triggered', sample);
+  post('cpu', 'triggered', {...sample, sshMetric: 'cpu', value: 85});
+  post('disk', 'recovered', {...sample, sshMetric: 'disk', value: 85, strict: true});
+  post('grafana', 'triggered', {critical: true});
+  post('failed', 'failed', {...sample, critical: true});
+  for (const [i, invalid] of [{value: 105}, {threshold: 0}, {sshMetric: '10.1.2.3'}, {value: '92%'},
+    {kind: 'recovered'}, {strict: 'no'}, {value: 85, strict: true}].entries()) {
+    post('invalid_' + i, 'triggered', {...sample, ...invalid});
+  }
+  await read(cursor, {metrics: '1', headers: {Cookie: 'lake_session=' + app.token}, status: 401});
+  for (const metrics of [undefined, '0', 'true']) {
+    const {events} = await read(cursor, {metrics});
+    assert.ok(events.every(e => e.noticeId === e.id && !('metric' in e) && !('critical' in e)));
+  }
+  const {events} = await read(cursor, {metrics: '1'});
+  assert.equal(events.length, 12);
+  assert.ok(events.every(e => e.author === '服务器运维排查专员' && e.noticeId === e.id));
+  assert.deepEqual(events.filter(e => e.metric).map(e => e.metric), [
+    {name: 'memory', value: 92.32, threshold: 85, strict: false},
+    {name: 'cpu', value: 85, threshold: 85, strict: false},
+    {name: 'disk', value: 85, threshold: 85, strict: true},
+  ]);
+  assert.deepEqual(events.filter(e => e.critical).map(e => e.id), ['duty_notice_grafana']);
+  assert.doesNotMatch(JSON.stringify(events), /原始告警|私有规则|10\.1\.2\.3|资源名称/);
 });
 
 test('the connection-local index stays bounded and pages in insertion order independent of timestamps', async t => {

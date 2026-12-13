@@ -49,10 +49,31 @@ test('Mac advertises readiness after installing the click handler and shares onl
   assert.equal(host.lakeOpenNotificationGroup, undefined);
 });
 
+test('duty clicks retain the exact message through a dialog and repeated visits, never leaking it into views or ordinary clicks', async () => {
+  const {bridge, click, opened, posts} = fixture();
+  const noticeId = 'duty_notice_5907c';
+  bridge.update(a, true);
+  click(a.projectId, a.sessionId, 'duty_notice_older');
+  click(a.projectId, a.sessionId, noticeId);
+  await settle();
+  assert.deepEqual(opened, []);
+  bridge.update(a, false);
+  await settle();
+  click(a.projectId, a.sessionId, noticeId);
+  await settle();
+  click(a.projectId, a.sessionId, null);
+  await settle();
+  const visit = {target:{...a, noticeId}, fresh:catalog};
+  assert.deepEqual(opened, [visit, visit, {target:a, fresh:catalog}]);
+  assert.deepEqual(posts, [blank, {kind:'view', ...a}]);
+});
+
 test('malformed, deleted, inactive and cross-project notifications never open a fallback chat', async () => {
   const {click, opened, errors, reader} = fixture();
   for (const id of ['', '../first', 'team\n', 'a'.repeat(201)]) assert.equal(click(id, a.sessionId), false);
-  assert.equal(click(a.projectId, b.sessionId), true);
+  for (const noticeId of ['', 'report_1', 'duty_notice_', 'duty_notice_../item', 'duty_notice_'+'a'.repeat(189)])
+    assert.equal(click(a.projectId, a.sessionId, noticeId), false);
+  assert.equal(click(a.projectId, b.sessionId, 'duty_notice_1'), true);
   await settle();
   for (const fresh of [{...catalog, projects:[]}, {...catalog, sessions:[]},
     {...catalog, sessions:[{...catalog.sessions[0]!, workspaceRole:'role' as const}]}]) {
@@ -74,16 +95,16 @@ test('only the most recent click can navigate, even if the previous fetch ignore
   const {bridge, click, opened, errors, reader} = fixture();
   const slow = Promise.withResolvers<Catalog>();
   reader.catalog = () => slow.promise;
-  click(a.projectId, a.sessionId);
+  click(a.projectId, a.sessionId, 'duty_notice_older');
   reader.catalog = async () => catalog;
-  click(b.projectId, b.sessionId);
+  click(b.projectId, b.sessionId, 'duty_notice_newer');
   await settle();
   slow.resolve(catalog);
   await settle();
   click(a.projectId, a.sessionId);
   bridge.disconnect();
   await settle();
-  assert.deepEqual(opened, [{target:b, fresh:catalog}]);
+  assert.deepEqual(opened, [{target:{...b, noticeId:'duty_notice_newer'}, fresh:catalog}]);
   assert.deepEqual(errors, []);
 });
 

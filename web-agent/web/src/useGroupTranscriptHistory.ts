@@ -6,23 +6,30 @@ const turnsPerPage = 8;
 const earlierScrollThreshold = 88;
 type Turns = readonly (readonly TranscriptEntry[])[];
 
-function groupTranscriptStart(turns:Turns, firstTurnId:string|null, activeSources:ReadonlySet<string>) {
+function groupTranscriptStart(turns:Turns, firstTurnId:string|null, activeSources:ReadonlySet<string>, centeredSource?:string) {
   if (!firstTurnId) return 0;
   const savedIndex = turns.findIndex(turn => turn[0]?.id === firstTurnId);
   if (savedIndex <= 0) return 0;
   const activeIndex = turns.slice(0,savedIndex).findIndex(turn => turn.some(entry =>
     activeSources.has(entry.id) || entry.action?.status === 'pending',
   ));
-  return activeIndex < 0 ? savedIndex : activeIndex;
+  const start = activeIndex < 0 ? savedIndex : activeIndex;
+  // Keep one page above a notification so the scroll container can center it.
+  if (centeredSource && start > 0) {
+    const index = turns.findIndex(turn => turn.some(entry => entry.id === centeredSource));
+    if (index >= 0) return Math.min(start, Math.max(0, index - turnsPerPage));
+  }
+  return start;
 }
 
 export function useGroupTranscriptHistory({
-  turns, enabled, limitOnMount, activeSources, transcript, onInspect,
+  turns, enabled, limitOnMount, activeSources, centeredSource, transcript, onInspect,
 }: {
   turns:Turns;
   enabled:boolean;
   limitOnMount:boolean;
   activeSources:ReadonlySet<string>;
+  centeredSource?:string;
   transcript:RefObject<HTMLDivElement|null>;
   onInspect?:()=>void;
 }) {
@@ -30,7 +37,7 @@ export function useGroupTranscriptHistory({
     enabled && limitOnMount && turns.length > firstPageTurns ? turns.at(-firstPageTurns)?.[0]?.id ?? null : null,
   );
   const afterPrepend = useRef<(()=>void)|undefined>(undefined);
-  const start = enabled ? groupTranscriptStart(turns,firstTurnId,activeSources) : 0;
+  const start = enabled ? groupTranscriptStart(turns,firstTurnId,activeSources,centeredSource) : 0;
   const visibleFirstId = start > 0 ? turns[start]?.[0]?.id ?? null : null;
   const revealFrom = useCallback((index:number, onReady:()=>void) => {
     if (index < 0 || index >= start) return false;

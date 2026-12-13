@@ -136,7 +136,11 @@ export function dutyChat(
       folded.add(report.id);
       separateReports.delete(report.id);
     }
-    if (!recovery && target && target.roleId===roleId && target.caseId===notice.caseId && target.dutyId===notice.dutyId) {
+    // A case can have both an initial alert and a recovery in this group.
+    // Desktop notifications always identify one specific system message.
+    if (target && 'noticeId' in target) {
+      if (target.projectId===session.projectId && target.noticeId===message.id && message.dutyNotice===notice.kind) railTargetId=message.id;
+    } else if (!recovery && target && target.roleId===roleId && target.caseId===notice.caseId && target.dutyId===notice.dutyId) {
       if (!target.reportId || target.reportId===report?.id) railTargetId=message.id;
       else if (target.reportId===worker?.pilotReport?.messageId && separateReports.has(target.reportId)) railTargetId=target.reportId;
     }

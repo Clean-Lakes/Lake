@@ -3,13 +3,14 @@ import type {Catalog, ChatGroup} from '../../shared/contracts';
 import {api} from './api';
 
 type Group = Pick<ChatGroup, 'projectId' | 'sessionId'>;
+export type NotificationGroup = Group & {noticeId?: string};
 type Host = {
   webkit?: {messageHandlers?: {lakeGroupNotifications?: {postMessage: (message: Group & {kind:'view'}) => void}}};
-  lakeOpenNotificationGroup?: (projectId: string, sessionId: string) => boolean;
+  lakeOpenNotificationGroup?: (projectId: string, sessionId: string, noticeId?: string | null) => boolean;
 };
 type Navigation = {
   confirmLeave: () => boolean | Promise<boolean>;
-  open: (group: Group, catalog: Catalog) => void;
+  open: (group: NotificationGroup, catalog: Catalog) => void;
   failed: (error: unknown) => void;
 };
 
@@ -21,11 +22,11 @@ export function connectGroupNotifications(host: Host, navigation: Navigation, re
   const port = host.webkit?.messageHandlers?.lakeGroupNotifications;
   if (!port) return;
   let request: AbortController | undefined;
-  let waiting: Group | undefined;
+  let waiting: NotificationGroup | undefined;
   let blocked = false;
   let lastView: Group | undefined;
 
-  async function route(group: Group, signal: AbortSignal) {
+  async function route(group: NotificationGroup, signal: AbortSignal) {
     const {projectId, sessionId} = group;
     try {
       const catalog = await reader.catalog(signal);
@@ -49,11 +50,12 @@ export function connectGroupNotifications(host: Host, navigation: Navigation, re
 
   // Do not dismiss a dialog with unsaved edits. Only the most recent click
   // should navigate, even if the previous request returns after cancellation.
-  const receive = (projectId: string, sessionId: string) => {
+  const receive = (projectId: string, sessionId: string, noticeId?: string | null) => {
     if (host.lakeOpenNotificationGroup !== receive || !validId(projectId) || !validId(sessionId)) return false;
+    if (noticeId != null && (typeof noticeId !== 'string' || !/^duty_notice_[a-zA-Z0-9][a-zA-Z0-9_.-]{0,187}$/.test(noticeId))) return false;
     request?.abort();
     request = new AbortController();
-    const group = {projectId, sessionId};
+    const group = noticeId ? {projectId, sessionId, noticeId} : {projectId, sessionId};
     waiting = blocked ? group : undefined;
     if (!blocked) void route(group, request.signal);
     return true;
@@ -62,7 +64,7 @@ export function connectGroupNotifications(host: Host, navigation: Navigation, re
 
   const update = (visible: Group | undefined, modal: boolean) => {
     blocked = modal;
-    if (!blocked && waiting) receive(waiting.projectId, waiting.sessionId);
+    if (!blocked && waiting) receive(waiting.projectId, waiting.sessionId, waiting.noticeId);
     const projectId = !blocked && visible ? visible.projectId : '';
     const sessionId = !blocked && visible ? visible.sessionId : '';
     if (lastView?.projectId === projectId && lastView.sessionId === sessionId) return;

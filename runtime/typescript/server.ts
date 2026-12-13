@@ -290,7 +290,7 @@ export async function startLakeServer(options: ServerOptions) {
           throw new HttpError(401, "需要 Lake 桌面端访问凭据");
         if (method !== "GET") throw new HttpError(405, "仅支持读取群聊通知");
         groupNotifications ??= new DesktopGroupNotifications(store, value => ssh?.scrub(value) ?? agents!.redact(value));
-        json(response, 200, groupNotifications.read(url.searchParams.get("after")));
+        json(response, 200, groupNotifications.read(url.searchParams.get("after"), url.searchParams.get("metrics") === "1"));
         return;
       }
       if (path[1] === 'resources' && path[3] === 'grafana-token' && path.length === 4) {

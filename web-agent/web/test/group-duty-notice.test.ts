@@ -92,6 +92,39 @@ test('recovery updates the original card before the live case refresh, preservin
  assert.equal(page.match(/<article class="duty-notice"/g)?.length,1);
 });
 
+test('desktop clicks reveal the exact older card without opening a report, even after a separate recovery',()=>{
+ const {snapshot,workspace,notice,local,report,model}=cardFixture();
+ const target={projectId:local.projectId,sessionId:notice.sessionId,noticeId:notice.id};
+ for(let i=1;i<=5;i++)snapshot.messages.unshift({sessionId:notice.sessionId,id:'prior-'+i,role:'user',text:'告警前的对话 '+i,
+   createdAt:new Date(Date.parse(notice.createdAt)-i*1000).toISOString()});
+ const resolvedAt=new Date(Date.parse(report.createdAt)+1000).toISOString();
+ const recovered={...notice,id:'duty_notice_clear',dutyNotice:'recovered' as const,createdAt:resolvedAt,
+   dutyCard:{...notice.dutyCard!,kind:'recovered' as const,resolvedAt}};
+ snapshot.messages.push(recovered);
+ for(let i=1;i<=6;i++)snapshot.messages.push({sessionId:notice.sessionId,id:'next-'+i,role:'user',text:'其他话题 '+i,
+   createdAt:new Date(Date.parse(resolvedAt)+i*1000).toISOString()});
+ const render=()=>renderToStaticMarkup(createElement(AITranscript,{snapshot,pilotWorkspace:workspace,windowGroupHistory:true,
+   assistantIdentity:{name:'Lake',pilot:true},dutyWorkspace:local}));
+ assert.doesNotMatch(render(),/查看报告|告警已恢复/);
+ for(const changes of [{projectId:'other'},{sessionId:'other'},{noticeId:'duty_notice_missing'},{noticeId:report.id}]){
+   local.railTarget={...target,...changes};
+   assert.equal(model().railTargetId,undefined);
+ }
+ local.railTarget=target;
+ assert.equal(model().railTargetId,notice.id);
+ assert.match(render(),/告警前的对话 2/);
+ assert.match(render(),/查看报告/);
+ assert.doesNotMatch(render(),/收起详情/);
+ local.railTarget={...target,noticeId:recovered.id};
+ assert.equal(model().railTargetId,recovered.id);
+ assert.match(render(),/告警已恢复/);
+ snapshot.messages=snapshot.messages.filter(m=>m.id!==recovered.id);
+ assert.equal(model().railTargetId,undefined);
+ local.railTarget=target;
+ snapshot.session.workspaceRole='router';
+ assert.equal(model().railTargetId,undefined);
+});
+
 test('a rail visit reveals older group history and opens only the exact delivered report',()=>{
  const {snapshot,workspace,notice,local,report,model}=cardFixture();
  const target={sessionId:notice.sessionId,roleId:'r',dutyId:'d',caseId:'c',reportId:report.id};

@@ -39,6 +39,8 @@ export type DutyCase = LocalDutyCase & {
 type Receipt = { id: string; receivedAt: string };
 type Work = 'investigate' | 'recover' | 'escalate';
 type Notice = 'critical-recovered' | 'critical' | 'due' | 'recovered' | 'failed';
+export const dutyNoticeMessageId = (grant: DutyGrant, kind: Notice, sessionId: string) =>
+  'duty_notice_' + digest([grant.dutyId, grant.revision, grant.caseId, kind, sessionId]);
 type Pending = { work?: Work; notice?: Notice };
 type Source = (resourceId: string) => LakeEventSource | null;
 type Health = { lastCheckedAt?: string; checkError?: string; nextCheck: number };

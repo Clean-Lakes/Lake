@@ -14,6 +14,13 @@ export function useDutyRail(local: DutyWorkspace | undefined, workspace: SuperWo
   useEffect(() => {
     if (target && target.sessionId !== sessionId) onRailTargetHandled(target);
   }, [sessionId, target, onRailTargetHandled]);
+  useEffect(() => {
+    if (!target || !('noticeId' in target) || snapshot?.session.id !== target.sessionId) return;
+    // The first snapshot may be cached. Allow the live stream to catch up,
+    // but don't pull the reader back later if the card is no longer available.
+    const timer = setTimeout(() => onRailTargetHandled(target), 5000);
+    return () => clearTimeout(timer);
+  }, [snapshot?.session.id, target, onRailTargetHandled]);
 
   // The host persists receipts. Bridge only the gap until the next workspace poll.
   const [recent, setRecent] = useState<ReadonlySet<string>>(() => new Set());

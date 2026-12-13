@@ -1,5 +1,5 @@
 import {ConversationReadMarker,hasUnreadMessages} from './ConversationReadMarker';
-import {useGroupNotifications} from './groupNotifications';
+import {useGroupNotifications,type NotificationGroup} from './groupNotifications';
 import {RoleMentionAvatar} from './RoleMentionAvatar';
 import {prepareSessionEntrance} from './sessionEntrance';
 import {preferredChannelTask,SpecialistChannel} from './SpecialistChannel';
@@ -1238,7 +1238,7 @@ function AppContent() {
       groups:workspace.chatGroups??[],specialistSessionIds:workspace.channels?.map(channel=>channel.sessionId)??[]};
   },[pilotWorkspace.workspace]);
   const selectedChatGroup=isChatGroup?pilotWorkspace.workspace?.chatGroups?.find(group=>group.sessionId===sessionId&&group.projectId===selectedSession.projectId):undefined;
-  const openNotificationGroup=useCallback(({projectId,sessionId}:Pick<ChatGroup,'projectId'|'sessionId'>,fresh:Catalog)=>{
+  const openChatGroup=useCallback(({projectId,sessionId}:Pick<ChatGroup,'projectId'|'sessionId'>,fresh:Catalog)=>{
     setCatalog(fresh);
     setSidebarProjectId(projectId);
     setBulkMode(false);setBulkSelected([]);
@@ -1251,8 +1251,6 @@ function AppContent() {
   const viewingChat=conversationMode==='conversation'&&!route.resourceId&&!route.view&&!isPlansPage&&
     !terminalOpen&&!mobileMenu&&!navigationSearchOpen&&!codexConfiguration&&!modelMenuOpen&&!permissionsOpen&&!agentOptionsOpen&&
     sessionConnected&&!historyPending&&!visibleSessionError&&pilotWorkspace.workspace?.active&&!pilotWorkspace.error;
-  useGroupNotifications(typescriptBackend&&!!bootstrap?.authenticated&&!authRequired&&!booting&&!!catalog&&!catalogError,
-    viewingChat?selectedChatGroup:undefined,{open:openNotificationGroup,confirmLeave:confirmSettingsNavigation,failed:handleFailure});
   const pilotConversation=useMemo(()=>{
     const scoped=pilotWorkspace.conversation;
     const historical=isChatGroup?activeSnapshot?.chatGroupRounds:undefined;
@@ -1340,10 +1338,18 @@ function AppContent() {
     },
     openResource:resourceId=>navigate({sessionId,resourceId},dutyProject)}:undefined;
   const dutyRail=useDutyRail(localDuties,pilotWorkspace.workspace,activeSnapshot,sessionId);
+  const {setTarget}=dutyRail;
+  const openNotificationGroup=useCallback(({projectId,sessionId,noticeId}:NotificationGroup,fresh:Catalog)=>{
+    openChatGroup({projectId,sessionId},fresh);
+    setTarget(noticeId?{projectId,sessionId,noticeId}:undefined);
+  },[openChatGroup,setTarget]);
+  useGroupNotifications(typescriptBackend&&!!bootstrap?.authenticated&&!authRequired&&!booting&&!!catalog&&!catalogError,
+    viewingChat?selectedChatGroup:undefined,{open:openNotificationGroup,confirmLeave:confirmSettingsNavigation,failed:handleFailure});
   const dutyWorkspace:DutyWorkspace|undefined=localDuties&&{...localDuties,railTarget:dutyRail.railTarget,
     onRailTargetHandled:dutyRail.onRailTargetHandled,onReportSeen:dutyRail.onReportSeen,unreadReports:dutyRail.unread,
     onRailTargetMissing:target=>{
       dutyRail.onRailTargetHandled(target);
+      if('noticeId' in target)return;
       const row=dutyRail.entries.get(target.roleId)?.find(entry=>entry.duty.id===target.dutyId&&
         entry.item.id===target.caseId&&entry.group?.sessionId===target.sessionId&&entry.reportId===target.reportId);
       if(row&&routeRef.current.sessionId===target.sessionId)openSpecialistTask(row.worker,{duty:true,source:'all',query:''});
@@ -1354,7 +1360,7 @@ function AppContent() {
     // unrelated group or prime the follow-up composer when just reading a report.
     if(group&&item.notifiedAt&&catalog?.sessions.some(s=>s.id===group.sessionId&&s.projectId===dutyProject&&s.workspaceRole==='group')){
       dutyRail.setTarget({sessionId:group.sessionId,roleId:duty.roleId,dutyId:duty.id,caseId:item.id,reportId});
-      openNotificationGroup(group,catalog);
+      openChatGroup(group,catalog);
     }else{
       openSpecialistTask(worker,{duty:true,source:'all',query:''});
     }

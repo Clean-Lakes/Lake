@@ -19,7 +19,9 @@ private final class LocalNotificationTransport: NSObject, URLSessionTaskDelegate
 
     private let center = UNUserNotificationCenter.current()
     private let preference = "LakeGroupNotificationsEnabled"
+    private let metricsPreference = "LakeGroupNotificationMetricsEnabled"
     private let toggle = NSMenuItem()
+    private let metrics = NSMenuItem()
     private let test = NSMenuItem()
     private let session: URLSession
     private var runtime: RuntimeInfo?
@@ -31,8 +33,9 @@ private final class LocalNotificationTransport: NSObject, URLSessionTaskDelegate
     private var pending: [GroupNotificationEvent] = []
     private var enabled: Bool { (UserDefaults.standard.object(forKey: preference) as? Bool) ?? true }
     private var receiving: Bool { enabled && authorized }
+    private var showMetrics: Bool { UserDefaults.standard.bool(forKey: metricsPreference) }
     var isVisible: () -> Bool = { false }
-    var open: (String, String) -> Void = { _, _ in }
+    var open: (GroupNotificationTarget) -> Void = { _ in }
 
     override init() {
         let config = URLSessionConfiguration.ephemeral
@@ -50,10 +53,15 @@ private final class LocalNotificationTransport: NSObject, URLSessionTaskDelegate
         options.autoenablesItems = false
         toggle.target = self
         toggle.action = #selector(toggleNotifications)
+        metrics.title = "显示告警指标"
+        metrics.target = self
+        metrics.action = #selector(toggleMetrics)
+        metrics.toolTip = "通知预览可显示 CPU、内存或根分区使用率及阈值。"
         test.target = self
         test.title = "发送测试通知"
         test.action = #selector(sendTest)
         options.addItem(toggle)
+        options.addItem(metrics)
         options.addItem(test)
         item.submenu = options
         update()
@@ -116,17 +124,32 @@ private final class LocalNotificationTransport: NSObject, URLSessionTaskDelegate
         }
     }
 
+    @objc private func toggleMetrics() {
+        UserDefaults.standard.set(!showMetrics, forKey: metricsPreference)
+        update()
+    }
+
     @objc private func sendTest() {
         guard receiving else { return }
         let content = UNMutableNotificationContent()
-        content.title = "群聊通知已开启"
-        content.body = "这是一条本机测试通知，不会发送到群聊。"
+        if showMetrics {
+            let example = GroupNotificationEvent(id: "sample", projectId: "test", sessionId: "test",
+                                                 groupTitle: "本机测试", author: "服务器运维排查专员", kind: "alert",
+                                                 metric: .init(name: "memory", value: 92, threshold: 85))
+            guard let banner = GroupNotificationPolicy.banners(for: [example], visibleSessionID: nil, showMetrics: true).first else { return }
+            content.title = "测试 · " + banner.title
+            content.body = banner.body
+        } else {
+            content.title = "群聊通知已开启"
+            content.body = "这是一条本机测试通知，不会发送到群聊。"
+        }
         center.add(UNNotificationRequest(identifier: "lake.group.test", content: content, trigger: nil))
     }
 
     private func update() {
         toggle.title = authorized ? "接收群聊通知" : "开启群聊通知…"
         toggle.state = receiving ? .on : .off
+        metrics.state = showMetrics ? .on : .off
         test.isEnabled = receiving
         guard receiving else { stop(); return }
         guard poller == nil, let runtime, let origin = runtime.url else { return }
@@ -167,7 +190,10 @@ private final class LocalNotificationTransport: NSObject, URLSessionTaskDelegate
         while !Task.isCancelled {
             let flush = !pending.isEmpty
             do {
-                var request = URLRequest(url: cursor.map { url.appending(queryItems: [URLQueryItem(name: "after", value: $0)]) } ?? url)
+                var query = [URLQueryItem]()
+                if let cursor { query.append(URLQueryItem(name: "after", value: cursor)) }
+                if showMetrics { query.append(URLQueryItem(name: "metrics", value: "1")) }
+                var request = URLRequest(url: query.isEmpty ? url : url.appending(queryItems: query))
                 request.setValue("Bearer " + token, forHTTPHeaderField: "Authorization")
                 let (data, response) = try await session.data(for: request)
                 try Task.checkCancellation()
@@ -195,14 +221,16 @@ private final class LocalNotificationTransport: NSObject, URLSessionTaskDelegate
     }
 
     private func deliver() {
-        let banners = GroupNotificationPolicy.banners(for: pending, visibleSessionID: visibleSessionID)
+        // The user can hide previews while a request or batch is in flight.
+        let banners = GroupNotificationPolicy.banners(for: pending, visibleSessionID: visibleSessionID,
+                                                      showMetrics: showMetrics)
         pending.removeAll()
         for banner in banners {
             let content = UNMutableNotificationContent()
             content.title = banner.title
             content.body = banner.body
             content.threadIdentifier = banner.id
-            content.userInfo = ["projectId": banner.projectId, "sessionId": banner.sessionId]
+            content.userInfo = banner.target.userInfo
             center.add(UNNotificationRequest(identifier: banner.id, content: content, trigger: nil))
         }
     }
@@ -220,14 +248,12 @@ private final class LocalNotificationTransport: NSObject, URLSessionTaskDelegate
                                             withCompletionHandler completionHandler: @escaping () -> Void) {
         let request = response.notification.request
         guard response.actionIdentifier == UNNotificationDefaultActionIdentifier,
-              let project = request.content.userInfo["projectId"] as? String,
-              let session = request.content.userInfo["sessionId"] as? String,
-              GroupNotificationPolicy.identifier(projectId: project, sessionId: session) == request.identifier else {
+              let target = GroupNotificationPolicy.target(identifier: request.identifier, userInfo: request.content.userInfo) else {
             completionHandler()
             return
         }
         Task { @MainActor in
-            open(project, session)
+            open(target)
             completionHandler()
         }
     }
