@@ -1,15 +1,22 @@
-Lake v0.3.34 · macOS Apple Silicon
+Lake v0.3.35 · macOS Apple Silicon
 
-- 首次引导可同时创建项目和首位专员。群聊支持右键编辑成员、名称和简介。
-- 小岛显示协作进度与待确认操作，切回群聊后可处理原任务的确认。多人报告按专员展示结论，执行过程可单独展开。阅读旧报告时，新消息到达会保留阅读位置。
-- 专员可使用 Codex、Claude Code 或 Google Antigravity。Claude Code 支持复用官方 CLI 登录和兼容 Anthropic Messages 的自定义 API。Antigravity 完成 Google 授权后可加载模型。首次保存可用模型后可直接发送消息。
-- Grafana 资源支持读取仪表盘、指标和日志，并接收告警通知。JumpServer 可挂载个人授权资产，连接时重新核对资产与账号权限。
-- 修复旧项目安全策略迁移后服务资源无法保存或测试的问题：仅适配已确认、恢复身份一致且相关规则明确允许的 legacy 策略；原策略与历史资源范围保留。
-- Kubernetes 连接支持新增、编辑和显式测试，接受 API Server/Token 或内嵌 YAML/JSON Kubeconfig，支持 Context、命名空间、超时与 TLS 设置。沿用 CA、客户端证书和服务名验证，不执行认证插件或读取外部凭据文件。
-- Redis 连接测试使用兼容旧服务的 RESP2 AUTH、SELECT 和 PING；保留 ACL 用户名、认证、TLS、超时及策略检查。
-- 外部 Agent 可通过有范围限制的 MCP 入口向项目 Pilot 或专员提交任务、补充信息和查询实际状态；消息身份、重试与任务归属继续校验。
-- 本机 Codex 接入改用官方 App Server，复用已有登录与配置，保留真实线程、轮次和工具桥边界。Pilot 支持连续任务输入与交接；专员正文、最终结果和执行过程的更新更连贯。
-- macOS 安装包内置签名的 TypeScript 运行时。
+## 专员值守与通知
+
+- 用自然语言告诉专员要关注什么，核对触发条件后开始本机值守。支持 Grafana 告警，以及通过 SSH 直连的 Linux 服务器的 CPU、内存和根分区使用率。
+- 可指定群聊接收告警、排查报告和恢复提醒。值守卡片保留专员头衔，可以直接追问。专员头像显示执行进度和未读报告。
+- 在应用菜单中打开「群聊通知 → 显示告警指标」，SSH 通知会显示触发读数和阈值，恢复时显示恢复读数。此选项默认关闭。Grafana 通知显示告警状态。点击值守通知可直接定位群里的对应卡片。
+
+值守需要本机内核运行、网络可用。休眠或断网期间可能漏报。使用 Grafana 前，请确认告警接收地址可达。详见 [Grafana 接入](https://github.com/Clean-Lakes/Lake/blob/master/docs/grafana-event-receiver.md) 和 [SSH 值守](https://github.com/Clean-Lakes/Lake/blob/master/docs/ssh-duty.md)。
+
+## 对话与资源
+
+- 主对话和群聊可按目标分派任务，同一专员可并行处理多个任务。改进群聊切换、长对话滚动、执行进度和多专员总结，支持在简洁和详细报告之间切换。
+- 可通过邀请链接让内网访客在浏览器中加入群聊。访客可通过专员使用项目已开放的资源，需审批的操作仍在 Lake 客户端确认。请只向可信人员分享链接。
+- 在消息中引用已保存的 PostgreSQL 资源，可按权限查看表结构、数据和运行状态。新增、更新和删除数据需先确认。
+
+## 兼容性变化
+
+专员的局域网 HTTP MCP 服务已下线，原邀请链接及其兑换凭据失效。本机 MCP 客户端可改用 [stdio 接入](https://github.com/Clean-Lakes/Lake/blob/master/docs/lake-pilot.md)。本次仅发布 macOS 安装包。
 
 ## 已知范围
 
