@@ -33,12 +33,11 @@
 .duty-draft button { padding:6px 9px; color:var(--info); background:var(--info-soft); }
 .duty-stack { display:flex; flex-direction:column; min-width:0; gap:16px; }
 .local-duty, .resource-duties, .duty-editor { line-height:1.55; overflow-wrap:anywhere; }
-:is(.local-duty,.resource-duties) :is(h2,h3,p), .duty-editor p { margin:0; }
-.local-duty h2, .resource-duties h2 { font-size:var(--font-size-section); font-weight:var(--font-weight-semibold); }
-.local-duty h3 { font-size:var(--font-size-reading); font-weight:var(--font-weight-semibold); }
-.local-duty h3 small { font:inherit; color:var(--pilot-header-muted); }
+:where(.local-duty,.resource-duties) :where(h2,h3,p), :where(.duty-editor) p { margin:0; }
+.local-duty>.duty-line>h2, .resource-duties h2 { font-size:var(--font-size-section); font-weight:var(--font-weight-semibold); }
+.duty-empty h3, .duty-case-title { font-size:var(--font-size-reading); font-weight:var(--font-weight-semibold); }
 .local-duty .button { border-radius:var(--radius-settings-control); corner-shape:var(--corner-window); }
-.duty-meta, .duty-case p, .duty-case summary, .duty-time small, .duty-matches, .duty-receiver {
+.duty-meta, .duty-time small, .duty-matches, .duty-receiver {
   color:var(--pilot-header-muted); font-size:var(--font-size-process); font-variant-numeric:tabular-nums;
 }
 .duty-meta { font-weight:var(--font-weight-normal); }
@@ -52,17 +51,13 @@
 .duty-empty { display:grid; justify-items:center; text-align:center; padding:clamp(16px,7cqw,60px) 12px; gap:10px; }
 .duty-empty>svg, .duty-empty p { color:var(--pilot-header-muted); }
 .duty-empty .button { margin-top:6px; }
-.duty-cases { list-style:none; padding:0; margin:0; }
-.duty-case { display:grid; gap:8px; padding:15px 0; min-width:0; }
-.duty-case+.duty-case { border-top:1px solid var(--border); }
-.duty-case[data-pending] {
-  padding:16px; margin-bottom:10px; background:var(--surface-muted);
-  border:1px solid var(--border); border-radius:var(--radius-settings-panel); corner-shape:var(--corner-window);
+.duty-case { padding-block:4px 14px; }
+.duty-investigation { display:grid; grid-template-columns:minmax(0,1fr); align-items:start; gap:16px; }
+@container specialist-tasks (min-width:720px) {
+  .duty-investigation { grid-template-columns:min(40%,380px) minmax(0,1fr); }
 }
-.duty-case[data-pending]+.duty-case:not([data-pending]) { border-top:none; }
-.duty-case details { min-inline-size:7em; }
-.duty-case details summary { white-space:nowrap; }
-.duty-case details p { margin-block:5px; }
+.duty-case-title { scroll-margin-block-start:12px; flex:1 1 200px; }
+.duty-case .duty-choose-case { width:auto; min-width:0; max-width:100%; }
 .resource-duties { display:grid; gap:10px; padding:20px 0; border-bottom:1px solid var(--border); }
 .resource-duties .duty-line { justify-content:flex-start; }
 .resource-duties .duty-health { margin-inline-start:auto; }
@@ -94,11 +89,11 @@
 .duty-matches ul { margin:6px 0; }
 .duty-matches li { display:flex; align-items:center; gap:8px; padding:4px 0; }
 .duty-matches li svg { flex:none; color:var(--success); }
-.duty-review { display:grid; gap:14px; min-width:0; }
-.duty-review>p:first-child { white-space:pre-wrap; background:var(--surface-muted); padding:13px 15px; border-radius:var(--radius-settings-panel); corner-shape:var(--corner-window); }
-.duty-review dl { display:grid; grid-template-columns:max-content minmax(0,1fr); gap:10px 18px; margin:0; }
-.duty-review dt { color:var(--pilot-header-muted); }
-.duty-review dd { margin:0; }
+.modal.workbench-dialog.duty-editor.duty-approval {
+  border:0; background:transparent; border-radius:calc(var(--aui-radius-lg, 10px) + 6px);
+}
+.duty-approval-body { min-height:0; overflow:auto; }
+.duty-approval-body .form-error { margin-bottom:10px; }
 @container specialist-tasks (max-width:560px) {
   .specialist-page-heading:has(.duty-switch) .specialist-page-identity { flex-basis:100%; }
   .specialist-page-actions:has(.duty-switch) { width:100%; justify-content:space-between; }
@@ -108,5 +103,5 @@
   .duty-pair { grid-template-columns:1fr; }
 }
 @media(pointer:coarse) {
-  .duty-switch button,.duty-link,.duty-resource-tab,.duty-rules label,.duty-editor button,.local-duty button { min-height:44px; }
+  .duty-switch button,.duty-link,.duty-resource-tab,.duty-rules label,.duty-editor:not(.duty-approval) button,.local-duty :is(.duty-link,.button) { min-height:44px; }
 }

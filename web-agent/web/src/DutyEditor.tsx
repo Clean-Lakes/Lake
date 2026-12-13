@@ -1,9 +1,10 @@
-import {useEffect, useId, useState, type RefObject} from 'react';
+import {useEffect, useId, useLayoutEffect, useRef, useState, type RefObject} from 'react';
 import type {LakeEventSource} from '../../shared/contracts';
 import type {DutyChange, DutyRule, DutyScope, LocalDuty} from '../../shared/local-duty';
 import type {DutyWorkspace} from './useLocalDuties';
 import {dutyMatches, dutyMinutes, dutyScopeName, receiverWarning} from './localDutyModel';
 import {api, readableError} from './api';
+import {ApprovalCard} from './components/ui/approval-card-clean';
 import {AppSelect} from './AppSelect';
 import {Glyph, ResourceIcon} from './Icons';
 import {DisclosureSummary} from './DisclosureSummary';
@@ -60,9 +61,39 @@ function ScopeEditor({rules,scope,onChange}:{rules:DutyRule[];scope?:DutyScope;o
   </>;
 }
 
+export function DutyApproval({grant,roleName,resourceName,rules,error,onApprove,onEdit,onCancel}:{
+  grant:Grant; roleName:string; resourceName:string; rules:DutyRule[]; error:string;
+  onApprove:()=>Promise<void>; onEdit:()=>void; onCancel:()=>void;
+}) {
+  const failure=useRef<HTMLParagraphElement>(null);
+  useLayoutEffect(()=>{
+    failure.current?.scrollIntoView({block:'nearest'});
+  },[error]);
+
+  // The dialog closes on success. Until then the card must stay pending, even on a failed save.
+  return <ApprovalCard title="确认值守职责" description="专员将按下方范围和提醒时间接手新告警。"
+    icon={<Glyph name="shield" size={16}/>} status="pending" allowAlways={false}
+    approveLabel="确认并开始值守" denyLabel="取消" editLabel="返回调整"
+    onApprove={onApprove} onDeny={onCancel} onEdit={onEdit}
+    details={[
+      {label:'负责专员',value:roleName},
+      {label:'资源',value:resourceName},
+      {label:'值守范围',value:<>{dutyScopeName(grant.scope)}<ScopePreview scope={grant.scope} rules={rules}/></>},
+      {label:'权限',value:'仅读取所选 Grafana，禁止修改'},
+      {label:'提醒',value:`严重告警立即提醒，普通告警持续 ${grant.minutes} 分钟后核对并提醒`},
+      {label:'告警投递',value:'请确保 Grafana 通知策略覆盖所选告警。回调测试无法验证规则投递。'},
+    ]}>
+    {error&&<p ref={failure} role="alert" className="form-error">{error}</p>}
+    <p style={{whiteSpace:'pre-wrap'}}>{grant.instruction}</p>
+  </ApprovalCard>;
+}
+
 export function DutyEditor({workspace,existing,owner,initialResource,initialInstruction='',returnFocus,onClose,onSaved}:EditorProps) {
   const {projectId,channels,resources,duties,connected} = workspace;
   const heading=useId();
+  const instructionField=useRef<HTMLTextAreaElement>(null);
+  const reviewPanel=useRef<HTMLDivElement>(null);
+  const submitting=useRef(false);
   const [roleId,setRoleId]=useState(existing?.roleId??owner??'');
   const [resourceId,setResourceId]=useState(existing?.resourceId??initialResource??'');
   const [instruction,setInstruction]=useState(existing?.instruction??initialInstruction);
@@ -105,39 +136,53 @@ export function DutyEditor({workspace,existing,owner,initialResource,initialInst
     confirmation.roleRevision!==channel?.roleRevision||confirmation.resourceRevision!==revision||confirmation.sourceRevision!==source?.revision);
   const ready=connected&&!busy&&!workspace.loading&&!workspace.error&&!changed&&!warning&&!!source&&!!scopeValid&&
     !!channel?.roleRevision&&!!instruction.trim()&&instruction.trim().length<=2000&&Number.isInteger(+minutes)&&+minutes>=1&&+minutes<=1440;
-  const submit=async(close:()=>void)=>{
-    if(!ready||!scope||!source||!channel?.roleRevision)return;
-    if(!confirmation){
-      setConfirmation({action:'enable',expectedRevision:existing?.revision??0,roleId,roleRevision:channel.roleRevision,
-        resourceId,resourceRevision:revision,sourceRevision:source.revision,scope,instruction:instruction.trim(),minutes:+minutes});
-      return;
+  const review=confirmation&&(ready||busy)?confirmation:undefined;
+  useEffect(()=>{
+    // A dropped connection or a changed revision invalidates the human review.
+    if(confirmation&&!review){
+      setConfirmation(undefined);
+      setError(previous=>previous||'值守配置需要重新核对，请检查接入状态和关注范围。');
     }
-    setBusy(true);setError('');
-    try{
-      const saved=await api.changeDuty(projectId,confirmation);
-      workspace.refresh();close();onSaved?.(saved);
-    }catch(reason){setBusy(false);setError(readableError(reason));workspace.refresh();}
+  },[confirmation,review]);
+  useLayoutEffect(()=>{
+    if(confirmation)reviewPanel.current?.querySelector('button')?.focus();
+    else instructionField.current?.focus();
+  },[confirmation]);
+
+  const requestApproval=()=>{
+    if(!ready||!scope||!source||!channel?.roleRevision)return;
+    setError('');
+    setConfirmation({action:'enable',expectedRevision:existing?.revision??0,roleId,roleRevision:channel.roleRevision,
+      resourceId,resourceRevision:revision,sourceRevision:source.revision,scope,instruction:instruction.trim(),minutes:+minutes});
   };
-  return <WorkbenchModalDialog className="duty-editor" busy={busy} labelledBy={heading} returnFocus={returnFocus} onClose={onClose}>
-    {close=><>
+  const submit=async(grant:Grant,close:()=>void)=>{
+    if(!ready||submitting.current)return;
+    submitting.current=true;
+    setBusy(true);setError('');
+    let saved:LocalDuty;
+    try{
+      saved=await api.changeDuty(projectId,grant);
+    }catch(reason){
+      submitting.current=false;
+      setBusy(false);setError(readableError(reason));workspace.refresh();
+      throw reason;
+    }
+    workspace.refresh();close();onSaved?.(saved);
+  };
+  return <WorkbenchModalDialog className={review?'duty-editor duty-approval':'duty-editor'} busy={busy} labelledBy={heading}
+    initialFocus={instructionField} returnFocus={returnFocus} onClose={onClose}>
+    {close=>review?<div className="duty-approval-body" ref={reviewPanel}>
+      <h2 className="visually-hidden" id={heading}>本机值守授权</h2>
+      <DutyApproval grant={review} roleName={channel?.roleName??'专员不可用'} resourceName={resource?.name??'资源不可用'}
+        rules={rules??[]} error={error} onApprove={()=>submit(review,()=>close(true))}
+        onEdit={()=>{setConfirmation(undefined);setError('');}} onCancel={()=>close()}/>
+    </div>:<>
       <div className="workbench-dialog-header">
-        <div><h2 id={heading}>{confirmation?'确认值守职责':existing?'调整值守':'委托值守'}</h2>
-          <p>{confirmation?'确认后，专员将自动接手范围内的新告警。':'仅支持 Grafana。本机内核运行、网络可用时值守。'}</p></div>
+        <div><h2 id={heading}>{existing?'调整值守':'委托值守'}</h2>
+          <p>仅支持 Grafana。本机内核运行、网络可用时值守。</p></div>
         <button type="button" className="icon-button" aria-label="关闭值守设置" disabled={busy} onClick={()=>close()}><Glyph name="close" size={17}/></button>
       </div>
-      <div className="workbench-dialog-body duty-stack" key={confirmation?'review':'edit'}>
-        {confirmation?<div className="duty-review">
-          <p>{confirmation.instruction}</p>
-          <dl>
-            <dt>负责专员</dt><dd>{channel?.roleName}</dd>
-            <dt>资源</dt><dd>{resource?.name}</dd>
-            <dt>值守范围</dt><dd>{dutyScopeName(confirmation.scope)}</dd>
-            <dt>权限</dt><dd>仅读取所选 Grafana，禁止修改</dd>
-            <dt>提醒</dt><dd>严重告警立即通知，普通告警持续 {confirmation.minutes} 分钟后核对并提醒</dd>
-          </dl>
-          {rules&&<ScopePreview scope={confirmation.scope} rules={rules}/>}
-          <p className="duty-meta">以确认的范围和提醒时间为准。请确保 Grafana 通知策略已覆盖这些告警，回调测试无法验证规则投递。</p>
-        </div>:<>
+      <div className="workbench-dialog-body duty-stack">
           {owner||existing?<div className="duty-inline"><Glyph name="users" size={15}/>{channel?.roleName??'专员不可用'}</div>:
             <label className="duty-field">负责专员
               <AppSelect label="负责专员" value={roleId} onChange={event=>setRoleId(event.target.value)}>
@@ -146,7 +191,7 @@ export function DutyEditor({workspace,existing,owner,initialResource,initialInst
               </AppSelect>
             </label>}
           <label className="duty-field">值守职责
-            <textarea maxLength={2000} rows={3} placeholder="例如，关注主机告警，排查异常趋势、影响范围和可能原因。" value={instruction}
+            <textarea ref={instructionField} maxLength={2000} rows={3} placeholder="例如，关注主机告警，排查异常趋势、影响范围和可能原因。" value={instruction}
               onChange={event=>setInstruction(event.target.value)}/>
           </label>
           <label className="duty-field">关注资源
@@ -173,14 +218,13 @@ export function DutyEditor({workspace,existing,owner,initialResource,initialInst
             value={minutes} onChange={event=>setMinutes(event.target.value)}/> 分钟后提醒</label>
             <small>严重告警立即提醒（severity 为 critical、P0 或 P1）</small>
           </div>
-        </>}
         {(!connected||workspace.error||changed||error||instruction.length>2000)&&<p role="alert" className="form-error">
           {!connected?'连接中断，请恢复后重试。':workspace.error||error||(changed?!existing&&current?'这位专员已关注此资源，请到专员值守页调整。':'配置已变化，请关闭后重新核对。':'值守职责请控制在 2000 字内。')}
         </p>}
       </div>
       <div className="workbench-dialog-footer">
-        <button className="button secondary" type="button" disabled={busy} onClick={()=>{if(confirmation){setConfirmation(undefined);setError('');}else close();}}>{confirmation?'返回调整':'取消'}</button>
-        <button className="button primary" type="button" disabled={!ready} onClick={()=>void submit(()=>close(true))}>{busy?'正在启用…':confirmation?'确认并开始值守':'核对值守职责'}</button>
+        <button className="button secondary" type="button" onClick={()=>close()}>取消</button>
+        <button className="button primary" type="button" disabled={!ready} onClick={requestApproval}>核对值守职责</button>
       </div>
     </>}
   </WorkbenchModalDialog>;

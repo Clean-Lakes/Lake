@@ -7,8 +7,8 @@ import {api, readableError} from './api';
 import {Glyph} from './Icons';
 import {SuperRoleAvatar} from './SuperRoleAvatar';
 import {DutyEditor} from './DutyEditor';
-import {DisclosureSummary} from './DisclosureSummary';
-import {dutyCaseStatus, dutyPending, dutyScopeName, dutyStatus, dutySuggestion} from './localDutyModel';
+import {DutyRecap, type CaseAction} from './DutyRecap';
+import {dutyPending, dutyScopeName, dutyStatus, dutySuggestion} from './localDutyModel';
 
 function timestamp(value?:string) {
   if (!value || !Number.isFinite(Date.parse(value))) return '暂无';
@@ -19,48 +19,6 @@ function DutyHealth({duty,connected}:{duty:LocalDuty;connected:boolean}) {
   const status=connected?dutyStatus(duty):'连接中断';
   const tone=status==='值守中'?'success':status==='已暂停'||status==='等待首次投递'?'':'warning';
   return <span className="duty-inline duty-health" data-tone={tone}><span aria-hidden="true"/>{status}</span>;
-}
-
-type CaseAction='takeover'|'observe';
-function CaseRow({item,enabled,busy,worker,onAction,onTask,scope}:{
-  item:LocalDutyCase;scope:LocalDuty['scope'];enabled:boolean;busy:boolean;worker?:SuperWorker;onAction:(kind:CaseAction)=>void;onTask:(worker:SuperWorker)=>void;
-}) {
-  const pending=enabled&&dutyPending(item);
-  const status=!enabled&&!item.resolvedAt&&!item.takenAt?'已停止跟踪':dutyCaseStatus(item);
-  const tone=item.resolvedAt?'success':pending||item.error?'warning':'';
-  return <li className="duty-case" data-pending={pending||undefined}>
-    <div className="duty-line">
-      <span className="duty-inline" data-tone={tone}>
-        <Glyph name={item.resolvedAt?'check':pending||item.error?'circleAlert':'clock'} size={15}/>
-        {status}{item.critical?' · 严重':''}
-      </span>
-      <time className="duty-meta" dateTime={item.lastSeenAt}>{timestamp(item.lastSeenAt)}</time>
-    </div>
-    <h3>{item.title}{item.instance&&<small> · {item.instance}</small>}</h3>
-    {item.note&&<p>{item.note}</p>}
-    {item.error&&<p className="form-error">{item.error}</p>}
-    <div className="duty-inline duty-meta">
-      <span>{item.deliveries?'收件 '+item.deliveries+' 次':'活动告警补查'}</span>
-      {enabled&&item.dueAt&&!item.notifiedAt&&!item.resolvedAt&&!item.takenAt&&<span>复查时间 {timestamp(item.dueAt)}</span>}
-      {item.notifiedAt&&<span>已提醒 {timestamp(item.notifiedAt)}</span>}
-    </div>
-    <div className="duty-line">
-      <details>
-        <DisclosureSummary>调查记录</DisclosureSummary>
-        {!item.inactive&&<p>命中范围　{scope.kind==='group'?'规则分组 · ':scope.kind==='label'?'告警标签 · ':''}{dutyScopeName(scope)}</p>}
-        <p>开始于 {timestamp(item.startsAt)} · 首次收件 {timestamp(item.receivedAt)}</p>
-        {item.acknowledgedAt&&<p>{timestamp(item.acknowledgedAt)} 选择继续观察</p>}
-        {item.takenAt&&<p>{timestamp(item.takenAt)} 已由你接手</p>}
-        {item.resolvedAt&&<p>{timestamp(item.resolvedAt)} 已恢复</p>}
-        {item.deliveries>0&&<p>投递编号 {item.deliveryId}</p>}
-      </details>
-      {worker&&<button className="duty-link" type="button" onClick={()=>onTask(worker)}>查看任务与证据<Glyph name="next" size={12}/></button>}
-    </div>
-    {enabled&&!item.resolvedAt&&!item.takenAt&&<div className="duty-inline">
-      {pending&&<button className="button primary" type="button" disabled={busy} onClick={()=>onAction('observe')}>继续观察</button>}
-      <button className={pending?'button secondary':'duty-link'} disabled={busy} type="button" onClick={()=>onAction('takeover')}>我来接手</button>
-    </div>}
-  </li>;
 }
 
 export function SpecialistDuty({workspace,channel,workers,onTask}:{
@@ -89,9 +47,6 @@ export function SpecialistDuty({workspace,channel,workers,onTask}:{
     }catch(reason){setFailure(readableError(reason));}
     finally{setPending(false);refresh();}
   };
-  const cases=current?.cases.slice().sort((a,b)=>Number(dutyPending(b))-Number(dutyPending(a))||b.lastSeenAt.localeCompare(a.lastSeenAt))??[];
-  const awaiting=cases.filter(dutyPending).length;
-  const tracking=cases.filter(item=>!item.inactive&&!item.resolvedAt&&!item.takenAt).length;
   return <section className="local-duty duty-stack" aria-label="本机值守">
     <div className="duty-line">
       <h2>本机值守</h2>
@@ -138,18 +93,8 @@ export function SpecialistDuty({workspace,channel,workers,onTask}:{
         {current.enabled&&current.blocker&&<p role="alert" data-tone="warning">{current.blocker}</p>}
         {current.enabled&&current.checkError&&<p role="alert" data-tone="warning">{current.checkError}</p>}
       </div>
-      <div className="duty-line">
-        <h3>值守动态</h3>
-        <div className="duty-inline duty-meta">
-          {current.enabled&&<><span>跟踪中 {tracking}</span><span data-tone={awaiting?'warning':''}>待确认 {awaiting}</span></>}
-          <span>已恢复 {cases.filter(c=>c.resolvedAt).length}</span>
-        </div>
-      </div>
-      {cases.length?<ul className="duty-cases">
-        {cases.map(item=><CaseRow key={item.id} item={item} scope={current.scope} enabled={current.enabled&&!item.inactive} busy={busy||!!error}
-          worker={workers.find(w=>w.roleId===channel.roleId&&w.task.taskId===item.taskId)}
-          onTask={onTask} onAction={kind=>void update(kind,item)}/>)}
-      </ul>:<p className="duty-meta">{current.enabled?'暂无调查。请确认 Grafana 通知策略覆盖值守范围。':'这份值守已暂停，恢复后将接手新告警。'}</p>}
+      <DutyRecap key={current.id+':'+current.revision} duty={current} workers={workers} roleName={channel.roleName}
+        onTask={onTask} busy={busy||!!error} onAction={(action,item)=>void update(action,item)}/>
     </>}
     {editor&&<DutyEditor workspace={workspace} owner={channel.roleId} existing={editor==='new'?undefined:editor}
       returnFocus={trigger} onClose={()=>setEditor(undefined)} onSaved={saved=>setSelected(saved.id)}/>}

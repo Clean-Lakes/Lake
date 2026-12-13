@@ -8,7 +8,7 @@ import type {SpecialistSteps} from '../../shared/specialist-steps';
 
 type OperationItem = Exclude<CodexActivityItem, {kind: 'text'}>;
 
-const lakeTrailLabels: Partial<AgentTrailLabels> = {
+export const lakeTrailLabels: Partial<AgentTrailLabels> = {
   title: '任务步骤',
   running: '执行中',
   approval: '需审批',

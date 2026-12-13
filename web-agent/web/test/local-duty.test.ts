@@ -85,3 +85,31 @@ test('a background worker appears under local duty without making Pilot look bus
   const data:SuperWorkspace={active:true,project:{projectId:'p',routerSessionId:'pilot',version:1},workers:[worker]};
   assert.equal(superPilotActivity(data,{id:'pilot',projectId:'p'}),null);
 });
+
+test('the recap groups unique investigations, keeps older cases accessible and never offers mock actions',()=>{
+  const closed = Array.from({length:5},(_,index)=>{
+    const time = new Date(Date.parse(at)+60000*(index+1)).toISOString();
+    return {...item,id:'case-'+index,title:'历史告警 '+index,taskId:undefined,resolvedAt:time,lastSeenAt:time};
+  });
+  const observing = {...item,id:'observing',taskId:undefined,acknowledgedAt:at};
+  const current = {...duty,cases:[...closed,observing,item]};
+  const html = renderToStaticMarkup(createElement(SpecialistDuty,{
+    workspace:{...workspace,duties:[current]},channel,workers:[],onTask(){assert.fail('rendering opened a task');},
+  }));
+  assert.match(html,/class="ui-rcp"/);
+  assert.match(html,/class="ui-atrc"/);
+  assert.match(html,/class="ui-aalc"/);
+  assert.match(html,/全部调查 · 7/);
+  assert.deepEqual(Array.from(html.matchAll(/data-card-id="([^"]+)"/g),m=>m[1]),
+    ['incident','observing','case-4','case-3','case-2']);
+  assert.match(html,/继续观察/);
+  assert.doesNotMatch(html,/>\s*(Undo|Redo|Approve|Retry|Review)\s*</);
+});
+
+test('a duty recap only links tasks from its own assigned specialist',()=>{
+  const worker = {task:{taskId:item.taskId,state:'completed'},roleId:duty.roleId,localDuty:true,roleName:channel.roleName} as SuperWorker;
+  const render=(target:SuperWorker)=>renderToStaticMarkup(createElement(SpecialistDuty,{workspace,channel,workers:[target],onTask(){}}));
+  assert.match(render(worker),/查看任务与证据/);
+  assert.doesNotMatch(render({...worker,roleId:'other'}),/查看任务与证据/);
+  assert.doesNotMatch(render({...worker,localDuty:undefined}),/查看任务与证据/);
+});
