@@ -8,7 +8,7 @@ import {Glyph, ResourceIcon} from './Icons';
 import {SuperRoleAvatar} from './SuperRoleAvatar';
 import {DutyEditor} from './DutyEditor';
 import {DutyRecap, type CaseAction} from './DutyRecap';
-import {dutyPending, dutyScopeName, dutyStatus, dutySuggestion, sshSampleText, supportsDuty} from './localDutyModel';
+import {boundDutyGroup, dutyPending, dutyScopeName, dutyStatus, dutySuggestion, sshSampleText, supportsDuty} from './localDutyModel';
 
 function timestamp(value?:string) {
   if (!value || !Number.isFinite(Date.parse(value))) return '暂无';
@@ -37,6 +37,7 @@ export function SpecialistDuty({workspace,channel,workers,onTask}:{
     trigger.current=button;setFailure('');setEditor(existing??'new');
   };
   const name=(d:LocalDuty)=>resources.find(r=>r.id===d.resourceId)?.name??'资源不可用';
+  const group=current&&boundDutyGroup(workspace.groups,channel.roleId,current);
   const ssh=current?.scope.kind==='ssh';
   const busy=pending||!connected;
   const update=async(action:'pause'|CaseAction,item?:LocalDutyCase)=>{
@@ -76,7 +77,7 @@ export function SpecialistDuty({workspace,channel,workers,onTask}:{
         <div className="duty-line">
           <div className="duty-inline"><ResourceIcon kind={ssh?'ssh':'grafana'} size={18}/><strong>{name(current)}</strong><DutyHealth duty={current} connected={connected&&!error}/></div>
           <div className="duty-inline">
-            <button type="button" className="duty-link" disabled={busy||!!error} onClick={e=>openEditor(e.currentTarget)}>
+            <button type="button" className="duty-link" disabled={busy||!!error} onClick={e=>openEditor(e.currentTarget,current)}>
               <Glyph name="edit" size={14}/>{current.enabled?'调整职责':'核对并恢复'}
             </button>
             {current.enabled&&<button className="duty-link" type="button" disabled={busy} onClick={()=>void update('pause')}><Glyph name="pause" size={13}/>暂停值守</button>}
@@ -85,6 +86,10 @@ export function SpecialistDuty({workspace,channel,workers,onTask}:{
         <p className="duty-instruction">{current.instruction}</p>
         <div className="duty-inline duty-meta">
           <span className="duty-inline"><Glyph name="shield" size={13}/>只读排查</span>
+          {current.groupSessionId&&(group?
+            <button type="button" className="duty-link" disabled={busy} onClick={()=>workspace.openGroup(group.sessionId)}>
+              <Glyph name="chat" size={13}/>打开群聊 · {group.title}<Glyph name="outbound" size={12}/>
+            </button>:<span data-tone="warning">通知群聊已变更，请重新核对</span>)}
           <span>{dutyScopeName(current.scope)}</span>
           {ssh?<span>每分钟巡检，{current.minutes ? '持续满足条件 '+current.minutes+' 分钟后' : '首次满足条件即'}提醒并排查</span>
             :<span>普通告警持续 {current.minutes} 分钟提醒，严重立即提醒</span>}
@@ -98,7 +103,7 @@ export function SpecialistDuty({workspace,channel,workers,onTask}:{
         {current.enabled&&current.blocker&&<p role="alert" data-tone="warning">{current.blocker}</p>}
         {current.enabled&&current.checkError&&<p role="alert" data-tone="warning">{current.checkError}</p>}
       </div>
-      <DutyRecap key={current.id+':'+current.revision} duty={current} workers={workers} roleName={channel.roleName}
+      <DutyRecap key={current.id+':'+current.revision} duty={current} workspace={workspace} workers={workers} roleName={channel.roleName}
         onTask={onTask} busy={busy||!!error} onAction={(action,item)=>void update(action,item)}/>
     </>}
     {editor&&<DutyEditor workspace={workspace} owner={channel.roleId} existing={editor==='new'?undefined:editor}

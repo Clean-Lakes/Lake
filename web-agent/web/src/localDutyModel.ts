@@ -1,5 +1,15 @@
-import type {DutyRule, DutyScope, LocalDuty, LocalDutyCase, SshDutyMetric, SshDutySample, SshDutyScope} from '../../shared/local-duty';
-import type {LakeEventSource, Resource} from '../../shared/contracts';
+import type {DutyDestination, DutyRule, DutyScope, LocalDuty, LocalDutyCase, SshDutyMetric, SshDutySample, SshDutyScope} from '../../shared/local-duty';
+import type {ChatGroup, LakeEventSource, Resource} from '../../shared/contracts';
+
+export function canNotifyDutyGroup(group:ChatGroup,roleId:string) {
+  return group.members.some(member=>member.roleId===roleId&&!member.unavailable);
+}
+
+// Historical cases keep their own destination, even if the current duty has been rebound.
+export function boundDutyGroup(groups:ChatGroup[],roleId:string,binding:DutyDestination) {
+  return groups.find(group=>group.sessionId===binding.groupSessionId&&(group.revision??1)===binding.groupRevision&&
+    canNotifyDutyGroup(group,roleId));
+}
 
 export function supportsDuty(resource: Resource) {
   return resource.kind==='grafana'||(resource.kind==='ssh'&&!resource.jumpServer);

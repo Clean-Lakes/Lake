@@ -213,7 +213,7 @@ export class LakeSuperagent implements AgentHost {
         if (operationApproval(store.session(project.routerSessionId).options,kind==='ssh'?'silentCommands':'silentReadFiles').needsApproval)
           throw new HttpError(403,kind==='ssh'?'当前项目执行主机检查需要人工确认，无法自动巡检':'当前项目读取资源需要人工确认，无法自动排查');
         return project.routerSessionId;
-      },ssh);
+      },(projectId,sessionId)=>this.conversations.group(projectId,sessionId),ssh);
     this.operatorReviews = new OperatorEffectReviewService(store, agents.sessions, operation => {
       if (!ssh || !operation.resourceId || !operation.hostConfigurationHash)
         throw new HttpError(409,"缺少原 SSH 连接和复核资格");
@@ -734,10 +734,11 @@ export class LakeSuperagent implements AgentHost {
     // work_finish commits the goal before the invocation returns. Preserve the
     // same report identity while it is queued and after it reaches Pilot.
     let pilotReport:SuperWorker['pilotReport'];
-    if (destination && !worker.inline && !worker.duty && goal.status === 'completed' && worker.state !== 'stopped') {
+    if (destination && !worker.inline && (!worker.duty || groupId) && goal.status === 'completed' && worker.state !== 'stopped') {
       const key = digest([goal.id, goal.revision]);
       const messageId = specialistReportMessageId(key, destination);
-      if (this.store.get('superReports', key) || this.store.get('superPendingReports', key)) {
+      if (worker.duty ? this.store.get('messages',messageId) :
+          this.store.get('superReports', key) || this.store.get('superPendingReports', key)) {
         pilotReport = {messageId, executionSettled:!this.active.has(worker.id)};
       }
     }
@@ -1381,6 +1382,7 @@ export class LakeSuperagent implements AgentHost {
   }
   private recordFollowup(sessionId: string, event: InputEvent, goal: Goal, worker: Worker) {
     this.requireSameBrowserThread(this.store.require<InputEvent>("superInputs", goal.sourceEventId), event);
+    if (worker.duty) this.checkDutyWorker(worker);
     if (!worker.inline) this.requireSpecialistExecution(this.workerBackend(worker), 409);
     if ((terminal(goal.status) || worker.inline) && Date.parse(goal.deadlineAt) <= Date.now())
       throw new HttpError(409, "原任务处理上限禁止继续");
@@ -1811,11 +1813,14 @@ export class LakeSuperagent implements AgentHost {
   private dispatchDuty(duty:Duty, item:DutyCase, kind:'investigate'|'recover'|'escalate') {
     const {projectId,roleId,resourceId}=duty;
     const ssh=duty.scope.kind==='ssh';
+    const groupId=duty.groupSessionId;
+    if (groupId && this.stoppingGroups.has(groupId)) throw new HttpError(409,'群组正在停止任务');
     if (this.stoppingProjects.has(projectId)) throw new HttpError(409,'项目正在停止任务');
     const original=item.taskId ? this.ledger.get(item.taskId) : undefined;
     const active=original && this.store.require<Worker>('superWorkers',original.workerId);
     if (active && (active.projectId!==projectId || active.roleId!==roleId || active.duty?.dutyId!==duty.id ||
-        active.duty.revision!==duty.revision || active.duty.caseId!==item.id || (active.duty.kind==='ssh')!==ssh))
+        active.duty.revision!==duty.revision || active.duty.caseId!==item.id || (active.duty.kind==='ssh')!==ssh ||
+        this.groupOfSource(active.sourceEventId)!==groupId))
       throw new HttpError(403,'值守调查与原任务不一致');
     if (active && (terminal(original!.status) || !['active','queued'].includes(active.state))) return item.taskId;
     if (!active && kind!=='investigate') return;
@@ -1828,7 +1833,7 @@ export class LakeSuperagent implements AgentHost {
     const payload=kind==='investigate' ? duty.instruction : kind==='recover' ?
       (ssh?'SSH 巡检指标已恢复。':'Grafana 已发来恢复通知。') : '告警已升级为严重。';
     const event:InputEvent={
-      id:id(),projectId,sessionId:channel.sessionId,messageId:'observation_'+key,payload,ignoreMemory:true,
+      id:id(),projectId,sessionId:groupId??channel.sessionId,messageId:'observation_'+key,payload,ignoreMemory:true,
       preferredRoleId:roleId,disposition:'routed',receivedAt:active?now():item.receivedAt,revision:1,
     };
     const status=kind==='recover'?'resolved':'firing';
@@ -1846,7 +1851,7 @@ export class LakeSuperagent implements AgentHost {
     }
     this.store.put('superInputs',event.id,event);
     const title=(ssh?'SSH 值守 · ':'Grafana 值守 · ')+clip(item.title,120);
-    const worker=active ?? this.newAssignment(event,project.routerSessionId,key.slice(0,32),role,title,
+    const worker=active ?? this.newAssignment(event,groupId??project.routerSessionId,key.slice(0,32),role,title,
       duty.instruction,[],undefined,undefined,[resourceId]);
     if (active) worker.inputEventIds.push(event.id);
     else worker.duty={dutyId:duty.id,revision:duty.revision,caseId:item.id,kind:ssh?'ssh':'grafana'};
@@ -1870,13 +1875,32 @@ export class LakeSuperagent implements AgentHost {
     const body=this.agents.redact(['值守提醒',kind==='due'&&item.sshMetric?'巡检指标超限':heading,clip(resource.name,100),clip(item.title,120),
       item.instance&&clip(item.instance,100),clip(role.name,100),
       kind==='critical'&&item.error&&'自动排查暂不可用'].filter(Boolean).join(' · '));
-    for (const sessionId of [channel.sessionId,project.routerSessionId]) {
+    const groupId=duty.groupSessionId;
+    const goal=groupId && item.taskId ? this.ledger.get(item.taskId) : undefined;
+    if (goal && (goal.projectId!==duty.projectId || this.groupOfSource(goal.sourceEventId)!==groupId))
+      throw new HttpError(409,'值守任务与通知群聊不一致');
+    for (const sessionId of groupId?[groupId]:[channel.sessionId,project.routerSessionId]) {
       const messageId='duty_notice_'+digest([duty.id,duty.revision,item.id,kind,sessionId]);
       if (this.store.get('messages',messageId)) continue;
-      this.store.put<Message>('messages',messageId,{id:messageId,sessionId,role:'system',text:body,createdAt:now()});
+      this.store.put<Message>('messages',messageId,{id:messageId,sessionId,role:'system',text:body,createdAt:now(),
+        ...(groupId&&{dutyNotice:kind==='recovered'||kind==='critical-recovered'?'recovered':kind==='failed'?'failed':'triggered'}),
+        ...(goal&&{taskReference:{taskId:goal.id,title:this.agents.redact(goal.title)}})});
+      // The specialist may already have finished while a normal alert was waiting
+      // for its grace period. Deliver that report once, with the same identity used
+      // by deliverReports, and never replay it on recovery.
+      if (goal && !item.notifiedAt) {
+        const key=digest([goal.id,goal.revision]);
+        const report=this.store.get<Message>('messages',specialistReportMessageId(key,channel.sessionId));
+        const id=specialistReportMessageId(key,sessionId);
+        if (report?.author?.taskId===goal.id && !this.store.get('messages',id)) {
+          this.store.put<Message>('messages',id,{...report,id,sessionId,createdAt:now(),replyToMessageId:messageId});
+        }
+      }
       // Publish only after a successful outbox commit.
       queueMicrotask(()=>{
-        if (!this.closed && this.store.get('messages',messageId)) this.notify(sessionId,'message');
+        if (this.closed || !this.store.get('messages',messageId)) return;
+        this.notify(sessionId,'message');
+        if (groupId) this.notify(project.routerSessionId,'specialist');
       });
     }
   }
@@ -1967,10 +1991,7 @@ export class LakeSuperagent implements AgentHost {
         const threadWorkers=external ? this.gatewayThreadWorkers(external) : [];
         const threadWorkerIds=new Set(threadWorkers.map(worker=>worker.id));
         const threadTaskIds=new Set(threadWorkers.flatMap(worker=>{const goal=this.ledger.get(worker.taskId);return [goal.id,...(goal.sharedTaskId?[goal.sharedTaskId]:[])];}));
-        // Keep machine observations and automatic reports out of unrelated
-        // Pilot prompts. An explicit task reference still brings in its history.
         const localWorkers=this.store.list<Worker>('superWorkers');
-        const unattended=new Set(localWorkers.filter(worker=>worker.duty&&worker.taskId!==events[0].explicitTaskId).map(worker=>worker.id));
         const sources = new Set(events.map((event) => event.sessionId));
         // The source sessions provide dialogue. Pilot also holds the durable
         // copies of specialist reports used for source association and deduplication.
@@ -1978,6 +1999,13 @@ export class LakeSuperagent implements AgentHost {
         const allMessages = [...historySessions]
           .filter(sessionId => this.store.get<StoredSession>("sessions", sessionId)?.projectId === project.projectId)
           .flatMap(sessionId => this.store.messages(sessionId));
+        // A group member can ask about a report already delivered in this chat.
+        // Do not surface other duties, raw observations or silent investigations.
+        const visibleReports=new Set(group && !external && !events[0].explicitTaskId
+          ? allMessages.flatMap(message=>message.sessionId===group.sessionId && message.author ? [message.author.workerId] : [])
+          : []);
+        const unattended=new Set(localWorkers.filter(worker=>worker.duty && worker.taskId!==events[0].explicitTaskId &&
+          !visibleReports.has(worker.id)).map(worker=>worker.id));
         const messages: RouterMessage[] = allMessages.flatMap((message) => {
           if (message.id.startsWith('duty_notice_') || (message.author&&unattended.has(message.author.workerId))) return [];
           if(external && !threadEvents.some(event=>event.messageId===message.id) &&
@@ -3826,9 +3854,10 @@ export class LakeSuperagent implements AgentHost {
         (pending.rootTurnId?this.publicTaskSteps(pending.snapshot,view,pending.rootTurnId):undefined);
       const sourceEventId=pending.sourceEventId??this.reportSourceEventId(worker,pending.inputEventIds);
       const source=this.reportSourceMessage(worker.projectId,sourceEventId);
-      // Keep routine duty reports in the specialist's task history. Only
-      // escalation and recovery notices belong in the main conversation.
-      const targets=worker.duty?[channel.sessionId]:[pilot,channel.sessionId];
+      // A revoked or superseded grant must never forward an old investigation
+      // to the main conversation or to a newly bound group.
+      const share=worker.duty ? this.duties?.reportGroup(worker.duty)===pilot : true;
+      const targets=share?[pilot,channel.sessionId]:[channel.sessionId];
       this.store.transaction(() => { for (const target of targets) {
         const body = target === channel.sessionId && !worker.duty ? presentation.channelBody : presentation.body;
         if (body === null) continue;

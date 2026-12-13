@@ -1,5 +1,5 @@
 import {useCallback, useEffect, useRef, useState} from 'react';
-import type {Resource, SpecialistChannelInfo} from '../../shared/contracts';
+import type {ChatGroup, PilotTaskReference, Resource, SpecialistChannelInfo} from '../../shared/contracts';
 import type {LocalDuty} from '../../shared/local-duty';
 import {api, readableError} from './api';
 import {usePageVisible} from './usePageVisible';
@@ -7,6 +7,7 @@ import {dutyPending} from './localDutyModel';
 
 type DutyList = {projectId: string; duties: LocalDuty[]; error?: string};
 export type DutyWorkspace = DutyList & {
+  groups: ChatGroup[]; openGroup: (groupSessionId: string, task?: PilotTaskReference) => void;
   resources: Resource[]; channels: SpecialistChannelInfo[]; connected: boolean; loading: boolean;
   openResource: (resourceId: string) => void; refresh: () => void;
 };

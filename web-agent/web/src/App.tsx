@@ -1314,6 +1314,11 @@ function AppContent() {
   const dutyWorkspace:DutyWorkspace|undefined=dutyProject?{...dutyList,projectId:dutyProject,connected,
     resources:(catalog?.resources??[]).filter(resource=>resource.projectId===dutyProject),
     channels:(pilotWorkspace.workspace?.channels??[]).filter(channel=>channel.projectId===dutyProject),
+    groups:(pilotWorkspace.workspace?.chatGroups??[]).filter(group=>group.projectId===dutyProject),
+    openGroup:(groupSessionId,task)=>{
+      saveTaskListVisit({duty:true,source:'all',query:''});
+      void openProjectPilot(dutyProject,task,groupSessionId);
+    },
     openResource:resourceId=>navigate({sessionId,resourceId},dutyProject)}:undefined;
   const dutyChannel=roleTasks?.sessionId===sessionId?roleTasks.page.channel:selectedSuperChannel;
   const specialistDuty=dutyWorkspace&&dutyChannel&&dutyChannel.projectId===dutyProject?{

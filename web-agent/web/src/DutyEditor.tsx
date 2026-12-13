@@ -1,8 +1,8 @@
 import {useEffect, useId, useLayoutEffect, useRef, useState, type RefObject} from 'react';
-import type {LakeEventSource, Resource} from '../../shared/contracts';
+import type {ChatGroup, LakeEventSource, Resource} from '../../shared/contracts';
 import type {DutyChange, DutyRule, DutyScope, LocalDuty} from '../../shared/local-duty';
 import type {DutyWorkspace} from './useLocalDuties';
-import {defaultSshScope, dutyMatches, dutyMinutes, dutyResourceOptions, dutyScopeName, receiverAction, receiverWarning, sshThresholdError, supportsDuty} from './localDutyModel';
+import {canNotifyDutyGroup, defaultSshScope, dutyMatches, dutyMinutes, dutyResourceOptions, dutyScopeName, receiverAction, receiverWarning, sshThresholdError, supportsDuty} from './localDutyModel';
 import {SshDutyFields, sshDutyExample} from './SshDutyFields';
 import {parseSshDuty} from './sshDutyLanguage';
 import {api, ApiRequestError, readableError} from './api';
@@ -41,6 +41,36 @@ function DutyResourceSelect({resources,resource,disabled,onChange}:{
     emptyMessage={query?.trim()?'没有匹配的资源':'暂无资源'}>
     {options.map(option=><option key={option.value} value={option.value} disabled={option.disabled}>{option.label}</option>)}
   </AppSelect>;
+}
+
+const defaultDestination='主对话与专员频道';
+
+export function DutyGroupSelect({groups,roleId,disabled,value,onChange,previousRevision}:{
+  groups:ChatGroup[]; roleId:string; disabled:boolean; value:string;
+  onChange:(id:string)=>void; previousRevision?:number;
+}) {
+  const selected=groups.find(group=>group.sessionId===value);
+  const eligible=groups.some(group=>canNotifyDutyGroup(group,roleId));
+  const invalid=!!value&&(!selected||!canNotifyDutyGroup(selected,roleId));
+  const updated=selected&&previousRevision!==undefined&&(selected.revision??1)!==previousRevision;
+  const hint=!roleId?'请先选择负责专员。':invalid?'原群聊不可用或不含这位专员，请重新选择。':
+    updated?'群聊已更新，请重新核对群名和成员。':
+    selected?'提醒和排查报告将发到此群，可在群里继续讨论原任务。':
+    !eligible?'如需群聊通知，请先将这位专员加入项目群聊。':'';
+  return <label className="duty-field">通知与后续沟通
+    <AppSelect label="通知与后续沟通" icon={<Glyph name="chat" size={16}/>} value={value}
+      disabled={disabled||!roleId} aria-invalid={invalid||undefined} onChange={e=>onChange(e.target.value)}>
+      <option value="">{defaultDestination}</option>
+      {value&&!selected&&<option value={value} disabled>原群聊不可用</option>}
+      {groups.map(group=>{
+        const allowed=canNotifyDutyGroup(group,roleId);
+        return <option key={group.sessionId} value={group.sessionId} disabled={!allowed}>
+          {group.title}{!allowed?'（专员不在群内）':''}
+        </option>;
+      })}
+    </AppSelect>
+    {hint&&<span className="duty-meta" data-tone={invalid||updated?'warning':undefined}>{hint}</span>}
+  </label>;
 }
 
 function ScopePreview({rules, scope}:{rules:DutyRule[];scope:DutyScope}) {
@@ -94,7 +124,8 @@ function needsManualSettings(existing?:LocalDuty) {
   return !parsed.scope||parsed.minutes!==existing.minutes||dutyScopeName(parsed.scope)!==dutyScopeName(existing.scope);
 }
 
-export function DutyApproval({grant,roleName,resourceName,rules,error,onApprove,onEdit,onCancel,manualSsh}:{
+export function DutyApproval({grant,group,roleName,resourceName,rules,error,onApprove,onEdit,onCancel,manualSsh}:{
+  group?:ChatGroup;
   grant:Grant; manualSsh?:boolean; roleName:string; resourceName:string; rules:DutyRule[]; error:string;
   onApprove:()=>Promise<void>; onEdit:()=>void; onCancel:()=>void;
 }) {
@@ -112,6 +143,10 @@ export function DutyApproval({grant,roleName,resourceName,rules,error,onApprove,
     details={[
       {label:'负责专员',value:roleName},
       {label:'资源',value:resourceName},
+      {label:'通知与后续沟通',value:group?<><strong>{group.title}</strong>
+        <div>群成员 · {group.members.filter(member=>!member.unavailable).map(member=>member.roleName).join('、')}</div>
+        <div>提醒和排查报告发到此群，可在群里继续讨论原任务。专员频道保留任务记录。</div>
+      </>:defaultDestination},
       {label:ssh?(manualSsh?'手动条件':'识别条件'):'值守范围',value:<>{dutyScopeName(grant.scope)}{!ssh&&<ScopePreview scope={grant.scope} rules={rules}/>}</>},
       ...(ssh?[
         {label:'触发时机',value:grant.minutes===0?'任一条件首次满足时，立即提醒并交给专员分析':
@@ -136,6 +171,9 @@ export function DutyEditor({workspace,existing,owner,initialResource,initialInst
   const submitting=useRef(false);
   const [roleId,setRoleId]=useState(existing?.roleId??owner??'');
   const [resourceId,setResourceId]=useState(existing?.resourceId??initialResource??'');
+  const [groupId,setGroupId]=useState(existing?.groupSessionId??'');
+  const group=workspace.groups.find(g=>g.sessionId===groupId&&canNotifyDutyGroup(g,roleId));
+  const groupRevision=group?(group.revision??1):undefined;
   const [instruction,setInstruction]=useState(existing?.instruction??initialInstruction);
   const [manualSsh,setManualSsh]=useState(()=>needsManualSettings(existing));
   const useSaved=existing?.scope.kind!=='ssh'||manualSsh;
@@ -143,7 +181,8 @@ export function DutyEditor({workspace,existing,owner,initialResource,initialInst
   const [draftScope,setScope]=useState<DutyScope|undefined>(useSaved?existing?.scope:undefined);
   const [preview,setPreview]=useState<Preview>();
   const [epoch,reload]=useState(0);
-  const [confirmation,setConfirmation]=useState<Grant>();
+  const [reviewDraft,setConfirmation]=useState<{grant:Grant;group?:ChatGroup}>();
+  const confirmation=reviewDraft?.grant;
   const [error,setError]=useState('');
   const [saving,setSaving]=useState(false);
   const [connecting,setConnecting]=useState(false);
@@ -237,18 +276,20 @@ export function DutyEditor({workspace,existing,owner,initialResource,initialInst
     scope.kind==='group'&&rules.some(rule=>rule.group===scope.group)||
     scope.kind==='rules'&&scope.uids.length>0&&scope.uids.length<=500&&scope.uids.every(uid=>rules.some(r=>r.uid===uid)));
   const changed=(current?.revision??0)!==(existing?.revision??0)||!!confirmation&&(
+    confirmation.groupSessionId!==(groupId||undefined)||confirmation.groupRevision!==groupRevision||
     confirmation.roleRevision!==channel?.roleRevision||confirmation.resourceRevision!==revision||
     confirmation.sourceRevision!==source?.revision||confirmation.probeId!==probe?.probeId);
-  const ready=connected&&!busy&&!workspace.loading&&!workspace.error&&!changed&&!!scopeValid&&
+  const ready=connected&&!busy&&!workspace.loading&&!workspace.error&&!changed&&(!groupId||!!group)&&!!scopeValid&&
     !!channel?.roleRevision&&!!instruction.trim()&&instruction.trim().length<=2000&&minutes!==''&&Number.isInteger(+minutes)&&+minutes>=(ssh?0:1)&&+minutes<=1440;
   const review=confirmation&&(ready||saving)?confirmation:undefined;
   useEffect(()=>{
     // A dropped connection or a changed revision invalidates the human review.
     if(confirmation&&!review){
       setConfirmation(undefined);
-      setError(previous=>previous||'值守配置需要重新核对，请检查接入状态和关注范围。');
+      setError(previous=>previous||(confirmation.groupRevision!==groupRevision?
+        '群聊已变化，请重新核对群名和成员。':'值守配置需要重新核对，请检查接入状态和关注范围。'));
     }
-  },[confirmation,review]);
+  },[confirmation,review,groupRevision]);
   useLayoutEffect(()=>{
     if(confirmation)reviewPanel.current?.querySelector('button')?.focus();
     else instructionField.current?.focus();
@@ -257,9 +298,10 @@ export function DutyEditor({workspace,existing,owner,initialResource,initialInst
   const requestApproval=()=>{
     if(!ready||!scope||!channel?.roleRevision)return;
     setError('');
-    setConfirmation({action:'enable',expectedRevision:existing?.revision??0,roleId,roleRevision:channel.roleRevision,
+    setConfirmation({group,grant:{action:'enable',expectedRevision:existing?.revision??0,roleId,roleRevision:channel.roleRevision,
+      ...(group&&{groupSessionId:group.sessionId,groupRevision}),
       resourceId,resourceRevision:revision,...(ssh?{probeId:probe?.probeId}:{sourceRevision:source?.revision}),
-      scope,instruction:instruction.trim(),minutes:+minutes});
+      scope,instruction:instruction.trim(),minutes:+minutes}});
   };
   const submit=async(grant:Grant,close:()=>void)=>{
     if(!ready||submitting.current)return;
@@ -284,7 +326,7 @@ export function DutyEditor({workspace,existing,owner,initialResource,initialInst
     initialFocus={instructionField} returnFocus={returnFocus} onClose={onClose}>
     {close=>review?<div className="duty-approval-body" ref={reviewPanel}>
       <h2 className="visually-hidden" id={heading}>本机值守授权</h2>
-      <DutyApproval grant={review} manualSsh={manualSsh} roleName={channel?.roleName??'专员不可用'} resourceName={resource?.name??'资源不可用'}
+      <DutyApproval grant={review} group={reviewDraft?.group} manualSsh={manualSsh} roleName={channel?.roleName??'专员不可用'} resourceName={resource?.name??'资源不可用'}
         rules={rules??[]} error={error} onApprove={()=>submit(review,()=>close(true))}
         onEdit={()=>{setConfirmation(undefined);setError('');}} onCancel={()=>close()}/>
     </div>:<>
@@ -343,6 +385,9 @@ export function DutyEditor({workspace,existing,owner,initialResource,initialInst
             value={minutes} onChange={event=>setMinutes(event.target.value)}/> 分钟后提醒</label>
             <small>严重告警立即提醒（severity 为 critical、P0 或 P1）</small>
           </div>}
+          <DutyGroupSelect groups={workspace.groups} roleId={roleId} disabled={busy} value={groupId}
+            previousRevision={existing?.groupSessionId===groupId?existing.groupRevision:undefined}
+            onChange={id=>{setGroupId(id);setError('');}}/>
         {(!connected||workspace.error||changed||error||instruction.length>2000)&&<p role="alert" className="form-error">
           {!connected?'连接中断，请恢复后重试。':workspace.error||error||(changed?!existing&&current?'这位专员已关注此资源，请到专员值守页调整。':'配置已变化，请关闭后重新核对。':'值守职责请控制在 2000 字内。')}
         </p>}

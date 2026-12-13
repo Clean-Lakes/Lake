@@ -15,7 +15,9 @@ export type DutyScope =
   | { kind: 'rules'; uids: string[] }
   | { kind: 'label'; key: string; value: string };
 export type DutyRule = { uid: string; group: string; title: string; labels: Record<string, string> };
-export type LocalDutyCase = {
+/** Human-selected delivery destination, pinned to the reviewed group membership. */
+export type DutyDestination = { groupSessionId?: string; groupRevision?: number };
+export type LocalDutyCase = DutyDestination & {
   id: string;
   title: string;
   instance: string;
@@ -39,7 +41,7 @@ export type LocalDutyCase = {
   sshImmediate?: boolean;
   sshSample?: SshDutySample;
 };
-export type LocalDuty = {
+export type LocalDuty = DutyDestination & {
   id: string;
   resourceId: string;
   roleId: string;
@@ -58,7 +60,7 @@ export type LocalDuty = {
   cases: LocalDutyCase[];
 };
 export type DutyChange =
-  | {
+  | (DutyDestination & {
       action: 'enable';
       roleId: string;
       resourceId: string;
@@ -70,6 +72,6 @@ export type DutyChange =
       scope: DutyScope;
       instruction: string;
       minutes: number;
-    }
+    })
   | { action: 'pause'; id: string; expectedRevision: number }
   | { action: 'observe' | 'takeover'; id: string; expectedRevision: number; caseId: string };

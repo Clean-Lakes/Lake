@@ -3,11 +3,12 @@ import assert from 'node:assert/strict';
 import {createElement} from 'react';
 import {renderToStaticMarkup} from 'react-dom/server';
 import type {LocalDuty, LocalDutyCase, SshDutyScope} from '../../shared/local-duty';
-import type {LakeEventSource, SpecialistChannelInfo, SuperWorker, SuperWorkspace} from '../../shared/contracts';
+import type {ChatGroup, LakeEventSource, SpecialistChannelInfo, SuperWorker, SuperWorkspace} from '../../shared/contracts';
 import type {DutyWorkspace} from '../src/useLocalDuties';
-import {defaultSshScope,dutyMatches,dutyMinutes,dutyPending,dutyResourceOptions,dutyScopeName,dutyStatus,dutySuggestion,receiverAction,receiverWarning,sshThresholdError,supportsDuty} from '../src/localDutyModel';
+import {boundDutyGroup,canNotifyDutyGroup,defaultSshScope,dutyMatches,dutyMinutes,dutyPending,dutyResourceOptions,dutyScopeName,dutyStatus,dutySuggestion,receiverAction,receiverWarning,sshThresholdError,supportsDuty} from '../src/localDutyModel';
 import {parseSshDuty} from '../src/sshDutyLanguage';
 import {SshDutyFields, sshDutyExample} from '../src/SshDutyFields';
+import {DutyGroupSelect} from '../src/DutyEditor';
 import {SpecialistDuty,DutyDraftAction,ResourceDuties} from '../src/LocalDuty';
 import {specialistTaskSource} from '../src/specialistTaskListModel';
 import {superPilotActivity} from '../src/superPilotActivity';
@@ -18,7 +19,7 @@ const item: LocalDutyCase={id:'incident',title:'内存超限',instance:'db-02',s
   deliveries:10,critical:true,notifiedAt:at,deliveryId:'d1',taskId:'task1'};
 const duty: LocalDuty={id:'duty',resourceId:'gra1',roleId:'ops',scope:{kind:'group',group:'数据库'},
   minutes:15,revision:3,instruction:'找出原因',enabled:true,enabledAt:at,receiverReady:true,cases:[item]};
-const workspace: DutyWorkspace={projectId:'p',connected:true,error:'',loading:false,channels:[channel],
+const workspace: DutyWorkspace={projectId:'p',connected:true,error:'',loading:false,channels:[channel],groups:[],openGroup(){},
   resources:[{id:'gra1',name:'南京 Grafana',projectId:'p',kind:'grafana',description:'',status:'available'}],
   duties:[duty,{...duty,id:'other',roleId:'other',instruction:'别人的值守',cases:[]}],openResource(){},refresh(){}};
 
@@ -91,6 +92,50 @@ test('investigations stay with their owner, expired actions disappear and missin
   }
   const resource=renderToStaticMarkup(createElement(ResourceDuties,{workspace,resourceId:'other',onChannel(){}}));
   assert.doesNotMatch(resource,/主机专员/);
+});
+
+const opsGroup:ChatGroup={projectId:'p',sessionId:'group-ops',title:'运维群',updatedAt:at,revision:4,
+  members:[{roleId:'ops',roleName:'主机专员'}]};
+const otherGroup:ChatGroup={...opsGroup,title:'数据库群',sessionId:'group-db',members:[{roleId:'db',roleName:'主机专员'}]};
+
+test('duty group picker keeps the default, disables non-members and asks to review changed rosters',()=>{
+  const missing={...opsGroup,members:opsGroup.members.map(member=>({...member,unavailable:true}))};
+  assert.ok(canNotifyDutyGroup(opsGroup,'ops'));
+  assert.equal(canNotifyDutyGroup(otherGroup,'ops'),false);
+  assert.equal(canNotifyDutyGroup(missing,'ops'),false);
+  const render=(value:string,previousRevision?:number)=>renderToStaticMarkup(createElement(DutyGroupSelect,{
+    value,roleId:'ops',groups:[opsGroup,otherGroup],disabled:false,previousRevision,onChange(){assert.fail('render must not select a group');},
+  }));
+  const html=render('');
+  assert.match(html,/aria-label="通知与后续沟通"/);
+  assert.match(html,/<option [^>]*selected=""[^>]*>主对话与专员频道/);
+  assert.match(html,/<option value="group-ops">运维群/);
+  assert.match(html,/<option [^>]*disabled=""[^>]*>数据库群（专员不在群内）/);
+  assert.match(render('missing'),/原群聊不可用/);
+  assert.match(render('group-ops',3),/群聊已更新/);
+  assert.match(render('group-ops',4),/在群里继续讨论原任务/);
+});
+
+test('a duty opens the selected group but each follow-up stays tied to its own original group and revision',()=>{
+  const newer={...opsGroup,sessionId:'new',title:'新运维群'};
+  const original={...item,inactive:true,groupSessionId:opsGroup.sessionId,groupRevision:4};
+  const rebound={...duty,groupSessionId:newer.sessionId,groupRevision:4};
+  const render=(incident:LocalDutyCase,groups:ChatGroup[])=>renderToStaticMarkup(createElement(SpecialistDuty,{
+    workspace:{...workspace,groups,duties:[{...rebound,cases:[incident]}]},channel,workers:[],onTask(){},
+  }));
+  const groups=[opsGroup,newer];
+  assert.equal(boundDutyGroup(groups,'ops',original),opsGroup);
+  assert.equal(boundDutyGroup(groups,'ops',rebound),newer);
+  assert.equal(boundDutyGroup(groups,'db',original),undefined);
+  assert.equal(boundDutyGroup(groups,'ops',item),undefined);
+  const html=render(original,groups);
+  assert.match(html,/打开群聊 · 新运维群/);
+  assert.match(html,/title="运维群"[^>]*>.*去群聊跟进/);
+  assert.doesNotMatch(render(item,groups),/去群聊跟进/);
+  assert.doesNotMatch(render({...original,taskId:undefined},groups),/去群聊跟进/);
+  assert.doesNotMatch(render(original,[newer]),/去群聊跟进/);
+  assert.doesNotMatch(render(original,[newer,{...opsGroup,revision:5}]),/去群聊跟进/);
+  assert.match(render(original,[opsGroup]),/通知群聊已变更/);
 });
 
 test('a background worker appears under local duty without making Pilot look busy',()=>{

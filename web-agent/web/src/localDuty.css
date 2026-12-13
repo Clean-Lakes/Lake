@@ -32,6 +32,8 @@
 .duty-draft { display:flex; padding:5px 8px; }
 .duty-draft button { padding:6px 9px; color:var(--info); background:var(--info-soft); }
 .duty-stack { display:flex; flex-direction:column; min-width:0; gap:16px; }
+.ai-role-system[data-duty-notice="triggered"] { color:var(--warning); }
+.ai-role-system[data-duty-notice="recovered"] { color:var(--success); }
 .local-duty, .resource-duties, .duty-editor { line-height:1.55; overflow-wrap:anywhere; }
 :where(.local-duty,.resource-duties) :where(h2,h3,p), :where(.duty-editor) p { margin:0; }
 .local-duty>.duty-line>h2, .resource-duties h2 { font-size:var(--font-size-section); font-weight:var(--font-weight-semibold); }

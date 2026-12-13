@@ -146,7 +146,22 @@ function ReplyArrival({entryId,arrive,continued=false,children}:{entryId:string;
   const [animate] = useState(arrive);
   return <div data-conversation-entry={entryId} className={`ai-response${continued?' is-reply-continuation':''}${animate?' reply-arrival':''}`}>{children}</div>;
 }
+function groupDutyTask(message:SessionSnapshot['messages'][number],session:SessionSnapshot['session'],workspace?:SuperWorkspace|null){
+ const ref=message.taskReference;
+ if(!ref||message.role!=='system'||!message.id.startsWith('duty_notice_')||message.sessionId!==session.id||
+    session.workspaceRole!=='group'||!workspace?.active||workspace.project.projectId!==session.projectId||
+    workspace.project.routerSessionId!==session.id)return;
+ // The notice is historical. Only offer a task still visible in this group's live roster.
+ const group=workspace.chatGroups?.find(row=>row.sessionId===session.id&&row.projectId===session.projectId);
+ const worker=workspace.workers.find(row=>row.localDuty&&row.pilotSessionId===session.id&&row.task.taskId===ref.taskId);
+ if(!worker||worker.parentWorkerId||worker.sessionId!==worker.task.sessionId||
+    worker.task.projectId&&worker.task.projectId!==session.projectId||['stopped','archived'].includes(worker.assignmentState)||
+    !group?.members.some(member=>member.roleId===worker.roleId&&!member.unavailable))return;
+ return {taskId:worker.task.taskId,title:worker.task.title};
+}
+
 type TranscriptMessageProps = {
+ onContinueDuty?:()=>void;
  message: SessionSnapshot["messages"][number]; sessionId: string; resources?: SessionSnapshot["resources"];
  arrive?: boolean; pendingImages?: number; assistantIdentity?: AssistantIdentity;
  onSpecialist?: (author: SpecialistReplyAuthor)=>void; onInspectProcess?: ()=>void;
@@ -156,7 +171,7 @@ type TranscriptMessageProps = {
  requestProcess?:UserMessageProcess;
 };
 export function TranscriptMessage({
- message,sessionId,resources,arrive=false,pendingImages,assistantIdentity,onSpecialist,onInspectProcess,
+ message,sessionId,resources,arrive=false,pendingImages,assistantIdentity,onSpecialist,onInspectProcess,onContinueDuty,
  hideIdentity=false,compactIdentity=false,continued=false,roleBreak=false,motion='idle',nameMotion,taskLabel,foldSpecialistProcess=false,showReplyActions=true,processHeaderId=message.id,requestProcess,
 }:TranscriptMessageProps) {
  const [animate]=useState(()=>arrive&&message.role==='user'&&!document.hidden&&!window.matchMedia("(prefers-reduced-motion: reduce)").matches);
@@ -234,13 +249,18 @@ export function TranscriptMessage({
    </>
   )) : attachments}
  </Fragment>;
-   return <div className={`ai-chat-message ai-role-${message.role}${roleBreak?' is-role-break':''}${continued?' is-reply-continuation':''}${message.images?.length?" has-message-images":""}${animate?" user-message-arrival":""}`}>
+   return <div data-duty-notice={message.role==='system'?message.dutyNotice:undefined} className={`ai-chat-message ai-role-${message.role}${roleBreak?' is-role-break':''}${continued?' is-reply-continuation':''}${message.images?.length?" has-message-images":""}${animate?" user-message-arrival":""}`}>
           {message.role==='system'&&<small>系统</small>}
           {message.role==='user'&&message.external&&<ExternalMessageBadge origin={message.external}/>}
           {!specialistHeader&&renderHeader()}
           {message.role==='user'&&message.taskReference&&<div className="message-task-context"><PilotTaskReferenceChip task={message.taskReference}/></div>}
           {message.role==='assistant'&&!activity&&<SpecialistProcessLink author={message.author} reportId={message.id} reportText={message.text} progress={steps} onInspect={onInspectProcess} renderHeader={specialistHeader} chronological={foldSpecialistProcess}/>}
           {process}{reply}
+          {onContinueDuty&&<div className="conversation-directory-actions conversation-task-actions">
+           <button type="button" className="conversation-task-continue" onClick={onContinueDuty}>
+            <Glyph name="return" size={14}/>接着问
+           </button>
+          </div>}
           {pendingImages!==undefined&&<small className="supplement-delivery-status" role="status">补充已发送 · 等待接入{pendingImages>0?` · ${pendingImages} 张图片`:''}</small>}
           {message.role==='user'&&(!!message.text||requestProcess)&&<UserMessageCopy text={message.text} process={requestProcess}/>}
         </div>;
@@ -541,8 +561,13 @@ function AITranscriptContent({ history,windowGroupHistory,proseInChannel=false,p
           return <AgentTaskList compact key={entry.id} runs={runs} resources={snapshot.resources || []} evidence={[...(snapshot.evidence || []), ...(snapshot.ai?.agentRuns || []).flatMap(run => (run.evidence || []).map(item => ({...item, specialistId:null, command:null})))]} live={live} disabled={disabled} stopping={stopping} onInspect={onInspect} onStopTurn={onStopTurn} onCancelRun={run => api.aiOperation(snapshot.session.id,"cancelAgent",{runId:run.id})} renderApproval={run => snapshot.ai && <AIPending attachments={snapshot.messages.flatMap(message=>message.files??[])} session={snapshot.session.id} runId={run.id} agentName={run.name} view={{...snapshot.ai,pending:run.pending}} refresh={() => api.aiView(snapshot.session.id)}/>}>{tools.length ? <ThinkingTimeline cards={tools} live={false} onInspect={onInspect}/> : null}</AgentTaskList>;
         }
         if (entry.card && ["thinking", "operation", "shell"].includes(entry.card.type)) return <ThinkingTimeline key={entry.id} cards={group.map(item => item.card!)} live={thinkingVisible && group.at(-1)?.id === visibleEntries.at(-1)?.id} onInspect={onInspect}/>;
-        if (entry.message) return entry.message.role==='user'?null:<TranscriptMessage key={entry.id} sessionId={snapshot.session.id} message={entry.message} arrive={entry.message.role==='assistant'&&replyArrives(entry.id)} roleBreak={!!entry.message.author&&roleBreaks.has(entry.id)} assistantIdentity={assistantIdentity} onSpecialist={onSpecialist} hideIdentity={hideReplyIdentity} continued={continuations.has(entry.id)} motion={replyMotion(entry.id)}
-          compactIdentity={compactLakeReplies} foldSpecialistProcess={foldSpecialistProcess} onInspectProcess={onInspect} showReplyActions={mode==='conversation'&&!hideActions&&(settledReply||!!entry.message.author)} processHeaderId={entry.id}/>;
+        if (entry.message) {
+          if(entry.message.role==='user')return null;
+          const task=mode==='conversation'&&connected&&pilotConnected&&pilotTaskDirectory&&!pilotTaskDirectory.error
+            ?groupDutyTask(entry.message,snapshot.session,pilotWorkspace):undefined;
+          return <TranscriptMessage key={entry.id} onContinueDuty={task?()=>pilotTaskDirectory?.onContinue(task):undefined} sessionId={snapshot.session.id} message={entry.message} arrive={entry.message.role==='assistant'&&replyArrives(entry.id)} roleBreak={!!entry.message.author&&roleBreaks.has(entry.id)} assistantIdentity={assistantIdentity} onSpecialist={onSpecialist} hideIdentity={hideReplyIdentity} continued={continuations.has(entry.id)} motion={replyMotion(entry.id)}
+            compactIdentity={compactLakeReplies} foldSpecialistProcess={foldSpecialistProcess} onInspectProcess={onInspect} showReplyActions={mode==='conversation'&&!hideActions&&(settledReply||!!entry.message.author)} processHeaderId={entry.id}/>;
+        }
         if (entry.action) return <div key={entry.id}>{renderAction?.(entry.action)}</div>;
         const card=entry.card!;
         const freshText=connected&&turn===currentTurn&&!restoredText.current.has(card.id);

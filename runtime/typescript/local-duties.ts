@@ -2,6 +2,7 @@ import type { LakeEventSource, Resource } from '../../web-agent/shared/contracts
 import type { LakeSSH } from './ssh';
 import { SshDutyReader, metricNames, metrics, sshScope } from './ssh-duty';
 import type {
+  DutyDestination,
   DutyRule,
   LocalDuty,
   LocalDutyCase,
@@ -51,6 +52,21 @@ type SshState = {
 const issue = (error: unknown) =>
   error instanceof HttpError ? error.message : '专员值守暂不可用，请检查连接与授权';
 
+function destination(input: Record<string, unknown>): DutyDestination {
+  const { groupSessionId, groupRevision } = input;
+  if (groupSessionId === undefined && groupRevision === undefined) return {};
+  if (
+    typeof groupSessionId !== 'string' ||
+    !groupSessionId.trim() ||
+    groupSessionId.length > 128 ||
+    typeof groupRevision !== 'number' ||
+    !Number.isSafeInteger(groupRevision) ||
+    groupRevision < 1
+  )
+    throw new HttpError(400, '请重新选择通知群聊并核对成员');
+  return { groupSessionId, groupRevision };
+}
+
 function suspend(store: LakeStore, duty: Duty) {
   return store.put(duties, duty.id, { ...duty, enabled: false, revision: duty.revision + 1 });
 }
@@ -79,6 +95,10 @@ export class LocalDuties {
     private readonly redact: (value: string) => string,
     private readonly executionHash: (projectId: string, roleId: string) => string,
     private readonly authorizeRead: (projectId: string, kind: 'grafana' | 'ssh') => string,
+    private readonly group: (
+      projectId: string,
+      sessionId: string
+    ) => { roleIds: string[]; revision?: number } | undefined,
     ssh?: LakeSSH
   ) {
     this.sshReader = new SshDutyReader(store, security, ssh, (projectId) => authorizeRead(projectId, 'ssh'));
@@ -143,7 +163,15 @@ export class LocalDuties {
       throw new HttpError(403, '此资源需要人工批准读取，不能自动值守');
   }
 
+  private checkDestination(projectId: string, roleId: string, target: DutyDestination) {
+    if (target.groupSessionId === undefined && target.groupRevision === undefined) return;
+    const group = target.groupSessionId && this.group(projectId, target.groupSessionId);
+    if (!group || (group.revision ?? 1) !== target.groupRevision || !group.roleIds.includes(roleId))
+      throw new HttpError(409, '通知群聊或成员已变更，请选择包含值守专员的群聊并重新确认');
+  }
+
   private check(d: Duty, executor = true) {
+    this.checkDestination(d.projectId, d.roleId, d);
     if (d.scope.kind === 'ssh') this.sshReader.check(d);
     else this.checkGrafana(d);
     const role = this.store.get<{ projectId: string; revision: number; deletedAt?: string }>(
@@ -177,6 +205,20 @@ export class LocalDuties {
       throw new HttpError(409, '值守已暂停、变更或被人工接手');
     this.check(d);
     return d;
+  }
+
+  // Ordinary Grafana investigations can finish before a reminder is due.
+  // Keep those reports quiet until the reviewed destination actually receives the notice.
+  reportGroup(grant: DutyGrant) {
+    const item = this.store.get<DutyCase>(cases, grant.caseId);
+    if (!item?.groupSessionId || !item.notifiedAt) return;
+    try {
+      const duty = this.authorize(grant);
+      if (duty.groupSessionId === item.groupSessionId && duty.groupRevision === item.groupRevision)
+        return duty.groupSessionId;
+    } catch (error) {
+      if (!(error instanceof HttpError)) throw error;
+    }
   }
 
   private history(d: Duty, dueOnly = false): DutyCase[] {
@@ -235,6 +277,8 @@ export class LocalDuties {
       revision,
       enabled,
       enabledAt,
+      groupSessionId: d.groupSessionId,
+      groupRevision: d.groupRevision,
       roleId,
       resourceId,
       minutes,
@@ -340,6 +384,8 @@ export class LocalDuties {
       /lake_event_[a-f\d]{64}/i.test(instruction)
     )
       throw new HttpError(400, '值守职责最多 2000 字，且不能包含凭据');
+    const recipient = destination(input);
+    this.checkDestination(projectId, roleId, recipient);
     const id = digest([projectId, resourceId, roleId]);
     const rules = isSsh ? [] : await this.rules(projectId, resourceId, resourceRevision, signal);
     signal.throwIfAborted();
@@ -360,6 +406,7 @@ export class LocalDuties {
       roleId,
       resourceRevision,
       ...target,
+      ...recipient,
       roleRevision,
       instruction,
       scope,
@@ -441,6 +488,8 @@ export class LocalDuties {
     const item: DutyCase = prev ?? {
       id,
       dutyId: d.id,
+      groupSessionId: d.groupSessionId,
+      groupRevision: d.groupRevision,
       revision: d.revision,
       fingerprint,
       startsAt,
@@ -625,6 +674,8 @@ export class LocalDuties {
       this.store.put<DutyCase>(cases, id, {
         id,
         dutyId: d.id,
+        groupSessionId: d.groupSessionId,
+        groupRevision: d.groupRevision,
         revision: d.revision,
         fingerprint: metric,
         title,

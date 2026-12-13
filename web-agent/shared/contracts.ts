@@ -107,6 +107,8 @@ export type ExternalMessageOrigin = {
   specialistNotice?: ExternalSpecialistNotice;
 };
 export type Message = {
+  /** Host-generated group notice, independent of the alert's untrusted title. */
+  dutyNotice?: 'triggered'|'recovered'|'failed';
   codexActivity?:import('./codex-activity').CodexActivityItem[];
   specialistSteps?:import('./specialist-steps').SpecialistSteps;
   taskReference?: PilotTaskReference;

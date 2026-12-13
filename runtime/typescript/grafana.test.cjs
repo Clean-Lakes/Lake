@@ -394,6 +394,16 @@ async function dutyFixture(t, {model = false} = {}) {
       if (turn.tools?.some(entry=>entry.function.name==='work_finish') && !result('work_finish') &&
           turn.messages.some(message=>JSON.stringify(message.content).includes('sshObservation'))) {
         delta = tool('work_finish',{summary:'内存使用率 90%，需人工核对。',outcome:'completed'});
+      } else if (turn.tools?.some(entry=>entry.function.name==='route_work')) {
+        // Pilot can expose read tools too. Handle the follow-up as a question
+        // about the original report, not as a new Grafana investigation.
+        const content=m=>typeof m.content==='string'?m.content:(m.content??[]).map(part=>part.text??'').join('');
+        const input=turn.messages.findLast(m=>m.role==='user'&&content(m).startsWith('[LAKE ADMITTED HUMAN EVENTS'));
+        if (input) {
+          const [event]=JSON.parse(content(input).split('\n')[1]);
+          delta=result('route_work')?{content:'根据原值守报告，内存使用率为 90%。'}:
+            tool('route_work',{event_id:event.id,part_key:'explain',action:'respond',quote:event.text,reason:'解释已完成的调查'});
+        }
       } else if (turn.tools?.some(entry=>entry.function.name==='query_grafana')) {
         if (!result('list_assets')) delta = tool('list_assets',{});
         else if (!result('query_grafana')) {
@@ -975,4 +985,181 @@ test('SSH immediate duty respects strict thresholds on first match and resolves 
   host.available=100;
   await poll(2);
   assert.ok((await list())[0].cases[0].resolvedAt);
+});
+
+// Use real group sessions and current membership revisions, not a receiver
+// supplied by an untrusted webhook or a guessed session ID.
+async function dutyGroup(f, title, roleIds, projectId=f.project.id) {
+  const {sessionId,revision}=await f.api('/api/projects/'+projectId+'/superagent/groups',{
+    method:'POST',status:201,data:{title,roleIds,requestId:title},
+  });
+  return {groupSessionId:sessionId,groupRevision:revision};
+}
+
+test('a duty requires a reviewed group in this project containing its owner',async t=>{
+  const {f,role,specialist,enable,list}=await dutyFixture(t);
+  const own=await dutyGroup(f,'主机值班群',[role.roleId]);
+  const outside=await dutyGroup(f,'其他专员群',[specialist('other').roleId]);
+  const foreign=await f.api('/api/projects',{method:'POST',data:{name:'另一个项目'}});
+  const peer=f.app.superagent.createSpecialist(foreign.id,{
+    requestId:'peer',name:'外部专员',duties:'排查主机异常',avatarId:'beaver',
+  });
+  const other=await dutyGroup(f,'另一项目群',[peer.roleId],foreign.id);
+  await enable({groupSessionId:own.groupSessionId},400);
+  await enable({groupRevision:own.groupRevision},400);
+  await enable({...own,groupSessionId:role.sessionId},409);
+  await enable({...own,groupRevision:own.groupRevision+1},409);
+  await enable(outside,409);
+  await enable(other,409);
+  assert.deepEqual(await list(),[]);
+  const saved=await enable(own);
+  assert.equal(saved.groupSessionId,own.groupSessionId);
+  assert.equal(saved.groupRevision,own.groupRevision);
+});
+
+test('Grafana group duty deduplicates notices and keeps each case in its original group after rebinding',async t=>{
+  const {f,role,enable,deliver,alert,list}=await dutyFixture(t);
+  const first=await dutyGroup(f,'原值班群',[role.roleId]);
+  const second=await dutyGroup(f,'新值班群',[role.roleId]);
+  const {routerSessionId}=f.app.store.require('superProjects',f.project.id);
+  const notices=id=>f.app.store.messages(id).filter(m=>m.id.startsWith('duty_notice_'));
+  const duty=await enable(first);
+  const urgent=alert({labels:{alertname:'主机失联',severity:'critical'}});
+  await deliver(urgent);
+  await deliver(urgent);
+  await waitForDuty(()=>notices(first.groupSessionId).length);
+  const [item]=(await list())[0].cases;
+  assert.ok(item.taskId);
+  assert.equal(item.deliveries,2);
+  assert.equal(item.groupSessionId,first.groupSessionId);
+  assert.equal(item.groupRevision,first.groupRevision);
+  assert.equal(notices(first.groupSessionId).length,1);
+  assert.equal(notices(first.groupSessionId)[0].taskReference.taskId,item.taskId);
+  assert.equal(notices(second.groupSessionId).length,0);
+  await deliver({...urgent,status:'resolved'});
+  await waitForDuty(()=>notices(first.groupSessionId).length===2);
+  assert.ok(notices(first.groupSessionId).every(m=>m.taskReference.taskId===item.taskId));
+  assert.deepEqual(notices(first.groupSessionId).map(m=>m.dutyNotice),['triggered','recovered']);
+  await enable({...second,expectedRevision:duty.revision});
+  await deliver(alert({fingerprint:'second',labels:urgent.labels}));
+  await waitForDuty(()=>notices(second.groupSessionId).length);
+  const {cases}=(await list())[0];
+  assert.equal(cases.find(row=>row.id===item.id).groupSessionId,first.groupSessionId);
+  assert.equal(cases.find(row=>row.id!==item.id).groupSessionId,second.groupSessionId);
+  assert.equal(notices(first.groupSessionId).length,2);
+  assert.equal(notices(second.groupSessionId).length,1);
+  assert.equal(notices(role.sessionId).length,0);
+  assert.equal(notices(routerSessionId).length,0);
+});
+
+test('a normal Grafana alert sends an early report to the group only once the alert is confirmed due',async t=>{
+  const {f,role,enable,alert,deliver,list}=await dutyFixture(t,{model:true});
+  const group=await dutyGroup(f,'告警确认群',[role.roleId]);
+  await enable(group);
+  const original=alert();
+  await deliver(original);
+  const report=await waitForDuty(()=>f.app.store.messages(role.sessionId).find(m=>m.author?.kind==='specialist'));
+  const [item]=(await list())[0].cases;
+  assert.equal(report.author.taskId,item.taskId);
+  const messages=()=>f.app.store.messages(group.groupSessionId);
+  assert.deepEqual(messages(),[]);
+  const due=Date.parse(item.dueAt);
+  f.transport.alerts=[{...original,status:{state:'active',silencedBy:[],inhibitedBy:[]}}];
+  await f.app.superagent.duties.reconcile(due);
+  await waitForDuty(()=>messages().some(m=>m.id.startsWith('duty_notice_')));
+  const [notice,forwarded]=messages();
+  assert.equal(notice.taskReference.taskId,item.taskId);
+  assert.equal(forwarded.replyToMessageId,notice.id);
+  assert.equal(forwarded.author.taskId,item.taskId);
+  assert.equal(forwarded.text,report.text);
+  await f.app.superagent.duties.reconcile(due+6*60000);
+  await deliver({...original,status:'resolved'});
+  await waitForDuty(()=>messages().some(m=>m.text.includes('告警已恢复')));
+  assert.equal(messages().filter(m=>m.author?.kind==='specialist').length,1);
+  assert.equal(messages().filter(m=>m.id.startsWith('duty_notice_')).length,2);
+});
+
+test('membership changes block queued duty work without falling back to any other conversation',async t=>{
+  const {f,role,specialist,enable,deliver,alert,list,calls}=await dutyFixture(t);
+  const peer=specialist('second');
+  const group=await dutyGroup(f,'值班群',[role.roleId,peer.roleId]);
+  await enable(group);
+  const scheduler=t.mock.method(f.app.superagent,'schedule',()=>{});
+  await deliver(alert({labels:{severity:'critical'}}));
+  assert.equal(f.app.superagent.duties.hasPending(),true);
+  await f.api('/api/projects/'+f.project.id+'/superagent/groups/'+group.groupSessionId,{
+    method:'PATCH',data:{expectedRevision:group.groupRevision,roleIds:[peer.roleId]},
+  });
+  scheduler.mock.restore();
+  f.app.superagent.wakeDuties();
+  await waitForDuty(()=>!f.app.superagent.duties.hasPending());
+  const [duty]=await list();
+  assert.ok(duty.blocker);
+  assert.equal(duty.cases[0].notifiedAt,undefined);
+  assert.equal(f.app.store.list('messages').filter(m=>m.id.startsWith('duty_notice_')).length,0);
+  assert.equal(f.app.store.list('superWorkers').length,0);
+  assert.equal(calls.length,0);
+});
+
+test('an SSH duty reports to its group and only that group can reference the task for follow-up',async t=>{
+  const {f,role,probe,grant,poll,list,calls}=await sshDutyFixture(t,{model:true});
+  const group=await dutyGroup(f,'服务器值守群',[role.roleId]);
+  const other=await dutyGroup(f,'其他群',[role.roleId]);
+  await grant((await probe()).probeId,{...group,minutes:0});
+  await poll(0);
+  const {routerSessionId}=f.app.store.require('superProjects',f.project.id);
+  const reports=id=>f.app.store.messages(id).filter(m=>m.author?.kind==='specialist');
+  const report=await waitForDuty(()=>reports(group.groupSessionId)[0]);
+  const [item]=(await list())[0].cases;
+  const {workers}=await f.api('/api/projects/'+f.project.id+'/superagent');
+  assert.equal(workers.length,1);
+  assert.equal(workers[0].pilotSessionId,group.groupSessionId);
+  assert.equal(item.groupSessionId,group.groupSessionId);
+  assert.equal(item.groupRevision,group.groupRevision);
+  assert.equal(item.taskId,workers[0].task.taskId);
+  assert.equal(report.author.taskId,item.taskId);
+  assert.equal(reports(role.sessionId)[0].author.taskId,item.taskId);
+  assert.equal(reports(group.groupSessionId).length,1);
+  const follow=(id,status)=>f.api('/api/sessions/'+id+'/messages',{
+    method:'POST',data:{text:'说明本次排查的结论',taskId:item.taskId},status,
+  });
+  for (const id of [routerSessionId,other.groupSessionId]) {
+    assert.equal(reports(id).length,0);
+    await follow(id,404);
+  }
+  const question='刚才的调查发现了什么？';
+  await f.api('/api/sessions/'+group.groupSessionId+'/messages',{method:'POST',data:{text:question},status:202});
+  const chat=await waitForDuty(()=>calls.find(call=>JSON.stringify(call.messages).includes(question)));
+  assert.match(JSON.stringify(chat.messages),/需人工核对/);
+  await waitForDuty(()=>f.app.store.messages(group.groupSessionId).find(m=>m.text.includes('根据原值守报告')));
+  const message=await follow(group.groupSessionId,202);
+  assert.equal(message.taskReference.taskId,item.taskId);
+  const event=f.app.store.list('superInputs').find(row=>row.messageId===message.id);
+  assert.equal(event.explicitTaskId,item.taskId);
+  assert.equal(event.sessionId,group.groupSessionId);
+  const turn=await waitForDuty(()=>calls.find(call=>JSON.stringify(call.messages).includes(message.text)));
+  const prompt=JSON.stringify(turn.messages);
+  assert.ok(prompt.includes(item.taskId));
+  assert.match(prompt,/需人工核对/);
+  await waitForDuty(()=>f.app.store.messages(group.groupSessionId).filter(m=>m.text.includes('根据原值守报告')).length===2);
+  assert.equal(f.app.store.list('superWorkers').length,1);
+});
+
+test('a pending report cannot reach a group whose reviewed revision changed during execution',async t=>{
+  const {f,role,enable,alert,deliver,list}=await dutyFixture(t,{model:true});
+  const group=await dutyGroup(f,'延后送达群',[role.roleId]);
+  await enable(group);
+  const hold=t.mock.method(f.app.superagent,'deliverReports',()=>{});
+  await deliver(alert({labels:{severity:'critical'}}));
+  await waitForDuty(()=>f.app.store.list('superPendingReports').length);
+  await f.api('/api/projects/'+f.project.id+'/superagent/groups/'+group.groupSessionId,{
+    method:'PATCH',data:{expectedRevision:group.groupRevision,title:'职责变更后的群'},
+  });
+  hold.mock.restore();
+  f.app.superagent.deliverReports();
+  assert.equal(f.app.store.list('superPendingReports').length,0);
+  assert.ok((await list())[0].blocker);
+  const {routerSessionId}=f.app.store.require('superProjects',f.project.id);
+  for (const id of [group.groupSessionId,routerSessionId])
+    assert.equal(f.app.store.messages(id).filter(m=>m.author?.kind==='specialist').length,0);
 });

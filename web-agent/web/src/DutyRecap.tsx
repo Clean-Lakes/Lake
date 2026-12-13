@@ -5,7 +5,8 @@ import {AgentRecap, type RecapEvent, type RecapKind} from './components/ui/agent
 import {AppSelect} from './AppSelect';
 import {Glyph, ResourceIcon} from './Icons';
 import {DutyInvestigation} from './DutyInvestigation';
-import {dutyCaseStatus, dutyPending} from './localDutyModel';
+import type {DutyWorkspace} from './useLocalDuties';
+import {boundDutyGroup, dutyCaseStatus, dutyPending} from './localDutyModel';
 
 export type CaseAction = 'takeover' | 'observe';
 
@@ -28,7 +29,8 @@ function name(item: LocalDutyCase) {
   return item.instance ? item.title + ' · ' + item.instance : item.title;
 }
 
-export function DutyRecap({duty, workers, roleName, busy, onTask, onAction}:{
+export function DutyRecap({duty, workspace, workers, roleName, busy, onTask, onAction}:{
+  workspace: Pick<DutyWorkspace,'groups'|'openGroup'>;
   duty: LocalDuty;
   workers: SuperWorker[];
   roleName: string;
@@ -59,6 +61,8 @@ export function DutyRecap({duty, workers, roleName, busy, onTask, onAction}:{
       ?'暂无调查。满足触发条件后，这里会显示专员的排查记录。':'暂无调查。请确认 Grafana 通知策略覆盖值守范围。'}
   </p>;
 
+  const group = boundDutyGroup(workspace.groups,duty.roleId,item);
+  const taskId = item.taskId;
   const decide = (action: CaseAction) => {
     // A refresh may move an acknowledged alert to another lane. Keep its detail open.
     setSelected(item.id);
@@ -101,6 +105,11 @@ export function DutyRecap({duty, workers, roleName, busy, onTask, onAction}:{
           </span>
           {active&&item.dueAt&&!item.notifiedAt&&<span>复查时间 {timestamp(item.dueAt)}</span>}
           {worker&&<button className="duty-link" type="button" onClick={()=>onTask(worker)}>查看任务与证据<Glyph name="next" size={12}/></button>}
+          {taskId&&group&&(!worker?.pilotSessionId||worker.pilotSessionId===group.sessionId)&&
+            <button type="button" className="duty-link" disabled={busy} title={group.title}
+              onClick={()=>workspace.openGroup(group.sessionId,{taskId,title:worker?.task.title??name(item)})}>
+              <Glyph name="chat" size={13}/>去群聊跟进
+            </button>}
         </div>
         {active&&<div className="duty-inline">
           {dutyPending(item)&&<button className="button primary" type="button" disabled={busy}
