@@ -62,7 +62,8 @@ private final class LocalNotificationTransport: NSObject, URLSessionTaskDelegate
 
     func connect(_ runtime: RuntimeInfo) {
         self.runtime = runtime
-        update()
+        // The backend can become ready before the initial settings lookup.
+        if receiving { update() }
     }
 
     func refreshPermission() {
@@ -94,16 +95,21 @@ private final class LocalNotificationTransport: NSObject, URLSessionTaskDelegate
         requesting = true
         toggle.isEnabled = false
         Task {
-            defer { requesting = false; toggle.isEnabled = true; update() }
-            do {
-                authorized = try await center.requestAuthorization(options: [.alert])
-                UserDefaults.standard.set(true, forKey: preference)
-                if authorized { return }
-            } catch {
-                authorized = false
+            // macOS may return an error when the consent banner closes, even
+            // though the user has allowed alerts. Check the actual setting.
+            var status = await center.notificationSettings().authorizationStatus
+            if status == .notDetermined {
+                _ = try? await center.requestAuthorization(options: [.alert])
+                status = await center.notificationSettings().authorizationStatus
             }
+            authorized = status == .authorized || status == .provisional
+            UserDefaults.standard.set(true, forKey: preference)
+            requesting = false
+            toggle.isEnabled = true
+            update()
+            guard status == .denied else { return }
             let alert = NSAlert()
-            alert.messageText = "无法开启群聊通知"
+            alert.messageText = "群聊通知未获授权"
             let name = Bundle.main.object(forInfoDictionaryKey: "CFBundleName") as? String ?? "Lake"
             alert.informativeText = "请在「系统设置 → 通知」中允许 \(name) 发送通知，然后返回工作台。"
             alert.runModal()
@@ -141,9 +147,14 @@ private final class LocalNotificationTransport: NSObject, URLSessionTaskDelegate
     }
 
     func focusChanged() {
-        guard let viewed, isVisible() else { return }
+        guard receiving, let viewed, isVisible() else { return }
         pending.removeAll { $0.sessionId == viewed.sessionId }
-        center.removeDeliveredNotifications(withIdentifiers: [viewed.id])
+        Task {
+            let delivered = await center.deliveredNotifications()
+            guard self.viewed?.id == viewed.id, isVisible(),
+                  delivered.contains(where: { $0.request.identifier == viewed.id }) else { return }
+            center.removeDeliveredNotifications(withIdentifiers: [viewed.id])
+        }
     }
 
     private var visibleSessionID: String? { isVisible() ? viewed?.sessionId : nil }
