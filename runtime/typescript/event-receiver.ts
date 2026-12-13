@@ -7,7 +7,7 @@ import type { GrafanaDelivery, GrafanaDeliveryDetail, GrafanaDeliveryPage, Grafa
 import { HttpError, id, LakeStore, now, privateDirectory } from './store';
 import { GrafanaLocalIngress, grafanaIngressPath } from './grafana-ingress';
 
-type Source = Omit<LakeEventSource, 'webhookUrl' | 'lastReceivedAt' | 'localReceiverReady'> & {
+type Source = Omit<LakeEventSource, 'webhookUrl' | 'lastReceivedAt' | 'localReceiverReady' | 'injectionPending'> & {
   credentialHash?: string; injectedCredentialHash?: string; resourceId?: string; pendingLocalBase?: string;
 };
 const sourceKind = 'eventSources';
@@ -126,6 +126,9 @@ export class LakeEventReceiver {
       enabled: source.enabled, revision: source.revision,
       webhookUrl: origin + grafanaIngressPath(source.id),
       ...(source.contactPoint ? {contactPoint: source.contactPoint} : {}),
+      // A lost provisioning reply leaves a stable credential for retries. An
+      // existing manual credential still provides an independent ingress.
+      ...(!source.contactPoint && source.injectedCredentialHash && !source.credentialHash ? {injectionPending: true} : {}),
       ...(source.contactPoint?.localReceiver ? {localReceiverReady: this.local.ready(source.contactPoint.receiverBase)} : {}),
       ...(latest ? {lastReceivedAt: String(latest.received_at)} : {}),
     };

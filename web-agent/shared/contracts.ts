@@ -543,6 +543,7 @@ export type LakeEventSource = {
   webhookUrl: string;
   lastReceivedAt?: string;
   contactPoint?: GrafanaWebhookContactPoint;
+  injectionPending?: boolean;
   localReceiverReady?: boolean;
 };
 export type GrafanaWebhookContactPoint = {uid: string; name: string; receiverBase: string; localReceiver?: true; updatedAt: string};

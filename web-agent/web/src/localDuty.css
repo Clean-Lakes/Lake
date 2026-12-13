@@ -76,7 +76,11 @@
 .duty-pair { display:grid; grid-template-columns:1fr 1fr; gap:10px; }
 .duty-time { display:flex; flex-direction:column; gap:6px; }
 .duty-editor .duty-time input[type=number] { width:78px; padding:6px 8px; }
-.duty-receiver { gap:4px; }
+.duty-receiver { gap:6px 12px; }
+.duty-receiver-status { display:grid; gap:2px; flex:1 1 210px; min-width:0; }
+.duty-receiver-note { flex-basis:100%; }
+.duty-receiver>.duty-inline { margin-inline-start:auto; }
+.duty-receiver .button { white-space:nowrap; }
 .duty-receiver .duty-inline { gap:6px; }
 .duty-rules, .duty-matches ul {
   max-height:180px; overflow:auto; scrollbar-width:thin; padding:0; margin:0;

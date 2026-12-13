@@ -31,10 +31,20 @@ export function dutyStatus(duty: LocalDuty) {
 }
 
 export function receiverWarning(source: LakeEventSource | null) {
-  if (!source) return '尚未配置 Webhook，请先到资源详情接入。';
-  if (!source.enabled) return 'Webhook 已停用，请先到资源详情开启接收。';
-  if (source.localReceiverReady === false) return '接收端口未就绪。请检查网络，必要时重新注入。';
+  if (!source) return '尚未配置 Webhook';
+  if (!source.enabled) return 'Webhook 接收已停用';
+  if (source.injectionPending) return 'Webhook 接入尚未确认';
+  if (source.localReceiverReady === false) return '本机接收端未就绪';
   return '';
+}
+
+// A failed status read (undefined) is different from an unconfigured resource (null).
+export function receiverAction(source: LakeEventSource | null | undefined) {
+  if (source === undefined) return;
+  if (source === null) return {kind:'inject', label:'接入 Webhook', hint:'将在 Grafana 创建 Lake 接入点'} as const;
+  if (!source.enabled) return {kind:'enable', id:source.id, revision:source.revision, label:'开启接收', hint:'恢复本机接收，不修改 Grafana'} as const;
+  if (source.injectionPending || source.localReceiverReady === false)
+    return {kind:'inject', label:'重新接入', hint:'将验证回调并更新 Grafana 接入点'} as const;
 }
 
 export function dutyPending(item: LocalDutyCase) {

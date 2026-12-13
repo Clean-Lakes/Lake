@@ -312,8 +312,11 @@ export class LocalDuties {
       rules: rules.map((r) => ({ ...r, labels: {} })),
     };
     this.check(duty);
-    if (this.source?.(resourceId)?.localReceiverReady === false)
-      throw new HttpError(409, 'Webhook 接收端未就绪，请先在资源接入详情重新注入');
+    const receiver = this.source?.(resourceId);
+    if (receiver?.injectionPending)
+      throw new HttpError(409, 'Grafana 尚未确认 Webhook 接入，请在值守委托弹窗中点击「重新接入」');
+    if (receiver?.localReceiverReady === false)
+      throw new HttpError(409, 'Webhook 接收端未就绪，请在值守委托弹窗中点击「重新接入」');
     if (
       this.store
         .list<Duty>(duties)

@@ -274,6 +274,7 @@ test('automatic Grafana injection verifies a dedicated receiver and restores its
   assert.notEqual(published.port,new URL(f.app.origin).port);
   assert.equal(published.pathname,'/api/ingress/v1/grafana/'+resource.id);
   assert.equal((await f.api(route)).source.contactPoint,undefined);
+  assert.equal((await f.api(route)).source.injectionPending,true);
   const deliver = async token => fetch(published, {method:'POST',headers:{
     Authorization:'Bearer '+token,'Content-Type':'application/json',
   },body:JSON.stringify({version:'1',status:'resolved',alerts:[{status:'resolved'}]})});
@@ -288,8 +289,10 @@ test('automatic Grafana injection verifies a dedicated receiver and restores its
   const afterLostResponse = await deliver(point.settings.authorization_credentials);
   assert.equal(afterLostResponse.status,200);
   assert.ok((await afterLostResponse.json()).id);
+  assert.equal((await f.api(route)).source.injectionPending,true);
 
   const result = (await inject()).source;
+  assert.equal(result.injectionPending,undefined);
   assert.equal(result.contactPoint.uid,point.uid);
   assert.equal(result.contactPoint.receiverBase,published.origin);
   assert.equal(result.contactPoint.localReceiver,true);
@@ -332,6 +335,7 @@ test('one-click Grafana injection uses the saved connection, survives a lost rep
   await inject(config,502);
   assert.equal(f.points.size,1);
   assert.equal((await f.api(route)).source.contactPoint,undefined);
+  assert.equal((await f.api(route)).source.injectionPending,undefined);
   const first = [...f.points.values()][0];
   assert.match(first.name,/^Lake · Grafana · [a-f0-9]{8}$/);
   await delivery(first.settings.authorization_credentials);
@@ -434,6 +438,40 @@ async function dutyFixture(t, {model = false} = {}) {
   });
   return {f,route,resource,specialist,role,calls,input,enable,act,list,alert,deliver,connection};
 }
+
+test('an interrupted first injection blocks new duties until a confirmed retry with the latest revision',async t=>{
+  const {f,enable,list} = await dutyFixture(t);
+  const resource = await f.create({...f.settings,token:writeCredential});
+  const route = '/api/resources/'+resource.id+'/grafana-webhook';
+  const revision = resource.configurationRevision;
+  const inject = status=>f.api(route+'/inject',{method:'POST',status,data:{revision}});
+  f.transport.loseWriteResponse = true;
+  await inject(502);
+  const pending = (await f.api(route)).source;
+  assert.equal(pending.injectionPending,true);
+  const grant = {resourceId:resource.id,resourceRevision:revision,sourceRevision:pending.revision};
+  assert.match((await enable(grant,409)).error,/重新接入/);
+  assert.deepEqual(await list(),[]);
+  const {source} = await inject(200);
+  assert.equal(source.injectionPending,undefined);
+  assert.ok(source.revision>pending.revision);
+  assert.equal(f.points.size,1);
+  await enable(grant,409);
+  assert.equal((await enable({...grant,sourceRevision:source.revision})).enabled,true);
+});
+
+test('an interrupted injection leaves the original manual webhook eligible for duty',async t=>{
+  const {f,resource,enable} = await dutyFixture(t);
+  const route = '/api/resources/'+resource.id;
+  const updated = await f.api(route,{method:'PATCH',data:{settings:{token:writeCredential}}});
+  const revision = updated.configurationRevision;
+  f.transport.loseWriteResponse = true;
+  await f.api(route+'/grafana-webhook/inject',{method:'POST',status:502,data:{revision}});
+  const {source} = await f.api(route+'/grafana-webhook');
+  assert.equal(source.injectionPending,undefined);
+  assert.equal(source.contactPoint,undefined);
+  assert.equal((await enable({resourceRevision:revision,sourceRevision:source.revision})).enabled,true);
+});
 
 test('local duty requires a confirmed, current, non-overlapping Grafana scope in the project',async t=>{
   const {f,route,resource,specialist,input,enable,list,deliver,alert} = await dutyFixture(t);

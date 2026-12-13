@@ -2,15 +2,15 @@ import {useEffect, useId, useLayoutEffect, useRef, useState, type RefObject} fro
 import type {LakeEventSource} from '../../shared/contracts';
 import type {DutyChange, DutyRule, DutyScope, LocalDuty} from '../../shared/local-duty';
 import type {DutyWorkspace} from './useLocalDuties';
-import {dutyMatches, dutyMinutes, dutyScopeName, receiverWarning} from './localDutyModel';
-import {api, readableError} from './api';
+import {dutyMatches, dutyMinutes, dutyScopeName, receiverAction, receiverWarning} from './localDutyModel';
+import {api, ApiRequestError, readableError} from './api';
 import {ApprovalCard} from './components/ui/approval-card-clean';
 import {AppSelect} from './AppSelect';
 import {Glyph, ResourceIcon} from './Icons';
 import {DisclosureSummary} from './DisclosureSummary';
 import {WorkbenchModalDialog} from './WorkbenchModalDialog';
 
-type Preview = {resourceId:string; revision:number; source?:LakeEventSource|null; rules?:DutyRule[]; error?:string};
+type Preview = {resourceId:string; revision:number; source?:LakeEventSource|null; rules?:DutyRule[]; error?:string; receiverError?:string};
 type Grant = Extract<DutyChange,{action:'enable'}>;
 type EditorProps = {
   workspace:DutyWorkspace; existing?:LocalDuty; owner?:string; initialResource?:string; initialInstruction?:string;
@@ -104,7 +104,10 @@ export function DutyEditor({workspace,existing,owner,initialResource,initialInst
   const [epoch,reload]=useState(0);
   const [confirmation,setConfirmation]=useState<Grant>();
   const [error,setError]=useState('');
-  const [busy,setBusy]=useState(false);
+  const [saving,setSaving]=useState(false);
+  const [connecting,setConnecting]=useState(false);
+  const busy=saving||connecting;
+  const refreshButton=useRef<HTMLButtonElement>(null);
   const channel=channels.find(c=>c.roleId===roleId);
   const resource=resources.find(r=>r.id===resourceId&&r.kind==='grafana');
   const selected=resource?.id, revision=resource?.configurationRevision??1;
@@ -128,6 +131,33 @@ export function DutyEditor({workspace,existing,owner,initialResource,initialInst
   },[selected,revision,projectId,epoch,connected]);
 
   const warning=source===undefined?'':receiverWarning(source);
+  const action=receiverAction(source);
+  const needsConnection=action?.kind==='inject'&&(!resource?.settings?.endpoint||!resource.settings.credentialRef);
+  const affected=duties.filter(d=>d.resourceId===resourceId&&d.enabled).length;
+  const canConnect=connected&&!workspace.loading&&!workspace.error&&!busy&&!needsConnection;
+  const connectReceiver=async()=>{
+    if(!result||!action||!resource||!canConnect||submitting.current)return;
+    submitting.current=true;
+    setConnecting(true);setError('');
+    try{
+      // Only this explicit click may change the receiver. Keep the draft and the
+      // existing rules, and use the server's new source revision for approval.
+      const response=action.kind==='enable'
+        ? await api.updateEventSource(action.id,{expectedRevision:action.revision,enabled:true})
+        : await api.injectGrafanaResourceWebhook(resource.id,{revision});
+      setPreview(previous=>previous===result?{...result,source:response.source,receiverError:undefined}:previous);
+      requestAnimationFrame(()=>refreshButton.current?.focus({preventScroll:true}));
+    }catch(reason){
+      // A lost response can leave a new source revision. Read it back without retrying the write.
+      const latest=await api.grafanaResourceWebhook(resource.id).catch(()=>undefined);
+      setPreview(previous=>previous===result?{...result,source:latest?.source,
+        receiverError:readableError(reason)}:previous);
+    }finally{
+      workspace.refresh();
+      submitting.current=false;
+      setConnecting(false);
+    }
+  };
   const scopeValid=scope&&rules&&(scope.kind==='all'||
     scope.kind==='label'&&/^[a-zA-Z_][a-zA-Z_0-9]{0,127}$/.test(scope.key)&&!!scope.value.trim()||
     scope.kind==='group'&&rules.some(rule=>rule.group===scope.group)||
@@ -136,7 +166,7 @@ export function DutyEditor({workspace,existing,owner,initialResource,initialInst
     confirmation.roleRevision!==channel?.roleRevision||confirmation.resourceRevision!==revision||confirmation.sourceRevision!==source?.revision);
   const ready=connected&&!busy&&!workspace.loading&&!workspace.error&&!changed&&!warning&&!!source&&!!scopeValid&&
     !!channel?.roleRevision&&!!instruction.trim()&&instruction.trim().length<=2000&&Number.isInteger(+minutes)&&+minutes>=1&&+minutes<=1440;
-  const review=confirmation&&(ready||busy)?confirmation:undefined;
+  const review=confirmation&&(ready||saving)?confirmation:undefined;
   useEffect(()=>{
     // A dropped connection or a changed revision invalidates the human review.
     if(confirmation&&!review){
@@ -158,13 +188,17 @@ export function DutyEditor({workspace,existing,owner,initialResource,initialInst
   const submit=async(grant:Grant,close:()=>void)=>{
     if(!ready||submitting.current)return;
     submitting.current=true;
-    setBusy(true);setError('');
+    setSaving(true);setError('');
     let saved:LocalDuty;
     try{
       saved=await api.changeDuty(projectId,grant);
     }catch(reason){
       submitting.current=false;
-      setBusy(false);setError(readableError(reason));workspace.refresh();
+      setSaving(false);setError(readableError(reason));workspace.refresh();
+      if(reason instanceof ApiRequestError&&reason.status===409){
+        setConfirmation(undefined);
+        reload(n=>n+1);
+      }
       throw reason;
     }
     workspace.refresh();close();onSaved?.(saved);
@@ -195,7 +229,7 @@ export function DutyEditor({workspace,existing,owner,initialResource,initialInst
               onChange={event=>setInstruction(event.target.value)}/>
           </label>
           <label className="duty-field">关注资源
-            <AppSelect label="关注资源" value={resourceId} disabled={!!existing}
+            <AppSelect label="关注资源" value={resourceId} disabled={busy||!!existing}
               icon={resource&&<ResourceIcon kind={resource.kind} size={16}/>}
               onChange={event=>{setResourceId(event.target.value);setScope(undefined);setError('');}}>
               <option value="" disabled>选择资源</option>
@@ -203,15 +237,24 @@ export function DutyEditor({workspace,existing,owner,initialResource,initialInst
             </AppSelect>
           </label>
           {!resources.some(r=>r.kind==='grafana')&&<p className="duty-meta">当前项目暂无 Grafana，请先添加资源。</p>}
-          {resource&&<div className="duty-receiver">
-            <span className="duty-inline" data-tone={warning||result?.error?'warning':''}>
-              <Glyph name="plug" size={14}/>{!result?'正在核对接入…':warning||result.error||
-                (source?.localReceiverReady?'本机接收端已就绪':'Webhook 已启用，回调可达性待验证')}
-            </span>
-            <div className="duty-inline">
-              <button type="button" className="duty-link" onClick={()=>{close();workspace.openResource(resource.id);}}>查看接入配置<Glyph name="outbound" size={12}/></button>
-              <button type="button" className="icon-button" aria-label="刷新接入状态和告警规则" disabled={!connected||!result} onClick={()=>reload(n=>n+1)}><Glyph name="refresh" size={14}/></button>
+          {resource&&<div className="duty-receiver" aria-busy={connecting}>
+            <div className="duty-receiver-status" role="status">
+              <span className="duty-inline" data-tone={warning||result?.error?'warning':source?.localReceiverReady?'success':''}>
+                <Glyph name={source?.localReceiverReady&&!warning?'check':'plug'} size={14}/>
+                {!connected?'等待恢复连接':!result?'正在核对接入…':warning||result.error||
+                  (source===undefined?'无法核对接入状态，请刷新重试':'')||
+                  (source?.localReceiverReady?'本机接收端已就绪':'Webhook 已启用，回调可达性待验证')}
+              </span>
+              {action&&<span>{needsConnection?'请先补全 Grafana 地址和访问凭据':action.hint}</span>}
             </div>
+            <div className="duty-inline">
+              {needsConnection?<button type="button" className="duty-link" onClick={()=>{close();workspace.openResource(resource.id);}}>配置连接<Glyph name="outbound" size={12}/></button>
+                :action&&<button type="button" className="button primary" disabled={!canConnect}
+                  onClick={()=>void connectReceiver()}>{connecting?(action.kind==='enable'?'正在开启…':'正在接入…'):action.label}</button>}
+              <button ref={refreshButton} type="button" className="icon-button" aria-label="刷新接入状态和告警规则" disabled={!connected||!result||busy} onClick={()=>{reload(n=>n+1);workspace.refresh();}}><Glyph name="refresh" size={14}/></button>
+            </div>
+            {action&&affected>0&&!needsConnection&&<span className="duty-receiver-note">接入变更后，使用此资源的 {affected} 份值守需要重新确认。</span>}
+            {result?.receiverError&&!connecting&&<span className="duty-receiver-note form-error" role="alert">{result.receiverError}</span>}
           </div>}
           {rules&&<ScopeEditor scope={scope} rules={rules} onChange={setScope}/>}
           <div className="duty-time"><label>普通告警持续 <input type="number" min="1" max="1440" step="1" required aria-label="普通告警持续分钟数"
@@ -223,7 +266,7 @@ export function DutyEditor({workspace,existing,owner,initialResource,initialInst
         </p>}
       </div>
       <div className="workbench-dialog-footer">
-        <button className="button secondary" type="button" onClick={()=>close()}>取消</button>
+        <button className="button secondary" type="button" disabled={busy} onClick={()=>close()}>取消</button>
         <button className="button primary" type="button" disabled={!ready} onClick={requestApproval}>核对值守职责</button>
       </div>
     </>}

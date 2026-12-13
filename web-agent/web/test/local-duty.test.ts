@@ -5,7 +5,7 @@ import {renderToStaticMarkup} from 'react-dom/server';
 import type {LocalDuty, LocalDutyCase} from '../../shared/local-duty';
 import type {LakeEventSource, SpecialistChannelInfo, SuperWorker, SuperWorkspace} from '../../shared/contracts';
 import type {DutyWorkspace} from '../src/useLocalDuties';
-import {dutyMatches,dutyMinutes,dutyPending,dutyStatus,dutySuggestion,receiverWarning} from '../src/localDutyModel';
+import {dutyMatches,dutyMinutes,dutyPending,dutyStatus,dutySuggestion,receiverAction,receiverWarning} from '../src/localDutyModel';
 import {SpecialistDuty,DutyDraftAction,ResourceDuties} from '../src/LocalDuty';
 import {specialistTaskSource} from '../src/specialistTaskListModel';
 import {superPilotActivity} from '../src/superPilotActivity';
@@ -40,6 +40,20 @@ test('scope preview respects rule identity, group and concrete labels',()=>{
   assert.equal(dutyMatches(rule,{kind:'label',key:'team',value:'sre'}),false);
   assert.equal(dutyMatches(rule,{kind:'label',key:'team',value:'SRE'}),true);
   assert.equal(dutyMatches(rule,{kind:'all'}),true);
+});
+
+test('receiver actions separate failed status reads, explicit enablement and Webhook updates',()=>{
+  const manual:LakeEventSource={id:'r',kind:'grafana',projectId:'p',name:'南京',enabled:true,webhookUrl:'',revision:3};
+  assert.equal(receiverAction(undefined),undefined);
+  assert.equal(receiverAction(null)?.label,'接入 Webhook');
+  assert.equal(receiverAction(manual),undefined);
+  const pending={...manual,injectionPending:true};
+  assert.match(receiverWarning(pending),/尚未确认/);
+  assert.equal(receiverAction(pending)?.label,'重新接入');
+  assert.equal(receiverAction({...manual,localReceiverReady:true}),undefined);
+  assert.equal(receiverAction({...manual,localReceiverReady:false})?.label,'重新接入');
+  assert.equal(receiverAction({...manual,localReceiverReady:false,enabled:false})?.kind,'enable');
+  assert.equal(receiverAction({...manual,enabled:false})?.kind,'enable');
 });
 
 test('receiver availability, disabled duties and review blockers take precedence over configured status',()=>{
