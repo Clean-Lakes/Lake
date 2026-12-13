@@ -45,7 +45,7 @@ export function DutyNotice({card,createdAt,onAsk,onSpecialist,children}:{
   const duration=elapsed(n.startsAt,updatedAt);
   const tone=recovered?'good':status==='严重告警'?'critical':
     ['已超限','仍超限','告警中'].includes(status)?'warning':'neutral';
-  const summary=report&&recovered?'本次告警已恢复，原排查结论见报告。':report&&excerpt(report.text);
+  const summary=report&&!recovered?excerpt(report.text):undefined;
   const ask=onAsk&&<button type="button" className="duty-ask" onClick={onAsk} title={'追问'+author.name}>
     <Glyph name="return" size={15}/>追问专员
   </button>;
@@ -77,14 +77,17 @@ export function DutyNotice({card,createdAt,onAsk,onSpecialist,children}:{
           <span>{recovered?'共持续':'持续'}{duration.startsWith('不足')?'':' '}{duration}</span>}
       </div>
       {unknown&&<p>{metric&&reading?'最后一次采样为 '+stamp(updatedAt)+'，'+subject+' '+reading+'。':'暂时无法确认当前告警状态。'}</p>}
-      {(progress||summary)&&<p>{[progress,summary].filter(Boolean).join(' · ')}</p>}
+      {(progress||summary)&&<p>
+        {progress}
+        {report&&summary&&<>{progress?' · ':''}<time dateTime={report.createdAt}>{stamp(report.createdAt)} 报告</time>　{summary}</>}
+      </p>}
       <div className="duty-notice-actions">
         {ask}
         <button type="button" aria-expanded={expanded} aria-controls={panelId} onClick={()=>setExpanded(!expanded)}>
           <Glyph name="document" size={15}/>{expanded?'收起详情':report?'查看报告':progress==='排查中'?'查看进度':'查看记录'}
           <Glyph name="chevron" size={13}/>
         </button>
-        <time dateTime={updatedAt}>{stamp(updatedAt)} {metric?'采样':'更新'}</time>
+        <time dateTime={updatedAt}>{metric?(recovered?'恢复采样':unknown?'上次采样':'最近采样'):'更新于'} {stamp(updatedAt)}</time>
       </div>
       <div id={panelId} className="duty-notice-details" hidden={!expanded}>
         {expanded&&<>

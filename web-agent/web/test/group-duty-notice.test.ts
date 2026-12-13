@@ -71,6 +71,8 @@ test('the group card keeps the specialist title and latest case reading, folds t
  assert.equal(model().cards.get(notice.id)?.report,report);
  assert.equal(model().folded.has(report.id),true);
  assert.match(html(),/运维专员.*自动值守.*京东云服务器.*仍超限.*72\.8%.*阈值.*20%.*排查已完成.*追问专员.*查看报告/s);
+ assert.ok(html().includes('<time dateTime="'+report.createdAt+'">')||html().includes('<time datetime="'+report.createdAt+'">'));
+ assert.match(html(),/排查已完成.*报告<\/time>.*最近采样/s);
  assert.equal(html().split(report.text).length,2);
  item.sshSample!.memory=75;
  assert.match(html(),/75%/);
