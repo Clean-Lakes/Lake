@@ -9,6 +9,10 @@ import {SpecialistTaskControls} from './SpecialistTaskControls';
 import {PilotSpecialistQuestions} from './PilotSpecialistQuestions';
 import './specialistChannel.css';
 import './specialistTaskList.css';
+import {DutyDraftAction,ResourceDuties,SpecialistDuty} from './LocalDuty';
+import {useLocalDuties,type DutyWorkspace} from './useLocalDuties';
+import {dutyPending} from './localDutyModel';
+import './localDuty.css';
 import {pilotConversationView,PilotWorkspace,usePilotWorkspace} from './PilotWorkspace';
 import {ChatGroupNavigation} from './ChatGroup';
 import {ChatGroupStart} from './ChatGroupStart';
@@ -1305,6 +1309,18 @@ function AppContent() {
     void pilotWorkspace.readChannel(channel);
   };
   const selectedSuperChannel=bootstrap?.backendRuntime==='typescript'?pilotWorkspace.workspace?.channels?.find(channel=>channel.sessionId===selectedSession?.id):undefined;
+  const dutyProject=bootstrap?.authenticated&&bootstrap.backendRuntime==='typescript'?selectedProjectId??pilotProjectId:undefined;
+  const dutyList=useLocalDuties(dutyProject,connected,notify);
+  const dutyWorkspace:DutyWorkspace|undefined=dutyProject?{...dutyList,projectId:dutyProject,connected,
+    resources:(catalog?.resources??[]).filter(resource=>resource.projectId===dutyProject),
+    channels:(pilotWorkspace.workspace?.channels??[]).filter(channel=>channel.projectId===dutyProject),
+    openResource:resourceId=>navigate({sessionId,resourceId},dutyProject)}:undefined;
+  const dutyChannel=roleTasks?.sessionId===sessionId?roleTasks.page.channel:selectedSuperChannel;
+  const specialistDuty=dutyWorkspace&&dutyChannel&&dutyChannel.projectId===dutyProject?{
+    pending:dutyList.duties.reduce((count,d)=>count+(d.enabled&&d.roleId===dutyChannel.roleId?d.cases.filter(dutyPending).length:0),0),
+    view:<SpecialistDuty workspace={dutyWorkspace} channel={dutyChannel} workers={roleWorkers}
+      onTask={worker=>openSpecialistTask(worker,{duty:true,source:'all',query:''})}/>
+  }:undefined;
   const specialistComposer=bootstrap?.backendRuntime==='typescript'&&(!!selectedSuperChannel||selectedSession?.workspaceRole==='role');
   const codexSettingsProject=bootstrap?.backendRuntime==='typescript'&&(specialistComposer||isPilotConversation)?selectedSession?.projectId:undefined;
   const specialistModel=useSpecialistModel(selectedSuperChannel,!!codexConfiguration,modelMenuOpen,codexSettingsProject);
@@ -2591,12 +2607,15 @@ function AppContent() {
       {activeSnapshot?.ai?.memoryStatus === "capture_gap" && <div className="system-banner model-banner" role="status"><Glyph name="alert" size={18}/><span>Lake Memory 的部分来源尚未完整采集；原始会话与操作记录保留，不影响任务完成。</span></div>}
       {activeSnapshot?.ai?.memoryStatus === "backlog_full" && <div className="system-banner model-banner" role="status"><Glyph name="alert" size={18}/><span>项目记忆待处理队列已满，本轮未自动学习。请在项目记忆中查看任务状态。</span>{selectedProjectId && <button onClick={() => {const project = projectList.find(item => item.id === selectedProjectId); if (project) setMemoryProject(project);}}>查看项目记忆</button>}</div>}
 
-      {selectedResource ? <><ResourceDetail serviceEditing={bootstrap?.backendRuntime==='typescript'} resource={selectedResource} pilotSessionId={pilotWorkspace.workspace?.active&&pilotWorkspace.workspace.project.projectId===selectedResource.projectId?pilotWorkspace.workspace.project.routerSessionId:undefined} project={projectList.find(project => project.id === selectedResource.projectId)} sessions={catalog.sessions.filter(session => session.projectId === selectedResource.projectId)} selectedSession={selectedSession} terminalList={resourceTerminals} disabled={!connected || !!pendingOperation} onBack={() => navigate({ sessionId, resourceId: null })} onNewSession={() => openSessionDialog(selectedResource.projectId)} onSession={id => navigate({ sessionId: id, resourceId: null })} onEdit={() => selectedResource.jumpServer ? setJumpAccount(selectedResource) : setEditTerminalResource(selectedResource)} />
+      {selectedResource ? <><ResourceDetail serviceEditing={bootstrap?.backendRuntime==='typescript'} resource={selectedResource}
+        duties={dutyWorkspace&&selectedResource.kind==='grafana'?<ResourceDuties workspace={dutyWorkspace} resourceId={selectedResource.id}
+          onChannel={channel=>{taskListVisits.current.set(channel.sessionId,{duty:true,source:'all',query:'',scrollTop:0});openSpecialistTaskList(channel);}}/>:undefined}
+        pilotSessionId={pilotWorkspace.workspace?.active&&pilotWorkspace.workspace.project.projectId===selectedResource.projectId?pilotWorkspace.workspace.project.routerSessionId:undefined} project={projectList.find(project => project.id === selectedResource.projectId)} sessions={catalog.sessions.filter(session => session.projectId === selectedResource.projectId)} selectedSession={selectedSession} terminalList={resourceTerminals} disabled={!connected || !!pendingOperation} onBack={() => navigate({ sessionId, resourceId: null })} onNewSession={() => openSessionDialog(selectedResource.projectId)} onSession={id => navigate({ sessionId: id, resourceId: null })} onEdit={() => selectedResource.jumpServer ? setJumpAccount(selectedResource) : setEditTerminalResource(selectedResource)} />
         </> : sessionId && selectedSession ? isPlansPage ? <SessionPlansPage key={sessionId} session={selectedSession} snapshot={activeSnapshot} error={visibleSessionError} disabled={!sessionConnected||turnActive||!!pendingOperation||modeSaving.has(sessionId)} onBack={returnToConversation} onRetry={()=>setSessionReload(value=>value+1)} onRevise={()=>{returnToConversation();requestAnimationFrame(()=>messageInputRef.current?.focus());}} onExecuted={async()=>{await refreshCurrent();returnToConversation();}}/> : <ConversationPane viewRef={attachInspectorView} conversationRef={attachConversation}
         backdrop={sessionHeader} pending={historyPending} instantEntrance={isChatGroup} specialistTasks={specialistTaskPage} assistantHome={showAssistantHome} inspector={inspectorView}
         content={<>
           {groupHistoryPending ? null : !activeSnapshot ? visibleSessionError ? <div className="timeline-empty"><div className="empty-icon"><Glyph name="refresh" size={24}/></div><h2>会话未能加载</h2><p>{visibleSessionError}</p><button className="button secondary" onClick={() => setSessionReload(value => value + 1)}><Glyph name="refresh" size={16}/>重新获取</button></div> : <div className="session-loading" aria-busy="true"/> : selectedSession.workspaceRole==='role'?<div className="timeline-list"><SpecialistChannel key={sessionId} snapshot={activeSnapshot} connected={sessionConnected}
-            sources={specialistSources} initialFilters={taskListVisits.current.get(sessionId)} onTask={openSpecialistTask} onOpenSource={openSpecialistTaskSource}
+            duty={specialistDuty} sources={specialistSources} initialFilters={taskListVisits.current.get(sessionId)} onTask={openSpecialistTask} onOpenSource={openSpecialistTaskSource}
             onTasks={updateRoleTasks} onActivity={updateRoleReplyActivity} onReady={updateRoleContentReady}/></div>: isSpecialistExecution ?
             <SpecialistTaskDetail key={JSON.stringify([sessionId,activeSnapshot.superagent?.task.taskId])} snapshot={activeSnapshot} worker={selectedSuperWorker}
              connected={sessionConnected&&!modeSaving.has(sessionId)} onBack={taskOwner?()=>openSpecialistTaskList(taskOwner):undefined}
@@ -2617,6 +2636,9 @@ function AppContent() {
             {groupSubmissionLabel&&<GroupDispatchThinking label={groupSubmissionLabel} animate={!submittingHere?.accepted}/>}
           </>}
           beforeInput={<>
+          {dutyWorkspace&&selectedSuperPilot&&!isChatGroup&&!pilotTaskReference&&!pendingOperation&&conversationMode==='conversation'&&
+            <DutyDraftAction key={sessionId} workspace={dutyWorkspace} draft={composerDraft}
+              onSaved={()=>{clearSubmitted(sessionId,composerDraft);notify('已委托值守，可在专员的「值守」页查看。');}}/>}
           {pilotTaskReference&&!pilotTaskReference.sent&&<div className="composer-task-context" aria-live="polite"><PilotTaskReferenceChip task={pilotTaskReference} members={pilotTaskMembers} onClear={()=>selectPilotTask()}/></div>}
           {mention && <ComposerMentions rows={mentionRows} allOptions={allMentionOptions}
             index={mentionIndex} query={mention.query} category={mentionCategory} tree={mentionTreeView}
@@ -2753,13 +2775,14 @@ function Brand({ large = false, icon = true }: { large?: boolean; icon?: boolean
   return <div className={`brand ${large ? "brand-large" : ""}`}>{icon && <LakeLogo size={large ? 40 : 27} decorative/>}<strong>Lake</strong></div>;
 }
 
-function ResourceDetail({ serviceEditing, resource, project, sessions, selectedSession, terminalList, disabled, onBack, onNewSession, onSession, onEdit,pilotSessionId }: {
-  serviceEditing?:boolean; resource: Resource; project?: Project; sessions: WorkSession[]; selectedSession?: WorkSession;pilotSessionId?:string;
+function ResourceDetail({ duties, serviceEditing, resource, project, sessions, selectedSession, terminalList, disabled, onBack, onNewSession, onSession, onEdit,pilotSessionId }: {
+  duties?:import('react').ReactNode; serviceEditing?:boolean; resource: Resource; project?: Project; sessions: WorkSession[]; selectedSession?: WorkSession;pilotSessionId?:string;
   terminalList: TerminalSession[]; disabled: boolean; onBack: () => void; onNewSession: () => void;
   onSession: (sessionId: string) => void; onEdit: () => void;
 }) {
   if (resource.kind === "grafana") return <div className="resource-detail grafana-resource-detail">
     <GrafanaResourceRead key={resource.id + ":" + (resource.configurationRevision ?? 1)} resource={resource} disabled={disabled}/>
+    {duties}
     <GrafanaResourceWebhook key={resource.id} resource={resource} disabled={disabled} onEdit={onEdit}/>
   </div>;
   const inScope = selectedSession?.projectId === resource.projectId;

@@ -3,9 +3,9 @@ import {agentBackendName,type WorkerContextUsage} from '../../shared/external-ag
 import {turnTodos} from './TaskProgress';
 
 export type SpecialistTaskMember={key:string;roleId?:string;name:string;moving:boolean};
-export type SpecialistTaskSource={key:string;kind:'lake'|'group'|'external'|'specialist'|'unknown';label:string;sessionId?:string};
+export type SpecialistTaskSource={key:string;kind:'lake'|'group'|'external'|'specialist'|'duty'|'unknown';label:string;sessionId?:string};
 export type SpecialistTaskSources={projectId:string;lakeSessionId?:string;groups:readonly ChatGroup[];specialistSessionIds:readonly string[]};
-export type SpecialistTaskFilters={query:string;source:string};
+export type SpecialistTaskFilters={query:string;source:string;duty?:boolean};
 export type SpecialistTaskRow={worker:SuperWorker;members:SpecialistTaskMember[];moving:boolean;needsConfirmation:boolean;paths:string[];
  source:SpecialistTaskSource;agent:string;context?:WorkerContextUsage;preview?:string;updatedAt?:string;progress?:{completed:number;total:number}};
 const time=(value?:string)=>Date.parse(value??'')||0;
@@ -16,6 +16,7 @@ export function groupTaskSource(group:ChatGroup):SpecialistTaskSource{
 
 export function specialistTaskSource(worker:SuperWorker,projectId:string,sources?:SpecialistTaskSources):SpecialistTaskSource{
  if(!worker.task.projectId||worker.task.projectId===projectId){
+  if(worker.localDuty)return {key:'duty',kind:'duty',label:'本机值守'};
   if(worker.sourceExternal)return {key:'external',kind:'external',label:'外部 Agent'};
   const sessionId=worker.sourceSessionId??worker.pilotSessionId;
   if(sessionId&&sources?.projectId===projectId){

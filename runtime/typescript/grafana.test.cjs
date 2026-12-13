@@ -6,6 +6,7 @@ const {DatabaseSync} = require('node:sqlite');
 const {tmpdir} = require('node:os');
 const {join} = require('node:path');
 const {seedInheritedCatalog} = require('./test-fixtures/inherited-catalog.cjs');
+const {enableNativeSpecialistFixture} = require('./test-fixtures/native-specialists.cjs');
 process.env.LAKE_TS_IMPORT_ONLY = '1';
 const {startLakeServer} = require('../../bin/lake-runtime/server.cjs');
 
@@ -24,6 +25,7 @@ async function fixture(t, grafanaReceiverBase) {
   const transport = {loseWriteResponse: false, denyWrite: false, callback: true};
   const upstream = createServer(async (request,response) => {
     const url = new URL(request.url,'http://fixture');
+    if (url.pathname === '/v1/chat/completions' && transport.model) return transport.model(request,response);
     requests.push({method:request.method,path:url.pathname,query:url.searchParams});
     const reply = (value, status = 200) => {
       response.writeHead(status, {'Content-Type':'application/json'});
@@ -51,6 +53,11 @@ async function fixture(t, grafanaReceiverBase) {
       return reply({},202);
     }
     switch (url.pathname) {
+      case '/grafana/api/v1/provisioning/alert-rules': return reply([
+        {uid:'memory',title:'内存占用高',ruleGroup:'主机',labels:{team:'server'}},
+        {uid:'other',title:'内存占用高',ruleGroup:'数据库',labels:{team:'db'}},
+        {uid:'recording',title:'记录规则',record:{metric:'sum'}},
+      ]);
       case '/grafana/api/alertmanager/grafana/config/api/v1/receivers/test': {
         if (!transport.callback) return reply({});
         if (bearer !== writeCredential) return reply({},403);
@@ -68,7 +75,7 @@ async function fixture(t, grafanaReceiverBase) {
       case '/grafana/api/dashboards/uid/ops': return reply({dashboard:{uid:'ops',title:'Operations',panels:[]}});
       case '/grafana/api/datasources': return reply(catalog.map(item=>({...item,url:'http://private-datasource',secureJsonData:{ignored:credential}})));
       case '/grafana/api/prometheus/grafana/api/v1/rules': return reply({status:'success',data:{groups:[]}});
-      case '/grafana/api/alertmanager/grafana/api/v2/alerts': return reply([{labels:{alertname:'GrafanaActive'}}]);
+      case '/grafana/api/alertmanager/grafana/api/v2/alerts': return reply(transport.alerts ?? [{labels:{alertname:'GrafanaActive'}}],transport.alertStatus??200);
       case '/grafana/api/datasources/uid/metrics': return reply(catalog[0]);
       case '/grafana/api/datasources/uid/logs': return reply(catalog[1]);
       case '/grafana/api/datasources/uid/sql': return reply(catalog[2]);
@@ -345,4 +352,386 @@ test('one-click Grafana injection uses the saved connection, survives a lost rep
   await delivery(manual.token);
   assert.equal((await f.api('/api/settings/event-sources/'+resource.id+'/deliveries')).deliveries.length,3);
   assert.equal(f.points.get(first.uid).name,first.name);
+});
+
+async function waitForDuty(read) {
+  const deadline = Date.now() + 10000;
+  do {
+    const value = await read();
+    if (value) return value;
+    await new Promise(resolve => setTimeout(resolve, 15));
+  } while (Date.now() < deadline);
+  assert.fail('Timed out waiting for duty dispatch');
+}
+
+async function dutyFixture(t, {model = false} = {}) {
+  const f = await fixture(t);
+  const {api, app, project} = f;
+  const resource = await f.create();
+  const hook = await api('/api/resources/'+resource.id+'/grafana-webhook',{method:'POST',data:{},status:201});
+  const route = '/api/projects/'+project.id+'/duties';
+  const specialist = requestId => app.superagent.createSpecialist(project.id,{
+    requestId, name:'专员 '+requestId, duties:'排查主机异常', avatarId:'beaver',
+  });
+  const role = specialist('ops');
+  const calls = [];
+  const connection = {ready:true};
+  if (model) {
+    enableNativeSpecialistFixture(app.superagent);
+    f.transport.model = async (request, response) => {
+      const chunks = [];
+      for await (const chunk of request) chunks.push(chunk);
+      const turn = JSON.parse(Buffer.concat(chunks).toString());
+      calls.push(turn);
+      const tool = (name,args) => ({tool_calls:[{index:0,id:'fixture-'+name,type:'function',
+        function:{name,arguments:JSON.stringify(args)}}]});
+      const result = name => turn.messages.find(message => message.role === 'tool' && message.tool_call_id === 'fixture-'+name);
+      let delta = {content:'本次排查已结束。'};
+      if (turn.tools?.some(entry=>entry.function.name==='query_grafana')) {
+        if (!result('list_assets')) delta = tool('list_assets',{});
+        else if (!result('query_grafana')) {
+          const asset = JSON.parse(result('list_assets').content).assets?.[0];
+          if (asset) delta = tool('query_grafana',{asset_ref:asset.asset_ref,configuration_revision:asset.configuration_pin,operation:'alerts'});
+        } else if (!result('work_finish')) delta = tool('work_finish',{summary:'已核对 Grafana 的活动告警。',outcome:'completed'});
+      }
+      response.writeHead(200,{'Content-Type':'text/event-stream'});
+      const part = (data,finish_reason) => response.write('data: '+JSON.stringify({id:'fixture',object:'chat.completion.chunk',
+        created:1,model:'fixture',choices:[{index:0,delta:data,finish_reason}]})+'\n\n');
+      part({role:'assistant',...delta},null);
+      part({},delta.tool_calls?'tool_calls':'stop');
+      response.end('data: [DONE]\n\n');
+    };
+    await api('/api/settings/model',{method:'PUT',data:{url:f.endpoint+'/v1/chat/completions',name:'fixture',apiKey:'synthetic-duty-key'}});
+    role.roleRevision = app.superagent.setRoleExecution(project.id,role.roleId,{
+      expectedRevision:role.roleRevision,execution:{kind:'native'},
+    }).revision;
+  } else {
+    const {registry} = app.agents.external;
+    const agent = {...registry.get(project.id,'codex'),enabled:true,revision:1};
+    t.mock.method(registry,'get',()=>agent);
+    t.mock.method(registry,'probe',()=>({...agent,authenticated:true,ready:connection.ready}));
+    t.mock.method(app.agents,'send',async (sessionId,title,options)=>{
+      calls.push({sessionId,title,options,input:JSON.parse(options.input)});
+    });
+  }
+  const input = {
+    action:'enable',expectedRevision:0,resourceId:resource.id,resourceRevision:resource.configurationRevision,
+    roleId:role.roleId,roleRevision:role.roleRevision,sourceRevision:hook.source.revision,
+    scope:{kind:'rules',uids:['memory']},instruction:'只读排查主机，列出相关实例和原因。',minutes:15,
+  };
+  const put = (data,status=200) => api(route,{method:'PUT',data,status});
+  const enable = (changes={},status) => put({...input,...changes},status);
+  const act = (duty,action,caseId,status) => put({id:duty.id,expectedRevision:duty.revision,action,caseId},status);
+  const list = async () => (await api(route)).duties;
+  const alert = (changes={}) => ({
+    status:'firing',fingerprint:'aabbcc',startsAt:new Date().toISOString(),
+    generatorURL:'https://example.invalid/sub/alerting/grafana/memory/view?orgId=1',
+    labels:{alertname:'内存占用高',instance:'db-02',team:'server'},annotations:{summary:'EXTERNAL_UNTRUSTED_TEXT'},
+    ...changes,
+  });
+  const deliver = (...alerts) => api(new URL(hook.source.webhookUrl).pathname,{
+    method:'POST',token:hook.token,data:{version:'1',status:alerts.some(a=>a.status==='firing')?'firing':'resolved',alerts},
+  });
+  return {f,route,resource,specialist,role,calls,input,enable,act,list,alert,deliver,connection};
+}
+
+test('local duty requires a confirmed, current, non-overlapping Grafana scope in the project',async t=>{
+  const {f,route,resource,specialist,input,enable,list,deliver,alert} = await dutyFixture(t);
+  await f.api(route,{token:null,status:401});
+  const rules = route+'/rules?resourceId='+resource.id+'&revision='+input.resourceRevision;
+  const {rules:items} = await f.api(rules);
+  assert.deepEqual(items.map(r=>r.uid).sort(),['memory','other']);
+  assert.equal(items.find(r=>r.uid==='memory').labels.team,'server');
+  const foreign = await f.api('/api/projects',{method:'POST',data:{name:'Other'}});
+  await f.api('/api/projects/'+foreign.id+'/duties',{method:'PUT',data:input,status:404});
+  const local = await f.api(f.base,{method:'POST',data:{kind:'local',name:'Other resource'}});
+  await enable({resourceId:local.id},404);
+  for (const field of ['sourceRevision','resourceRevision','roleRevision']) await enable({[field]:999},409);
+  for (const minutes of [0,1.5,1441]) await enable({minutes},400);
+  await enable({instruction:' '},400);
+  await enable({instruction:'排'.repeat(2001)},400);
+  await enable({instruction:'lake_event_'+'a'.repeat(64)},400);
+  await enable({scope:{kind:'rules',uids:[]}},409);
+  await enable({scope:{kind:'rules',uids:['deleted']}},409);
+  await deliver(alert());
+  assert.deepEqual(await list(),[]);
+  const duty = await enable();
+  assert.equal(duty.enabled,true);
+  assert.deepEqual(duty.cases,[]);
+  await enable({},409);
+  const db = specialist('database');
+  const second = {roleId:db.roleId,roleRevision:db.roleRevision};
+  await enable({...second,scope:{kind:'all'}},409);
+  await enable({...second,scope:{kind:'rules',uids:['other']}});
+  assert.equal((await list()).length,2);
+});
+
+test('duty processes each alert in a grouped webhook, deduplicates across batches and preserves terminal recovery', async t => {
+  const {f,resource,calls,input,role,enable,list,alert,deliver} = await dutyFixture(t);
+  await enable();
+  const first = alert();
+  const closed = alert({fingerprint:'closed'});
+  await deliver({...closed,status:'resolved'},alert({fingerprint:'other',generatorURL:'https://example.invalid/alerting/grafana/other/view'}),
+    alert({fingerprint:''}),alert({startsAt:'invalid'}),alert({startsAt:'2020-01-01T00:00:00Z'}),
+    alert({fingerprint:'test',labels:{alertname:'TestAlert'}}),first);
+  await deliver(closed,first);
+  const assignment = await waitForDuty(()=>calls[0]);
+  assert.equal(calls.length,1);
+  assert.equal(assignment.input.assignment.roleId,role.roleId);
+  assert.deepEqual(assignment.input.assignment.targetResourceIds,[resource.id]);
+  assert.equal(assignment.input.assignedDeliverable,input.instruction);
+  assert.equal(assignment.input.grafanaAlert.instance,'db-02');
+  assert.equal(assignment.options.ignoreMemory,true);
+  assert.doesNotMatch(JSON.stringify(assignment),/EXTERNAL_UNTRUSTED_TEXT/);
+  const [worker] = f.app.store.list('superWorkers');
+  const [duty] = await list();
+  const [incident] = duty.cases;
+  assert.equal(incident.deliveries,2);
+  assert.equal(incident.taskId,worker.taskId);
+  assert.equal(incident.notifiedAt,undefined);
+  assert.equal(Date.parse(incident.dueAt),Date.parse(first.startsAt)+15*60000);
+  const profile = f.app.superagent.profile(worker.sessionId);
+  assert.equal(profile.subagents,false);
+  assert.ok(profile.allowlist.includes('query_grafana'));
+  assert.ok(!profile.allowlist.some(name=>['Bash','Write','Agent','call_mcp_tool','WebFetch','route_work'].includes(name)));
+  const tool = name => profile.tools.find(entry=>entry.metadata.name===name);
+  const other = await f.create();
+  const context = {abortSignal:new AbortController().signal,toolCallId:'duty-catalog'};
+  const {assets} = await tool('list_assets').handler({},context);
+  assert.deepEqual(assets.map(asset=>asset.asset_ref),[resource.id]);
+  await assert.rejects(async()=>tool('query_grafana').handler({
+    asset_ref:other.id,configuration_revision:assets[0].configuration_pin,operation:'alerts',
+  },context));
+  await deliver({...first,status:'resolved'});
+  await deliver(first);
+  const [updated] = await list();
+  assert.equal(updated.cases.length,1);
+  assert.ok(updated.cases[0].resolvedAt);
+  assert.equal(updated.cases[0].taskId,worker.taskId);
+  assert.equal(updated.cases[0].notifiedAt,undefined);
+  assert.equal(f.app.store.list('superWorkers').length,1);
+  const inbox = await f.api('/api/settings/event-sources/'+resource.id+'/deliveries');
+  assert.equal(inbox.deliveries.length,4);
+});
+
+test('critical duty alerts notify once, respect acknowledgement, and stop autonomous work on takeover',async t=>{
+  const {f,role,enable,calls,act,list,deliver,alert} = await dutyFixture(t);
+  await enable({scope:{kind:'label',key:'team',value:'server'}});
+  const host = alert();
+  const critical = {...host,labels:{...host.labels,severity:'critical'}};
+  await deliver(critical,alert({fingerprint:'out',labels:{team:'db',alertname:'内存占用高'}}));
+  await waitForDuty(()=>calls.length);
+  const current = async () => (await list())[0];
+  const duty = await waitForDuty(async()=>{const d=await current();return d.cases[0]?.notifiedAt && d;});
+  assert.equal(duty.cases.length,1);
+  const [incident] = duty.cases;
+  assert.equal(incident.critical,true);
+  const notices = () => f.app.store.messages(role.sessionId).filter(m=>m.text?.includes('严重告警'));
+  assert.equal(notices().length,1);
+  const observed = await act(duty,'observe',incident.id);
+  assert.ok(observed.cases[0].acknowledgedAt);
+  await deliver(critical);
+  assert.equal((await current()).cases[0].notifiedAt,incident.notifiedAt);
+  assert.equal(notices().length,1);
+  const profile = f.app.superagent.profile(calls[0].sessionId);
+  assert.doesNotThrow(()=>profile.validateExecution());
+  const taken = await act(observed,'takeover',incident.id);
+  assert.ok(taken.cases[0].takenAt);
+  assert.throws(()=>profile.validateExecution());
+  await deliver(critical);
+  assert.equal(f.app.store.list('superWorkers').length,1);
+});
+
+test('critical duty notifications survive a model outage without giving unavailable workers an assignment',async t=>{
+  const {f,role,calls,connection,enable,deliver,list,alert} = await dutyFixture(t);
+  await enable({scope:{kind:'all'}});
+  connection.ready = false;
+  const urgent = alert({labels:{alertname:'主机失联',severity:'p1'}});
+  await deliver(urgent);
+  await deliver(urgent);
+  const notices = () => f.app.store.messages(role.sessionId).filter(m=>m.text?.includes('严重告警'));
+  await waitForDuty(()=>notices().length);
+  assert.equal(notices().length,1);
+  assert.equal((await list())[0].cases.length,1);
+  assert.equal(f.app.store.list('superWorkers').length,0);
+  assert.equal(calls.length,0);
+});
+
+test('pausing a local duty revokes queued dispatch across restart while retaining incoming receipts',async t=>{
+  const {f,resource,enable,act,list,deliver,alert} = await dutyFixture(t);
+  const duty = await enable();
+  t.mock.method(f.app.superagent,'schedule',()=>{});
+  await deliver(alert());
+  assert.equal((await list())[0].cases.length,1);
+  const paused = await act(duty,'pause');
+  assert.equal(paused.enabled,false);
+  await f.restart();
+  await deliver(alert({fingerprint:'later'}));
+  assert.equal((await list())[0].enabled,false);
+  assert.equal((await list())[0].cases.length,1);
+  assert.equal(f.app.store.list('superWorkers').length,0);
+  assert.equal((await f.api('/api/settings/event-sources/'+resource.id+'/deliveries')).deliveries.length,2);
+});
+
+test('a changed webhook revokes automatic dispatch without blocking offline pause',async t=>{
+  const {f,input,enable,act,list,deliver,alert} = await dutyFixture(t);
+  const duty = await enable();
+  const scheduler = t.mock.method(f.app.superagent,'schedule',()=>{});
+  await deliver(alert());
+  assert.equal(f.app.superagent.duties.hasPending(),true);
+  await f.api('/api/settings/event-sources/'+input.resourceId,{method:'PATCH',data:{expectedRevision:input.sourceRevision,enabled:false}});
+  scheduler.mock.restore();
+  f.app.superagent.wakeDuties();
+  await waitForDuty(()=>!f.app.superagent.duties.hasPending());
+  assert.equal(f.app.store.list('superWorkers').length,0);
+  assert.match((await list())[0].blocker,/Webhook|接收/);
+  await enable({expectedRevision:duty.revision},409);
+  const requests = f.requests.length;
+  assert.equal((await act(duty,'pause')).enabled,false);
+  assert.equal(f.requests.length,requests);
+});
+
+test('archiving and restoring a watched resource never reactivates a duty without confirmation',async t=>{
+  const {f,resource,enable,list,alert,deliver} = await dutyFixture(t);
+  await enable({scope:{kind:'all'}});
+  const {resourceTree} = await f.api('/api/catalog');
+  const node = resourceTree.find(item=>item.resourceId===resource.id);
+  await f.api('/api/projects/'+f.project.id+'/resource-tree',{method:'POST',data:{operation:'delete',nodeId:node.id}});
+  assert.deepEqual(await list(),[]);
+  await f.api('/api/navigation-trash',{method:'POST',data:{kind:'resource',id:resource.id}});
+  const [paused] = await list();
+  assert.equal(paused.enabled,false);
+  await deliver(alert());
+  assert.equal((await list())[0].cases.length,0);
+});
+
+test('local duty runs the SDK against a loopback provider and reads only the delegated Grafana',async t=>{
+  const {f,resource,calls,enable,deliver,alert,list} = await dutyFixture(t,{model:true});
+  await f.create();
+  await enable({scope:{kind:'group',group:'主机'}});
+  await deliver(alert());
+  const goal = await waitForDuty(()=>f.app.store.list('superGoals').find(item=>item.status==='completed'));
+  assert.equal((await list())[0].cases[0].taskId,goal.id);
+  const worker = calls.filter(turn=>turn.tools?.some(tool=>tool.function.name==='query_grafana'));
+  assert.ok(worker.length>=3);
+  const inputs = worker.flatMap(turn=>turn.messages.filter(m=>m.role==='tool'));
+  const catalog = JSON.parse(inputs.find(m=>m.tool_call_id==='fixture-list_assets').content);
+  assert.deepEqual(catalog.assets.map(asset=>asset.asset_ref),[resource.id]);
+  assert.match(inputs.find(m=>m.tool_call_id==='fixture-query_grafana').content,/GrafanaActive/);
+  assert.doesNotMatch(JSON.stringify(worker),/EXTERNAL_UNTRUSTED_TEXT/);
+  assert.ok(f.requests.every(request=>request.method==='GET'));
+});
+
+test('due duty verifies active state without another webhook and never treats failed reads or missing rows as recovery',async t=>{
+  const {f,enable,deliver,alert,list,calls}=await dutyFixture(t);
+  await enable();
+  const original=alert();
+  await deliver(original);
+  await waitForDuty(()=>calls.length);
+  const manager=f.app.superagent.duties;
+  const due=Date.parse(original.startsAt)+15*60000;
+  const current=async()=>(await list())[0];
+  f.transport.alertStatus=503;
+  await manager.reconcile(due);
+  assert.ok((await current()).checkError);
+  f.transport.alertStatus=200;
+  f.transport.alerts=[];
+  await manager.reconcile(due+60000);
+  const missing=(await current()).cases[0];
+  assert.equal(missing.resolvedAt,undefined);
+  assert.equal(missing.notifiedAt,undefined);
+  assert.ok(missing.note);
+  f.transport.alerts=[{...original,status:{state:'active',silencedBy:[],inhibitedBy:[]}}];
+  await manager.reconcile(due+6*60000);
+  const stamp=await waitForDuty(async()=>(await current()).cases[0].notifiedAt);
+  assert.equal((await current()).checkError,undefined);
+  await manager.reconcile(due+12*60000);
+  assert.equal((await current()).cases[0].notifiedAt,stamp);
+  assert.equal(calls.length,1);
+  await deliver({...original,status:'resolved'});
+  assert.ok((await current()).cases[0].resolvedAt);
+});
+
+test('a verified Grafana snapshot covers a missing push, but not historical, silenced, or unrelated alerts',async t=>{
+  const {f,resource,enable,alert,list,calls,deliver}=await dutyFixture(t);
+  const source=f.app.store.require('eventSources',resource.id);
+  f.app.store.put('eventSources',resource.id,{...source,contactPoint:{name:'Fixture',receiverBase:f.app.origin}});
+  await enable({scope:{kind:'group',group:'主机'}});
+  const original=alert();
+  const active={...original,status:{state:'active',inhibitedBy:[],silencedBy:[]},receivers:[{name:'Fixture'}]};
+  f.transport.alerts=[active,
+    {...active,fingerprint:'preexisting',startsAt:'2020-01-01T00:00:00Z'},
+    {...active,fingerprint:'other',receivers:[{name:'Other'}]},
+    {...active,fingerprint:'silenced',status:{state:'suppressed',silencedBy:['mute']}},
+    {...active,fingerprint:'inhibited',status:{state:'active',inhibitedBy:['maintenance']}},
+    {...active,fingerprint:'test',labels:{alertname:'TestAlert'}},
+    {...active,fingerprint:'unknown',status:{}}];
+  const manager=f.app.superagent.duties;
+  await manager.reconcile();
+  await waitForDuty(()=>calls.length);
+  const [d]=await list();
+  assert.equal(d.cases.length,1);
+  assert.equal(d.cases[0].deliveries,0);
+  assert.ok(d.lastCheckedAt);
+  await deliver(original);
+  assert.equal((await list())[0].cases[0].deliveries,1);
+  assert.equal(calls.length,1);
+});
+
+test('multiple specialists share one resource read, and a fresh firing after pause can be assigned again',async t=>{
+  const {f,enable,alert,list,act,specialist,deliver,calls}=await dutyFixture(t);
+  const first=await enable({scope:{kind:'label',key:'team',value:'server'}});
+  const peer=specialist('database');
+  await enable({roleId:peer.roleId,roleRevision:peer.roleRevision,scope:{kind:'label',key:'team',value:'db'}});
+  const before=f.requests.length;
+  await f.app.superagent.duties.reconcile();
+  assert.equal(f.requests.slice(before).filter(r=>r.path.endsWith('/alerts')).length,1);
+  const occurrence=alert();
+  await deliver(occurrence);
+  await waitForDuty(()=>calls.length);
+  const paused=await act(first,'pause');
+  await enable({expectedRevision:paused.revision,scope:first.scope});
+  await deliver(occurrence);
+  const owner=async()=>(await list()).find(d=>d.id===first.id);
+  assert.equal((await owner()).cases[0].inactive,true);
+  await deliver(alert());
+  await waitForDuty(async()=>(await owner()).cases[0]?.taskId);
+  assert.equal((await owner()).cases.length,2);
+});
+
+test('a severe alert and resolution arriving in one batch notify once without starting a stale worker',async t=>{
+  const {f,role,enable,alert,deliver,calls,list}=await dutyFixture(t);
+  await enable();
+  const urgent=alert({labels:{severity:'critical'}});
+  await deliver(urgent,{...urgent,status:'resolved'});
+  await waitForDuty(()=>!f.app.superagent.duties.hasPending());
+  const [d]=await list();
+  assert.equal(d.cases.length,1);
+  assert.ok(d.cases[0].resolvedAt);
+  assert.ok(d.cases[0].notifiedAt);
+  assert.equal(calls.length,0);
+  assert.equal(f.app.store.messages(role.sessionId).filter(m=>m.text?.includes('严重告警已恢复')).length,1);
+});
+
+test('deleting the owner releases the duty scope and cannot resume its old grant',async t=>{
+  const {f,enable,role,specialist,list}=await dutyFixture(t);
+  const original=await enable();
+  await f.app.superagent.deleteRole(f.project.id,role.roleId,role.roleRevision);
+  const removed=(await list()).find(d=>d.id===original.id);
+  assert.equal(removed.enabled,false);
+  const replacement=specialist('replacement');
+  const d=await enable({roleId:replacement.roleId,roleRevision:replacement.roleRevision});
+  assert.equal(d.enabled,true);
+});
+
+test('revoking automatic read permission stops even a due background snapshot',async t=>{
+  const {f,enable,list}=await dutyFixture(t);
+  await enable();
+  const {routerSessionId}=f.app.store.require('superProjects',f.project.id);
+  const session=f.app.store.require('sessions',routerSessionId);
+  f.app.store.put('sessions',session.id,{...session,options:{...session.options,silentReadFiles:false}});
+  const before=f.requests.length;
+  await f.app.superagent.duties.reconcile(Date.now()+300000);
+  assert.equal(f.requests.length,before);
+  assert.ok((await list())[0].blocker);
 });

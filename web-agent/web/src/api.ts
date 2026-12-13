@@ -107,6 +107,12 @@ export type ModelSyncState = ModelDisplayState & {
 };
 
 export const api = {
+  localDuties: (project:string, signal?:AbortSignal) =>
+    request<{duties:import('../../shared/local-duty').LocalDuty[]}>(`/api/projects/${encodeURIComponent(project)}/duties`, {signal}),
+  dutyRules: (project:string, resourceId:string, revision:number, signal:AbortSignal) =>
+    request<{rules:import('../../shared/local-duty').DutyRule[]}>(`/api/projects/${encodeURIComponent(project)}/duties/rules?${new URLSearchParams({resourceId,revision:String(revision)})}`, {signal}),
+  changeDuty: (project:string, change:import('../../shared/local-duty').DutyChange) =>
+    request<import('../../shared/local-duty').LocalDuty>(`/api/projects/${encodeURIComponent(project)}/duties`, {method:'PUT',body:JSON.stringify(change)}),
   jumpServerBinding: (project: string) => request<{binding: import("../../shared/contracts").JumpServerBinding | null}>(`/api/projects/${encodeURIComponent(project)}/jumpserver`),
   previewJumpServer: (project: string, data: import("../../shared/contracts").JumpServerLogin) => post<import("../../shared/contracts").JumpServerPreview>(`/api/projects/${encodeURIComponent(project)}/jumpserver/preview`, data),
   saveJumpServer: (project: string, data: import("../../shared/contracts").JumpServerMount) => request<import("../../shared/contracts").JumpServerBinding>(`/api/projects/${encodeURIComponent(project)}/jumpserver`,{method:"PUT",body:JSON.stringify(data)}),

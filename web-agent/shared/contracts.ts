@@ -458,7 +458,7 @@ export type SuperTask = {taskId:string;executionGoalId?:string;collaboration?:Ta
 export type PilotTaskReference = Pick<SuperTask,'taskId'|'title'>;
 export type SuperProject = {projectId:string;routerSessionId:string;version:number};
 export type SuperWorkerActivity = {phase:'queued'|'thinking'|'tool'|'waiting_approval'|'waiting_input'|'waiting_external';label:string;toolName?:string;updatedAt:string;sourceMessageId?:string;sourceSessionId?:string};
-export type SuperWorker = {id:string;createdAt?:string;roleId:string;roleName:string;avatarId?:LakeAvatarName;sessionId:string;task:SuperTask;assignmentState:string;parentWorkerId?:string;sourceExternal?:boolean;sourceSessionId?:string;pilotSessionId?:string;pilotSourceMessageId?:string;activity?:SuperWorkerActivity;pilotReport?:{messageId:string;executionSettled:boolean};execution?:import('./external-agents').AgentExecutionSummary};
+export type SuperWorker = {id:string;createdAt?:string;roleId:string;roleName:string;avatarId?:LakeAvatarName;sessionId:string;task:SuperTask;assignmentState:string;parentWorkerId?:string;sourceExternal?:boolean;sourceSessionId?:string;pilotSessionId?:string;pilotSourceMessageId?:string;activity?:SuperWorkerActivity;pilotReport?:{messageId:string;executionSettled:boolean};execution?:import('./external-agents').AgentExecutionSummary;localDuty?:true};
 export type SpecialistChannelInfo = {avatarId?:import('./specialist-avatars').LakeAvatarName;execution?:AgentBackendRef;messageRead?:ConversationReadState;id:string;projectId:string;roleId:string;roleName:string;duties?:string;roleRevision?:number;sessionId:string;revision:number;createdAt:string;needsConfirmation?:boolean;running?:boolean;preparing?:boolean;completionCursor?:string;seenCompletionCursor?:string};
 export type SpecialistChannelEntry = {id:string;sourceSessionId:string;taskId?:string;workerId?:string;createdAt:string;message?:Message;card?:AICard;reply?:{turnId:string;state:'working'|'settled'}};
 export type SpecialistChannelPage = {replyPresentation?:'invocation';channel:SpecialistChannelInfo;entries:SpecialistChannelEntry[];nextCursor:string;workers:SuperWorker[];active:SessionSnapshot[];routing:boolean;queued:number};
@@ -562,11 +562,13 @@ export type GrafanaDelivery = {
 export type GrafanaDeliveryPage = {deliveries: GrafanaDelivery[]; nextCursor?: string};
 export type GrafanaDeliveryDetail = GrafanaDelivery & {payload: Record<string, unknown>};
 export type GrafanaReadInput =
+  | {operation:'duty-rules'}
   | {operation:'folders'|'dashboards';search?:string;page?:number}
   | {operation:'dashboard';uid:string}
   | {operation:'datasources'|'rules'|'alerts'}
   | {operation:'metrics'|'logs';datasourceUid:string;expression:string;start:number;end:number};
 export type GrafanaReadResult =
+  | {operation:'duty-rules';items:import('./local-duty').DutyRule[]}
   | {operation:'folders'|'dashboards';items:{uid:string;title:string;folderTitle:string}[];nextPage?:number}
   | {operation:'datasources';items:{uid:string;name:string;type:string}[]}
   | {operation:'dashboard'|'rules'|'alerts'|'metrics'|'logs';data:unknown};

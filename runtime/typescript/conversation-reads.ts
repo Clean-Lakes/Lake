@@ -8,7 +8,7 @@ const cursor = (revision: number) => revision ? String(revision).padStart(20, '0
 /** Notification metadata only. Neither a read nor a prose update settles work.
  * A per-item fingerprint avoids recounting history when a message is removed,
  * a tool streams, or a delayed poll acknowledges an older visible revision. */
-export function conversationReadState(store: LakeStore, sessionId: string, sources = [sessionId]): ConversationReadState {
+export function conversationReadState(store: LakeStore, sessionId: string, sources = [sessionId], quietWorkers?: ReadonlySet<string>): ConversationReadState {
   const session = store.session(sessionId);
   const receipt = store.get<Receipt>('conversationReads', sessionId) ?? { revision: 0, seen: 0, fingerprints: {} };
   let changed = false;
@@ -21,8 +21,12 @@ export function conversationReadState(store: LakeStore, sessionId: string, sourc
   };
   for (const source of new Set(sources)) {
     if (store.session(source).projectId !== session.projectId) throw new HttpError(404, '消息来源不属于当前项目');
-    for (const message of store.messages(source))
-      if (message.role === 'assistant' && !message.dispatch) observe(`message:${source}:${message.id}`, message.text);
+    for (const message of store.messages(source)) {
+      if (message.author && quietWorkers?.has(message.author.workerId)) continue;
+      if ((message.role === 'assistant' && !message.dispatch) ||
+          (message.role === 'system' && message.id.startsWith('duty_notice_')))
+        observe(`message:${source}:${message.id}`, message.text);
+    }
     const view = store.view(source);
     for (const card of view.cards)
       if (['message', 'text'].includes(card.type)) observe(`card:${source}:${card.id}`, card.content ?? '');

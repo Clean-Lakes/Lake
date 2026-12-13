@@ -79,6 +79,7 @@ export class LakeEventReceiver {
     private readonly security: {check(): void},
     private readonly redact: (value: string) => string,
     private readonly isDraining: () => boolean,
+    private readonly onResourceDelivery?: (projectId: string, resourceId: string, receipt: {id: string; receivedAt: string}, alerts: unknown[]) => void,
   ) {
     store.db.exec(`
       CREATE TABLE IF NOT EXISTS event_deliveries (
@@ -148,11 +149,22 @@ export class LakeEventReceiver {
       .filter((base): base is string => !!base);
   }
 
-  async restoreLocalReceivers() {
+  private retry?:ReturnType<typeof setInterval>;
+  private async restoreBindings() {
     const bases = new Set(this.store.list<Source>(sourceKind)
       .filter(source => source.resourceId === source.id)
       .flatMap(source => this.localBases(source)));
     await Promise.allSettled([...bases].map(base => this.local.restore(base)));
+  }
+
+  async restoreLocalReceivers() {
+    await this.restoreBindings();
+    // Re-bind only the previously registered local address. Never change
+    // Grafana or pick a different callback address on the user's behalf.
+    this.retry=setInterval(()=>{
+      if(!this.isDraining())void this.restoreBindings().catch(()=>{});
+    },60_000);
+    this.retry.unref();
   }
 
   async localReceiverBase(resourceId: string, endpoint: string, signal: AbortSignal,
@@ -163,7 +175,7 @@ export class LakeEventReceiver {
     return base;
   }
 
-  close() { return this.local.close(); }
+  close() { clearInterval(this.retry); return this.local.close(); }
 
   bindResource(resourceId: string, origin: string): LakeEventSourceResult {
     this.security.check();
@@ -291,7 +303,8 @@ export class LakeEventReceiver {
       (isObject(firstLabels) && typeof firstLabels.alertname === 'string' && firstLabels.alertname.trim()) ||
       'Grafana 告警通知',
     ).slice(0, 200);
-    const data = JSON.stringify(scrubJSON(payload, value => this.scrub(value)));
+    const sanitized = scrubJSON(payload, value => this.scrub(value)) as {alerts: unknown[]};
+    const data = JSON.stringify(sanitized);
     if (Buffer.byteLength(data) > bodyLimit) throw new HttpError(413, 'Grafana 通知超过 1 MiB');
     if (isStopping()) throw new HttpError(503, 'Lake 正在退出');
     const receipt = {id: id(), receivedAt: now()};
@@ -303,6 +316,8 @@ export class LakeEventReceiver {
          (id, source_id, received_at, status, title, alert_count, truncated_alerts, payload)
          VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
       ).run(receipt.id, sourceId, receipt.receivedAt, status, title, alerts.length, (truncated as number | undefined) ?? null, data);
+      if (current.resourceId === sourceId)
+        this.onResourceDelivery?.(current.projectId, sourceId, receipt, sanitized.alerts);
       return receipt;
     });
   }

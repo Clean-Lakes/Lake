@@ -705,6 +705,21 @@ export async function startLakeServer(options: ServerOptions) {
         store.project(path[2]);
         result = { enabled: false, autoAdvance: false, revision: 0 };
         if (method !== "GET") throw new HttpError(501, "Pilot 与长期专员调度尚未迁移完成");
+      } else if (path[1] === 'projects' && path[3] === 'duties') {
+        const manager=superagent.duties;
+        if(!manager || !eventReceiver || draining)throw new HttpError(503,'本机值守尚未就绪');
+        const cancel=new AbortController(),abort=()=>cancel.abort();
+        response.once('close',abort);
+        try {
+          if(method==='GET' && path.length===4)result={duties:manager.list(path[2])};
+          else if(method==='GET' && path.length===5 && path[4]==='rules'){
+            result={rules:await manager.rules(path[2], url.searchParams.get('resourceId')??'',
+              Number(url.searchParams.get('revision')),cancel.signal)};
+          }else if(method==='PUT' && path.length===4){
+            await agents.prepareRedaction();
+            result=await manager.update(path[2],data,cancel.signal);
+          }else throw new HttpError(405,'不支持的值守操作');
+        }finally{response.off('close',abort)}
       } else if (path[1] === "projects" && path[3] === 'workflows') {
         store.project(path[2]); await agents.prepareRedaction(); const workflows = new LakeWorkflowCatalog(store, value => agents!.redact(value));
         if (path.length === 4 && method === 'GET') result = workflows.list(path[2]);
@@ -1141,6 +1156,7 @@ export async function startLakeServer(options: ServerOptions) {
     if (closed) return;
     closed = true;
     draining = true;
+    await superagent?.duties?.close();
     await browserGroups?.close();
     resourceImport?.close();
     for(const stream of catalogStreams)stream.end();
@@ -1195,8 +1211,6 @@ export async function startLakeServer(options: ServerOptions) {
     // Preparation must not start Workers, Watchdog, queued inputs or Memory
     // extraction. The actual application launch owns those runtime services.
     if(options.importOnly)return {origin,token,store,agents,superagent,memory,mysql,services,execution,close};
-    eventReceiver = new LakeEventReceiver(store, security, value => ssh!.scrub(extensions!.scrub(value)), () => draining);
-    await eventReceiver.restoreLocalReceivers();
     execution=new LakeExecution(store,security,ssh,value=>agents!.redact(ssh!.scrub(value)));
     const resourceNavigation=new LakeResourceNavigation(store,(projectId,actorSessionId)=>store!.list<any>('sessions').some(session=>session.projectId===projectId&&session.id!==actorSessionId&&agents!.isRunning(session.id)));
     resourceManagement=new LakeResourceManagement(store,security,ssh,services,resourceNavigation);
@@ -1216,6 +1230,9 @@ export async function startLakeServer(options: ServerOptions) {
     memory.isForegroundBusy = () => agents!.foregroundBusy();
     memory.validateOperation = operation => superagent!.ledger.revalidate?.(operation);
     memory.wake();
+    eventReceiver = new LakeEventReceiver(store, security, value => ssh!.scrub(extensions!.scrub(value)), () => draining,
+      (projectId,resourceId,receipt,alerts)=>superagent!.receiveGrafana(projectId,resourceId,receipt,alerts));
+    await eventReceiver.restoreLocalReceivers();
     await new Promise<void>((resolveListen, reject) => {
       server.once("error", reject);
       server.listen(options.port, "localhost", () => resolveListen());
@@ -1224,6 +1241,7 @@ export async function startLakeServer(options: ServerOptions) {
     if (!address || typeof address === "string") throw new Error("无法确定服务端口");
     origin = `http://localhost:${address.port}`;
     await browserGroups.restore();
+    superagent.duties?.start(resourceId=>eventReceiver!.resourceSource(resourceId,origin),()=>superagent!.wakeDuties());
     const runtimePath = join(options.data, "runtime.json");
     const pending = join(options.data, `.runtime-${id()}`);
     await writeFile(pending, encode({ origin, token, pid: process.pid }), { mode: 0o600 });

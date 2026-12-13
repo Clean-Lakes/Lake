@@ -1120,7 +1120,7 @@ export class LakeAgents {
     // inference must not wait for a separate Codex process/connection probe.
     // Actual ACP launches and explicit status requests still validate it.
     const backend=profile?.execution;
-    const externalAgents=profile?.taskId?(await this.external.registry.list(session.projectId)).filter(agent=>
+    const externalAgents=profile?.taskId && profile.subagents!==false?(await this.external.registry.list(session.projectId)).filter(agent=>
       agent.assignmentReady&&(backend?.kind!=='acp'||backend.agent===agent.id)):[];
     const hasExternal=!!profile?.taskId&&externalAgents.length>0;
     if(hasExternal&&profile){
