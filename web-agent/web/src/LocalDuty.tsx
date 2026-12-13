@@ -86,7 +86,7 @@ export function SpecialistDuty({workspace,channel,workers,onTask}:{
         <div className="duty-inline duty-meta">
           <span className="duty-inline"><Glyph name="shield" size={13}/>只读排查</span>
           <span>{dutyScopeName(current.scope)}</span>
-          {ssh?<span>每分钟巡检，持续 {current.minutes} 分钟达到阈值后提醒并排查</span>
+          {ssh?<span>每分钟巡检，{current.minutes ? '持续满足条件 '+current.minutes+' 分钟后' : '首次满足条件即'}提醒并排查</span>
             :<span>普通告警持续 {current.minutes} 分钟提醒，严重立即提醒</span>}
         </div>
         <div className="duty-line duty-meta">

@@ -84,11 +84,20 @@
 .duty-receiver .button { white-space:nowrap; }
 .duty-receiver .duty-inline { gap:6px; }
 .duty-ssh-probe .duty-receiver-status { flex-basis:165px; }
+.duty-ssh-summary {
+  display:flex; align-items:center; flex-wrap:wrap; justify-content:space-between; gap:4px 12px;
+  background:var(--surface-subtle); padding:10px 12px; border-radius:var(--radius-settings-panel); corner-shape:var(--corner-window);
+}
+.duty-ssh-summary button { color:var(--info); }
+.duty-ssh-limit { display:flex; gap:4px; align-items:center; }
+.duty-ssh-limit button { justify-content:center; width:24px; color:var(--foreground); background:var(--surface-subtle); }
+.duty-ssh-limit button:hover { background:var(--surface-hover); }
+.duty-ssh-row.duty-meta { padding-bottom:6px; }
 .duty-ssh-metrics {
   border:1px solid var(--border); overflow:hidden; border-radius:var(--radius-settings-panel); corner-shape:var(--corner-window);
 }
 .duty-ssh-row {
-  display:grid; align-items:center; grid-template-columns:minmax(68px,1fr) minmax(54px,1fr) 108px; gap:6px;
+  display:grid; align-items:center; grid-template-columns:minmax(68px,1fr) minmax(54px,1fr) 118px; gap:6px;
   padding-inline:12px; font-variant-numeric:tabular-nums;
 }
 .duty-ssh-row>:last-child { justify-self:end; }
@@ -122,7 +131,7 @@
 }
 @media(max-width:440px) {
   .duty-pair { grid-template-columns:1fr; }
-  .duty-ssh-row { padding-inline:6px; gap:4px; grid-template-columns:minmax(62px,1fr) minmax(48px,1fr) 94px; }
+  .duty-ssh-row { padding-inline:6px; gap:4px; grid-template-columns:minmax(62px,1fr) minmax(46px,1fr) 104px; }
   .duty-ssh-row label { gap:4px; }
   .duty-editor .duty-ssh-row input[type=number] { width:60px; }
 }

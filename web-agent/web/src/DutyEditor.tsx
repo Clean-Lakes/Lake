@@ -3,7 +3,8 @@ import type {LakeEventSource} from '../../shared/contracts';
 import type {DutyChange, DutyRule, DutyScope, LocalDuty} from '../../shared/local-duty';
 import type {DutyWorkspace} from './useLocalDuties';
 import {defaultSshScope, dutyMatches, dutyMinutes, dutyScopeName, receiverAction, receiverWarning, sshThresholdError, supportsDuty} from './localDutyModel';
-import {SshDutyFields} from './SshDutyFields';
+import {SshDutyFields, sshDutyExample} from './SshDutyFields';
+import {parseSshDuty} from './sshDutyLanguage';
 import {api, ApiRequestError, readableError} from './api';
 import {ApprovalCard} from './components/ui/approval-card-clean';
 import {AppSelect} from './AppSelect';
@@ -65,8 +66,15 @@ function ScopeEditor({rules,scope,onChange}:{rules:DutyRule[];scope?:DutyScope;o
   </>;
 }
 
-export function DutyApproval({grant,roleName,resourceName,rules,error,onApprove,onEdit,onCancel}:{
-  grant:Grant; roleName:string; resourceName:string; rules:DutyRule[]; error:string;
+// Preserve an existing manual grant unless its exact thresholds, comparisons and duration can be reproduced.
+function needsManualSettings(existing?:LocalDuty) {
+  if(existing?.scope.kind!=='ssh')return false;
+  const parsed=parseSshDuty(existing.instruction);
+  return !parsed.scope||parsed.minutes!==existing.minutes||dutyScopeName(parsed.scope)!==dutyScopeName(existing.scope);
+}
+
+export function DutyApproval({grant,roleName,resourceName,rules,error,onApprove,onEdit,onCancel,manualSsh}:{
+  grant:Grant; manualSsh?:boolean; roleName:string; resourceName:string; rules:DutyRule[]; error:string;
   onApprove:()=>Promise<void>; onEdit:()=>void; onCancel:()=>void;
 }) {
   const failure=useRef<HTMLParagraphElement>(null);
@@ -83,9 +91,10 @@ export function DutyApproval({grant,roleName,resourceName,rules,error,onApprove,
     details={[
       {label:'负责专员',value:roleName},
       {label:'资源',value:resourceName},
-      {label:'值守范围',value:<>{dutyScopeName(grant.scope)}{!ssh&&<ScopePreview scope={grant.scope} rules={rules}/>}</>},
+      {label:ssh?(manualSsh?'手动条件':'识别条件'):'值守范围',value:<>{dutyScopeName(grant.scope)}{!ssh&&<ScopePreview scope={grant.scope} rules={rules}/>}</>},
       ...(ssh?[
-        {label:'触发条件',value:`任一指标连续 ${grant.minutes} 分钟达到阈值，通知你并交给专员分析`},
+        {label:'触发时机',value:grant.minutes===0?'任一条件首次满足时，立即提醒并交给专员分析':
+          `任一条件连续满足 ${grant.minutes} 分钟后，提醒并交给专员分析`},
         {label:'权限',value:'通过 SSH 固定采集 CPU、内存和根分区使用率。专员仅分析采样数据，不能执行命令。'},
       ]:[
         {label:'权限',value:'仅读取所选 Grafana，禁止修改'},
@@ -107,8 +116,10 @@ export function DutyEditor({workspace,existing,owner,initialResource,initialInst
   const [roleId,setRoleId]=useState(existing?.roleId??owner??'');
   const [resourceId,setResourceId]=useState(existing?.resourceId??initialResource??'');
   const [instruction,setInstruction]=useState(existing?.instruction??initialInstruction);
-  const [minutesInput,setMinutes]=useState(existing?.minutes.toString());
-  const [draftScope,setScope]=useState<DutyScope|undefined>(existing?.scope);
+  const [manualSsh,setManualSsh]=useState(()=>needsManualSettings(existing));
+  const useSaved=existing?.scope.kind!=='ssh'||manualSsh;
+  const [minutesInput,setMinutes]=useState(useSaved?existing?.minutes.toString():undefined);
+  const [draftScope,setScope]=useState<DutyScope|undefined>(useSaved?existing?.scope:undefined);
   const [preview,setPreview]=useState<Preview>();
   const [epoch,reload]=useState(0);
   const [confirmation,setConfirmation]=useState<Grant>();
@@ -120,8 +131,17 @@ export function DutyEditor({workspace,existing,owner,initialResource,initialInst
   const channel=channels.find(c=>c.roleId===roleId);
   const resource=resources.find(r=>r.id===resourceId&&supportsDuty(r));
   const ssh=resource?.kind==='ssh';
-  const scope=ssh?(draftScope?.kind==='ssh'?draftScope:defaultSshScope):draftScope;
-  const minutes=minutesInput??String(dutyMinutes(instruction,ssh?5:15));
+  const parsed=ssh&&!manualSsh?parseSshDuty(instruction):undefined;
+  const scope=parsed?parsed.scope:draftScope;
+  const minutes=parsed?String(parsed.minutes??''):minutesInput??String(dutyMinutes(instruction));
+  const toggleSshMode=()=>{
+    // Seed the manual editor only once. Returning to the description keeps any manual edits.
+    if(!manualSsh&&draftScope?.kind!=='ssh'){
+      setScope(parsed?.scope??defaultSshScope);
+      setMinutes(String(parsed?.minutes??5));
+    }
+    setManualSsh(previous=>!previous);
+  };
   const selected=resource?.id, revision=resource?.configurationRevision??1;
   const current=duties.find(d=>d.roleId===roleId&&d.resourceId===resourceId);
   const result=preview?.resourceId===selected&&preview?.revision===revision?preview:undefined;
@@ -199,7 +219,7 @@ export function DutyEditor({workspace,existing,owner,initialResource,initialInst
     confirmation.roleRevision!==channel?.roleRevision||confirmation.resourceRevision!==revision||
     confirmation.sourceRevision!==source?.revision||confirmation.probeId!==probe?.probeId);
   const ready=connected&&!busy&&!workspace.loading&&!workspace.error&&!changed&&!!scopeValid&&
-    !!channel?.roleRevision&&!!instruction.trim()&&instruction.trim().length<=2000&&Number.isInteger(+minutes)&&+minutes>=1&&+minutes<=1440;
+    !!channel?.roleRevision&&!!instruction.trim()&&instruction.trim().length<=2000&&minutes!==''&&Number.isInteger(+minutes)&&+minutes>=(ssh?0:1)&&+minutes<=1440;
   const review=confirmation&&(ready||saving)?confirmation:undefined;
   useEffect(()=>{
     // A dropped connection or a changed revision invalidates the human review.
@@ -243,7 +263,7 @@ export function DutyEditor({workspace,existing,owner,initialResource,initialInst
     initialFocus={instructionField} returnFocus={returnFocus} onClose={onClose}>
     {close=>review?<div className="duty-approval-body" ref={reviewPanel}>
       <h2 className="visually-hidden" id={heading}>本机值守授权</h2>
-      <DutyApproval grant={review} roleName={channel?.roleName??'专员不可用'} resourceName={resource?.name??'资源不可用'}
+      <DutyApproval grant={review} manualSsh={manualSsh} roleName={channel?.roleName??'专员不可用'} resourceName={resource?.name??'资源不可用'}
         rules={rules??[]} error={error} onApprove={()=>submit(review,()=>close(true))}
         onEdit={()=>{setConfirmation(undefined);setError('');}} onCancel={()=>close()}/>
     </div>:<>
@@ -261,7 +281,7 @@ export function DutyEditor({workspace,existing,owner,initialResource,initialInst
               </AppSelect>
             </label>}
           <label className="duty-field">值守职责
-            <textarea ref={instructionField} maxLength={2000} rows={3} placeholder={ssh?'例如，分析超限时的主机指标，说明可能的瓶颈和排查建议。':'例如，关注主机告警，排查异常趋势、影响范围和可能原因。'} value={instruction}
+            <textarea ref={instructionField} maxLength={2000} rows={3} placeholder={ssh?'例如，'+sshDutyExample:'例如，关注主机告警，排查异常趋势、影响范围和可能原因。'} value={instruction}
               onChange={event=>setInstruction(event.target.value)}/>
           </label>
           <label className="duty-field">关注资源
@@ -270,7 +290,7 @@ export function DutyEditor({workspace,existing,owner,initialResource,initialInst
               onChange={event=>{
                 if(event.target.value===resourceId)return;
                 setResourceId(event.target.value);setScope(undefined);setError('');setPreview(undefined);
-                setMinutes(undefined);
+                setMinutes(undefined);setManualSsh(false);
               }}>
               <option value="" disabled>选择资源</option>
               {resources.map(r=><option key={r.id} value={r.id} disabled={!supportsDuty(r)}>{r.name}{!supportsDuty(r)?'（暂不支持值守）':r.kind==='ssh'?' · SSH':''}</option>)}
@@ -278,7 +298,9 @@ export function DutyEditor({workspace,existing,owner,initialResource,initialInst
           </label>
           {!resources.some(supportsDuty)&&<p className="duty-meta">请先添加 Grafana 或 SSH 直连的 Linux 服务器。</p>}
           {sshBlocked&&<p role="alert" data-tone="warning">{sshBlocked}</p>}
-          {ssh&&!sshBlocked&&scope?.kind==='ssh'&&<SshDutyFields key={resource.id} scope={scope} sample={probe?.sample}
+          {ssh&&!sshBlocked&&<SshDutyFields key={resource.id} scope={scope?.kind==='ssh'?scope:undefined} sample={probe?.sample}
+            onExample={instruction?undefined:()=>{setInstruction(sshDutyExample);instructionField.current?.focus();}}
+            minutes={minutes} manual={manualSsh} onToggle={toggleSshMode} onMinutes={setMinutes} hint={parsed?.error}
             testing={connecting} disabled={!canConnect} error={result?.error} onTest={testSsh} onChange={setScope}/>}
           {resource?.kind==='grafana'&&<div className="duty-receiver" aria-busy={connecting}>
             <div className="duty-receiver-status" role="status">
@@ -300,11 +322,7 @@ export function DutyEditor({workspace,existing,owner,initialResource,initialInst
             {result?.receiverError&&!connecting&&<span className="duty-receiver-note form-error" role="alert">{result.receiverError}</span>}
           </div>}
           {!ssh&&rules&&<ScopeEditor scope={scope} rules={rules} onChange={setScope}/>}
-          {ssh?<div className="duty-time">
-            <label>连续 <input type="number" min="1" max="1440" step="1" required aria-label="持续超限分钟数"
-              value={minutes} onChange={event=>setMinutes(event.target.value)}/> 分钟达到阈值时提醒并排查</label>
-            <small>任一勾选指标均可触发。巡检失败会中断计时，状态变为未知。</small>
-          </div>:<div className="duty-time"><label>普通告警持续 <input type="number" min="1" max="1440" step="1" required aria-label="普通告警持续分钟数"
+          {resource?.kind==='grafana'&&<div className="duty-time"><label>普通告警持续 <input type="number" min="1" max="1440" step="1" required aria-label="普通告警持续分钟数"
             value={minutes} onChange={event=>setMinutes(event.target.value)}/> 分钟后提醒</label>
             <small>严重告警立即提醒（severity 为 critical、P0 或 P1）</small>
           </div>}

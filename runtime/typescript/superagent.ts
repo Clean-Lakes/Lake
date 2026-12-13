@@ -80,7 +80,7 @@ type Channel = { id: string; projectId: string; roleId: string; sessionId: strin
 type InputEvent = { id: string; projectId: string; sessionId: string; messageId: string; payload: string;
   grafanaAlert?: {caseId:string; deliveryId:string; fingerprint:string; startsAt:string;
     instance:string; title:string; critical:boolean; status:'firing'|'resolved'};
-  sshObservation?: {caseId:string; startsAt:string; metric:SshDutyMetric; threshold:number; minutes:number;
+  sshObservation?: {caseId:string; startsAt:string; metric:SshDutyMetric; threshold:number; comparison:'>'|'>='; minutes:number;
     sample:SshDutySample; status:'firing'|'resolved'};
   selectedReferences?: MessageReferences;
   attachmentMetadata?: ReturnType<typeof attachmentMetadata>;
@@ -1838,7 +1838,7 @@ export class LakeSuperagent implements AgentHost {
       if (!metric || !sample || threshold===undefined) throw new HttpError(409,'巡检样本与已确认的指标不匹配');
       // Project only the numeric sample. Never forward transport output, host settings or credentials.
       const {cpu,memory,disk,observedAt}=sample;
-      event.sshObservation={caseId:item.id,startsAt:item.startsAt,metric,threshold,minutes:duty.minutes,
+      event.sshObservation={caseId:item.id,startsAt:item.startsAt,metric,threshold,comparison:item.sshStrict?'>':'>=',minutes:duty.minutes,
         sample:{cpu,memory,disk,observedAt},status};
     } else {
       event.grafanaAlert={caseId:item.id,deliveryId:item.deliveryId,fingerprint:item.fingerprint,startsAt:item.startsAt,
@@ -1867,7 +1867,7 @@ export class LakeSuperagent implements AgentHost {
     const heading={
       critical:'严重告警', due:'告警持续未恢复', recovered:'告警已恢复', 'critical-recovered':'严重告警已恢复', failed:'自动排查暂不可用',
     }[kind];
-    const body=this.agents.redact(['值守提醒',heading,clip(resource.name,100),clip(item.title,120),
+    const body=this.agents.redact(['值守提醒',kind==='due'&&item.sshMetric?'巡检指标超限':heading,clip(resource.name,100),clip(item.title,120),
       item.instance&&clip(item.instance,100),clip(role.name,100),
       kind==='critical'&&item.error&&'自动排查暂不可用'].filter(Boolean).join(' · '));
     for (const sessionId of [channel.sessionId,project.routerSessionId]) {

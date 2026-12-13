@@ -56,7 +56,7 @@ export function DutyRecap({duty, workers, roleName, busy, onTask, onAction}:{
 
   if (!item) return <p className="duty-meta">
     {!duty.enabled?'这份值守已暂停，恢复后将接手新异常。':duty.scope.kind==='ssh'
-      ?'暂无调查。指标持续达到阈值后，这里会显示专员的排查记录。':'暂无调查。请确认 Grafana 通知策略覆盖值守范围。'}
+      ?'暂无调查。满足触发条件后，这里会显示专员的排查记录。':'暂无调查。请确认 Grafana 通知策略覆盖值守范围。'}
   </p>;
 
   const decide = (action: CaseAction) => {

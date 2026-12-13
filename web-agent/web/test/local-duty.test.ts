@@ -6,7 +6,8 @@ import type {LocalDuty, LocalDutyCase, SshDutyScope} from '../../shared/local-du
 import type {LakeEventSource, SpecialistChannelInfo, SuperWorker, SuperWorkspace} from '../../shared/contracts';
 import type {DutyWorkspace} from '../src/useLocalDuties';
 import {defaultSshScope,dutyMatches,dutyMinutes,dutyPending,dutyScopeName,dutyStatus,dutySuggestion,receiverAction,receiverWarning,sshThresholdError,supportsDuty} from '../src/localDutyModel';
-import {SshDutyFields} from '../src/SshDutyFields';
+import {parseSshDuty} from '../src/sshDutyLanguage';
+import {SshDutyFields, sshDutyExample} from '../src/SshDutyFields';
 import {SpecialistDuty,DutyDraftAction,ResourceDuties} from '../src/LocalDuty';
 import {specialistTaskSource} from '../src/specialistTaskListModel';
 import {superPilotActivity} from '../src/superPilotActivity';
@@ -142,15 +143,16 @@ test('SSH opt-in only allows direct hosts and thresholds are independent of Graf
   assert.equal(dutyMinutes('检查内存',5),5);
   assert.equal(dutyMinutes('持续 8 分钟提醒我',5),8);
   assert.equal(dutyMatches({uid:'a',group:'ops',title:'disk',labels:{}},sshScope),false);
-  assert.equal(dutyScopeName(sshScope),'内存 ≥ 85% · 根分区 ≥ 95%');
+  assert.equal(dutyScopeName(sshScope),'内存 ≥ 85% 或 根分区 ≥ 95%');
   assert.equal(sshThresholdError(sshScope),'');
   for (const thresholds of [{},{memory:0},{disk:101},{cpu:89.9}])
     assert.ok(sshThresholdError({kind:'ssh',thresholds}));
 });
 
-test('only explicit SSH probe results reveal current readings and threshold inputs',()=>{
-  const render=(success=false,error='')=>renderToStaticMarkup(createElement(SshDutyFields,{
+test('only explicit SSH probe results reveal current readings and manual controls are opt-in',()=>{
+  const render=(success=false,error='',manual=false)=>renderToStaticMarkup(createElement(SshDutyFields,{
     scope:defaultSshScope,testing:false,disabled:false,sample:success?sample:undefined,error,
+    minutes:'5',manual,onToggle(){},onMinutes(){},
     onTest(){assert.fail('rendering must not initiate a probe');},onChange(){assert.fail('rendering must not select thresholds');},
   }));
   assert.match(render(),/测试巡检/);
@@ -159,8 +161,30 @@ test('only explicit SSH probe results reveal current readings and threshold inpu
   const html=render(true);
   assert.match(html,/巡检测试通过/);
   assert.match(html,/12.5%/);
-  assert.equal(html.match(/value="90"/g)?.length,3);
-  assert.equal(html.match(/type="checkbox"/g)?.length,3);
+  assert.doesNotMatch(html,/type="number"|type="checkbox"/);
+  assert.match(html,/手动设置/);
+  const manual=render(true,'',true);
+  assert.match(manual,/按描述识别/);
+  assert.equal(manual.match(/value="90"/g)?.length,3);
+  assert.equal(manual.match(/type="checkbox"/g)?.length,3);
+  assert.match(manual,/min="0" max="1440"/);
+});
+
+test('SSH previews show strict conditions, missing detail and immediate triggers',()=>{
+  const render=(scope?:SshDutyScope,minutes='0')=>renderToStaticMarkup(createElement(SshDutyFields,{
+    scope,minutes,manual:false,testing:false,disabled:false,hint:'请补充指标',onTest(){},onToggle(){},onMinutes(){},onChange(){},
+    onExample:scope?undefined:()=>assert.fail('a preview must not replace the instruction'),
+  }));
+  assert.match(render(),/请补充指标.*填入示例/);
+  assert.match(sshDutyExample,/内存超过 85% 持续 5 分钟/);
+  const strict:SshDutyScope={kind:'ssh',thresholds:{memory:85},strict:['memory']};
+  const parsed=parseSshDuty(sshDutyExample);
+  assert.deepEqual(parsed.scope,strict);
+  assert.equal(parsed.minutes,5);
+  assert.match(render(parsed.scope,String(parsed.minutes)),/内存 &gt; 85% · 持续 5 分钟/);
+  assert.doesNotMatch(render(strict),/填入示例|分钟|type="number"/);
+  assert.match(render(sshScope),/内存 ≥ 85%.*首次满足即触发/);
+  assert.ok(sshThresholdError({...strict,thresholds:{memory:100}}));
 });
 
 test('SSH duties show the latest sample and distinguish failures from confirmed recovery',()=>{

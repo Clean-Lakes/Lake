@@ -957,3 +957,22 @@ test('SSH duty never authenticates to a changed host key or accepts an unobserve
   assert.equal(host.auths,3);
   assert.equal((await list())[0].cases.length,0);
 });
+
+test('SSH immediate duty respects strict thresholds on first match and resolves at equality',async t=>{
+  const {probe,grant,host,poll,list,calls}=await sshDutyFixture(t);
+  const {probeId}=await probe();
+  const scope={kind:'ssh',thresholds:{memory:90},strict:['memory']};
+  await grant(probeId,{scope:{...scope,strict:['cpu']}},400);
+  await grant(probeId,{scope:{...scope,thresholds:{memory:100}}},400);
+  await grant(probeId,{scope,minutes:0,instruction:'内存超过 90% 就提醒我'});
+  await poll(0);
+  assert.equal((await list())[0].cases.length,0);
+  host.available=90;
+  await poll(1);
+  const call=await waitForDuty(()=>calls[0]);
+  assert.equal(call.input.sshObservation.comparison,'>');
+  assert.equal(call.input.sshObservation.sample.memory,91);
+  host.available=100;
+  await poll(2);
+  assert.ok((await list())[0].cases[0].resolvedAt);
+});

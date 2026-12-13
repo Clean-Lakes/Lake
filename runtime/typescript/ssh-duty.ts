@@ -16,14 +16,23 @@ export function sshScope(input: unknown): SshDutyScope {
     !thresholds ||
     typeof thresholds !== 'object' ||
     Array.isArray(thresholds) ||
-    Object.keys(value).some((k) => k !== 'kind' && k !== 'thresholds') ||
+    Object.keys(value).some((k) => k !== 'kind' && k !== 'thresholds' && k !== 'strict') ||
     !Object.keys(thresholds).length ||
     Object.entries(thresholds).some(
       ([k, n]) => !Object.hasOwn(metricNames, k) || !Number.isInteger(n) || n < 1 || n > 100
     )
   )
     throw new HttpError(400, '请选择 CPU、内存或根分区，阈值为 1 至 100 的整数');
-  return { kind: 'ssh', thresholds };
+  const strict = value.strict;
+  if (
+    strict !== undefined &&
+    (!Array.isArray(strict) ||
+      strict.length > metrics.length ||
+      new Set(strict).size !== strict.length ||
+      strict.some((k) => !metrics.includes(k) || !Object.hasOwn(thresholds, k) || thresholds[k] === 100))
+  )
+    throw new HttpError(400, '请核对巡检比较条件，使用率不能超过 100%');
+  return { kind: 'ssh', thresholds, ...(strict?.length ? { strict } : {}) };
 }
 
 type Target = {

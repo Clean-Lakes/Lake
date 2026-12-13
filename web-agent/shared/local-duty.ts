@@ -1,6 +1,11 @@
 export type SshDutyMetric = 'cpu' | 'memory' | 'disk';
 export type SshDutySample = Record<SshDutyMetric, number> & { observedAt: string };
-export type SshDutyScope = { kind: 'ssh'; thresholds: Partial<Record<SshDutyMetric, number>> };
+export type SshDutyScope = {
+  kind: 'ssh';
+  thresholds: Partial<Record<SshDutyMetric, number>>;
+  /** “超过” excludes equality. Existing and “达到” thresholds are inclusive. */
+  strict?: SshDutyMetric[];
+};
 
 /** Confirmed by a human in a project. Never supplied by an alert. */
 export type DutyScope =
@@ -30,6 +35,8 @@ export type LocalDutyCase = {
   note?: string;
   deliveryId: string;
   sshMetric?: SshDutyMetric;
+  sshStrict?: boolean;
+  sshImmediate?: boolean;
   sshSample?: SshDutySample;
 };
 export type LocalDuty = {

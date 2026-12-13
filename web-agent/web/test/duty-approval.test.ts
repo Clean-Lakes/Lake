@@ -41,7 +41,21 @@ test('SSH review shows the selected thresholds and limited grant without the int
     roleName:'运维专员',resourceName:'业务服务器',error:'',rules:[],
     async onApprove(){assert.fail('review must not start monitoring');},onCancel(){},onEdit(){},
   }));
-  for(const label of ['每分钟','SSH','CPU ≥ 80%','内存 ≥ 95%','连续 5 分钟','不能执行命令','确认并开始值守'])
+  for(const label of ['每分钟','SSH','CPU ≥ 80%','内存 ≥ 95%','连续满足 5 分钟','不能执行命令','确认并开始值守'])
     assert.ok(html.includes(label),label);
   assert.doesNotMatch(html,/opaque-test-id|根分区 ≥|Grafana|Webhook|告警投递|覆盖规则/);
+});
+
+test('SSH review keeps a manual strict threshold and first-sample trigger separate from instructions',()=>{
+  const html=renderToStaticMarkup(createElement(DutyApproval,{
+    grant:{action:'enable',roleId:'ops',roleRevision:1,resourceId:'s1',resourceRevision:1,probeId:'p1',expectedRevision:0,
+      scope:{kind:'ssh',thresholds:{memory:85},strict:['memory']},instruction:'分析可能原因',minutes:0},
+    roleName:'运维专员',resourceName:'业务服务器',manualSsh:true,error:'',rules:[],
+    async onApprove(){assert.fail('review must not start monitoring');},onCancel(){},onEdit(){},
+  }));
+  assert.match(html,/手动条件/);
+  assert.match(html,/内存 &gt; 85%/);
+  assert.match(html,/首次满足/);
+  assert.match(html,/分析可能原因/);
+  assert.doesNotMatch(html,/连续满足 0 分钟/);
 });

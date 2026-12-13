@@ -13,6 +13,7 @@ export function sshThresholdError(scope:SshDutyScope) {
   const values=Object.values(scope.thresholds);
   if(!values.length)return '请至少选择一项指标。';
   if(values.some(v=>!Number.isInteger(v)||v<1||v>100))return '阈值须为 1 到 100 之间的整数。';
+  if(scope.strict?.some(k=>scope.thresholds[k]===100))return '使用率不能超过 100%，请改为达到或调低阈值。';
   return '';
 }
 
@@ -33,7 +34,7 @@ export function dutyMatches(rule: DutyRule, scope: DutyScope) {
 export function dutyScopeName(scope: DutyScope) {
   switch (scope.kind) {
     case 'ssh': return sshMetrics.filter(metric=>scope.thresholds[metric]!==undefined)
-      .map(metric=>sshMetricName[metric]+' ≥ '+scope.thresholds[metric]+'%').join(' · ');
+      .map(metric=>sshMetricName[metric]+(scope.strict?.includes(metric)?' > ':' ≥ ')+scope.thresholds[metric]+'%').join(' 或 ');
     case 'all': return '全部告警';
     case 'group': return scope.group;
     case 'rules': return scope.uids.length + ' 条指定规则';
@@ -88,7 +89,8 @@ export function dutyCaseStatus(item: LocalDutyCase) {
 
 // A draft can only suggest a hand-off. A confirmed, versioned request is always required.
 export function dutySuggestion(text: string) {
-  return /值守|盯住|盯着|持续监控|持续关注|定时巡检|持续巡检|自动巡检|长期关注|自动排查|自动跟踪|以后.{0,25}告警/u.test(text);
+  return /(?:CPU|内存|磁盘|根分区|处理器).{0,50}(?:(?:超过|大于|达到|高于|[>≥]).{0,25}|[%％].{0,15})(?:提醒|通知|叫我|告诉我|报警|排查|告警)/iu.test(text) ||
+    /值守|盯住|盯着|持续监控|持续关注|定时巡检|持续巡检|自动巡检|长期关注|自动排查|自动跟踪|以后.{0,25}告警/u.test(text);
 }
 export function dutyMinutes(text: string, fallback=15) {
   const matches = Array.from(text.matchAll(/(\d+)\s*分钟(?:后)?(?:还没恢复|仍异常|再|就|后|提醒|通知|叫我)/gu));

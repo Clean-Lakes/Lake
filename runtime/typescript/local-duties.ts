@@ -317,11 +317,16 @@ export class LocalDuties {
     const resourceId = text(input.resourceId, 'resourceId', 128),
       roleId = text(input.roleId, 'roleId', 128);
     const { minutes, resourceRevision, sourceRevision, roleRevision } = input;
-    if (typeof minutes !== 'number' || !Number.isInteger(minutes) || minutes < 1 || minutes > 1440)
-      throw new HttpError(400, '复查时间须为 1 至 1440 分钟');
     const selected = this.store.require<Resource>('resources', resourceId);
     if (selected.projectId !== projectId) throw new HttpError(404, '请选择当前项目的资源');
     const isSsh = selected.kind === 'ssh';
+    if (
+      typeof minutes !== 'number' ||
+      !Number.isInteger(minutes) ||
+      minutes < (isSsh ? 0 : 1) ||
+      minutes > 1440
+    )
+      throw new HttpError(400, isSsh ? '巡检持续时间须为 0 至 1440 分钟' : '复查时间须为 1 至 1440 分钟');
     if (
       typeof resourceRevision !== 'number' ||
       typeof roleRevision !== 'number' ||
@@ -584,7 +589,8 @@ export class LocalDuties {
       const limit = d.scope.thresholds[metric];
       if (limit === undefined) continue;
       const key = state.open[metric];
-      const high = sample[metric] >= limit;
+      const strict = d.scope.strict?.includes(metric) ?? false;
+      const high = strict ? sample[metric] > limit : sample[metric] >= limit;
       if (!high) delete state.since[metric];
       if (key) {
         const item = this.store.require<DutyCase>(cases, key);
@@ -609,7 +615,13 @@ export class LocalDuties {
       if (time - since < d.minutes * minute) continue;
       const id = digest(['ssh-duty', d.id, d.revision, metric, since]);
       state.open[metric] = id;
-      const title = metricNames[metric] + '使用率持续达到 ' + limit + '%';
+      const title =
+        metricNames[metric] +
+        '使用率' +
+        (d.minutes ? '持续' : '') +
+        (strict ? '超过 ' : '达到 ') +
+        limit +
+        '%';
       this.store.put<DutyCase>(cases, id, {
         id,
         dutyId: d.id,
@@ -624,6 +636,8 @@ export class LocalDuties {
         deliveries: 1,
         critical: false,
         sshMetric: metric,
+        sshStrict: strict,
+        sshImmediate: d.minutes === 0,
         sshSample: sample,
       });
       this.store.put<Pending>(queue, id, { work: 'investigate', notice: 'due' });

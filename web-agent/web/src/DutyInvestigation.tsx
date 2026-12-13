@@ -28,7 +28,7 @@ function reportLabel(task: SuperWorker['task']) {
 // Task progress and the monitored condition are independent.
 function investigationSteps(item: LocalDutyCase, worker: SuperWorker | undefined, current: boolean) {
   const steps: TrailStep[] = [
-    {id:'receipt', title:item.sshMetric ? 'SSH 巡检确认持续超限' : item.deliveries ? '收到 Grafana 告警' : '补查发现活动告警', state:'done'},
+    {id:'receipt', title:item.sshMetric ? 'SSH 巡检确认指标超限' : item.deliveries ? '收到 Grafana 告警' : '补查发现活动告警', state:'done'},
   ];
   const labels = {...lakeTrailLabels, declined:'已停止'};
   const stopped = !current || !!item.takenAt;
@@ -78,8 +78,8 @@ function investigationEvents(item: LocalDutyCase, scope: LocalDuty['scope'], cur
   }
   if (item.sshMetric) {
     const metric=sshMetricName[item.sshMetric];
-    add('start', item.startsAt, metric+'使用率达到阈值');
-    add('receipt', item.receivedAt, '持续超限，触发排查');
+    if (!item.sshImmediate) add('start', item.startsAt, metric+'使用率'+(item.sshStrict?'超过':'达到')+'阈值');
+    add('receipt', item.receivedAt, item.sshImmediate?'首次满足条件，触发排查':'持续超限，触发排查');
     if (item.sshSample) add('sample', item.sshSample.observedAt, '最近一次巡检', {
       quote:sshSampleText(item.sshSample),
     });
@@ -104,7 +104,7 @@ function investigationEvents(item: LocalDutyCase, scope: LocalDuty['scope'], cur
   add('notice', item.notifiedAt, '已提醒');
   add('observe', item.acknowledgedAt, '你选择了继续观察');
   add('takeover', item.takenAt, '已由你接手');
-  add('recovery', item.resolvedAt, item.sshMetric?'巡检确认已低于阈值':'Grafana 告警已恢复', {kind:'done'});
+  add('recovery', item.resolvedAt, item.sshMetric?(item.sshStrict?'巡检确认已回落至阈值或以下':'巡检确认已低于阈值'):'Grafana 告警已恢复', {kind:'done'});
   return events.sort((a, b) => Number(a.at) - Number(b.at));
 }
 
