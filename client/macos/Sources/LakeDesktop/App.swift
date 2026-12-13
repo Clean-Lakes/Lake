@@ -70,6 +70,9 @@ import LakeDesktopCore
     private var webView: WKWebView!
     private var workbenchContent: WorkbenchContentView!
     private let backend = Backend()
+    private var groupNotifications: GroupNotifications?
+    private var notificationBridgeReady = false
+    private var pendingGroup: (projectId: String, sessionId: String)?
     private let updater = Updater()
     private let profile = DesktopProfile(bundleIdentifier: Bundle.main.bundleIdentifier)
     private var modelPanel: ModelPanelHosting?
@@ -91,6 +94,21 @@ import LakeDesktopCore
     private var inspectorAnimationReply: ((Any?, String?) -> Void)?
     private var dragRegions: [NSRect] = []
     private var dragExcluded: [NSRect] = []
+
+    func applicationWillFinishLaunching(_ notification: Notification) {
+        guard backend.backendRuntime == "typescript", Bundle.main.bundleIdentifier != nil else { return }
+        let notifications = GroupNotifications()
+        notifications.isVisible = { [weak self] in
+            guard let window = self?.window else { return false }
+            return NSApp.isActive && window.isKeyWindow && window.isVisible && !window.isMiniaturized
+                && window.occlusionState.contains(.visible)
+        }
+        notifications.open = { [weak self] projectId, sessionId in
+            self?.pendingGroup = (projectId, sessionId)
+            self?.openPendingGroup()
+        }
+        groupNotifications = notifications
+    }
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         // LaunchServices can open the app more than once. Keep one owner of the backend and updater.
@@ -156,6 +174,7 @@ import LakeDesktopCore
             config.userContentController.addUserScript(WKUserScript(source: developmentBadge, injectionTime: .atDocumentEnd, forMainFrameOnly: true))
         }
         config.userContentController.add(self, name: "lakeChrome")
+        if groupNotifications != nil { config.userContentController.add(self, name: "lakeGroupNotifications") }
         config.userContentController.addScriptMessageHandler(self, contentWorld: .page, name: "lakeInspectorWindow")
         let inspectorBridge = """
         window.lakeInspectorWindow = {
@@ -227,6 +246,7 @@ import LakeDesktopCore
                     }
                 }
                 origin = backend.runtime?.url
+                if let runtime = backend.runtime { groupNotifications?.connect(runtime) }
                 webView.load(URLRequest(url: url))
             } catch {
                 let alert = NSAlert()
@@ -255,6 +275,7 @@ import LakeDesktopCore
         }
         appMenu.addItem(.separator())
         appMenu.addItem(withTitle: "显示工作台", action: #selector(showWorkbench), keyEquivalent: "")
+        groupNotifications?.install(in: appMenu)
         appMenu.addItem(.separator())
         appMenu.addItem(withTitle: "退出界面（后台继续）", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
         appMenu.addItem(withTitle: "停止内核并退出", action: #selector(stopKernelAndQuit), keyEquivalent: "")
@@ -277,6 +298,15 @@ import LakeDesktopCore
     @objc private func showWorkbench() {
         guard let window, !terminating else { return }
         BackgroundWindow.show(window)
+    }
+    private func openPendingGroup() {
+        guard let group = pendingGroup, !terminating else { return }
+        showWorkbench()
+        guard notificationBridgeReady, sameOrigin(webView?.url) else { return }
+        pendingGroup = nil
+        webView.callAsyncJavaScript("return window.lakeOpenNotificationGroup?.(projectId, sessionId) === true",
+                                    arguments: ["projectId": group.projectId, "sessionId": group.sessionId],
+                                    in: nil, in: .page, completionHandler: nil)
     }
     @objc private func checkUpdates() {
         guard sameOrigin(webView?.url) else { return }
@@ -360,6 +390,8 @@ import LakeDesktopCore
     }
     func applicationDidBecomeActive(_ notification: Notification) {
         if window != nil && !window.isVisible { showWorkbench() }
+        groupNotifications?.refreshPermission()
+        groupNotifications?.focusChanged()
         guard ready else { return }
         renderUpdate(updater.state)
         Task { await updater.checkIfDue() }
@@ -374,7 +406,9 @@ import LakeDesktopCore
     }
     func windowDidChangeScreen(_ notification: Notification) { updateInspectorAnimationScreen() }
     func applicationDidChangeScreenParameters(_ notification: Notification) { updateInspectorAnimationScreen() }
+    func windowDidBecomeKey(_ notification: Notification) { groupNotifications?.focusChanged() }
     func windowDidChangeOcclusionState(_ notification: Notification) {
+        groupNotifications?.focusChanged()
         if !window.occlusionState.contains(.visible) {
             finishPendingInspectorAnimation()
             modelPanel?.close(notify: true)
@@ -396,6 +430,16 @@ import LakeDesktopCore
         finishInspector(transition, reply: reply)
     }
     func userContentController(_ userContentController: WKUserContentController, didReceive message: WKScriptMessage) {
+        if message.name == "lakeGroupNotifications" {
+            guard message.webView === webView, message.frameInfo.isMainFrame, sameOrigin(message.frameInfo.request.url),
+                  let body = message.body as? [String: String], body["kind"] == "view",
+                  let project = body["projectId"], let session = body["sessionId"],
+                  (project.isEmpty && session.isEmpty) || GroupNotificationPolicy.identifier(projectId: project, sessionId: session) != nil else { return }
+            groupNotifications?.view(projectId: project, sessionId: session)
+            notificationBridgeReady = true
+            openPendingGroup()
+            return
+        }
         guard message.name == "lakeChrome", message.frameInfo.isMainFrame,
               sameOrigin(message.frameInfo.request.url), let body = message.body as? [String: Any] else { return }
         if body["workspaceProjectId"] != nil {
@@ -523,6 +567,7 @@ import LakeDesktopCore
         workbenchContent?.inspectorViewportWidth = nil
     }
     func applicationWillTerminate(_ notification: Notification) {
+        groupNotifications?.stop()
         guard inspectorTransition != nil || inspectorExpansion != nil else { return }
         restoreInspectorWindow(display: false)
         window.saveFrame(usingName: "LakeWorkbench")
@@ -617,6 +662,8 @@ import LakeDesktopCore
         panel.beginSheetModal(for: window) { result in completionHandler(result == .OK ? panel.urls : nil) }
     }
     func webView(_ webView: WKWebView, didStartProvisionalNavigation navigation: WKNavigation!) {
+        notificationBridgeReady = false
+        groupNotifications?.view(projectId: "", sessionId: "")
         restoreInspectorWindow(display: true)
     }
     func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {

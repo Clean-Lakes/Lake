@@ -2,7 +2,47 @@ import AppKit
 import LakeDesktopCore
 
 @main struct WindowTests {
+    static func checkGroupNotifications() {
+        func event(_ id: String, _ kind: String, project: String = "project-1", session: String = "chat_1",
+                   title: String = "运维群", author: String? = "运维专员") -> GroupNotificationEvent {
+            GroupNotificationEvent(id: id, projectId: project, sessionId: session, groupTitle: title, author: author, kind: kind)
+        }
+        func banners(_ events: [GroupNotificationEvent]) -> [GroupNotificationBanner] {
+            GroupNotificationPolicy.banners(for: events, visibleSessionID: nil)
+        }
+        let json = #"{"id":"alert_1","projectId":"project-1","sessionId":"chat_1","groupTitle":"运维群","kind":"alert","author":"运维专员","text":"私密告警内容"}"#
+        let alert = try! JSONDecoder().decode(GroupNotificationEvent.self, from: Data(json.utf8))
+        let single = banners([alert])
+        precondition(single.count == 1 && single[0].title == "运维群" && single[0].body == "运维专员 · 有新的值守告警")
+        precondition(single[0].id == GroupNotificationPolicy.identifier(projectId: "project-1", sessionId: "chat_1"))
+        precondition(single[0].id.utf8.count < 100)
+        precondition(banners([alert, alert]) == single)
+
+        let report = event("report_1", "report", title: "服务器\n运维群")
+        let second = event("alert_1", "recovery", project: "project-2")
+        let third = event("message_1", "message", session: "chat_2", author: nil)
+        let batch = [alert, second, third, report, report]
+        let groups = banners(batch)
+        precondition(groups.count == 3 && groups[0].id == single[0].id && groups[1].id != groups[0].id)
+        precondition(groups[0].title == "服务器 运维群" && groups[0].body == "运维专员 · 2 条更新 · 值守告警、任务汇报")
+        precondition(groups[1].projectId == "project-2" && groups[1].body == "运维专员 · 值守告警已恢复")
+        precondition(groups[2].sessionId == "chat_2" && groups[2].body == "有新的群消息")
+        precondition(GroupNotificationPolicy.banners(for: batch, visibleSessionID: "chat_1") == [groups[2]])
+        precondition(banners([report, event("report_2", "report", author: "数据库专员")]).first?.body == "2 条任务汇报")
+        precondition(banners([event("f", "failure")]).first?.body == "运维专员 · 自动排查暂不可用，请查看详情")
+
+        let invalid = [event("", "message"), event("a", "unknown"), event("b", "alert", session: "../other"),
+                       event("c", "report", project: " "), event("d", "message", title: "\n\t"),
+                       event("e", "message", session: String(repeating: "x", count: 201))]
+        precondition(banners(invalid).isEmpty)
+        precondition(GroupNotificationPolicy.identifier(projectId: "project-1", sessionId: "chat_1\n") == nil)
+        let long = event("m", "message", title: String(repeating: "群", count: 80), author: "\t ")
+        precondition(banners([long]).first?.title.count == 48 && banners([long]).first?.body == "有新的群消息")
+    }
+
     @MainActor static func main() {
+        checkGroupNotifications()
+        print("Passed native group notification routing, deduplication, visibility, aggregation and privacy checks")
         _ = NSApplication.shared
         let visible = NSRect(x: 100, y: 50, width: 900, height: 650)
         let bottom = NSRect(x: 900, y: 70, width: 90, height: 28)

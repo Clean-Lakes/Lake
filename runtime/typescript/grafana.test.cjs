@@ -1086,6 +1086,8 @@ test('a normal Grafana alert sends an early report to the group only once the al
   const {f,role,enable,alert,deliver,list}=await dutyFixture(t,{model:true});
   const group=await dutyGroup(f,'告警确认群',[role.roleId]);
   await enable(group);
+  const feed='/api/desktop/group-notifications';
+  const baseline=await f.api(feed);
   const original=alert();
   await deliver(original);
   const report=await waitForDuty(()=>f.app.store.messages(role.sessionId).find(m=>m.author?.kind==='specialist'));
@@ -1104,11 +1106,18 @@ test('a normal Grafana alert sends an early report to the group only once the al
   assert.equal(forwarded.replyToMessageId,notice.id);
   assert.equal(forwarded.author.taskId,item.taskId);
   assert.equal(forwarded.text,report.text);
+  const updates=await f.api(feed+'?after='+baseline.cursor);
+  assert.deepEqual(updates.events.map(e=>[e.sessionId,e.groupTitle,e.kind,e.author]),[
+    [group.groupSessionId,'告警确认群','alert',role.roleName],
+    [group.groupSessionId,'告警确认群','report',role.roleName],
+  ]);
   await f.app.superagent.duties.reconcile(due+6*60000);
   await deliver({...original,status:'resolved'});
   await waitForDuty(()=>messages().some(m=>m.text.includes('告警已恢复')));
   assert.equal(messages().filter(m=>m.author?.kind==='specialist').length,1);
   assert.equal(messages().filter(m=>m.id.startsWith('duty_notice_')).length,2);
+  const recovery=await f.api(feed+'?after='+updates.cursor);
+  assert.deepEqual(recovery.events.map(e=>e.kind),['recovery']);
 });
 
 test('membership changes block queued duty work without falling back to any other conversation',async t=>{

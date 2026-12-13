@@ -1,4 +1,5 @@
 import {ConversationReadMarker,hasUnreadMessages} from './ConversationReadMarker';
+import {useGroupNotifications} from './groupNotifications';
 import {RoleMentionAvatar} from './RoleMentionAvatar';
 import {prepareSessionEntrance} from './sessionEntrance';
 import {preferredChannelTask,SpecialistChannel} from './SpecialistChannel';
@@ -1235,6 +1236,21 @@ function AppContent() {
       groups:workspace.chatGroups??[],specialistSessionIds:workspace.channels?.map(channel=>channel.sessionId)??[]};
   },[pilotWorkspace.workspace]);
   const selectedChatGroup=isChatGroup?pilotWorkspace.workspace?.chatGroups?.find(group=>group.sessionId===sessionId&&group.projectId===selectedSession.projectId):undefined;
+  const openNotificationGroup=useCallback(({projectId,sessionId}:Pick<ChatGroup,'projectId'|'sessionId'>,fresh:Catalog)=>{
+    setCatalog(fresh);
+    setSidebarProjectId(projectId);
+    setBulkMode(false);setBulkSelected([]);
+    setNavigationSearchOpen(false);
+    setTerminalOpen(false);setTerminalOptionsOpen(false);setTerminalListOpen(false);
+    setAgentOptionsOpen(false);setPermissionsOpen(false);setModelMenuOpen(false);
+    setConversationMode('conversation');
+    commitNavigation({sessionId,resourceId:null},projectId,isWorkspacePageView(routeRef.current.view));
+  },[commitNavigation,setModelMenuOpen]);
+  const viewingChat=conversationMode==='conversation'&&!route.resourceId&&!route.view&&!isPlansPage&&
+    !terminalOpen&&!mobileMenu&&!navigationSearchOpen&&!codexConfiguration&&!modelMenuOpen&&!permissionsOpen&&!agentOptionsOpen&&
+    sessionConnected&&!historyPending&&!visibleSessionError&&pilotWorkspace.workspace?.active&&!pilotWorkspace.error;
+  useGroupNotifications(typescriptBackend&&!!bootstrap?.authenticated&&!authRequired&&!booting&&!!catalog&&!catalogError,
+    viewingChat?selectedChatGroup:undefined,{open:openNotificationGroup,confirmLeave:confirmSettingsNavigation,failed:handleFailure});
   const pilotConversation=useMemo(()=>{
     const scoped=pilotWorkspace.conversation;
     const historical=isChatGroup?activeSnapshot?.chatGroupRounds:undefined;
@@ -1377,8 +1393,11 @@ function AppContent() {
     const firstGroupId=bootstrap?.backendRuntime==='typescript'?pilotWorkspace.workspace?.chatGroups?.[0]?.sessionId:undefined;
     if(isWorkspacePage||!domain||openedPilotProjects.current.has(domain.projectId))return;
     openedPilotProjects.current.add(domain.projectId);
+    const openingRoute=routeRef.current;
     void refreshCatalog().then(data=>{
-      const current=data.sessions.find(session=>session.id===activeSession.current);
+      // A notification can switch projects while the startup selection is loading.
+      if(routeRef.current!==openingRoute){openedPilotProjects.current.delete(domain.projectId);return;}
+      const current=data.sessions.find(session=>session.id===openingRoute.sessionId);
       const continuous=current?.projectId===domain.projectId&&(['role','worker','group'].includes(current.workspaceRole??'')||
         (current.workspaceRole==='router'&&!firstGroupId)||
         current.workspaceRole==='legacy'&&pilotWorkspace.workspace?.workers.some(worker=>worker.sessionId===current.id));

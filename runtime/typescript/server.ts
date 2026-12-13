@@ -50,6 +50,7 @@ import {validateRuntimeProfile} from './runtime-profile';
 import { LakeSuperagent } from "./superagent";
 import { LakeGateway, type GatewayAuth } from "./gateway";
 import { BrowserGroupAccess } from "./browser-group-access";
+import { DesktopGroupNotifications } from "./desktop-group-notifications";
 import { LakeEventReceiver } from "./event-receiver";
 import { applyLegacyMigration, importLegacySSH, importLegacyMySQL, importLegacyMCP, importLegacyServices, importLegacyWorkflows, loadLegacyView } from "./migration";
 import { digest } from "./tasks";
@@ -173,6 +174,7 @@ export async function startLakeServer(options: ServerOptions) {
   let superagent: LakeSuperagent | undefined;
   let gateway: LakeGateway | undefined;
   let browserGroups: BrowserGroupAccess | undefined;
+  let groupNotifications: DesktopGroupNotifications | undefined;
   let eventReceiver: LakeEventReceiver | undefined;
   let security: LakeSecurity | undefined;
   let memory: LakeMemory | undefined;
@@ -283,6 +285,14 @@ export async function startLakeServer(options: ServerOptions) {
         throw new HttpError(401, "需要 Lake 访问凭据");
       }
       if (!store || !agents || !superagent) throw new HttpError(503, "服务正在启动");
+      if (path[1] === "desktop" && path[2] === "group-notifications" && path.length === 3) {
+        if (!request.headers.authorization?.startsWith("Bearer ") || !equal(token, bearer))
+          throw new HttpError(401, "需要 Lake 桌面端访问凭据");
+        if (method !== "GET") throw new HttpError(405, "仅支持读取群聊通知");
+        groupNotifications ??= new DesktopGroupNotifications(store, value => ssh?.scrub(value) ?? agents!.redact(value));
+        json(response, 200, groupNotifications.read(url.searchParams.get("after")));
+        return;
+      }
       if (path[1] === 'resources' && path[3] === 'grafana-token' && path.length === 4) {
         if (method !== 'POST') throw new HttpError(405, '不支持此令牌读取方式');
         if (!equal(token, cookie) || request.headers.origin !== origin)
