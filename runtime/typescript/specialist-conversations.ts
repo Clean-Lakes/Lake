@@ -99,6 +99,24 @@ export class SpecialistConversations {
       if(owner===projectId&&roleIds.includes(roleId)&&this.group(projectId,sessionId))this.ports.notify(sessionId);
     }
   }
+  // A follow-up can quote a duty task without being a duty notification.
+  // Keep the row tied to the actual last message, never to its quoted text.
+  private latestDuty(group:GroupRecord,message:Message):NonNullable<ChatGroup['latest']>['duty'] {
+    if(message.sessionId!==group.sessionId)return;
+    if(message.role==='system'&&message.id.startsWith('duty_notice_')&&message.dutyNotice){
+      const card=message.dutyCard;
+      if(!card&&!message.taskReference)return;
+      return {kind:message.dutyNotice,dutyId:card?.dutyId,caseId:card?.caseId,roleId:card?.roleId,taskId:message.taskReference?.taskId};
+    }
+    const author=message.author;
+    if(message.role!=='assistant'||!message.id.startsWith('report_')||message.conversation||message.jointReport||
+      message.dispatch||author?.kind!=='specialist'||author.conversationId||!author.taskId||!author.roleId)return;
+    if(message.replyToMessageId&&!message.replyToMessageId.startsWith('duty_notice_'))return;
+    const worker=this.store.get<{projectId:string;sessionId:string;roleId:string;taskId:string;duty?:{dutyId:string;caseId:string}}>('superWorkers',author.workerId);
+    if(!worker?.duty||worker.projectId!==group.projectId||worker.sessionId!==author.sessionId||
+      worker.roleId!==author.roleId||worker.taskId!==author.taskId)return;
+    return {kind:'report',dutyId:worker.duty.dutyId,caseId:worker.duty.caseId,roleId:author.roleId,taskId:author.taskId};
+  }
   private groupView(group:GroupRecord):ChatGroup {
     const session=this.store.session(group.sessionId);
     const [message]=this.store.recentMessages(group.sessionId,1);
@@ -111,7 +129,8 @@ export class SpecialistConversations {
         if(role?.projectId!==group.projectId)return {roleId,roleName:'已移除的专员',unavailable:true};
         return {roleId,roleName:role.name,duties:role.duties,avatarId:role.avatarId,unavailable:!!role.deletedAt};
       }),
-      latest:message&&{text:bounded(this.agents.redact(message.text),360),author:message.role==='user'?'你':message.author?.name},
+      latest:message&&{text:bounded(this.agents.redact(message.text),360),author:message.role==='user'?'你':message.author?.name,
+        duty:this.latestDuty(group,message)},
     };
   }
   groups(projectId:string) {

@@ -15,18 +15,22 @@ export type PilotTaskDirectoryData = {
  onContinue:(task:PilotTaskReference)=>void;
 };
 
-export function PilotTaskReferenceChip({task,onClear,compact=false,members=[]}:{
+export function PilotTaskReferenceChip({task,onClear,compact=false,members=[],specialistTitle}:{
  task:PilotTaskReference;
+ specialistTitle?:string;
  onClear?:()=>void;
  compact?:boolean;
  members?:readonly SpecialistTaskMember[];
 }){
  const authors=useId();
- return <span className={`pilot-task-reference${onClear?' is-draft':''}${compact?' is-compact':''}`} title={compact?`续接中 · ${task.title}`:task.title}
-  role={onClear?'group':undefined} aria-label={onClear?`续接中 · ${task.title}`:undefined} aria-describedby={members.length?authors:undefined}>
+ const heading=specialistTitle?.trim();
+ const title=heading?`${heading} · ${task.title}`:task.title;
+ const label=`续接中 · ${title}`;
+ return <span className={`pilot-task-reference${onClear?' is-draft':''}${compact?' is-compact':''}`} title={compact?label:title}
+  role={onClear||compact?'group':undefined} aria-label={onClear||compact?label:undefined} aria-describedby={members.length?authors:undefined}>
   {members.length?<TaskSpecialistAvatars members={members} descriptionId={authors} inline/>:<Glyph name="return" size={13}/>}
   {compact?<span className="pilot-task-reference-status" aria-hidden="true">续接中</span>:
-   <>{onClear&&<small>续接</small>}<span className="pilot-task-reference-title">{task.title}</span></>}
+   <>{onClear&&<small>续接</small>}<span className="pilot-task-reference-title">{title}</span></>}
   {onClear&&<button type="button" aria-label="移除任务续接" onClick={onClear}><Glyph name="close" size={12}/></button>}
  </span>;
 }

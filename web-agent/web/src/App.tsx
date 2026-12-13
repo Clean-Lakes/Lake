@@ -10,6 +10,7 @@ import {PilotSpecialistQuestions} from './PilotSpecialistQuestions';
 import './specialistChannel.css';
 import './specialistTaskList.css';
 import {DutyDraftAction,ResourceDuties,SpecialistDuty} from './LocalDuty';
+import {dutyGroupPreviews} from './dutyGroupPreview';
 import {useLocalDuties,type DutyWorkspace} from './useLocalDuties';
 import {dutyPending, supportsDuty} from './localDutyModel';
 import './localDuty.css';
@@ -1310,7 +1311,7 @@ function AppContent() {
   };
   const selectedSuperChannel=bootstrap?.backendRuntime==='typescript'?pilotWorkspace.workspace?.channels?.find(channel=>channel.sessionId===selectedSession?.id):undefined;
   const dutyProject=bootstrap?.authenticated&&bootstrap.backendRuntime==='typescript'?selectedProjectId??pilotProjectId:undefined;
-  const dutyList=useLocalDuties(dutyProject,connected,notify);
+  const dutyList=useLocalDuties(dutyProject,connected,notify,pilotWorkspace.workspace?.channels);
   const dutyWorkspace:DutyWorkspace|undefined=dutyProject?{...dutyList,projectId:dutyProject,connected,
     resources:(catalog?.resources??[]).filter(resource=>resource.projectId===dutyProject),
     channels:(pilotWorkspace.workspace?.channels??[]).filter(channel=>channel.projectId===dutyProject),
@@ -1320,6 +1321,8 @@ function AppContent() {
       void openProjectPilot(dutyProject,task,groupSessionId);
     },
     openResource:resourceId=>navigate({sessionId,resourceId},dutyProject)}:undefined;
+  const dutyTitle=pilotTaskReference && pilotConversation?.workers.find(worker=>worker.localDuty&&
+    worker.pilotSessionId===sessionId && worker.task.taskId===pilotTaskReference.taskId)?.roleName;
   const dutyChannel=roleTasks?.sessionId===sessionId?roleTasks.page.channel:selectedSuperChannel;
   const specialistDuty=dutyWorkspace&&dutyChannel&&dutyChannel.projectId===dutyProject?{
     pending:dutyList.duties.reduce((count,d)=>count+(d.enabled&&d.roleId===dutyChannel.roleId?d.cases.filter(dutyPending).length:0),0),
@@ -2498,7 +2501,7 @@ function AppContent() {
         createSpecialist={{projectId:sidebarProject.id,onCreated:pilotWorkspace.saveRole}}/>:undefined}
        specialists={<>
         {sidebarProject&&!groupsEnabled&&<PilotWorkspace {...pilotNavigation} presentation="list"/>}
-        {groupsEnabled&&sidebarProject&&<ChatGroupNavigation key={sidebarProject.id} groups={pilotWorkspace.workspace?.chatGroups??[]}
+        {groupsEnabled&&sidebarProject&&<ChatGroupNavigation key={sidebarProject.id} groups={dutyGroupPreviews(pilotWorkspace.workspace?.chatGroups??[],dutyWorkspace)}
          selectedId={sessionSelected?sessionId:null} workspace={pilotWorkspace.workspace} sessions={catalog.sessions}
          activity={avatarActivity} connected={connected} onOpen={id=>navigate({sessionId:id,resourceId:null})}
          onUpdated={pilotWorkspace.updateGroup}
@@ -2629,7 +2632,7 @@ function AppContent() {
              resultsFooter={detailChannelRead&&detailResultRead?<ConversationReadMarker session={detailChannelRead.channel.sessionId} state={detailChannelRead.channel.messageRead} enabled={sessionConnected}/>:undefined}/> : (hasConversationItems||pilotTaskContinuation) ? <div className="timeline-list">
             {!hasConversationItems&&emptyConversation}
             {useConversationTranscript ? <AITranscript key={sessionId} windowGroupHistory={isChatGroup&&conversationResume.current.get(sessionId)?.following!==false}
-              pilotWorkspace={selectedSuperPilot?pilotConversation:undefined} pilotConnected={pilotActivityConnected} pilotTaskDirectory={pilotTaskContinuation?{currentTaskId:pilotTaskReference?.taskId,error:pilotWorkspace.error,onContinue:selectPilotTask}:undefined} subscribeWorkerEvents={pilotWorkspace.subscribeWorkerEvents} presentedPilotReports={presentedReports} onPilotReportsPresented={selectedSuperPilot?onPilotReportsPresented:undefined} connected={!isLegacyHistory&&sessionConnected} superTask={selectedSuperWorker?.task} onSpecialist={author=>{const worker=pilotWorkspace.workspace?.workers.find(row=>row.id===author.workerId);const channel=pilotWorkspace.workspace?.channels?.find(row=>row.roleId===worker?.roleId);void api.superWorkspace(selectedSession.projectId).then(()=>refreshCatalog()).then(()=>navigate({sessionId:author.channelSessionId??channel?.sessionId??author.sessionId,resourceId:null})).catch(handleFailure);}} assistantIdentity={selectedSuperWorker?{name:selectedSuperWorker.roleName,roleId:selectedSuperWorker.roleId}:selectedSuperPilot?pilotIdentity:undefined} refresh={refreshCurrent} snapshot={activeSnapshot} mode={conversationMode} onOpenPlans={openPlans} onInspect={inspectConversation} onFollowLatest={jumpToLatest} onStopTurn={() => void stopCurrentTurn()} stopping={stoppingTurn} disabled={isLegacyHistory||!sessionConnected || modeSaving.has(sessionId)} renderAction={action => <TimelineNode entry={{ kind: "action", at: action.createdAt, id: action.id, item: action }} resourceMap={resourceMap} sessionTitle={selectedSession.title} disabled={isLegacyHistory||!sessionConnected || !!pendingOperation} pendingOperation={pendingOperation} terminals={conversationTerminals} onDecision={decide} onHandoff={handoffAction} persistentMode={persistentMode} onResource={resourceId => navigate({ sessionId, resourceId })}/>} /> : itemList.map(entry => <TimelineNode key={`${entry.kind}:${entry.id}`} entry={entry} resourceMap={resourceMap} sessionTitle={selectedSession.title} disabled={!sessionConnected || messageBlocked || !!pendingOperation} pendingOperation={pendingOperation} terminals={conversationTerminals} onDecision={decide} onHandoff={handoffAction} persistentMode={persistentMode} onResource={resourceId => navigate({ sessionId, resourceId })} />)}
+              dutyWorkspace={dutyWorkspace} pilotWorkspace={selectedSuperPilot?pilotConversation:undefined} pilotConnected={pilotActivityConnected} pilotTaskDirectory={pilotTaskContinuation?{currentTaskId:pilotTaskReference?.taskId,error:pilotWorkspace.error,onContinue:selectPilotTask}:undefined} subscribeWorkerEvents={pilotWorkspace.subscribeWorkerEvents} presentedPilotReports={presentedReports} onPilotReportsPresented={selectedSuperPilot?onPilotReportsPresented:undefined} connected={!isLegacyHistory&&sessionConnected} superTask={selectedSuperWorker?.task} onSpecialist={author=>{const worker=pilotWorkspace.workspace?.workers.find(row=>row.id===author.workerId);const channel=pilotWorkspace.workspace?.channels?.find(row=>row.roleId===worker?.roleId);void api.superWorkspace(selectedSession.projectId).then(()=>refreshCatalog()).then(()=>navigate({sessionId:author.channelSessionId??channel?.sessionId??author.sessionId,resourceId:null})).catch(handleFailure);}} assistantIdentity={selectedSuperWorker?{name:selectedSuperWorker.roleName,roleId:selectedSuperWorker.roleId}:selectedSuperPilot?pilotIdentity:undefined} refresh={refreshCurrent} snapshot={activeSnapshot} mode={conversationMode} onOpenPlans={openPlans} onInspect={inspectConversation} onFollowLatest={jumpToLatest} onStopTurn={() => void stopCurrentTurn()} stopping={stoppingTurn} disabled={isLegacyHistory||!sessionConnected || modeSaving.has(sessionId)} renderAction={action => <TimelineNode entry={{ kind: "action", at: action.createdAt, id: action.id, item: action }} resourceMap={resourceMap} sessionTitle={selectedSession.title} disabled={isLegacyHistory||!sessionConnected || !!pendingOperation} pendingOperation={pendingOperation} terminals={conversationTerminals} onDecision={decide} onHandoff={handoffAction} persistentMode={persistentMode} onResource={resourceId => navigate({ sessionId, resourceId })}/>} /> : itemList.map(entry => <TimelineNode key={`${entry.kind}:${entry.id}`} entry={entry} resourceMap={resourceMap} sessionTitle={selectedSession.title} disabled={!sessionConnected || messageBlocked || !!pendingOperation} pendingOperation={pendingOperation} terminals={conversationTerminals} onDecision={decide} onHandoff={handoffAction} persistentMode={persistentMode} onResource={resourceId => navigate({ sessionId, resourceId })} />)}
             {!isChatGroup && selectedSession.status === "investigating" && !activeSnapshot.ai && <div className="timeline-item item-thinking" role="status" aria-live="polite"><span className="timeline-point"><Glyph name="spark" size={15}/></span><div className="timeline-content"><div className="thinking-line"><span className="thinking-dots" aria-hidden="true"><i/><i/><i/></span><span>正在处理…</span></div></div></div>}
           </div> : emptyConversation}
           {isPilotConversation&&activeSnapshot&&<ConversationReadMarker session={activeSnapshot.session.id} state={activeSnapshot.messageRead} enabled={sessionConnected&&!historyPending}/>}
@@ -2644,7 +2647,7 @@ function AppContent() {
           {dutyWorkspace&&selectedSuperPilot&&!isChatGroup&&!pilotTaskReference&&!pendingOperation&&conversationMode==='conversation'&&
             <DutyDraftAction key={sessionId} workspace={dutyWorkspace} draft={composerDraft}
               onSaved={()=>{clearSubmitted(sessionId,composerDraft);notify('已委托值守，可在专员的「值守」页查看。');}}/>}
-          {pilotTaskReference&&!pilotTaskReference.sent&&<div className="composer-task-context" aria-live="polite"><PilotTaskReferenceChip task={pilotTaskReference} members={pilotTaskMembers} onClear={()=>selectPilotTask()}/></div>}
+          {pilotTaskReference&&!pilotTaskReference.sent&&<div className="composer-task-context" aria-live="polite"><PilotTaskReferenceChip task={pilotTaskReference} specialistTitle={dutyTitle} members={pilotTaskMembers} onClear={()=>selectPilotTask()}/></div>}
           {mention && <ComposerMentions rows={mentionRows} allOptions={allMentionOptions}
             index={mentionIndex} query={mention.query} category={mentionCategory} tree={mentionTreeView}
             onActive={setActiveMention} onCategory={changeMentionCategory}
@@ -2699,7 +2702,7 @@ function AppContent() {
             <Glyph name="shieldOutline" size={16}/>
           </button>}
           {activeSnapshot&&!pilotWorkspace.workspace?.active&&<LakePilotControl key={activeSnapshot.session.projectId} snapshot={activeSnapshot} onUpdated={refreshCurrent} disabled={!sessionConnected||turnActive} disabledReason={!sessionConnected?"连接恢复后可切换 Lake Pilot。":"本轮运行中，结束后可切换 Lake Pilot。"}/> }
-          {pilotTaskReference?.sent&&<PilotTaskReferenceChip task={pilotTaskReference} members={pilotTaskMembers} compact onClear={()=>selectPilotTask()}/>}
+          {pilotTaskReference?.sent&&<PilotTaskReferenceChip task={pilotTaskReference} specialistTitle={dutyTitle} members={pilotTaskMembers} compact onClear={()=>selectPilotTask()}/>}
           </>}
           status={<><div className="model-switch-wrap">
           <ComposerModelSelect key={sessionId}

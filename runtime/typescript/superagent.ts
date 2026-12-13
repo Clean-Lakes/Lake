@@ -26,7 +26,7 @@ import type { AIApproval, AIQuestionRequest, FirstProjectSetup, GatewayInstructi
 import type { GatewaySpecialistRef, GatewayConnection, GatewayMessage, GatewayMessageInput, GatewayMessagePage } from "../../web-agent/shared/contracts";
 import { isCurrentBrowserGroupShare } from "./browser-group-access";
 import { browserGroupProcess, browserToolActivity } from "./browser-group-process";
-import type { AIView, BrowserGroupWorker, ReplyTiming } from "../../web-agent/shared/contracts";
+import type { AIView, BrowserGroupWorker, DutyNoticeCard, ReplyTiming } from "../../web-agent/shared/contracts";
 import type { AgentHost, HostProfile, HostToolContext, TurnOutcome } from "./agent-host";
 import {TaskDeadlineReached} from "./task-deadline";
 import {chooseSpecialistExecution,isExternalModelId,specialistExecutionOptions,type SpecialistExecutionOption} from './specialist-execution';
@@ -1872,8 +1872,24 @@ export class LakeSuperagent implements AgentHost {
     const heading={
       critical:'严重告警', due:'告警持续未恢复', recovered:'告警已恢复', 'critical-recovered':'严重告警已恢复', failed:'自动排查暂不可用',
     }[kind];
-    const body=this.agents.redact(['值守提醒',kind==='due'&&item.sshMetric?'巡检指标超限':heading,clip(resource.name,100),clip(item.title,120),
-      item.instance&&clip(item.instance,100),clip(role.name,100),
+    // Persist only presentation fields. The duty, connection, model settings and
+    // raw webhook payload must never be copied into a conversation.
+    const backend=this.roleExecution(role);
+    const metric=item.sshMetric;
+    const dutyCard:DutyNoticeCard={
+      dutyId:duty.id,caseId:item.id,startsAt:item.startsAt,resolvedAt:item.resolvedAt,
+      kind:kind==='recovered'||kind==='critical-recovered'?'recovered':kind==='failed'?'failed':'triggered',
+      roleId:role.id,roleName:this.agents.redact(role.name),avatarId:role.avatarId,
+      execution:backend.kind==='acp'?{kind:'acp',agent:backend.agent}:{kind:'native'},
+      resourceName:this.agents.redact(resource.name),title:this.agents.redact(item.title),critical:item.critical,
+      ...(item.instance&&{instance:this.agents.redact(item.instance)}),
+      ...(metric&&duty.scope.kind==='ssh'&&item.sshSample&&{
+        sshMetric:metric,strict:item.sshStrict,threshold:duty.scope.thresholds[metric],
+        value:item.sshSample[metric],observedAt:item.sshSample.observedAt,
+      }),
+    };
+    const body=this.agents.redact(['值守提醒',kind==='due'&&metric?'巡检指标超限':heading,clip(dutyCard.resourceName,100),clip(dutyCard.title,120),
+      dutyCard.instance&&clip(dutyCard.instance,100),clip(dutyCard.roleName,100),
       kind==='critical'&&item.error&&'自动排查暂不可用'].filter(Boolean).join(' · '));
     const groupId=duty.groupSessionId;
     const goal=groupId && item.taskId ? this.ledger.get(item.taskId) : undefined;
@@ -1882,8 +1898,8 @@ export class LakeSuperagent implements AgentHost {
     for (const sessionId of groupId?[groupId]:[channel.sessionId,project.routerSessionId]) {
       const messageId='duty_notice_'+digest([duty.id,duty.revision,item.id,kind,sessionId]);
       if (this.store.get('messages',messageId)) continue;
-      this.store.put<Message>('messages',messageId,{id:messageId,sessionId,role:'system',text:body,createdAt:now(),
-        ...(groupId&&{dutyNotice:kind==='recovered'||kind==='critical-recovered'?'recovered':kind==='failed'?'failed':'triggered'}),
+      this.store.put<Message>('messages',messageId,{id:messageId,sessionId,role:'system',text:body,createdAt:now(),dutyCard,
+        ...(groupId&&{dutyNotice:dutyCard.kind}),
         ...(goal&&{taskReference:{taskId:goal.id,title:this.agents.redact(goal.title)}})});
       // The specialist may already have finished while a normal alert was waiting
       // for its grace period. Deliver that report once, with the same identity used

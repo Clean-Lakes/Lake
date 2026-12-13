@@ -11,6 +11,7 @@ import './sessionPresentation.css';
 import './conversationDirectory.css';
 import './styles.css';
 import './conversationBubbles.css';
+import './dutyNotice.css';
 import './animalThinkingBubble.css';
 import './messageMentions.css';
 import './floatingHeader.css';

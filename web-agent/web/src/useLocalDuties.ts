@@ -12,7 +12,10 @@ export type DutyWorkspace = DutyList & {
   openResource: (resourceId: string) => void; refresh: () => void;
 };
 
-export function useLocalDuties(projectId: string | undefined, connected: boolean, notify: (text: string) => void) {
+export function useLocalDuties(projectId: string | undefined, connected: boolean, notify: (text: string) => void,
+  channels?: readonly SpecialistChannelInfo[]) {
+  const currentChannels=useRef(channels);
+  useEffect(()=>{currentChannels.current=channels;},[channels]);
   const [result, setResult] = useState<DutyList>();
   const [epoch, setEpoch] = useState(0);
   const refresh = useCallback(() => setEpoch(n => n + 1), []);
@@ -37,7 +40,8 @@ export function useLocalDuties(projectId: string | undefined, connected: boolean
             notices.set(item.id, stamp);
             if (duty.enabled && last?.projectId === projectId && last.notices.get(item.id) !== stamp &&
               (dutyPending(item) || (item.resolvedAt && last.notices.has(item.id)))) {
-              changes.push((item.resolvedAt ? '值守已恢复 · ' : '值守提醒 · ') + item.title);
+              const roleName=currentChannels.current?.find(c=>c.projectId===projectId&&c.roleId===duty.roleId)?.roleName;
+              changes.push([roleName,item.resolvedAt?'值守已恢复':'值守提醒',item.title].filter(Boolean).join(' · '));
             }
           }
         }

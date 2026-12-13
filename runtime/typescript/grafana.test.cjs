@@ -969,7 +969,7 @@ test('SSH duty never authenticates to a changed host key or accepts an unobserve
 });
 
 test('SSH immediate duty respects strict thresholds on first match and resolves at equality',async t=>{
-  const {probe,grant,host,poll,list,calls}=await sshDutyFixture(t);
+  const {f,role,serverResource,probe,grant,host,poll,list,calls}=await sshDutyFixture(t);
   const {probeId}=await probe();
   const scope={kind:'ssh',thresholds:{memory:90},strict:['memory']};
   await grant(probeId,{scope:{...scope,strict:['cpu']}},400);
@@ -982,9 +982,29 @@ test('SSH immediate duty respects strict thresholds on first match and resolves 
   const call=await waitForDuty(()=>calls[0]);
   assert.equal(call.input.sshObservation.comparison,'>');
   assert.equal(call.input.sshObservation.sample.memory,91);
+  const {routerSessionId}=f.app.store.require('superProjects',f.project.id);
+  const notices=id=>f.app.store.messages(id).filter(m=>m.id.startsWith('duty_notice_'));
+  const [duty]=await list();
+  const [item]=duty.cases;
+  const [notice]=notices(role.sessionId);
+  assert.deepEqual(notice.dutyCard,{
+    dutyId:duty.id,caseId:item.id,kind:'triggered',startsAt:item.startsAt,critical:false,
+    roleId:role.roleId,roleName:role.roleName,avatarId:'beaver',execution:{kind:'acp',agent:'codex'},
+    resourceName:serverResource.name,title:item.title,sshMetric:'memory',strict:true,
+    threshold:90,value:91,observedAt:item.sshSample.observedAt,
+  });
+  assert.equal(notice.taskReference,undefined);
+  assert.equal(notice.dutyNotice,undefined);
+  assert.deepEqual(notices(routerSessionId)[0].dutyCard,notice.dutyCard);
   host.available=100;
   await poll(2);
-  assert.ok((await list())[0].cases[0].resolvedAt);
+  await waitForDuty(()=>notices(role.sessionId).length===2);
+  const [closed]=(await list())[0].cases;
+  assert.ok(closed.resolvedAt);
+  const [initial,recovery]=notices(role.sessionId);
+  assert.deepEqual(initial.dutyCard,notice.dutyCard);
+  assert.deepEqual(recovery.dutyCard,{...notice.dutyCard,kind:'recovered',value:90,
+    observedAt:closed.sshSample.observedAt,resolvedAt:closed.resolvedAt});
 });
 
 // Use real group sessions and current membership revisions, not a receiver
@@ -1018,13 +1038,14 @@ test('a duty requires a reviewed group in this project containing its owner',asy
 });
 
 test('Grafana group duty deduplicates notices and keeps each case in its original group after rebinding',async t=>{
-  const {f,role,enable,deliver,alert,list}=await dutyFixture(t);
+  const {f,role,resource,enable,deliver,alert,list}=await dutyFixture(t);
   const first=await dutyGroup(f,'原值班群',[role.roleId]);
   const second=await dutyGroup(f,'新值班群',[role.roleId]);
   const {routerSessionId}=f.app.store.require('superProjects',f.project.id);
   const notices=id=>f.app.store.messages(id).filter(m=>m.id.startsWith('duty_notice_'));
   const duty=await enable(first);
-  const urgent=alert({labels:{alertname:'主机失联',severity:'critical'}});
+  f.app.agents.registerSecret('synthetic-alert-token');
+  const urgent=alert({labels:{alertname:'主机失联',severity:'critical',instance:'db-02 synthetic-alert-token',roleName:'冒充专员'}});
   await deliver(urgent);
   await deliver(urgent);
   await waitForDuty(()=>notices(first.groupSessionId).length);
@@ -1035,11 +1056,20 @@ test('Grafana group duty deduplicates notices and keeps each case in its origina
   assert.equal(item.groupRevision,first.groupRevision);
   assert.equal(notices(first.groupSessionId).length,1);
   assert.equal(notices(first.groupSessionId)[0].taskReference.taskId,item.taskId);
+  const card=notices(first.groupSessionId)[0].dutyCard;
+  assert.deepEqual(card,{
+    dutyId:duty.id,caseId:item.id,kind:'triggered',startsAt:item.startsAt,critical:true,
+    roleId:role.roleId,roleName:role.roleName,avatarId:'beaver',execution:{kind:'acp',agent:'codex'},
+    resourceName:resource.name,title:item.title,instance:'db-02 [REDACTED]',
+  });
   assert.equal(notices(second.groupSessionId).length,0);
   await deliver({...urgent,status:'resolved'});
   await waitForDuty(()=>notices(first.groupSessionId).length===2);
   assert.ok(notices(first.groupSessionId).every(m=>m.taskReference.taskId===item.taskId));
   assert.deepEqual(notices(first.groupSessionId).map(m=>m.dutyNotice),['triggered','recovered']);
+  const resolvedAt=(await list())[0].cases[0].resolvedAt;
+  assert.ok(resolvedAt);
+  assert.deepEqual(notices(first.groupSessionId)[1].dutyCard,{...card,kind:'recovered',resolvedAt});
   await enable({...second,expectedRevision:duty.revision});
   await deliver(alert({fingerprint:'second',labels:urgent.labels}));
   await waitForDuty(()=>notices(second.groupSessionId).length);
@@ -1069,6 +1099,8 @@ test('a normal Grafana alert sends an early report to the group only once the al
   await waitForDuty(()=>messages().some(m=>m.id.startsWith('duty_notice_')));
   const [notice,forwarded]=messages();
   assert.equal(notice.taskReference.taskId,item.taskId);
+  assert.deepEqual(notice.dutyCard.execution,{kind:'native'});
+  assert.equal(notice.dutyCard.roleName,forwarded.author.name);
   assert.equal(forwarded.replyToMessageId,notice.id);
   assert.equal(forwarded.author.taskId,item.taskId);
   assert.equal(forwarded.text,report.text);

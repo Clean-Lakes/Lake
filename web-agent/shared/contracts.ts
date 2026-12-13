@@ -106,9 +106,31 @@ export type ExternalMessageOrigin = {
   clientMessageId?:string;
   specialistNotice?: ExternalSpecialistNotice;
 };
+/** Host snapshot at notification time. Live readings belong to this exact duty case. */
+export type DutyNoticeCard = {
+  dutyId: string;
+  caseId: string;
+  kind: 'triggered'|'recovered'|'failed';
+  roleId: string;
+  roleName: string;
+  avatarId?: LakeAvatarName;
+  execution?: AgentBackendRef;
+  resourceName: string;
+  title: string;
+  instance?: string;
+  startsAt: string;
+  resolvedAt?: string;
+  critical?: boolean;
+  sshMetric?: import('./local-duty').SshDutyMetric;
+  strict?: boolean;
+  threshold?: number;
+  value?: number;
+  observedAt?: string;
+};
 export type Message = {
   /** Host-generated group notice, independent of the alert's untrusted title. */
-  dutyNotice?: 'triggered'|'recovered'|'failed';
+  dutyNotice?: DutyNoticeCard['kind'];
+  dutyCard?: DutyNoticeCard;
   codexActivity?:import('./codex-activity').CodexActivityItem[];
   specialistSteps?:import('./specialist-steps').SpecialistSteps;
   taskReference?: PilotTaskReference;
@@ -487,7 +509,7 @@ export type ChatGroup = {
   members:ChatGroupMember[];
   updatedAt:string;
   cursor?:number;
-  latest?:{text:string;author?:string};
+  latest?:{text:string;author?:string;duty?:{kind:DutyNoticeCard['kind']|'report';dutyId?:string;caseId?:string;taskId?:string;roleId?:string}};
 };
 export type BrowserGroupAccessState = {enabled:boolean;available:boolean;inviteUrl?:string};
 export type BrowserGroupReply = {
