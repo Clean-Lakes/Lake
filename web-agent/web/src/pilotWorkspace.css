@@ -87,6 +87,46 @@
  font-weight:var(--font-weight-ui);
  line-height:1.55;
 }
+.duty-rail-mark {
+ position:absolute;
+ inset-block-end:-2px;
+ inset-inline-end:-3px;
+ display:grid;
+ min-width:18px;
+ height:18px;
+ place-items:center;
+ background:var(--sidebar);
+ border-radius:9px;
+ --aui-font:var(--font-ui);
+}
+.duty-rail-preview {
+ position:fixed;
+ z-index:100;
+ width:min(340px,calc(100vw - 68px));
+ max-height:calc(100vh - 16px);
+ overflow:auto;
+ box-sizing:border-box;
+ padding:8px;
+ background:var(--surface);
+ color:var(--foreground);
+ border:1px solid var(--border);
+ border-radius:var(--radius-settings-panel);
+ corner-shape:var(--corner-window);
+ box-shadow:var(--shadow-popover);
+}
+.duty-rail-preview[hidden] { display:none; }
+.duty-rail-preview header {
+ display:flex;
+ flex-wrap:wrap;
+ align-items:center;
+ justify-content:space-between;
+ gap:4px 10px;
+ padding:4px 8px 8px;
+ font-size:var(--font-size-toolbar);
+ overflow-wrap:anywhere;
+}
+.duty-rail-preview header strong { font-weight:var(--font-weight-medium); }
+.duty-rail-preview header span { color:var(--text-secondary); font-size:12px; }
 .sidebar-specialist-status {
  position:absolute;
  inset-block-start:2px;

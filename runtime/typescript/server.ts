@@ -727,6 +727,8 @@ export async function startLakeServer(options: ServerOptions) {
               Number(url.searchParams.get('revision')),cancel.signal)};
           }else if(method==='POST' && path.length===5 && path[4]==='ssh-test'){
             result=await manager.testSsh(path[2],data,cancel.signal);
+          }else if(method==='POST' && path.length===5 && path[4]==='report-read'){
+            result=superagent.readDutyReport(path[2],data.workerId,data.reportId);
           }else if(method==='PUT' && path.length===4){
             await agents.prepareRedaction();
             result=await manager.update(path[2],data,cancel.signal);

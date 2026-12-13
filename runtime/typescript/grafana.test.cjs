@@ -1082,6 +1082,34 @@ test('Grafana group duty deduplicates notices and keeps each case in its origina
   assert.equal(notices(routerSessionId).length,0);
 });
 
+test('a channel duty report receipt is project scoped, idempotent and persists across a restart', async t => {
+  const {f,route,role,enable,alert,deliver,list}=await dutyFixture(t,{model:true});
+  await enable();
+  await deliver(alert({labels:{severity:'critical'}}));
+  const report=await waitForDuty(()=>f.app.store.messages(role.sessionId).find(m=>m.author?.kind==='specialist'));
+  const read=route+'/report-read';
+  const data={workerId:report.author.workerId,reportId:report.id};
+  const workspace=()=>f.api('/api/projects/'+f.project.id+'/superagent');
+  const before=await workspace();
+  assert.deepEqual(before.workers[0].dutyReport,{messageId:report.id,seen:false});
+  const [item]=(await list())[0].cases;
+  const foreign=await f.api('/api/projects',{method:'POST',data:{name:'Other'}});
+  await f.api(read,{method:'POST',data,token:null,status:401});
+  await f.api(read,{method:'POST',data:{workerId:data.workerId},status:400});
+  await f.api('/api/projects/'+foreign.id+'/duties/report-read',{method:'POST',data,status:404});
+  await f.api(read,{method:'POST',data:{...data,workerId:'other'},status:404});
+  await f.api(read,{method:'POST',data:{...data,reportId:'report_stale'},status:409});
+  assert.equal((await workspace()).workers[0].dutyReport.seen,false);
+  for(let i=0;i<2;i++)assert.deepEqual(await f.api(read,{method:'POST',data}),{ok:true});
+  const after=await workspace();
+  assert.deepEqual(after.workers[0].dutyReport,{messageId:report.id,seen:true});
+  assert.deepEqual(after.workers[0].task,before.workers[0].task);
+  assert.deepEqual(after.channels[0].messageRead,before.channels[0].messageRead);
+  assert.deepEqual((await list())[0].cases[0],item);
+  await f.restart();
+  assert.deepEqual((await workspace()).workers[0].dutyReport,{messageId:report.id,seen:true});
+});
+
 test('a normal Grafana alert sends an early report to the group only once the alert is confirmed due',async t=>{
   const {f,role,enable,alert,deliver,list}=await dutyFixture(t,{model:true});
   const group=await dutyGroup(f,'告警确认群',[role.roleId]);
@@ -1095,6 +1123,12 @@ test('a normal Grafana alert sends an early report to the group only once the al
   assert.equal(report.author.taskId,item.taskId);
   const messages=()=>f.app.store.messages(group.groupSessionId);
   assert.deepEqual(messages(),[]);
+  const receipt=async()=> (await f.api('/api/projects/'+f.project.id+'/superagent')).workers[0].dutyReport;
+  const mark=(reportId,status=200)=>f.api('/api/projects/'+f.project.id+'/duties/report-read',{
+    method:'POST',data:{workerId:report.author.workerId,reportId},status,
+  });
+  assert.equal(await receipt(),undefined);
+  await mark(report.id,409);
   const due=Date.parse(item.dueAt);
   f.transport.alerts=[{...original,status:{state:'active',silencedBy:[],inhibitedBy:[]}}];
   await f.app.superagent.duties.reconcile(due);
@@ -1106,6 +1140,10 @@ test('a normal Grafana alert sends an early report to the group only once the al
   assert.equal(forwarded.replyToMessageId,notice.id);
   assert.equal(forwarded.author.taskId,item.taskId);
   assert.equal(forwarded.text,report.text);
+  await mark(report.id,409);
+  assert.deepEqual(await receipt(),{messageId:forwarded.id,seen:false});
+  await mark(forwarded.id);
+  assert.deepEqual(await receipt(),{messageId:forwarded.id,seen:true});
   const updates=await f.api(feed+'?after='+baseline.cursor);
   assert.deepEqual(updates.events.map(e=>[e.sessionId,e.groupTitle,e.kind,e.author]),[
     [group.groupSessionId,'告警确认群','alert',role.roleName],
@@ -1160,6 +1198,7 @@ test('an SSH duty reports to its group and only that group can reference the tas
   assert.equal(item.taskId,workers[0].task.taskId);
   assert.equal(report.author.taskId,item.taskId);
   assert.equal(reports(role.sessionId)[0].author.taskId,item.taskId);
+  assert.deepEqual(workers[0].dutyReport,{messageId:report.id,seen:false});
   assert.equal(reports(group.groupSessionId).length,1);
   const follow=(id,status)=>f.api('/api/sessions/'+id+'/messages',{
     method:'POST',data:{text:'说明本次排查的结论',taskId:item.taskId},status,
@@ -1200,6 +1239,7 @@ test('a pending report cannot reach a group whose reviewed revision changed duri
   f.app.superagent.deliverReports();
   assert.equal(f.app.store.list('superPendingReports').length,0);
   assert.ok((await list())[0].blocker);
+  assert.equal((await f.api('/api/projects/'+f.project.id+'/superagent')).workers[0].dutyReport,undefined);
   const {routerSessionId}=f.app.store.require('superProjects',f.project.id);
   for (const id of [group.groupSessionId,routerSessionId])
     assert.equal(f.app.store.messages(id).filter(m=>m.author?.kind==='specialist').length,0);

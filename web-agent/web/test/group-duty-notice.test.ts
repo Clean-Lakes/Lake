@@ -92,6 +92,38 @@ test('recovery updates the original card before the live case refresh, preservin
  assert.equal(page.match(/<article class="duty-notice"/g)?.length,1);
 });
 
+test('a rail visit reveals older group history and opens only the exact delivered report',()=>{
+ const {snapshot,workspace,notice,local,report,model}=cardFixture();
+ const target={sessionId:notice.sessionId,roleId:'r',dutyId:'d',caseId:'c',reportId:report.id};
+ for(let i=1;i<=6;i++)snapshot.messages.push({sessionId:notice.sessionId,id:'next-'+i,role:'user',text:'其他话题 '+i,
+   createdAt:new Date(Date.parse(report.createdAt)+i*1000).toISOString()});
+ const render=()=>renderToStaticMarkup(createElement(AITranscript,{snapshot,pilotWorkspace:workspace,windowGroupHistory:true,
+   assistantIdentity:{name:'Lake',pilot:true},dutyWorkspace:local}));
+ assert.doesNotMatch(render(),/查看报告/);
+ for(const changes of [{roleId:'other'},{caseId:'other'},{dutyId:'other'},{sessionId:'other'},{reportId:'report_later'}]){
+   local.railTarget={...target,...changes};
+   assert.equal(model().railTargetId,undefined);
+ }
+ local.railTarget={...target,reportId:undefined};
+ assert.equal(model().railTargetId,notice.id);
+ assert.match(render(),/查看报告/);
+ local.railTarget=target;
+ assert.equal(model().railTargetId,notice.id);
+ assert.match(render(),/收起详情/);
+});
+
+test('a separate follow-up report is located by the current worker delivery without reopening the original card',()=>{
+ const {snapshot,workspace,notice,local,report,model}=cardFixture();
+ const next={...report,id:'report_2',replyToMessageId:'question',text:'复测已完成'};
+ workspace.workers[0]!.pilotReport={messageId:next.id,executionSettled:true};
+ snapshot.messages.push(next);
+ local.railTarget={sessionId:notice.sessionId,roleId:'r',dutyId:'d',caseId:'c',reportId:next.id};
+ assert.equal(model().railTargetId,next.id);
+ assert.equal(model().cards.get(notice.id)?.report?.id,report.id);
+ next.author={...report.author!,workerId:'another'};
+ assert.equal(model().railTargetId,undefined);
+});
+
 test('stale or interrupted SSH sampling never implies recovery or a live reading',()=>{
  const {item,html,local}=cardFixture();
  local.duties[0]!.checkError='超时';

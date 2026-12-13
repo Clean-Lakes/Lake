@@ -726,18 +726,38 @@ export class LakeSuperagent implements AgentHost {
       deadlineAt: goal.deadlineAt, summary: goal.summary, updatedAt: goal.updatedAt,
       ...(goal.status==="paused"&&goal.summary==="model_round_limit"&&{reason:"round_limit_removed",summary:"轮次限制已取消，可继续当前任务。"}) };
   }
+  // A group-bound duty also writes a private channel copy. Only the original
+  // destination's delivered message can supply an unread identity.
+  private deliveredDutyReport(worker: Worker, goal: Goal, source: InputEvent | undefined, groupId?: string) {
+    if (!worker.duty || worker.inline || worker.state === 'stopped' || goal.status !== 'completed' ||
+        goal.workerId !== worker.id || goal.sessionId !== worker.sessionId || goal.roleId !== worker.roleId ||
+        goal.projectId !== worker.projectId || source?.projectId !== worker.projectId ||
+        (source.sshObservation ?? source.grafanaAlert)?.caseId !== worker.duty.caseId) return;
+    if (!groupId) {
+      const channel = this.store.get<Channel>('superChannels', worker.roleId);
+      if (channel?.projectId !== worker.projectId || channel.sessionId !== source.sessionId) return;
+    }
+    const id = specialistReportMessageId(digest([goal.id, goal.revision]), source.sessionId);
+    const message = this.store.get<Message>('messages', id);
+    const author = message?.author;
+    if (message?.id !== id || message.sessionId !== source.sessionId || message.role !== 'assistant' ||
+        author?.kind !== 'specialist' || author.workerId !== worker.id || author.taskId !== goal.id ||
+        author.roleId !== worker.roleId || author.sessionId !== worker.sessionId) return;
+    return message;
+  }
   private workerView(worker: Worker,runs?:Omit<ExternalRun,'events'>[],pilotSessionId?:string): SuperWorker {
     const sourceEvent = worker.sourceEventId ? this.store.get<InputEvent>("superInputs", worker.sourceEventId) : undefined;
     const groupId=this.groupOfEvent(sourceEvent);
     const destination=groupId??pilotSessionId;
     const goal = this.ledger.get(worker.taskId);
+    const delivered = this.deliveredDutyReport(worker, goal, sourceEvent, groupId);
     // work_finish commits the goal before the invocation returns. Preserve the
     // same report identity while it is queued and after it reaches Pilot.
     let pilotReport:SuperWorker['pilotReport'];
     if (destination && !worker.inline && (!worker.duty || groupId) && goal.status === 'completed' && worker.state !== 'stopped') {
       const key = digest([goal.id, goal.revision]);
       const messageId = specialistReportMessageId(key, destination);
-      if (worker.duty ? this.store.get('messages',messageId) :
+      if (worker.duty ? delivered?.id === messageId :
           this.store.get('superReports', key) || this.store.get('superPendingReports', key)) {
         pilotReport = {messageId, executionSettled:!this.active.has(worker.id)};
       }
@@ -745,6 +765,7 @@ export class LakeSuperagent implements AgentHost {
     return { id: worker.id, createdAt: worker.createdAt, roleId: worker.roleId, roleName: worker.roleSnapshot.name,
       sessionId: worker.sessionId, task: this.taskView(goal), assignmentState: worker.state, pilotReport,
       ...(worker.duty&&{localDuty:true as const}),
+      ...(delivered && {dutyReport:{messageId:delivered.id,seen:this.store.get<string>('dutyReportReads',worker.id)===delivered.id}}),
       ...(groupId&&{pilotSessionId:groupId}),
       ...(destination && sourceEvent?.sessionId === destination && {pilotSourceMessageId:sourceEvent.messageId}),
       ...(sourceEvent?.external && { sourceExternal: true }),
@@ -794,13 +815,22 @@ export class LakeSuperagent implements AgentHost {
     }
     if (!source) return;
     if (worker.state === 'queued' && source.disposition !== 'pending' && !this.dispatchReady(worker)) return;
-    const origin = { sourceMessageId: source?.messageId, sourceSessionId: source?.sessionId };
+    const origin: Pick<NonNullable<SuperWorker['activity']>,'sourceMessageId'|'sourceSessionId'|'dutyProgress'> =
+      { sourceMessageId: source?.messageId, sourceSessionId: source?.sessionId };
     if (worker.state === "queued") return { phase: "queued", label: source.disposition === 'pending' ? '准备处理' : '等待开始', updatedAt: source.receivedAt ?? worker.createdAt, ...origin };
     if (!this.active.has(worker.id)) return;
     // The host has claimed this assignment, but the executor is still starting.
     if (!this.agents.isRunning(worker.sessionId))
       return { phase: "queued", label: "准备处理", updatedAt: source.receivedAt ?? worker.createdAt, ...origin };
     const view = this.store.view(worker.sessionId), updatedAt = view.turnStartedAt ?? goal.updatedAt;
+    // The rail only needs counts. Reuse the active worker view, including when
+    // the user is looking at another group, without sending checklist contents.
+    if (worker.duty) {
+      const steps = this.publicTaskSteps(goal, view)?.steps;
+      if (steps?.length) origin.dutyProgress = {
+        done: steps.filter(step => step.status === 'completed').length, total: steps.length,
+      };
+    }
     if (this.ssh?.prompt(worker.sessionId)) return { phase: "waiting_approval", label: "等待确认服务器指纹", updatedAt, ...origin };
     const interaction = [...this.interactions.values()].find((entry) => entry.workerId === worker.id && entry.generation === worker.generation);
     if (interaction) return { phase: interaction.kind === "plan" ? "waiting_approval" : "waiting_input",
@@ -4195,6 +4225,21 @@ export class LakeSuperagent implements AgentHost {
       routing: this.store.list<InputEvent>("superInputs").some((event) => event.preferredRoleId === channel.roleId && event.disposition === "pending"),
       queued: workers.filter((worker) => worker.assignmentState === "queued").length,
       nextCursor: offset + 50 < entries.length && last ? Buffer.from(JSON.stringify([last.createdAt, last.id])).toString("base64url") : "" };
+  }
+  readDutyReport(projectId: string, workerId: unknown, reportId: unknown) {
+    const id = text(workerId, 'workerId', 128);
+    const receipt = text(reportId, 'reportId', 128);
+    return this.store.transaction(() => {
+      this.store.project(projectId);
+      const worker = this.store.get<Worker>('superWorkers', id);
+      if (!worker?.duty || worker.projectId !== projectId || worker.id !== id)
+        throw new HttpError(404, '当前项目找不到该值守任务');
+      const source = this.store.get<InputEvent>('superInputs', worker.sourceEventId);
+      const current = this.deliveredDutyReport(worker, this.ledger.get(worker.taskId), source, this.groupOfEvent(source));
+      if (current?.id !== receipt) throw new HttpError(409, '值守报告尚未送达或已更新');
+      this.store.put('dutyReportReads', id, receipt);
+      return {ok:true};
+    });
   }
   readCompletion(sessionId: string, cursor: string) {
     const channel = this.channelFor(sessionId); if (!channel) throw new HttpError(404, "Specialist channel required");

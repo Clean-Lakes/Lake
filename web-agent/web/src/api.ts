@@ -107,6 +107,8 @@ export type ModelSyncState = ModelDisplayState & {
 };
 
 export const api = {
+  readDutyReport: (project:string, workerId:string, reportId:string) =>
+    post<{ok:true}>(`/api/projects/${encodeURIComponent(project)}/duties/report-read`,{workerId,reportId}),
   localDuties: (project:string, signal?:AbortSignal) =>
     request<{duties:import('../../shared/local-duty').LocalDuty[]}>(`/api/projects/${encodeURIComponent(project)}/duties`, {signal}),
   dutyRules: (project:string, resourceId:string, revision:number, signal:AbortSignal) =>

@@ -51,9 +51,12 @@ export function dutyChat(
   const cards=new Map<string,DutyChatCard>();
   const folded=new Set<string>();
   const titles=new Map<string,string>();
+  const separateReports=new Set<string>();
+  let railTargetId:string|undefined;
   const notices=messages.filter(m=>m.sessionId===session.id && m.role==='system' && m.id.startsWith('duty_notice_'));
-  if (!notices.length) return {cards,folded,titles};
+  if (!notices.length) return {cards,folded,titles,separateReports,railTargetId};
   const local=workspace?.projectId===session.projectId?workspace:undefined;
+  const target=session.workspaceRole==='group'&&local?.railTarget?.sessionId===session.id?local.railTarget:undefined;
   const byCase=new Map<string,Match>(), byTask=new Map<string,Match>();
   for (const duty of local?.duties??[]) {
     for (const item of duty.cases) {
@@ -74,6 +77,11 @@ export function dutyChat(
   for (const m of messages) {
     if (m.sessionId!==session.id || m.role!=='assistant' || !m.author?.taskId || m.conversation ||
         m.author.conversationId || m.jointReport || m.dispatch || slotted.has(m.id) || !m.id.startsWith('report_')) continue;
+    // A later revision (for example after a follow-up) can have its own reply.
+    // Keep it in place and use only the host-confirmed delivery for this worker.
+    const worker=workers.get(m.author.taskId);
+    if (worker?.pilotReport?.messageId===m.id && worker.id===m.author.workerId &&
+        worker.roleId===m.author.roleId && worker.sessionId===m.author.sessionId) separateReports.add(m.id);
     if (m.replyToMessageId && !m.replyToMessageId.startsWith('duty_notice_')) continue;
     if (!byReport.has(m.author.taskId)) byReport.set(m.author.taskId,m);
   }
@@ -124,7 +132,14 @@ export function dutyChat(
     const report=!recovery && linked && !folded.has(linked.id) && linked.author?.roleId===roleId &&
       (!worker || linked.author.workerId===worker.id) && (!linked.replyToMessageId || linked.replyToMessageId===message.id)
       ?linked:undefined;
-    if (report) folded.add(report.id);
+    if (report) {
+      folded.add(report.id);
+      separateReports.delete(report.id);
+    }
+    if (!recovery && target && target.roleId===roleId && target.caseId===notice.caseId && target.dutyId===notice.dutyId) {
+      if (!target.reportId || target.reportId===report?.id) railTargetId=message.id;
+      else if (target.reportId===worker?.pilotReport?.messageId && separateReports.has(target.reportId)) railTargetId=target.reportId;
+    }
     if (ref) titles.set(ref,roleName);
     const author:SpecialistReplyAuthor={
       kind:'specialist',name:roleName,roleId,taskId,workerId:worker?.id??report?.author?.workerId??'',
@@ -144,5 +159,5 @@ export function dutyChat(
       :state?'排查已中止':taskId?'已委托排查':'';
     cards.set(message.id,{notice,author,status,progress,updatedAt,report});
   }
-  return {cards,folded,titles};
+  return {cards,folded,titles,separateReports,railTargetId};
 }

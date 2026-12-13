@@ -5,6 +5,8 @@ import {api,readableError} from './api';
 import {greetRoleAvatar,SuperRoleAvatar} from './SuperRoleAvatar';
 import {conversationAvatarMotion,superAvatarMotion,channelTaskPresentation,specialistTaskActivity,type ConversationActivity,type ConversationAvatarActivity} from './superAgentPresentation';
 import {ActivityDots} from './ActivityIndicator';
+import {DutyRailMark,DutyRailPreview,dutyRailSummary} from './DutyRail';
+import type {DutyRailEntry} from './dutyRailModel';
 import {Glyph} from './Icons';
 import {NavigationMenu} from './NavigationDelete';
 import {SpecialistCreate, SpecialistEdit} from './SpecialistCreate';
@@ -228,6 +230,8 @@ function useCompletionReads(workspace: SuperWorkspace | null, viewedRole: string
 }
 
 type PilotWorkspaceProps = {
+ dutyEntries?:ReadonlyMap<string,DutyRailEntry[]>;
+ onDutyEntry?:(entry:DutyRailEntry)=>void;
  showHeading?:boolean;
  presentation?:'list'|'entry'|'rail';
  workspace: SuperWorkspace | null; error: string; selectedId: string | null; selectedRoleId?: string;
@@ -245,7 +249,7 @@ function showClippedText(event: ReactPointerEvent<HTMLElement>) {
  else text.removeAttribute('title');
 }
 
-type SpecialistNameHint={id:string;target:HTMLButtonElement;source:'pointer'|'keyboard'};
+type SpecialistNameHint={id:string;target:HTMLButtonElement;source:'pointer'|'keyboard'|'open'};
 
 function SpecialistNameBubble({name,target,onClose}:{name:string;target?:HTMLButtonElement;onClose:()=>void}) {
  const bubble=useRef<HTMLSpanElement>(null);
@@ -284,7 +288,7 @@ function SpecialistNameBubble({name,target,onClose}:{name:string;target?:HTMLBut
  return <span ref={bubble} className="specialist-name-bubble" aria-hidden="true" hidden={!target}>{name}</span>;
 }
 
-export function PilotWorkspace({workspace,error,selectedId,selectedRoleId,activity,pilotButton,pilotActivity='idle',pilotDisabled=false,onPilot,onWorker,onChannel,disabled=false,onDeleted,onCodexSettings,onSpecialistSaved,createSpecialist,showHeading=true,presentation='list'}: PilotWorkspaceProps) {
+export function PilotWorkspace({workspace,error,selectedId,selectedRoleId,activity,pilotButton,pilotActivity='idle',pilotDisabled=false,onPilot,onWorker,onChannel,disabled=false,onDeleted,onCodexSettings,onSpecialistSaved,createSpecialist,showHeading=true,presentation='list',dutyEntries,onDutyEntry}: PilotWorkspaceProps) {
  const [menu,setMenu]=useState<SpecialistChannelInfo|null>(null),[deleting,setDeleting]=useState<SpecialistChannelInfo|null>(null),[creating,setCreating]=useState(false);
  const [editing,setEditing]=useState<SpecialistChannelInfo|null>(null);
  const lastMenu=useRef<SpecialistChannelInfo|null>(null);
@@ -308,6 +312,7 @@ export function PilotWorkspace({workspace,error,selectedId,selectedRoleId,activi
   roots.map(worker => ({channel: undefined, workers: [worker]}));
  const hintedEntry=visibleHint&&entries.find(({channel,workers})=>(channel?.id??workers[0].id)===visibleHint.id);
  const hintedName=hintedEntry&&(hintedEntry.channel?.roleName??hintedEntry.workers[0].roleName);
+ const preview=hintedEntry?.channel&&onDutyEntry?dutyEntries?.get(hintedEntry.channel.roleId):undefined;
  if(rail&&!entries.length&&!createSpecialist)return null;
  return <><section className={rail?'sidebar-specialist-roster':'pilot-workspace'} aria-label={rail||showHeading?'专员':undefined}>
   {!rail&&<>
@@ -334,7 +339,8 @@ export function PilotWorkspace({workspace,error,selectedId,selectedRoleId,activi
    const read = channel ? readMarks.get(readKey(channel)) : undefined;
    const unread = channel?.messageRead ? hasUnreadMessages(channel.messageRead) : !!channel && !selected && cursor > (channel.seenCompletionCursor ?? '') &&
     cursor > (read?.requested ?? '') && cursor > (read?.acknowledged ?? '');
-   const showUnread = unread && !busy;
+   const duties=rail&&onDutyEntry&&channel?dutyEntries?.get(channel.roleId):undefined;
+   const showUnread = unread && (!busy || !!duties?.length);
    const status = [needsConfirmation && '需确认', activityLabel, showUnread && '有新消息未读'].filter(Boolean).join(' · ') ||
     (preparing ? '' : task && task.state !== 'running' ? channelTaskPresentation(task).label : task ? '暂无正在执行的任务' : '暂无任务');
    const detail=aggregate.detail??(channel?.duties||'持续沟通');
@@ -348,22 +354,27 @@ export function PilotWorkspace({workspace,error,selectedId,selectedRoleId,activi
     anchor.current=button;
     setMenu(channel);
    };
-   const railActivity = needsConfirmation ? 'waiting' : busy ? 'running' : showUnread ? 'unread' : undefined;
+   const railActivity = needsConfirmation ? 'waiting' : busy && !duties?.length ? 'running' : showUnread ? 'unread' : undefined;
    const avatar=<SuperRoleAvatar name={name} roleId={channel?.roleId??worker?.roleId}
      motion={preparing?'working':replyActivity?conversationAvatarMotion(replyActivity,task?.state):superAvatarMotion(running,task?.state)}/>;
    return <button type="button" key={id} className={rail?'sidebar-rail-button sidebar-specialist-button':`nav-row pilot-worker-row${selected ? ' active' : ''}`}
-     aria-current={selected ? 'page' : undefined} aria-label={label}
+     aria-current={selected ? 'page' : undefined} aria-label={duties?.length?label+' · '+dutyRailSummary(duties).label:label}
+     aria-haspopup={duties?.length?'dialog':undefined}
      data-activity={rail?railActivity:undefined}
      data-name-hint={visibleHint?.id===id?visibleHint.source:undefined}
      aria-keyshortcuts={channel&&!disabled?'Shift+F10':undefined}
      onPointerEnter={canShowNameHint?event=>{if(event.pointerType==='mouse'&&!event.buttons)setNameHint({id,target:event.currentTarget,source:'pointer'});}:undefined}
-     onPointerLeave={rail?dismissRowHint:undefined}
+     onPointerLeave={rail&&!duties?.length?dismissRowHint:undefined}
      onPointerCancel={rail?dismissRowHint:undefined}
      onFocus={canShowNameHint?event=>{if(event.currentTarget.matches(':focus-visible')&&document.documentElement.dataset.inputModality!=='pointer')
       setNameHint({id,target:event.currentTarget,source:'keyboard'});}:undefined}
-     onBlur={rail?dismissRowHint:undefined}
+     onBlur={rail&&!duties?.length?dismissRowHint:undefined}
      onContextMenu={event=>{event.preventDefault();event.stopPropagation();openManagement(event.currentTarget);}}
      onKeyDown={event=>{
+      if(duties?.length&&canShowNameHint&&event.key==='ArrowRight'){
+       event.preventDefault();
+       setNameHint({id,target:event.currentTarget,source:'open'});
+      }
       if(channel&&!disabled&&(event.key==='ContextMenu'||event.shiftKey&&event.key==='F10')){
        event.preventDefault();
        openManagement(event.currentTarget);
@@ -371,12 +382,17 @@ export function PilotWorkspace({workspace,error,selectedId,selectedRoleId,activi
      }}
      onClick={event=>{
       closeNameHint();
+      if(duties?.length&&canShowNameHint&&event.target instanceof Element&&event.target.closest('.duty-rail-mark')){
+       setNameHint({id,target:event.currentTarget,source:'open'});
+       return;
+      }
       greetRoleAvatar(event.currentTarget);
       if(channel&&onChannel)onChannel(channel);else if(worker)onWorker(worker);
      }}>
     {avatar}
+    {!!duties?.length&&<DutyRailMark entries={duties}/>}
     {rail?<span className="sidebar-specialist-status" data-activity={railActivity} aria-hidden="true">
-     {needsConfirmation?<span className="sidebar-specialist-attention-dot"/>:busy?<ActivityDots compact className="activity-indicator"/>:showUnread?<span className="pilot-worker-unread"/>:null}
+     {needsConfirmation?<span className="sidebar-specialist-attention-dot"/>:busy&&!duties?.length?<ActivityDots compact className="activity-indicator"/>:showUnread?<span className="pilot-worker-unread"/>:null}
     </span>:<span className="nav-row-text">
      <span className="pilot-worker-name">
       <strong onPointerEnter={showClippedText}>{name}</strong>
@@ -419,6 +435,8 @@ export function PilotWorkspace({workspace,error,selectedId,selectedRoleId,activi
   {creating&&createSpecialist&&<SpecialistCreate projectId={createSpecialist.projectId} disabled={disabled} returnFocus={createButton}
    onCreated={createSpecialist.onCreated} onClose={()=>setCreating(false)}/>}
  </section>
- {rail&&<SpecialistNameBubble name={hintedName||''} target={hintedEntry?visibleHint?.target:undefined} onClose={closeNameHint}/>}
+ {rail&&<SpecialistNameBubble name={hintedName||''} target={hintedEntry&&!preview?.length?visibleHint?.target:undefined} onClose={closeNameHint}/>}
+ {visibleHint&&hintedName&&!!preview?.length&&onDutyEntry&&<DutyRailPreview key={visibleHint.id} name={hintedName}
+  entries={preview} target={visibleHint.target} focus={visibleHint.source==='open'} onClose={closeNameHint} onOpen={onDutyEntry}/>}
  </>;
 }

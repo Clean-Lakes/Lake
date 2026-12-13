@@ -6,7 +6,15 @@ import {usePageVisible} from './usePageVisible';
 import {dutyPending} from './localDutyModel';
 
 type DutyList = {projectId: string; duties: LocalDuty[]; error?: string};
+export type DutyRailTarget = {
+  sessionId: string; roleId: string; dutyId: string; caseId: string; reportId?: string;
+};
 export type DutyWorkspace = DutyList & {
+  railTarget?: DutyRailTarget;
+  unreadReports?: ReadonlyMap<string,string>;
+  onRailTargetHandled?: (target: DutyRailTarget) => void;
+  onRailTargetMissing?: (target: DutyRailTarget) => void;
+  onReportSeen?: (reportId: string) => void | Promise<void>;
   groups: ChatGroup[]; openGroup: (groupSessionId: string, task?: PilotTaskReference) => void;
   resources: Resource[]; channels: SpecialistChannelInfo[]; connected: boolean; loading: boolean;
   openResource: (resourceId: string) => void; refresh: () => void;

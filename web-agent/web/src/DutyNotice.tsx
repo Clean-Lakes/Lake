@@ -1,10 +1,12 @@
-import {useId, useState, type ReactNode} from 'react';
+import {useEffect, useId, useRef, useState, type ReactNode} from 'react';
 import type {SpecialistReplyAuthor} from '../../shared/contracts';
 import {Glyph, ResourceIcon} from './Icons';
 import {ReplyIdentity} from './ReplyIdentity';
 import {sshMetricName} from './localDutyModel';
 import {buildSpecialistDualSummary} from './specialistReportSummary';
 import type {DutyChatCard} from './dutyChat';
+import {ConversationReadMarker} from './ConversationReadMarker';
+import type {DutyWorkspace} from './useLocalDuties';
 
 function stamp(value:string) {
   const then=new Date(value);
@@ -30,11 +32,45 @@ function excerpt(report:string) {
   return plain && plain.length>90?plain.slice(0,89)+'…':plain;
 }
 
-export function DutyNotice({card,createdAt,onAsk,onSpecialist,children}:{
-  card:DutyChatCard;createdAt:string;onAsk?:()=>void;
-  onSpecialist?:(author:SpecialistReplyAuthor)=>void;children?:ReactNode;
+export type DutyRailVisit=Pick<DutyWorkspace,'railTarget'|'onRailTargetHandled'|'onReportSeen'> & {onInspect?:()=>void};
+
+function useDutyJump({railTarget,onRailTargetHandled,onInspect}:DutyRailVisit) {
+  const surface=useRef<HTMLDivElement>(null);
+  useEffect(()=>{
+    if (!railTarget) return;
+    // Allow the conversation to finish restoring its scroll position first.
+    const frame=requestAnimationFrame(()=>{
+      if (!surface.current?.isConnected) return;
+      onInspect?.();
+      surface.current.scrollIntoView({block:'start',behavior:'instant'});
+      onRailTargetHandled?.(railTarget);
+    });
+    return ()=>cancelAnimationFrame(frame);
+  },[railTarget,onInspect,onRailTargetHandled]);
+  return surface;
+}
+
+// Only the actual report body (or its visible excerpt below) counts as read.
+export function DutyReportText({visit,report,children}:{
+  visit:DutyRailVisit;report:NonNullable<DutyChatCard['report']>;children:ReactNode;
 }) {
-  const [expanded,setExpanded]=useState(false);
+  const surface=useDutyJump(visit);
+  return <div ref={surface}>
+    {children}
+    {visit.onReportSeen&&<ConversationReadMarker session={report.sessionId} state={{cursor:report.id,seenCursor:''}}
+      surface={surface} onSeen={visit.onReportSeen}/>}
+  </div>;
+}
+
+export function DutyNotice({card,createdAt,onAsk,onSpecialist,children,visit}:{
+  card:DutyChatCard;createdAt:string;onAsk?:()=>void;
+  onSpecialist?:(author:SpecialistReplyAuthor)=>void;children?:ReactNode;visit?:DutyRailVisit;
+}) {
+  const [expanded,setExpanded]=useState(!!visit?.railTarget?.reportId);
+  const preview=useRef<HTMLSpanElement>(null);
+  const target=visit?.railTarget;
+  const surface=useDutyJump({...visit,railTarget:target?.reportId?undefined:target});
+  useEffect(()=>{if(target?.reportId)setExpanded(true);},[target]);
   const panelId=useId();
   const {notice:n,author,status,progress,updatedAt,report}=card;
   const metric=n.sshMetric;
@@ -60,7 +96,7 @@ export function DutyNotice({card,createdAt,onAsk,onSpecialist,children}:{
       {ask}
     </div>
   </div>;
-  return <div className="ai-chat-message ai-role-assistant duty-chat" data-duty-notice={n.kind}>
+  return <div ref={surface} className="ai-chat-message ai-role-assistant duty-chat" data-duty-notice={n.kind}>
     {identity}
     <article className="duty-notice" data-tone={tone} aria-label={n.resourceName+' · '+subject+' · '+author.name}>
       <header>
@@ -79,7 +115,10 @@ export function DutyNotice({card,createdAt,onAsk,onSpecialist,children}:{
       {unknown&&<p>{metric&&reading?'最后一次采样为 '+stamp(updatedAt)+'，'+subject+' '+reading+'。':'暂时无法确认当前告警状态。'}</p>}
       {(progress||summary)&&<p>
         {progress}
-        {report&&summary&&<>{progress?' · ':''}<time dateTime={report.createdAt}>{stamp(report.createdAt)} 报告</time>　{summary}</>}
+        {report&&summary&&<>{progress?' · ':''}<time dateTime={report.createdAt}>{stamp(report.createdAt)} 报告</time>　<span ref={preview}>{summary}</span>
+          {!expanded&&visit?.onReportSeen&&<ConversationReadMarker session={report.sessionId}
+            state={{cursor:report.id,seenCursor:''}} surface={preview} onSeen={visit.onReportSeen}/>}
+        </>}
       </p>}
       <div className="duty-notice-actions">
         {ask}

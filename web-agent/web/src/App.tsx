@@ -13,6 +13,8 @@ import './specialistTaskList.css';
 import {DutyDraftAction,ResourceDuties,SpecialistDuty} from './LocalDuty';
 import {dutyGroupPreviews} from './dutyGroupPreview';
 import {useLocalDuties,type DutyWorkspace} from './useLocalDuties';
+import {useDutyRail} from './useDutyRail';
+import type {DutyRailEntry} from './dutyRailModel';
 import {dutyPending, supportsDuty} from './localDutyModel';
 import './localDuty.css';
 import {pilotConversationView,PilotWorkspace,usePilotWorkspace} from './PilotWorkspace';
@@ -1328,8 +1330,8 @@ function AppContent() {
   const selectedSuperChannel=bootstrap?.backendRuntime==='typescript'?pilotWorkspace.workspace?.channels?.find(channel=>channel.sessionId===selectedSession?.id):undefined;
   const dutyProject=bootstrap?.authenticated&&bootstrap.backendRuntime==='typescript'?selectedProjectId??pilotProjectId:undefined;
   const dutyList=useLocalDuties(dutyProject,connected,notify,pilotWorkspace.workspace?.channels);
-  const dutyWorkspace:DutyWorkspace|undefined=dutyProject?{...dutyList,projectId:dutyProject,connected,
-    resources:(catalog?.resources??[]).filter(resource=>resource.projectId===dutyProject),
+  const dutyResources=useMemo(()=>(catalog?.resources??[]).filter(resource=>resource.projectId===dutyProject),[catalog?.resources,dutyProject]);
+  const localDuties:DutyWorkspace|undefined=dutyProject?{...dutyList,projectId:dutyProject,connected,resources:dutyResources,
     channels:(pilotWorkspace.workspace?.channels??[]).filter(channel=>channel.projectId===dutyProject),
     groups:(pilotWorkspace.workspace?.chatGroups??[]).filter(group=>group.projectId===dutyProject),
     openGroup:(groupSessionId,task)=>{
@@ -1337,6 +1339,26 @@ function AppContent() {
       void openProjectPilot(dutyProject,task,groupSessionId);
     },
     openResource:resourceId=>navigate({sessionId,resourceId},dutyProject)}:undefined;
+  const dutyRail=useDutyRail(localDuties,pilotWorkspace.workspace,activeSnapshot,sessionId);
+  const dutyWorkspace:DutyWorkspace|undefined=localDuties&&{...localDuties,railTarget:dutyRail.railTarget,
+    onRailTargetHandled:dutyRail.onRailTargetHandled,onReportSeen:dutyRail.onReportSeen,unreadReports:dutyRail.unread,
+    onRailTargetMissing:target=>{
+      dutyRail.onRailTargetHandled(target);
+      const row=dutyRail.entries.get(target.roleId)?.find(entry=>entry.duty.id===target.dutyId&&
+        entry.item.id===target.caseId&&entry.group?.sessionId===target.sessionId&&entry.reportId===target.reportId);
+      if(row&&routeRef.current.sessionId===target.sessionId)openSpecialistTask(row.worker,{duty:true,source:'all',query:''});
+    }};
+  const openDutyEntry=({worker,duty,item,group,reportId}:DutyRailEntry)=>afterSettings(()=>{
+    if(!dutyWorkspace||dutyProject!==pilotWorkspace.workspace?.project.projectId)return;
+    // A group reminder can arrive later than the investigation. Never open an
+    // unrelated group or prime the follow-up composer when just reading a report.
+    if(group&&item.notifiedAt&&catalog?.sessions.some(s=>s.id===group.sessionId&&s.projectId===dutyProject&&s.workspaceRole==='group')){
+      dutyRail.setTarget({sessionId:group.sessionId,roleId:duty.roleId,dutyId:duty.id,caseId:item.id,reportId});
+      openNotificationGroup(group,catalog);
+    }else{
+      openSpecialistTask(worker,{duty:true,source:'all',query:''});
+    }
+  });
   const dutyTitle=pilotTaskReference && pilotConversation?.workers.find(worker=>worker.localDuty&&
     worker.pilotSessionId===sessionId && worker.task.taskId===pilotTaskReference.taskId)?.roleName;
   const dutyChannel=roleTasks?.sessionId===sessionId?roleTasks.page.channel:selectedSuperChannel;
@@ -2173,6 +2195,10 @@ function AppContent() {
   const inspectedWorker=isSpecialistTasks?roleWorkers.find(worker=>worker.sessionId===inspectedSnapshot?.session.id):inspectorWorker(pilotWorkspace.workspace?.workers??[],inspectedSnapshot);
   const latestRoleReply=roleTasks?.sessionId===sessionId?roleTasks.page.entries.filter(entry=>entry.message?.role==='assistant'&&!entry.message.dispatch).at(-1):undefined;
   const roleResultRead=!!latestRoleReply&&latestRoleReply.sourceSessionId===inspectedSnapshot?.session.id&&latestRoleReply?.taskId===inspectedSnapshot?.superagent?.task.taskId&&!!inspectedSnapshot?.superagent?.task.summary&&latestRoleReply.message?.text.trim()===inspectedSnapshot.superagent.task.summary.trim();
+  const detailDutyReport=selectedSuperWorker?.localDuty&&dutyRail.entries.get(selectedSuperWorker.roleId)?.find(
+    entry=>entry.worker.id===selectedSuperWorker.id&&entry.worker.sessionId===sessionId&&
+      entry.worker.task.taskId===activeSnapshot?.superagent?.task.taskId&&
+      entry.worker.task.revision===activeSnapshot.superagent.task.revision)?.reportId;
   const detailChannelRead=taskOwner&&roleTasks?.page.channel.id===taskOwner.id?roleTasks.page:undefined;
   const detailLatestReply=detailChannelRead?.entries.filter(entry=>entry.message?.role==='assistant'&&!entry.message.dispatch).at(-1);
   const detailResultRead=!!detailLatestReply&&detailLatestReply.sourceSessionId===sessionId&&detailLatestReply.taskId===activeSnapshot?.superagent?.task.taskId&&
@@ -2517,6 +2543,7 @@ function AppContent() {
        resourceCount={catalog.resources.filter(resource=>resource.projectId===sidebarProject?.id).length}
        attention={pilotWorkspace.workspace?.channels?.some(channel=>channel.needsConfirmation===true||hasUnreadMessages(channel.messageRead))}
        specialistRail={groupsEnabled&&sidebarProject?<PilotWorkspace key={sidebarProject.id} {...pilotNavigation} presentation="rail"
+        dutyEntries={dutyRail.entries} onDutyEntry={openDutyEntry}
         createSpecialist={{projectId:sidebarProject.id,onCreated:pilotWorkspace.saveRole}}/>:undefined}
        specialists={<>
         {sidebarProject&&!groupsEnabled&&<PilotWorkspace {...pilotNavigation} presentation="list"/>}
@@ -2648,7 +2675,9 @@ function AppContent() {
              connected={sessionConnected&&!modeSaving.has(sessionId)} onBack={taskOwner?()=>openSpecialistTaskList(taskOwner):undefined}
              sources={specialistSources} onOpenSource={openSpecialistTaskSource}
              onContinue={isLegacyHistory?undefined:()=>void openProjectPilot(selectedSession.projectId,activeSnapshot.superagent?.task,activeSnapshot.superagent?.pilotSessionId)} onUpdated={()=>void refreshCurrent()}
-             resultsFooter={detailChannelRead&&detailResultRead?<ConversationReadMarker session={detailChannelRead.channel.sessionId} state={detailChannelRead.channel.messageRead} enabled={sessionConnected}/>:undefined}/> : (hasConversationItems||pilotTaskContinuation) ? <div className="timeline-list">
+             resultsFooter={detailDutyReport?<ConversationReadMarker session={sessionId} state={{cursor:detailDutyReport,seenCursor:''}}
+               enabled={sessionConnected} onSeen={dutyRail.onReportSeen}/>:detailChannelRead&&detailResultRead?
+               <ConversationReadMarker session={detailChannelRead.channel.sessionId} state={detailChannelRead.channel.messageRead} enabled={sessionConnected}/>:undefined}/> : (hasConversationItems||pilotTaskContinuation) ? <div className="timeline-list">
             {!hasConversationItems&&emptyConversation}
             {useConversationTranscript ? <AITranscript key={sessionId} windowGroupHistory={isChatGroup&&conversationResume.current.get(sessionId)?.following!==false}
               dutyWorkspace={dutyWorkspace} pilotWorkspace={selectedSuperPilot?pilotConversation:undefined} pilotConnected={pilotActivityConnected} pilotTaskDirectory={pilotTaskContinuation?{currentTaskId:pilotTaskReference?.taskId,error:pilotWorkspace.error,onContinue:selectPilotTask}:undefined} subscribeWorkerEvents={pilotWorkspace.subscribeWorkerEvents} presentedPilotReports={presentedReports} onPilotReportsPresented={selectedSuperPilot?onPilotReportsPresented:undefined} connected={!isLegacyHistory&&sessionConnected} superTask={selectedSuperWorker?.task} onSpecialist={author=>{const worker=pilotWorkspace.workspace?.workers.find(row=>row.id===author.workerId);const channel=pilotWorkspace.workspace?.channels?.find(row=>row.roleId===worker?.roleId);void api.superWorkspace(selectedSession.projectId).then(()=>refreshCatalog()).then(()=>navigate({sessionId:author.channelSessionId??channel?.sessionId??author.sessionId,resourceId:null})).catch(handleFailure);}} assistantIdentity={selectedSuperWorker?{name:selectedSuperWorker.roleName,roleId:selectedSuperWorker.roleId}:selectedSuperPilot?pilotIdentity:undefined} refresh={refreshCurrent} snapshot={activeSnapshot} mode={conversationMode} onOpenPlans={openPlans} onInspect={inspectConversation} onFollowLatest={jumpToLatest} onStopTurn={() => void stopCurrentTurn()} stopping={stoppingTurn} disabled={isLegacyHistory||!sessionConnected || modeSaving.has(sessionId)} renderAction={action => <TimelineNode entry={{ kind: "action", at: action.createdAt, id: action.id, item: action }} resourceMap={resourceMap} sessionTitle={selectedSession.title} disabled={isLegacyHistory||!sessionConnected || !!pendingOperation} pendingOperation={pendingOperation} terminals={conversationTerminals} onDecision={decide} onHandoff={handoffAction} persistentMode={persistentMode} onResource={resourceId => navigate({ sessionId, resourceId })}/>} /> : itemList.map(entry => <TimelineNode key={`${entry.kind}:${entry.id}`} entry={entry} resourceMap={resourceMap} sessionTitle={selectedSession.title} disabled={!sessionConnected || messageBlocked || !!pendingOperation} pendingOperation={pendingOperation} terminals={conversationTerminals} onDecision={decide} onHandoff={handoffAction} persistentMode={persistentMode} onResource={resourceId => navigate({ sessionId, resourceId })} />)}
