@@ -1,5 +1,13 @@
 import type { LakeEventSource, Resource } from '../../web-agent/shared/contracts';
-import type { DutyRule, LocalDuty, LocalDutyCase } from '../../web-agent/shared/local-duty';
+import type { LakeSSH } from './ssh';
+import { SshDutyReader, metricNames, metrics, sshScope } from './ssh-duty';
+import type {
+  DutyRule,
+  LocalDuty,
+  LocalDutyCase,
+  SshDutyMetric,
+  SshDutySample,
+} from '../../web-agent/shared/local-duty';
 import type { LakeServiceResources } from './service-resources';
 import type { LakeSecurity } from './security';
 import { HttpError, LakeStore, now } from './store';
@@ -13,20 +21,33 @@ const minute = 60_000;
 export type Duty = Omit<LocalDuty, 'cases'> & {
   projectId: string;
   roleRevision: number;
-  sourceRevision: number;
+  sourceRevision?: number;
+  sshPeer?: string;
   resourceRevision: number;
   connectionHash: string;
   executionHash: string;
   rules: DutyRule[];
 };
 export type DutyGrant = { dutyId: string; revision: number; caseId: string };
-export type DutyCase = LocalDutyCase & { dutyId: string; revision: number; fingerprint: string; hidden?: true };
+export type DutyCase = LocalDutyCase & {
+  dutyId: string;
+  revision: number;
+  fingerprint: string;
+  hidden?: true;
+};
 type Receipt = { id: string; receivedAt: string };
 type Work = 'investigate' | 'recover' | 'escalate';
 type Notice = 'critical-recovered' | 'critical' | 'due' | 'recovered' | 'failed';
 type Pending = { work?: Work; notice?: Notice };
 type Source = (resourceId: string) => LakeEventSource | null;
 type Health = { lastCheckedAt?: string; checkError?: string; nextCheck: number };
+type SshState = {
+  revision: number;
+  sample: SshDutySample;
+  tick: number;
+  since: Partial<Record<SshDutyMetric, number>>;
+  open: Partial<Record<SshDutyMetric, string>>;
+};
 const issue = (error: unknown) =>
   error instanceof HttpError ? error.message : '专员值守暂不可用，请检查连接与授权';
 
@@ -36,12 +57,15 @@ function suspend(store: LakeStore, duty: Duty) {
 
 export function pauseLocalDuties(store: LakeStore, projectId: string, resourceId?: string) {
   for (const d of store.list<Duty>(duties))
-    if (d.enabled && d.projectId === projectId && (!resourceId || d.resourceId === resourceId)) suspend(store, d);
+    if (d.enabled && d.projectId === projectId && (!resourceId || d.resourceId === resourceId))
+      suspend(store, d);
 }
 
 export class LocalDuties {
   private readonly health = new Map<string, Health>();
   private readonly retryAt = new Map<string, number>();
+  private readonly sshReader: SshDutyReader;
+  private readonly sshJobs = new Map<string, AbortController>();
   private readonly cancel = new AbortController();
   private running?: Promise<void>;
   private timer?: ReturnType<typeof setInterval>;
@@ -54,8 +78,15 @@ export class LocalDuties {
     private readonly security: LakeSecurity,
     private readonly redact: (value: string) => string,
     private readonly executionHash: (projectId: string, roleId: string) => string,
-    private readonly authorizeRead: (projectId: string) => void
-  ) {}
+    private readonly authorizeRead: (projectId: string, kind: 'grafana' | 'ssh') => string,
+    ssh?: LakeSSH
+  ) {
+    this.sshReader = new SshDutyReader(store, security, ssh, (projectId) => authorizeRead(projectId, 'ssh'));
+  }
+
+  testSsh(projectId: string, input: Record<string, unknown>, signal: AbortSignal) {
+    return this.sshReader.test(projectId, input, AbortSignal.any([this.cancel.signal, signal]));
+  }
 
   start(source: Source, wake: () => void) {
     this.source = source;
@@ -92,7 +123,7 @@ export class LocalDuties {
     return resource;
   }
 
-  private check(d: Duty, executor = true) {
+  private checkGrafana(d: Duty) {
     const r = this.resource(d.projectId, d.resourceId);
     if (
       (this.store.get<number>('resourceRevisions', r.id) ?? 1) !== d.resourceRevision ||
@@ -107,15 +138,20 @@ export class LocalDuties {
       source.revision !== d.sourceRevision
     )
       throw new HttpError(409, 'Webhook 未启用或已变化，请核对接入配置');
+    this.authorizeRead(d.projectId, 'grafana');
+    if (this.security.network(d.projectId, String(r.settings?.endpoint), r.id) !== 'allow')
+      throw new HttpError(403, '此资源需要人工批准读取，不能自动值守');
+  }
+
+  private check(d: Duty, executor = true) {
+    if (d.scope.kind === 'ssh') this.sshReader.check(d);
+    else this.checkGrafana(d);
     const role = this.store.get<{ projectId: string; revision: number; deletedAt?: string }>(
       'superRoles',
       d.roleId
     );
     if (!role || role.projectId !== d.projectId || role.deletedAt || role.revision !== d.roleRevision)
       throw new HttpError(409, '专员已变化，请重新确认值守职责');
-    this.authorizeRead(d.projectId);
-    if (this.security.network(d.projectId, String(r.settings?.endpoint), r.id) !== 'allow')
-      throw new HttpError(403, '此资源需要人工批准读取，不能自动值守');
     if (executor && this.executionHash(d.projectId, d.roleId) !== d.executionHash)
       throw new HttpError(409, '专员的执行配置已变更，请重新确认');
   }
@@ -144,7 +180,8 @@ export class LocalDuties {
   }
 
   private history(d: Duty, dueOnly = false): DutyCase[] {
-    const query = "SELECT value FROM records WHERE kind='localDutyCases' AND json_extract(value,'$.dutyId')=? ";
+    const query =
+      "SELECT value FROM records WHERE kind='localDutyCases' AND json_extract(value,'$.dutyId')=? ";
     const live =
       "(json_extract(value,'$.revision')=? AND json_extract(value,'$.resolvedAt') IS NULL AND json_extract(value,'$.takenAt') IS NULL)";
     const pending = this.store.db
@@ -161,7 +198,10 @@ export class LocalDuties {
       ? []
       : this.store.db
           .prepare(
-            query + 'AND NOT ' + live + " AND json_extract(value,'$.hidden') IS NULL ORDER BY rowid DESC LIMIT 100"
+            query +
+              'AND NOT ' +
+              live +
+              " AND json_extract(value,'$.hidden') IS NULL ORDER BY rowid DESC LIMIT 100"
           )
           .all(d.id, d.revision);
     return [...pending, ...history].map((row) => JSON.parse(String(row.value)));
@@ -178,7 +218,9 @@ export class LocalDuties {
       }
     if (enabled && !blocker && this.store.get('localDutyConflicts', id) === revision)
       blocker = '规则归属出现重叠，冲突告警只收件。请核对值守范围';
-    const source = this.source?.(resourceId);
+    const source = scope.kind === 'ssh' ? null : this.source?.(resourceId);
+    const snapshot = scope.kind === 'ssh' ? this.store.get<SshState>('sshDutyState', id) : undefined;
+    const sshSample = snapshot?.revision === revision ? snapshot.sample : undefined;
     const health = this.health.get(resourceId);
     const items = this.history(d).map(({ dutyId, revision: rev, fingerprint, hidden, ...item }) => {
       if (!enabled || rev !== revision) {
@@ -202,7 +244,8 @@ export class LocalDuties {
       cases: items,
       lastReceivedAt: source?.lastReceivedAt,
       receiverReady: source?.localReceiverReady,
-      lastCheckedAt: health?.lastCheckedAt,
+      sshSample,
+      lastCheckedAt: health?.lastCheckedAt ?? sshSample?.observedAt,
       checkError: health?.checkError,
     };
   }
@@ -247,8 +290,12 @@ export class LocalDuties {
     if (action !== 'enable') {
       const d = this.store.require<Duty>(duties, text(input.id, 'id', 128));
       if (d.projectId !== projectId) throw new HttpError(404, '找不到值守职责');
-      if (d.revision !== expectedRevision || !d.enabled) throw new HttpError(409, '值守状态已变化，请刷新后重试');
-      if (action === 'pause') return this.view(suspend(this.store, d));
+      if (d.revision !== expectedRevision || !d.enabled)
+        throw new HttpError(409, '值守状态已变化，请刷新后重试');
+      if (action === 'pause') {
+        this.sshJobs.get(d.id)?.abort();
+        return this.view(suspend(this.store, d));
+      }
       if (action !== 'observe' && action !== 'takeover') throw new HttpError(400, '无效的值守操作');
       const item = this.store.require<DutyCase>(cases, text(input.caseId, 'caseId', 128));
       if (
@@ -272,12 +319,15 @@ export class LocalDuties {
     const { minutes, resourceRevision, sourceRevision, roleRevision } = input;
     if (typeof minutes !== 'number' || !Number.isInteger(minutes) || minutes < 1 || minutes > 1440)
       throw new HttpError(400, '复查时间须为 1 至 1440 分钟');
+    const selected = this.store.require<Resource>('resources', resourceId);
+    if (selected.projectId !== projectId) throw new HttpError(404, '请选择当前项目的资源');
+    const isSsh = selected.kind === 'ssh';
     if (
       typeof resourceRevision !== 'number' ||
-      typeof sourceRevision !== 'number' ||
-      typeof roleRevision !== 'number'
+      typeof roleRevision !== 'number' ||
+      (!isSsh && typeof sourceRevision !== 'number')
     )
-      throw new HttpError(409, '请重新核对资源、专员和 Webhook 版本');
+      throw new HttpError(409, '请重新核对资源与专员版本');
     const instruction = text(input.instruction, 'instruction', 8000).trim();
     if (
       [...instruction].length > 2000 ||
@@ -286,11 +336,16 @@ export class LocalDuties {
     )
       throw new HttpError(400, '值守职责最多 2000 字，且不能包含凭据');
     const id = digest([projectId, resourceId, roleId]);
-    const resource = this.resource(projectId, resourceId);
-    const rules = await this.rules(projectId, resourceId, resourceRevision, signal);
+    const rules = isSsh ? [] : await this.rules(projectId, resourceId, resourceRevision, signal);
     signal.throwIfAborted();
     this.cancel.signal.throwIfAborted();
-    const scope = confirmedScope(input.scope, rules);
+    const scope = isSsh ? sshScope(input.scope) : confirmedScope(input.scope, rules);
+    const target = isSsh
+      ? this.sshReader.confirmed(projectId, resourceId, resourceRevision, input.probeId)
+      : {
+          connectionHash: this.services.grafanaRevision(this.resource(projectId, resourceId)),
+          sourceRevision: Number(sourceRevision),
+        };
     const previous = this.store.get<Duty>(duties, id);
     if ((previous?.revision ?? 0) !== expectedRevision) throw new HttpError(409, '值守已变化，请刷新后重试');
     const duty: Duty = {
@@ -299,7 +354,7 @@ export class LocalDuties {
       resourceId,
       roleId,
       resourceRevision,
-      sourceRevision,
+      ...target,
       roleRevision,
       instruction,
       scope,
@@ -307,12 +362,11 @@ export class LocalDuties {
       revision: (previous?.revision ?? 0) + 1,
       enabled: true,
       enabledAt: now(),
-      connectionHash: this.services.grafanaRevision(resource),
       executionHash: this.executionHash(projectId, roleId),
       rules: rules.map((r) => ({ ...r, labels: {} })),
     };
     this.check(duty);
-    const receiver = this.source?.(resourceId);
+    const receiver = isSsh ? null : this.source?.(resourceId);
     if (receiver?.injectionPending)
       throw new HttpError(409, 'Grafana 尚未确认 Webhook 接入，请在值守委托弹窗中点击「重新接入」');
     if (receiver?.localReceiverReady === false)
@@ -320,10 +374,21 @@ export class LocalDuties {
     if (
       this.store
         .list<Duty>(duties)
-        .some((d) => d.enabled && d.resourceId === resourceId && d.id !== id && overlaps(scope, d.scope, rules))
+        .some(
+          (d) => d.enabled && d.resourceId === resourceId && d.id !== id && overlaps(scope, d.scope, rules)
+        )
     )
-      throw new HttpError(409, '与其他专员的值守范围重叠，请先明确主责或缩小范围');
+      throw new HttpError(
+        409,
+        isSsh
+          ? '这台服务器已由其他专员值守，请先调整原委托。'
+          : '与其他专员的值守范围重叠，请先明确主责或缩小范围'
+      );
     this.store.put(duties, id, duty);
+    if (isSsh) {
+      this.sshReader.consume(resourceId);
+      this.sshJobs.get(id)?.abort();
+    }
     this.health.delete(resourceId);
     this.retryAt.delete(resourceId);
     return this.view(duty);
@@ -334,7 +399,9 @@ export class LocalDuties {
   capture(projectId: string, resourceId: string, receipt: Receipt, alerts: unknown[]) {
     const active = this.store
       .list<Duty>(duties)
-      .filter((d) => d.projectId === projectId && d.resourceId === resourceId && d.enabled);
+      .filter(
+        (d) => d.projectId === projectId && d.resourceId === resourceId && d.enabled && d.scope.kind !== 'ssh'
+      );
     if (!active.length) return false;
     let queued = false;
     for (const data of alerts) {
@@ -406,7 +473,10 @@ export class LocalDuties {
         delete item.acknowledgedAt;
       } else item.dueAt = new Date(Date.parse(startsAt) + d.minutes * minute).toISOString();
       if (!item.takenAt)
-        pending = { work: item.taskId ? 'escalate' : 'investigate', notice: critical ? 'critical' : undefined };
+        pending = {
+          work: item.taskId ? 'escalate' : 'investigate',
+          notice: critical ? 'critical' : undefined,
+        };
     }
     this.store.put(cases, id, item);
     if (pending) this.store.put(queue, id, pending);
@@ -494,10 +564,118 @@ export class LocalDuties {
     return this.hasPending();
   }
 
+  // The sampler has its own authorization and never passes data through the
+  // Grafana receiver. Pending streaks are reset after a gap, but closing an
+  // open investigation always requires a successful below-threshold reading.
+  private recordSample(d: Duty, sample: SshDutySample, time: number) {
+    if (d.scope.kind !== 'ssh') throw new HttpError(409, '巡检资源已变更');
+    const stamp = sample.observedAt;
+    const prior = this.store.get<SshState>('sshDutyState', d.id);
+    const same = prior?.revision === d.revision ? prior : undefined;
+    const elapsed = same ? time - same.tick : Infinity;
+    const state: SshState = {
+      revision: d.revision,
+      sample,
+      tick: time,
+      since: same && elapsed >= 0 && elapsed < 2 * minute ? same.since : {},
+      open: same?.open ?? {},
+    };
+    for (const metric of metrics) {
+      const limit = d.scope.thresholds[metric];
+      if (limit === undefined) continue;
+      const key = state.open[metric];
+      const high = sample[metric] >= limit;
+      if (!high) delete state.since[metric];
+      if (key) {
+        const item = this.store.require<DutyCase>(cases, key);
+        item.sshSample = sample;
+        item.lastSeenAt = stamp;
+        item.deliveries++;
+        if (!high) {
+          item.resolvedAt = stamp;
+          delete state.open[metric];
+          if (!item.takenAt) {
+            this.store.put<Pending>(queue, key, {
+              work: 'recover',
+              notice: item.notifiedAt ? 'recovered' : undefined,
+            });
+          }
+        }
+        this.store.put(cases, key, item);
+        continue;
+      }
+      if (!high) continue;
+      const since = (state.since[metric] ??= time);
+      if (time - since < d.minutes * minute) continue;
+      const id = digest(['ssh-duty', d.id, d.revision, metric, since]);
+      state.open[metric] = id;
+      const title = metricNames[metric] + '使用率持续达到 ' + limit + '%';
+      this.store.put<DutyCase>(cases, id, {
+        id,
+        dutyId: d.id,
+        revision: d.revision,
+        fingerprint: metric,
+        title,
+        instance: '',
+        startsAt: new Date(since).toISOString(),
+        receivedAt: stamp,
+        lastSeenAt: stamp,
+        deliveryId: 'sample-' + id,
+        deliveries: 1,
+        critical: false,
+        sshMetric: metric,
+        sshSample: sample,
+      });
+      this.store.put<Pending>(queue, id, { work: 'investigate', notice: 'due' });
+    }
+    this.store.put('sshDutyState', d.id, state);
+  }
+
+  private async pollSsh(d: Duty, time: number) {
+    if (this.sshJobs.has(d.id) || this.cancel.signal.aborted) return;
+    const controller = new AbortController();
+    this.sshJobs.set(d.id, controller);
+    const signal = AbortSignal.any([controller.signal, this.cancel.signal]);
+    const verify = () => {
+      signal.throwIfAborted();
+      this.current(d);
+    };
+    try {
+      const sample = await this.sshReader.sample(d, signal, verify);
+      verify();
+      this.store.transaction(() => this.recordSample(d, sample, time));
+      this.health.set(d.resourceId, { lastCheckedAt: sample.observedAt, nextCheck: time + minute });
+      if (this.hasPending()) this.wake?.();
+    } catch (error) {
+      if (signal.aborted || this.security.readOnly()) return;
+      const saved = this.store.get<Duty>(duties, d.id);
+      if (!saved?.enabled || saved.revision !== d.revision) return;
+      const previous = this.store.get<SshState>('sshDutyState', d.id);
+      if (previous?.revision === d.revision && Object.keys(previous.since).length)
+        this.store.put('sshDutyState', d.id, { ...previous, since: {} });
+      this.health.set(d.resourceId, { nextCheck: time + minute, checkError: this.redact(issue(error)) });
+    } finally {
+      this.sshJobs.delete(d.id);
+    }
+  }
+
+  private async pollServers(servers: Duty[], time: number) {
+    // Bound concurrency so that a group of unreachable hosts cannot starve Grafana.
+    let index = 0;
+    const run = async () => {
+      while (!this.cancel.signal.aborted && index < servers.length) {
+        const duty = servers[index++];
+        await this.pollSsh(duty, time);
+      }
+    };
+    await Promise.all(Array.from({ length: Math.min(4, servers.length) }, run));
+  }
+
   // A single in-flight snapshot per resource. Waiting does not occupy a
   // worker or model. On restart all persisted deadlines are examined again.
   async reconcile(time = Date.now()) {
     const byResource = new Map<string, Duty[]>();
+    const servers: Duty[] = [];
     for (const d of this.store.list<Duty>(duties)) {
       if (!d.enabled) continue;
       try {
@@ -505,10 +683,18 @@ export class LocalDuties {
       } catch {
         continue;
       }
+      if (d.scope.kind === 'ssh') {
+        if ((this.health.get(d.resourceId)?.nextCheck ?? 0) <= time) servers.push(d);
+        continue;
+      }
       const list = byResource.get(d.resourceId) ?? [];
       list.push(d);
       byResource.set(d.resourceId, list);
     }
+    await Promise.all([this.pollServers(servers, time), this.pollGrafana(byResource, time)]);
+  }
+
+  private async pollGrafana(byResource: Map<string, Duty[]>, time: number) {
     for (const [resourceId, active] of byResource) {
       if (this.cancel.signal.aborted) return;
       const health = this.health.get(resourceId);

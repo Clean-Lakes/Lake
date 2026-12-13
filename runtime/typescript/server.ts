@@ -715,6 +715,8 @@ export async function startLakeServer(options: ServerOptions) {
           else if(method==='GET' && path.length===5 && path[4]==='rules'){
             result={rules:await manager.rules(path[2], url.searchParams.get('resourceId')??'',
               Number(url.searchParams.get('revision')),cancel.signal)};
+          }else if(method==='POST' && path.length===5 && path[4]==='ssh-test'){
+            result=await manager.testSsh(path[2],data,cancel.signal);
           }else if(method==='PUT' && path.length===4){
             await agents.prepareRedaction();
             result=await manager.update(path[2],data,cancel.signal);

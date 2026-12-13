@@ -391,7 +391,10 @@ async function dutyFixture(t, {model = false} = {}) {
         function:{name,arguments:JSON.stringify(args)}}]});
       const result = name => turn.messages.find(message => message.role === 'tool' && message.tool_call_id === 'fixture-'+name);
       let delta = {content:'本次排查已结束。'};
-      if (turn.tools?.some(entry=>entry.function.name==='query_grafana')) {
+      if (turn.tools?.some(entry=>entry.function.name==='work_finish') && !result('work_finish') &&
+          turn.messages.some(message=>JSON.stringify(message.content).includes('sshObservation'))) {
+        delta = tool('work_finish',{summary:'内存使用率 90%，需人工核对。',outcome:'completed'});
+      } else if (turn.tools?.some(entry=>entry.function.name==='query_grafana')) {
         if (!result('list_assets')) delta = tool('list_assets',{});
         else if (!result('query_grafana')) {
           const asset = JSON.parse(result('list_assets').content).assets?.[0];
@@ -772,4 +775,185 @@ test('revoking automatic read permission stops even a due background snapshot',a
   await f.app.superagent.duties.reconcile(Date.now()+300000);
   assert.equal(f.requests.length,before);
   assert.ok((await list())[0].blocker);
+});
+
+// A loopback SSH peer accepts only the built-in sampler. No user command,
+// credentials or real host are used in the duty integration tests.
+async function sshDutyFixture(t, options) {
+  const context = await dutyFixture(t, options);
+  const {f,route,input} = context;
+  const {Server,utils} = require('../../third_party/agent-sdk/node_modules/ssh2');
+  const host = {auths:0, commands:[], available:100, invalid:false};
+  const clients = new Set();
+  let server;
+  async function start(port=0) {
+    server = new Server({hostKeys:[utils.generateKeyPairSync('ed25519').private]},client=>{
+      clients.add(client);
+      client.on('error',()=>{});
+      client.on('close',()=>clients.delete(client));
+      client.on('authentication',auth=>{
+        if (auth.method !== 'password') return auth.reject(['password']);
+        host.auths++;
+        auth.accept();
+      });
+      client.on('ready',()=>client.on('session',accept=>{
+        accept().on('exec',(accept,reject,info)=>{
+          host.commands.push(info.command);
+          if (!info.command.endsWith(' lake-duty-sample')) return reject();
+          const stream = accept();
+          stream.on('error',()=>{});
+          const output = 'cpu 100 0 0 100 0 0 0 0\ncpu 180 0 0 120 0 0 0 0\nmem 1000 '+host.available+'\nroot 71%\n';
+          stream.write(host.invalid ? 'UNTRUSTED_INCOMPLETE\n' : output);
+          stream.exit(0);
+          stream.end();
+        });
+      }));
+    });
+    await new Promise(resolve=>server.listen(port,'127.0.0.1',resolve));
+  }
+  async function stop() {
+    for (const client of clients) client.end();
+    await new Promise(resolve=>server.close(resolve));
+  }
+  await start();
+  t.after(stop);
+  const port = server.address().port;
+  const rotate = async()=>{await stop();await start(port);};
+  const serverResource = await f.api(f.base,{method:'POST',data:{kind:'ssh',name:'测试 Linux 服务器',ssh:{
+    host:'127.0.0.1',port,username:'fixture',authMethod:'password',password:'synthetic-test-password',
+  }}});
+  const resourceId=serverResource.id,revision=serverResource.configurationRevision ?? 1;
+  const probe = async(status=200,changes={})=>{
+    const result=f.api(route+'/ssh-test',{method:'POST',data:{resourceId,revision,...changes},status});
+    if (process.platform==='win32' && status===200 && !host.auths) {
+      const {routerSessionId}=f.app.store.require('superProjects',f.project.id);
+      const ssh=f.app.superagent.ssh;
+      const {id,fingerprint}=await waitForDuty(()=>ssh.prompt(routerSessionId));
+      ssh.decide(routerSessionId,{id,fingerprint,accept:true});
+    }
+    return result;
+  };
+  const grant = (probeId,changes={},status=200)=>f.api(route,{method:'PUT',status,data:{
+    ...input,sourceRevision:undefined,resourceId,resourceRevision:revision,probeId,minutes:1,
+    scope:{kind:'ssh',thresholds:{memory:90}},...changes,
+  }});
+  const startTime=Date.now()+1000;
+  const poll = (step)=>f.app.superagent.duties.reconcile(startTime+step*60000);
+  return {...context,serverResource,host,rotate,probe,grant,poll};
+}
+
+test('SSH duties require a scoped probe, explicit confirmation and the current host policy', async t=>{
+  const {f,host,probe,grant,poll,list,serverResource,resource} = await sshDutyFixture(t);
+  await grant('missing',{},409);
+  await probe(404,{resourceId:resource.id});
+  await probe(409,{revision:999});
+  await probe(400,{command:'not accepted'});
+  assert.equal(host.auths,0);
+  const {sample,probeId} = await probe();
+  assert.deepEqual([sample.cpu,sample.memory,sample.disk],[80,90,71]);
+  assert.equal(sample.peer,undefined);
+  assert.deepEqual(await list(),[]);
+  for (const thresholds of [{},{disk:0},{cpu:101},{disk:1.5},{memory:'80'},{command:80}])
+    await grant(probeId,{scope:{kind:'ssh',thresholds}},400);
+  await grant(probeId,{scope:{kind:'all'}},400);
+  await grant(probeId);
+  await grant(probeId,{expectedRevision:1},409);
+  assert.equal(host.auths,1);
+  const {routerSessionId}=f.app.store.require('superProjects',f.project.id);
+  const session=f.app.store.require('sessions',routerSessionId);
+  f.app.store.put('sessions',session.id,{...session,options:{...session.options,silentCommands:false}});
+  await probe(403);
+  await poll(0);
+  assert.match((await list())[0].blocker,/主机检查/);
+  assert.equal(host.auths,1);
+  f.app.store.put('sessions',session.id,session);
+  f.app.store.put('resourceRevisions',serverResource.id,999);
+  await poll(1);
+  assert.match((await list())[0].blocker,/变化/);
+  assert.equal(host.auths,1);
+});
+
+test('SSH samples dispatch a single restricted specialist after sustained pressure and recover on a valid reading',async t=>{
+  const {f,host,probe,grant,poll,list,serverResource,calls,act} = await sshDutyFixture(t);
+  const {probeId}=await probe();
+  const d=await grant(probeId);
+  assert.equal(d.scope.kind,'ssh');
+  assert.equal(d.receiverReady,undefined);
+  assert.equal(d.sshPeer,undefined);
+  await poll(0);
+  await poll(0.5);
+  assert.equal(host.commands.length,2);
+  assert.equal((await list())[0].cases.length,0);
+  host.invalid=true;
+  await poll(1);
+  assert.ok((await list())[0].checkError);
+  host.invalid=false;
+  await poll(2);
+  assert.equal((await list())[0].cases.length,0);
+  await poll(3);
+  const call=await waitForDuty(()=>calls[0]);
+  assert.equal(call.input.sshObservation.metric,'memory');
+  assert.equal(call.input.sshObservation.sample.memory,90);
+  assert.equal(call.input.sshObservation.threshold,90);
+  assert.equal(call.input.grafanaAlert,undefined);
+  assert.deepEqual(call.input.assignment.targetResourceIds,[serverResource.id]);
+  assert.equal(call.options.ignoreMemory,true);
+  assert.doesNotMatch(JSON.stringify(call),/UNTRUSTED_INCOMPLETE|synthetic-test-password|lake-duty-sample/);
+  const [worker]=f.app.store.list('superWorkers');
+  const profile=f.app.superagent.profile(worker.sessionId);
+  assert.equal(profile.subagents,false);
+  // Managed workers register progress in the host and have only these two tools.
+  const reportOnly=['work_finish','work_read'];
+  assert.deepEqual([...profile.allowlist].sort(),reportOnly);
+  assert.deepEqual(profile.tools.map(t=>t.metadata.name).sort(),reportOnly);
+  await poll(4);
+  assert.equal(calls.length,1);
+  const [investigation]=(await list())[0].cases;
+  assert.ok(investigation.notifiedAt);
+  assert.equal(investigation.taskId,worker.taskId);
+  host.invalid=true;
+  await poll(5);
+  assert.equal((await list())[0].cases[0].resolvedAt,undefined);
+  host.invalid=false;
+  host.available=400;
+  await poll(6);
+  const [closed]=(await list())[0].cases;
+  assert.ok(closed.resolvedAt);
+  assert.equal(closed.taskId,worker.taskId);
+  assert.equal(closed.sshSample.memory,60);
+  assert.equal(f.app.store.list('superWorkers').length,1);
+  await act(d,'pause');
+  const count=host.commands.length;
+  await poll(7);
+  assert.equal(host.commands.length,count);
+  assert.equal(f.requests.length,0);
+});
+
+test('an SSH duty gives the native specialist measurements without a shell or resource tools',async t=>{
+  const {f,probe,grant,poll,calls,list}=await sshDutyFixture(t,{model:true});
+  await grant((await probe()).probeId);
+  await poll(0);
+  await poll(1);
+  const goal=await waitForDuty(()=>f.app.store.list('superGoals').find(item=>item.status==='completed'));
+  assert.equal((await list())[0].cases[0].taskId,goal.id);
+  const worker=calls.find(call=>call.tools?.some(tool=>tool.function.name==='work_finish'));
+  assert.ok(worker);
+  assert.match(JSON.stringify(worker.messages),/sshObservation/);
+  assert.doesNotMatch(JSON.stringify(worker.messages),/synthetic-test-password|lake-duty-sample/);
+  for (const tool of worker.tools)
+    assert.ok(['work_read','work_begin','work_update','work_finish'].includes(tool.function.name),tool.function.name);
+});
+
+test('SSH duty never authenticates to a changed host key or accepts an unobserved gap as persistence',async t=>{
+  const {host,probe,grant,poll,list,rotate}=await sshDutyFixture(t);
+  await grant((await probe()).probeId);
+  await poll(0);
+  await poll(9);
+  assert.equal((await list())[0].cases.length,0);
+  assert.equal(host.auths,3);
+  await rotate();
+  await poll(10);
+  assert.ok((await list())[0].checkError);
+  assert.equal(host.auths,3);
+  assert.equal((await list())[0].cases.length,0);
 });

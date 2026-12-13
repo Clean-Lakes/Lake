@@ -33,3 +33,15 @@ test('a failed save remains pending and exposes its reason for retry',()=>{
   assert.match(html,/data-status="pending"/);
   assert.match(html,/确认并开始值守/);
 });
+
+test('SSH review shows the selected thresholds and limited grant without the internal probe ID',()=>{
+  const html=renderToStaticMarkup(createElement(DutyApproval,{
+    grant:{action:'enable',roleId:'ops',roleRevision:1,resourceId:'s1',resourceRevision:1,probeId:'opaque-test-id',expectedRevision:0,
+      scope:{kind:'ssh',thresholds:{cpu:80,memory:95}},instruction:'指出服务器可能的瓶颈',minutes:5},
+    roleName:'运维专员',resourceName:'业务服务器',error:'',rules:[],
+    async onApprove(){assert.fail('review must not start monitoring');},onCancel(){},onEdit(){},
+  }));
+  for(const label of ['每分钟','SSH','CPU ≥ 80%','内存 ≥ 95%','连续 5 分钟','不能执行命令','确认并开始值守'])
+    assert.ok(html.includes(label),label);
+  assert.doesNotMatch(html,/opaque-test-id|根分区 ≥|Grafana|Webhook|告警投递|覆盖规则/);
+});

@@ -3,7 +3,7 @@ import type {LocalDuty, LocalDutyCase} from '../../shared/local-duty';
 import {AgentActivityLog, type ActivityEntry} from './components/ui/agent-activity-log-clean';
 import {AgentTrail, type TrailStep} from './components/ui/agent-trail-clean';
 import {lakeTrailLabels} from './LakeAgentTrail';
-import {dutyScopeName} from './localDutyModel';
+import {dutyScopeName, sshMetricName, sshSampleText} from './localDutyModel';
 
 type InvestigationProps = {
   item: LocalDutyCase;
@@ -25,10 +25,10 @@ function reportLabel(task: SuperWorker['task']) {
   return task.reportedOutcome === 'partial' ? '已提交部分排查结果' : '排查任务已完成';
 }
 
-// The task can finish while Grafana is still firing, or still be running after recovery.
+// Task progress and the monitored condition are independent.
 function investigationSteps(item: LocalDutyCase, worker: SuperWorker | undefined, current: boolean) {
   const steps: TrailStep[] = [
-    {id:'receipt', title:item.deliveries ? '收到 Grafana 告警' : '补查发现活动告警', state:'done'},
+    {id:'receipt', title:item.sshMetric ? 'SSH 巡检确认持续超限' : item.deliveries ? '收到 Grafana 告警' : '补查发现活动告警', state:'done'},
   ];
   const labels = {...lakeTrailLabels, declined:'已停止'};
   const stopped = !current || !!item.takenAt;
@@ -76,12 +76,21 @@ function investigationEvents(item: LocalDutyCase, scope: LocalDuty['scope'], cur
     if (typeof timestamp === 'number' && Number.isFinite(timestamp))
       events.push({id, at:timestamp, kind:'message', action, ...extra});
   }
-  add('start', item.startsAt, 'Grafana 告警开始');
-  const prefix = scope.kind === 'group' ? '规则分组 · ' : scope.kind === 'label' ? '告警标签 · ' : '';
-  add('receipt', item.receivedAt, item.deliveries ? '首次收件' : '活动告警补查', {
-    chip:current ? {label:'命中范围 · ' + prefix + dutyScopeName(scope)} : undefined,
-    quote:item.deliveries && item.deliveryId ? '投递编号 ' + item.deliveryId : undefined,
-  });
+  if (item.sshMetric) {
+    const metric=sshMetricName[item.sshMetric];
+    add('start', item.startsAt, metric+'使用率达到阈值');
+    add('receipt', item.receivedAt, '持续超限，触发排查');
+    if (item.sshSample) add('sample', item.sshSample.observedAt, '最近一次巡检', {
+      quote:sshSampleText(item.sshSample),
+    });
+  } else {
+    add('start', item.startsAt, 'Grafana 告警开始');
+    const prefix = scope.kind === 'group' ? '规则分组 · ' : scope.kind === 'label' ? '告警标签 · ' : '';
+    add('receipt', item.receivedAt, item.deliveries ? '首次收件' : '活动告警补查', {
+      chip:current ? {label:'命中范围 · ' + prefix + dutyScopeName(scope)} : undefined,
+      quote:item.deliveries && item.deliveryId ? '投递编号 ' + item.deliveryId : undefined,
+    });
+  }
   if (worker) {
     const {task} = worker;
     add('assignment', worker.createdAt, '已委托只读排查', {chip:{label:worker.roleName}});
@@ -90,12 +99,12 @@ function investigationEvents(item: LocalDutyCase, scope: LocalDuty['scope'], cur
     } else if (task.state === 'failed') add('result', task.updatedAt, '排查任务失败', {kind:'error', status:'failed'});
     else if (task.state === 'cancelled') add('result', task.updatedAt, '排查任务已停止');
   }
-  if (item.lastSeenAt !== item.receivedAt && item.lastSeenAt !== item.resolvedAt)
+  if (!item.sshMetric && item.lastSeenAt !== item.receivedAt && item.lastSeenAt !== item.resolvedAt)
     add('latest', item.lastSeenAt, '最近一次收到告警');
   add('notice', item.notifiedAt, '已提醒');
   add('observe', item.acknowledgedAt, '你选择了继续观察');
   add('takeover', item.takenAt, '已由你接手');
-  add('recovery', item.resolvedAt, 'Grafana 告警已恢复', {kind:'done'});
+  add('recovery', item.resolvedAt, item.sshMetric?'巡检确认已低于阈值':'Grafana 告警已恢复', {kind:'done'});
   return events.sort((a, b) => Number(a.at) - Number(b.at));
 }
 
@@ -106,7 +115,7 @@ export function DutyInvestigation({item, worker, scope, roleName, enabled}: Inve
     <AgentTrail key={'trail-'+item.id} title="排查进度" agent={{name:owner?.roleName || roleName}}
       {...investigationSteps(item, owner, current)} inlineStyles={false}/>
     <AgentActivityLog key={'log-'+item.id} title="调查记录" empty="暂无调查记录"
-      task={item.deliveries ? '收件 ' + item.deliveries + ' 次' : undefined}
+      task={item.sshMetric?'SSH 巡检':item.deliveries ? '收件 ' + item.deliveries + ' 次' : undefined}
       entries={investigationEvents(item, scope, current, owner)} formatTime={eventTime.format}/>
   </>;
 }

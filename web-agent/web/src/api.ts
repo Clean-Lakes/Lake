@@ -111,6 +111,8 @@ export const api = {
     request<{duties:import('../../shared/local-duty').LocalDuty[]}>(`/api/projects/${encodeURIComponent(project)}/duties`, {signal}),
   dutyRules: (project:string, resourceId:string, revision:number, signal:AbortSignal) =>
     request<{rules:import('../../shared/local-duty').DutyRule[]}>(`/api/projects/${encodeURIComponent(project)}/duties/rules?${new URLSearchParams({resourceId,revision:String(revision)})}`, {signal}),
+  testSshDuty: (project:string, resourceId:string, revision:number) =>
+    post<{sample:import('../../shared/local-duty').SshDutySample;probeId:string}>(`/api/projects/${encodeURIComponent(project)}/duties/ssh-test`,{resourceId,revision}),
   changeDuty: (project:string, change:import('../../shared/local-duty').DutyChange) =>
     request<import('../../shared/local-duty').LocalDuty>(`/api/projects/${encodeURIComponent(project)}/duties`, {method:'PUT',body:JSON.stringify(change)}),
   jumpServerBinding: (project: string) => request<{binding: import("../../shared/contracts").JumpServerBinding | null}>(`/api/projects/${encodeURIComponent(project)}/jumpserver`),

@@ -3,7 +3,7 @@ import type {SuperWorker} from '../../shared/contracts';
 import type {LocalDuty, LocalDutyCase} from '../../shared/local-duty';
 import {AgentRecap, type RecapEvent, type RecapKind} from './components/ui/agent-recap-clean';
 import {AppSelect} from './AppSelect';
-import {Glyph} from './Icons';
+import {Glyph, ResourceIcon} from './Icons';
 import {DutyInvestigation} from './DutyInvestigation';
 import {dutyCaseStatus, dutyPending} from './localDutyModel';
 
@@ -13,7 +13,7 @@ function timestamp(value: string) {
   return new Date(value).toLocaleString('zh-CN', {month:'numeric', day:'numeric', hour:'2-digit', minute:'2-digit', hourCycle:'h23'});
 }
 
-// The recap's warning lane represents open alerts. Only Grafana can confirm recovery.
+// Only confirmed recovery, takeover or a prior duty can close an investigation.
 function lane(item: LocalDutyCase): RecapKind {
   if (item.inactive || item.resolvedAt || item.takenAt) return 'done';
   return dutyPending(item) ? 'needs' : 'failed';
@@ -55,7 +55,8 @@ export function DutyRecap({duty, workers, roleName, busy, onTask, onAction}:{
   };
 
   if (!item) return <p className="duty-meta">
-    {duty.enabled?'暂无调查。请确认 Grafana 通知策略覆盖值守范围。':'这份值守已暂停，恢复后将接手新告警。'}
+    {!duty.enabled?'这份值守已暂停，恢复后将接手新异常。':duty.scope.kind==='ssh'
+      ?'暂无调查。指标持续达到阈值后，这里会显示专员的排查记录。':'暂无调查。请确认 Grafana 通知策略覆盖值守范围。'}
   </p>;
 
   const decide = (action: CaseAction) => {
@@ -70,10 +71,10 @@ export function DutyRecap({duty, workers, roleName, busy, onTask, onAction}:{
     sizes[kind]++;
     since = Math.min(since, Date.parse(row.receivedAt));
     const task = row.taskId ? byTask.get(row.taskId) : undefined;
-    const detail = [row.critical && '严重', dutyCaseStatus(row), row.deliveries ? '收件 ' + row.deliveries + ' 次' : '补查'].filter(Boolean).join(' · ');
+    const detail = [row.critical && '严重', dutyCaseStatus(row), row.sshMetric?'SSH 巡检':row.deliveries ? '收件 ' + row.deliveries + ' 次' : '补查'].filter(Boolean).join(' · ');
     return {
       id:row.id, at:updated(row), kind, title:name(row), detail,
-      logo:<Glyph name="grafana" size={14}/>,
+      logo:<ResourceIcon kind={row.sshMetric?'ssh':'grafana'} size={14}/>,
       controls:[
         ...(task ? [{label:'查看任务', onClick:()=>onTask(task)}] : []),
         {label:'调查记录', primary:true, onClick:()=>inspect(row.id)},

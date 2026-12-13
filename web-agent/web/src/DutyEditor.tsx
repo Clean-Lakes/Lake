@@ -2,7 +2,8 @@ import {useEffect, useId, useLayoutEffect, useRef, useState, type RefObject} fro
 import type {LakeEventSource} from '../../shared/contracts';
 import type {DutyChange, DutyRule, DutyScope, LocalDuty} from '../../shared/local-duty';
 import type {DutyWorkspace} from './useLocalDuties';
-import {dutyMatches, dutyMinutes, dutyScopeName, receiverAction, receiverWarning} from './localDutyModel';
+import {defaultSshScope, dutyMatches, dutyMinutes, dutyScopeName, receiverAction, receiverWarning, sshThresholdError, supportsDuty} from './localDutyModel';
+import {SshDutyFields} from './SshDutyFields';
 import {api, ApiRequestError, readableError} from './api';
 import {ApprovalCard} from './components/ui/approval-card-clean';
 import {AppSelect} from './AppSelect';
@@ -10,7 +11,10 @@ import {Glyph, ResourceIcon} from './Icons';
 import {DisclosureSummary} from './DisclosureSummary';
 import {WorkbenchModalDialog} from './WorkbenchModalDialog';
 
-type Preview = {resourceId:string; revision:number; source?:LakeEventSource|null; rules?:DutyRule[]; error?:string; receiverError?:string};
+type Preview = {
+  resourceId:string; revision:number; source?:LakeEventSource|null; rules?:DutyRule[];
+  probe?:Awaited<ReturnType<typeof api.testSshDuty>>; error?:string; receiverError?:string;
+};
 type Grant = Extract<DutyChange,{action:'enable'}>;
 type EditorProps = {
   workspace:DutyWorkspace; existing?:LocalDuty; owner?:string; initialResource?:string; initialInstruction?:string;
@@ -70,18 +74,24 @@ export function DutyApproval({grant,roleName,resourceName,rules,error,onApprove,
     failure.current?.scrollIntoView({block:'nearest'});
   },[error]);
 
+  const ssh=grant.scope.kind==='ssh';
   // The dialog closes on success. Until then the card must stay pending, even on a failed save.
-  return <ApprovalCard title="确认值守职责" description="专员将按下方范围和提醒时间接手新告警。"
+  return <ApprovalCard title="确认值守职责" description={ssh?'每分钟只读巡检一次':'专员将按下方范围和提醒时间接手新告警。'}
     icon={<Glyph name="shield" size={16}/>} status="pending" allowAlways={false}
     approveLabel="确认并开始值守" denyLabel="取消" editLabel="返回调整"
     onApprove={onApprove} onDeny={onCancel} onEdit={onEdit}
     details={[
       {label:'负责专员',value:roleName},
       {label:'资源',value:resourceName},
-      {label:'值守范围',value:<>{dutyScopeName(grant.scope)}<ScopePreview scope={grant.scope} rules={rules}/></>},
-      {label:'权限',value:'仅读取所选 Grafana，禁止修改'},
-      {label:'提醒',value:`严重告警立即提醒，普通告警持续 ${grant.minutes} 分钟后核对并提醒`},
-      {label:'告警投递',value:'请确保 Grafana 通知策略覆盖所选告警。回调测试无法验证规则投递。'},
+      {label:'值守范围',value:<>{dutyScopeName(grant.scope)}{!ssh&&<ScopePreview scope={grant.scope} rules={rules}/>}</>},
+      ...(ssh?[
+        {label:'触发条件',value:`任一指标连续 ${grant.minutes} 分钟达到阈值，通知你并交给专员分析`},
+        {label:'权限',value:'通过 SSH 固定采集 CPU、内存和根分区使用率。专员仅分析采样数据，不能执行命令。'},
+      ]:[
+        {label:'权限',value:'仅读取所选 Grafana，禁止修改'},
+        {label:'提醒',value:`严重告警立即提醒，普通告警持续 ${grant.minutes} 分钟后核对并提醒`},
+        {label:'告警投递',value:'请确保 Grafana 通知策略覆盖所选告警。回调测试无法验证规则投递。'},
+      ]),
     ]}>
     {error&&<p ref={failure} role="alert" className="form-error">{error}</p>}
     <p style={{whiteSpace:'pre-wrap'}}>{grant.instruction}</p>
@@ -98,8 +108,7 @@ export function DutyEditor({workspace,existing,owner,initialResource,initialInst
   const [resourceId,setResourceId]=useState(existing?.resourceId??initialResource??'');
   const [instruction,setInstruction]=useState(existing?.instruction??initialInstruction);
   const [minutesInput,setMinutes]=useState(existing?.minutes.toString());
-  const minutes=minutesInput??String(dutyMinutes(instruction));
-  const [scope,setScope]=useState<DutyScope|undefined>(existing?.scope);
+  const [draftScope,setScope]=useState<DutyScope|undefined>(existing?.scope);
   const [preview,setPreview]=useState<Preview>();
   const [epoch,reload]=useState(0);
   const [confirmation,setConfirmation]=useState<Grant>();
@@ -109,15 +118,19 @@ export function DutyEditor({workspace,existing,owner,initialResource,initialInst
   const busy=saving||connecting;
   const refreshButton=useRef<HTMLButtonElement>(null);
   const channel=channels.find(c=>c.roleId===roleId);
-  const resource=resources.find(r=>r.id===resourceId&&r.kind==='grafana');
+  const resource=resources.find(r=>r.id===resourceId&&supportsDuty(r));
+  const ssh=resource?.kind==='ssh';
+  const scope=ssh?(draftScope?.kind==='ssh'?draftScope:defaultSshScope):draftScope;
+  const minutes=minutesInput??String(dutyMinutes(instruction,ssh?5:15));
   const selected=resource?.id, revision=resource?.configurationRevision??1;
   const current=duties.find(d=>d.roleId===roleId&&d.resourceId===resourceId);
   const result=preview?.resourceId===selected&&preview?.revision===revision?preview:undefined;
   const source=result?.source;
   const rules=result?.rules;
+  const probe=result?.probe;
   useEffect(()=>{
     setPreview(undefined);
-    if(!selected||!connected)return;
+    if(!selected||!connected||ssh)return;
     const controller=new AbortController();
     const {signal}=controller;
     const base={resourceId:selected,revision};
@@ -128,13 +141,16 @@ export function DutyEditor({workspace,existing,owner,initialResource,initialInst
         error:hook.status==='rejected'?readableError(hook.reason):catalog.status==='rejected'?readableError(catalog.reason):undefined});
     });
     return ()=>controller.abort();
-  },[selected,revision,projectId,epoch,connected]);
+  },[selected,revision,projectId,epoch,connected,ssh]);
 
   const warning=source===undefined?'':receiverWarning(source);
   const action=receiverAction(source);
   const needsConnection=action?.kind==='inject'&&(!resource?.settings?.endpoint||!resource.settings.credentialRef);
   const affected=duties.filter(d=>d.resourceId===resourceId&&d.enabled).length;
-  const canConnect=connected&&!workspace.loading&&!workspace.error&&!busy&&!needsConnection;
+  const sshOwner=ssh&&duties.find(d=>d.enabled&&d.resourceId===resourceId&&d.id!==existing?.id);
+  const sshBlocked=sshOwner?'这台服务器已由'+(channels.find(c=>c.roleId===sshOwner.roleId)?.roleName??'其他专员')+'值守，请先调整原委托。':
+    ssh&&resource.status!=='available'?'这台服务器不可用，请先检查 SSH 连接配置。':'';
+  const canConnect=!sshBlocked&&connected&&!workspace.loading&&!workspace.error&&!busy&&!needsConnection;
   const connectReceiver=async()=>{
     if(!result||!action||!resource||!canConnect||submitting.current)return;
     submitting.current=true;
@@ -158,13 +174,31 @@ export function DutyEditor({workspace,existing,owner,initialResource,initialInst
       setConnecting(false);
     }
   };
-  const scopeValid=scope&&rules&&(scope.kind==='all'||
+  const testSsh=async()=>{
+    if(!ssh||!selected||!canConnect||submitting.current)return;
+    const pending={resourceId:selected,revision};
+    submitting.current=true;
+    setConnecting(true);setError('');setPreview(pending);
+    try{
+      const probe=await api.testSshDuty(projectId,selected,revision);
+      setPreview(previous=>previous===pending?{...pending,probe}:previous);
+    }catch(reason){
+      setPreview(previous=>previous===pending?{...pending,error:readableError(reason)}:previous);
+    }finally{
+      submitting.current=false;
+      setConnecting(false);
+    }
+  };
+  const scopeValid=ssh
+    ? !sshBlocked&&scope?.kind==='ssh'&&!!probe?.probeId&&!sshThresholdError(scope)
+    : source&&!warning&&scope&&rules&&(scope.kind==='all'||
     scope.kind==='label'&&/^[a-zA-Z_][a-zA-Z_0-9]{0,127}$/.test(scope.key)&&!!scope.value.trim()||
     scope.kind==='group'&&rules.some(rule=>rule.group===scope.group)||
     scope.kind==='rules'&&scope.uids.length>0&&scope.uids.length<=500&&scope.uids.every(uid=>rules.some(r=>r.uid===uid)));
   const changed=(current?.revision??0)!==(existing?.revision??0)||!!confirmation&&(
-    confirmation.roleRevision!==channel?.roleRevision||confirmation.resourceRevision!==revision||confirmation.sourceRevision!==source?.revision);
-  const ready=connected&&!busy&&!workspace.loading&&!workspace.error&&!changed&&!warning&&!!source&&!!scopeValid&&
+    confirmation.roleRevision!==channel?.roleRevision||confirmation.resourceRevision!==revision||
+    confirmation.sourceRevision!==source?.revision||confirmation.probeId!==probe?.probeId);
+  const ready=connected&&!busy&&!workspace.loading&&!workspace.error&&!changed&&!!scopeValid&&
     !!channel?.roleRevision&&!!instruction.trim()&&instruction.trim().length<=2000&&Number.isInteger(+minutes)&&+minutes>=1&&+minutes<=1440;
   const review=confirmation&&(ready||saving)?confirmation:undefined;
   useEffect(()=>{
@@ -180,10 +214,11 @@ export function DutyEditor({workspace,existing,owner,initialResource,initialInst
   },[confirmation]);
 
   const requestApproval=()=>{
-    if(!ready||!scope||!source||!channel?.roleRevision)return;
+    if(!ready||!scope||!channel?.roleRevision)return;
     setError('');
     setConfirmation({action:'enable',expectedRevision:existing?.revision??0,roleId,roleRevision:channel.roleRevision,
-      resourceId,resourceRevision:revision,sourceRevision:source.revision,scope,instruction:instruction.trim(),minutes:+minutes});
+      resourceId,resourceRevision:revision,...(ssh?{probeId:probe?.probeId}:{sourceRevision:source?.revision}),
+      scope,instruction:instruction.trim(),minutes:+minutes});
   };
   const submit=async(grant:Grant,close:()=>void)=>{
     if(!ready||submitting.current)return;
@@ -197,6 +232,7 @@ export function DutyEditor({workspace,existing,owner,initialResource,initialInst
       setSaving(false);setError(readableError(reason));workspace.refresh();
       if(reason instanceof ApiRequestError&&reason.status===409){
         setConfirmation(undefined);
+        setPreview(undefined);
         reload(n=>n+1);
       }
       throw reason;
@@ -213,7 +249,7 @@ export function DutyEditor({workspace,existing,owner,initialResource,initialInst
     </div>:<>
       <div className="workbench-dialog-header">
         <div><h2 id={heading}>{existing?'调整值守':'委托值守'}</h2>
-          <p>仅支持 Grafana。本机内核运行、网络可用时值守。</p></div>
+          <p>支持 Grafana 和 SSH 直连的 Linux 服务器。值守时需保持本机内核运行、网络可用。</p></div>
         <button type="button" className="icon-button" aria-label="关闭值守设置" disabled={busy} onClick={()=>close()}><Glyph name="close" size={17}/></button>
       </div>
       <div className="workbench-dialog-body duty-stack">
@@ -225,19 +261,26 @@ export function DutyEditor({workspace,existing,owner,initialResource,initialInst
               </AppSelect>
             </label>}
           <label className="duty-field">值守职责
-            <textarea ref={instructionField} maxLength={2000} rows={3} placeholder="例如，关注主机告警，排查异常趋势、影响范围和可能原因。" value={instruction}
+            <textarea ref={instructionField} maxLength={2000} rows={3} placeholder={ssh?'例如，分析超限时的主机指标，说明可能的瓶颈和排查建议。':'例如，关注主机告警，排查异常趋势、影响范围和可能原因。'} value={instruction}
               onChange={event=>setInstruction(event.target.value)}/>
           </label>
           <label className="duty-field">关注资源
             <AppSelect label="关注资源" value={resourceId} disabled={busy||!!existing}
               icon={resource&&<ResourceIcon kind={resource.kind} size={16}/>}
-              onChange={event=>{setResourceId(event.target.value);setScope(undefined);setError('');}}>
+              onChange={event=>{
+                if(event.target.value===resourceId)return;
+                setResourceId(event.target.value);setScope(undefined);setError('');setPreview(undefined);
+                setMinutes(undefined);
+              }}>
               <option value="" disabled>选择资源</option>
-              {resources.map(r=><option key={r.id} value={r.id} disabled={r.kind!=='grafana'}>{r.name}{r.kind!=='grafana'?'（暂不支持值守）':''}</option>)}
+              {resources.map(r=><option key={r.id} value={r.id} disabled={!supportsDuty(r)}>{r.name}{!supportsDuty(r)?'（暂不支持值守）':r.kind==='ssh'?' · SSH':''}</option>)}
             </AppSelect>
           </label>
-          {!resources.some(r=>r.kind==='grafana')&&<p className="duty-meta">当前项目暂无 Grafana，请先添加资源。</p>}
-          {resource&&<div className="duty-receiver" aria-busy={connecting}>
+          {!resources.some(supportsDuty)&&<p className="duty-meta">请先添加 Grafana 或 SSH 直连的 Linux 服务器。</p>}
+          {sshBlocked&&<p role="alert" data-tone="warning">{sshBlocked}</p>}
+          {ssh&&!sshBlocked&&scope?.kind==='ssh'&&<SshDutyFields key={resource.id} scope={scope} sample={probe?.sample}
+            testing={connecting} disabled={!canConnect} error={result?.error} onTest={testSsh} onChange={setScope}/>}
+          {resource?.kind==='grafana'&&<div className="duty-receiver" aria-busy={connecting}>
             <div className="duty-receiver-status" role="status">
               <span className="duty-inline" data-tone={warning||result?.error?'warning':source?.localReceiverReady?'success':''}>
                 <Glyph name={source?.localReceiverReady&&!warning?'check':'plug'} size={14}/>
@@ -256,11 +299,15 @@ export function DutyEditor({workspace,existing,owner,initialResource,initialInst
             {action&&affected>0&&!needsConnection&&<span className="duty-receiver-note">接入变更后，使用此资源的 {affected} 份值守需要重新确认。</span>}
             {result?.receiverError&&!connecting&&<span className="duty-receiver-note form-error" role="alert">{result.receiverError}</span>}
           </div>}
-          {rules&&<ScopeEditor scope={scope} rules={rules} onChange={setScope}/>}
-          <div className="duty-time"><label>普通告警持续 <input type="number" min="1" max="1440" step="1" required aria-label="普通告警持续分钟数"
+          {!ssh&&rules&&<ScopeEditor scope={scope} rules={rules} onChange={setScope}/>}
+          {ssh?<div className="duty-time">
+            <label>连续 <input type="number" min="1" max="1440" step="1" required aria-label="持续超限分钟数"
+              value={minutes} onChange={event=>setMinutes(event.target.value)}/> 分钟达到阈值时提醒并排查</label>
+            <small>任一勾选指标均可触发。巡检失败会中断计时，状态变为未知。</small>
+          </div>:<div className="duty-time"><label>普通告警持续 <input type="number" min="1" max="1440" step="1" required aria-label="普通告警持续分钟数"
             value={minutes} onChange={event=>setMinutes(event.target.value)}/> 分钟后提醒</label>
             <small>严重告警立即提醒（severity 为 critical、P0 或 P1）</small>
-          </div>
+          </div>}
         {(!connected||workspace.error||changed||error||instruction.length>2000)&&<p role="alert" className="form-error">
           {!connected?'连接中断，请恢复后重试。':workspace.error||error||(changed?!existing&&current?'这位专员已关注此资源，请到专员值守页调整。':'配置已变化，请关闭后重新核对。':'值守职责请控制在 2000 字内。')}
         </p>}

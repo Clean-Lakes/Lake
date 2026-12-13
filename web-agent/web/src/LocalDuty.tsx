@@ -4,11 +4,11 @@ import type {LocalDuty, LocalDutyCase} from '../../shared/local-duty';
 import type {DutyWorkspace} from './useLocalDuties';
 import type {ComposerDraft} from './sessionComposerDrafts';
 import {api, readableError} from './api';
-import {Glyph} from './Icons';
+import {Glyph, ResourceIcon} from './Icons';
 import {SuperRoleAvatar} from './SuperRoleAvatar';
 import {DutyEditor} from './DutyEditor';
 import {DutyRecap, type CaseAction} from './DutyRecap';
-import {dutyPending, dutyScopeName, dutyStatus, dutySuggestion} from './localDutyModel';
+import {dutyPending, dutyScopeName, dutyStatus, dutySuggestion, sshSampleText, supportsDuty} from './localDutyModel';
 
 function timestamp(value?:string) {
   if (!value || !Number.isFinite(Date.parse(value))) return '暂无';
@@ -17,7 +17,8 @@ function timestamp(value?:string) {
 
 function DutyHealth({duty,connected}:{duty:LocalDuty;connected:boolean}) {
   const status=connected?dutyStatus(duty):'连接中断';
-  const tone=status==='值守中'?'success':status==='已暂停'||status==='等待首次投递'?'':'warning';
+  const tone=status==='值守中'||status==='巡检中'?'success':
+    status==='已暂停'||status==='等待首次投递'||status==='等待首次巡检'?'':'warning';
   return <span className="duty-inline duty-health" data-tone={tone}><span aria-hidden="true"/>{status}</span>;
 }
 
@@ -36,6 +37,7 @@ export function SpecialistDuty({workspace,channel,workers,onTask}:{
     trigger.current=button;setFailure('');setEditor(existing??'new');
   };
   const name=(d:LocalDuty)=>resources.find(r=>r.id===d.resourceId)?.name??'资源不可用';
+  const ssh=current?.scope.kind==='ssh';
   const busy=pending||!connected;
   const update=async(action:'pause'|CaseAction,item?:LocalDutyCase)=>{
     if(!current||busy)return;
@@ -59,20 +61,20 @@ export function SpecialistDuty({workspace,channel,workers,onTask}:{
     {!current&&!error&&connected&&(loading?<p role="status">正在读取值守职责…</p>:
       <div className="duty-empty">
         <Glyph name="shield" size={27}/>
-        <h3>让这位专员帮你盯住告警</h3>
-        <p>选择 Grafana，用一句话交代排查要求。专员只读调查，严重告警立即提醒。</p>
+        <h3>让这位专员帮你值守</h3>
+        <p>选择 Grafana 告警或 SSH 服务器，用一句话交代排查要求。</p>
         <button className="button primary" type="button" onClick={e=>openEditor(e.currentTarget)}><Glyph name="plus" size={14}/>委托值守</button>
       </div>)}
     {own.length>1&&<div className="duty-inline" role="group" aria-label="查看值守资源">
       {own.map(d=><button key={d.id} className="duty-resource-tab" type="button" aria-pressed={current?.id===d.id}
         onClick={()=>{setSelected(d.id);setFailure('');}} disabled={pending}>
-        <Glyph name="grafana" size={14}/>{name(d)}{d.enabled&&d.cases.some(dutyPending)&&' · 待确认'}
+        <ResourceIcon kind={d.scope.kind==='ssh'?'ssh':'grafana'} size={14}/>{name(d)}{d.enabled&&d.cases.some(dutyPending)&&' · 待确认'}
       </button>)}
     </div>}
     {current&&<>
       <div className="duty-brief duty-stack">
         <div className="duty-line">
-          <div className="duty-inline"><Glyph name="grafana" size={18}/><strong>{name(current)}</strong><DutyHealth duty={current} connected={connected&&!error}/></div>
+          <div className="duty-inline"><ResourceIcon kind={ssh?'ssh':'grafana'} size={18}/><strong>{name(current)}</strong><DutyHealth duty={current} connected={connected&&!error}/></div>
           <div className="duty-inline">
             <button type="button" className="duty-link" disabled={busy||!!error} onClick={e=>openEditor(e.currentTarget)}>
               <Glyph name="edit" size={14}/>{current.enabled?'调整职责':'核对并恢复'}
@@ -83,13 +85,16 @@ export function SpecialistDuty({workspace,channel,workers,onTask}:{
         <p className="duty-instruction">{current.instruction}</p>
         <div className="duty-inline duty-meta">
           <span className="duty-inline"><Glyph name="shield" size={13}/>只读排查</span>
-          <span>{dutyScopeName(current.scope)}</span><span>普通告警持续 {current.minutes} 分钟提醒，严重立即提醒</span>
+          <span>{dutyScopeName(current.scope)}</span>
+          {ssh?<span>每分钟巡检，持续 {current.minutes} 分钟达到阈值后提醒并排查</span>
+            :<span>普通告警持续 {current.minutes} 分钟提醒，严重立即提醒</span>}
         </div>
         <div className="duty-line duty-meta">
-          <span>最近收件 {timestamp(current.lastReceivedAt)}　最近核对 {timestamp(current.lastCheckedAt)}</span>
-          {resources.some(r=>r.id===current.resourceId)&&<button className="duty-link" type="button" onClick={()=>workspace.openResource(current.resourceId)}>查看接入配置<Glyph name="outbound" size={12}/></button>}
+          {ssh?<span>{current.sshSample?'上次采样 '+timestamp(current.sshSample.observedAt)+'　'+sshSampleText(current.sshSample):'暂无采样'}</span>
+            :<span>最近收件 {timestamp(current.lastReceivedAt)}　最近核对 {timestamp(current.lastCheckedAt)}</span>}
+          {resources.some(r=>r.id===current.resourceId)&&<button className="duty-link" type="button" onClick={()=>workspace.openResource(current.resourceId)}>{ssh?'查看服务器':'查看接入配置'}<Glyph name="outbound" size={12}/></button>}
         </div>
-        {current.enabled&&current.receiverReady===false&&<p data-tone="warning">接收端口未就绪，无法实时接收告警。请核对 VPN 和接入配置。</p>}
+        {!ssh&&current.enabled&&current.receiverReady===false&&<p data-tone="warning">接收端口未就绪，无法实时接收告警。请核对 VPN 和接入配置。</p>}
         {current.enabled&&current.blocker&&<p role="alert" data-tone="warning">{current.blocker}</p>}
         {current.enabled&&current.checkError&&<p role="alert" data-tone="warning">{current.checkError}</p>}
       </div>
@@ -129,7 +134,7 @@ export function DutyDraftAction({workspace,draft,onSaved}:{workspace:DutyWorkspa
   const roleIds=new Set(draft.references.filter(ref=>ref.kind==='role').map(ref=>ref.resourceId));
   const resourceIds=new Set(draft.references.filter(ref=>ref.kind==='resource').map(ref=>ref.resourceId));
   const role=roleIds.size===1?workspace.channels.find(c=>roleIds.has(c.roleId)):undefined;
-  const selected=resourceIds.size===1?workspace.resources.find(r=>resourceIds.has(r.id)&&r.kind==='grafana'):undefined;
+  const selected=resourceIds.size===1?workspace.resources.find(r=>resourceIds.has(r.id)&&supportsDuty(r)):undefined;
   return <div className="duty-draft">
     <button type="button" className="duty-link" ref={trigger} onClick={()=>setOpen(true)} disabled={!workspace.connected}>
       <Glyph name="shield" size={15}/>把这段话交给专员值守<Glyph name="next" size={13}/>

@@ -32,6 +32,7 @@ export function confirmedScope(input: unknown, rules: DutyRule[]): DutyScope {
 // Different label keys can be present on the same alert. Disallow ambiguous
 // ownership even when today's sample happens not to contain such a combination.
 export function overlaps(a: DutyScope, b: DutyScope, rules: DutyRule[]) {
+  if (a.kind === 'ssh' || b.kind === 'ssh') return true; // One sampler and owner per server.
   if (a.kind === 'all' || b.kind === 'all') return true;
   if (a.kind === 'label' || b.kind === 'label')
     return !(a.kind === 'label' && b.kind === 'label' && a.key === b.key && a.value !== b.value);
@@ -83,6 +84,8 @@ export type Alert = NonNullable<ReturnType<typeof normalizeAlert>>;
 
 export function matches(scope: DutyScope, rules: DutyRule[], alert: Alert) {
   switch (scope.kind) {
+    case 'ssh':
+      return false; // SSH observations never come from a Webhook.
     case 'all':
       return true;
     case 'rules':

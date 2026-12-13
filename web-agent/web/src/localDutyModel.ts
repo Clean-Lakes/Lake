@@ -1,8 +1,28 @@
-import type {DutyRule, DutyScope, LocalDuty, LocalDutyCase} from '../../shared/local-duty';
-import type {LakeEventSource} from '../../shared/contracts';
+import type {DutyRule, DutyScope, LocalDuty, LocalDutyCase, SshDutyMetric, SshDutySample, SshDutyScope} from '../../shared/local-duty';
+import type {LakeEventSource, Resource} from '../../shared/contracts';
+
+export function supportsDuty(resource: Resource) {
+  return resource.kind==='grafana'||(resource.kind==='ssh'&&!resource.jumpServer);
+}
+
+export const sshMetrics: readonly SshDutyMetric[] = ['cpu','memory','disk'];
+export const sshMetricName: Record<SshDutyMetric,string> = {cpu:'CPU',memory:'内存',disk:'根分区'};
+export const defaultSshScope: SshDutyScope = {kind:'ssh',thresholds:{cpu:90,memory:90,disk:90}};
+
+export function sshThresholdError(scope:SshDutyScope) {
+  const values=Object.values(scope.thresholds);
+  if(!values.length)return '请至少选择一项指标。';
+  if(values.some(v=>!Number.isInteger(v)||v<1||v>100))return '阈值须为 1 到 100 之间的整数。';
+  return '';
+}
+
+export function sshSampleText(sample:SshDutySample) {
+  return sshMetrics.map(metric=>sshMetricName[metric]+' '+sample[metric]+'%').join(' · ');
+}
 
 export function dutyMatches(rule: DutyRule, scope: DutyScope) {
   switch (scope.kind) {
+    case 'ssh': return false;
     case 'all': return true;
     case 'group': return !!scope.group && scope.group === rule.group;
     case 'rules': return scope.uids.includes(rule.uid);
@@ -12,6 +32,8 @@ export function dutyMatches(rule: DutyRule, scope: DutyScope) {
 
 export function dutyScopeName(scope: DutyScope) {
   switch (scope.kind) {
+    case 'ssh': return sshMetrics.filter(metric=>scope.thresholds[metric]!==undefined)
+      .map(metric=>sshMetricName[metric]+' ≥ '+scope.thresholds[metric]+'%').join(' · ');
     case 'all': return '全部告警';
     case 'group': return scope.group;
     case 'rules': return scope.uids.length + ' 条指定规则';
@@ -22,6 +44,10 @@ export function dutyScopeName(scope: DutyScope) {
 export function dutyStatus(duty: LocalDuty) {
   if (!duty.enabled) return '已暂停';
   if (duty.blocker) return '待核对';
+  if (duty.scope.kind==='ssh') {
+    if (duty.checkError) return '巡检中断 · 状态未知';
+    return duty.sshSample ? '巡检中' : '等待首次巡检';
+  }
   if (duty.receiverReady === false) return duty.checkError ? '监听中断' : '推送受限';
   if (duty.checkError) return '核对失败';
   const received = !!duty.lastReceivedAt && Date.parse(duty.lastReceivedAt) >= Date.parse(duty.enabledAt);
@@ -62,10 +88,10 @@ export function dutyCaseStatus(item: LocalDutyCase) {
 
 // A draft can only suggest a hand-off. A confirmed, versioned request is always required.
 export function dutySuggestion(text: string) {
-  return /值守|盯住|盯着|持续监控|持续关注|长期关注|自动排查|自动跟踪|以后.{0,25}告警/u.test(text);
+  return /值守|盯住|盯着|持续监控|持续关注|定时巡检|持续巡检|自动巡检|长期关注|自动排查|自动跟踪|以后.{0,25}告警/u.test(text);
 }
-export function dutyMinutes(text: string) {
+export function dutyMinutes(text: string, fallback=15) {
   const matches = Array.from(text.matchAll(/(\d+)\s*分钟(?:后)?(?:还没恢复|仍异常|再|就|后|提醒|通知|叫我)/gu));
   const minutes = Number(matches[0]?.[1]);
-  return matches.length === 1 && minutes > 0 && minutes <= 1440 ? minutes : 15;
+  return matches.length === 1 && minutes > 0 && minutes <= 1440 ? minutes : fallback;
 }

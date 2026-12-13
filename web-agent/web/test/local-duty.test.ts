@@ -2,10 +2,11 @@ import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {createElement} from 'react';
 import {renderToStaticMarkup} from 'react-dom/server';
-import type {LocalDuty, LocalDutyCase} from '../../shared/local-duty';
+import type {LocalDuty, LocalDutyCase, SshDutyScope} from '../../shared/local-duty';
 import type {LakeEventSource, SpecialistChannelInfo, SuperWorker, SuperWorkspace} from '../../shared/contracts';
 import type {DutyWorkspace} from '../src/useLocalDuties';
-import {dutyMatches,dutyMinutes,dutyPending,dutyStatus,dutySuggestion,receiverAction,receiverWarning} from '../src/localDutyModel';
+import {defaultSshScope,dutyMatches,dutyMinutes,dutyPending,dutyScopeName,dutyStatus,dutySuggestion,receiverAction,receiverWarning,sshThresholdError,supportsDuty} from '../src/localDutyModel';
+import {SshDutyFields} from '../src/SshDutyFields';
 import {SpecialistDuty,DutyDraftAction,ResourceDuties} from '../src/LocalDuty';
 import {specialistTaskSource} from '../src/specialistTaskListModel';
 import {superPilotActivity} from '../src/superPilotActivity';
@@ -126,4 +127,54 @@ test('a duty recap only links tasks from its own assigned specialist',()=>{
   assert.match(render(worker),/查看任务与证据/);
   assert.doesNotMatch(render({...worker,roleId:'other'}),/查看任务与证据/);
   assert.doesNotMatch(render({...worker,localDuty:undefined}),/查看任务与证据/);
+});
+
+const host={...workspace.resources[0],id:'ssh1',name:'业务主机',kind:'ssh' as const};
+const sshScope:SshDutyScope={kind:'ssh',thresholds:{memory:85,disk:95}};
+const sample={cpu:12.5,memory:89,disk:67,observedAt:at};
+
+test('SSH opt-in only allows direct hosts and thresholds are independent of Grafana',()=>{
+  assert.ok(supportsDuty(host));
+  assert.ok(supportsDuty(workspace.resources[0]));
+  assert.equal(supportsDuty({...host,kind:'local'}),false);
+  assert.equal(supportsDuty({...host,jumpServer:{assetId:'gateway'} as NonNullable<typeof host.jumpServer>}),false);
+  assert.ok(dutySuggestion('请定时巡检这台服务器'));
+  assert.equal(dutyMinutes('检查内存',5),5);
+  assert.equal(dutyMinutes('持续 8 分钟提醒我',5),8);
+  assert.equal(dutyMatches({uid:'a',group:'ops',title:'disk',labels:{}},sshScope),false);
+  assert.equal(dutyScopeName(sshScope),'内存 ≥ 85% · 根分区 ≥ 95%');
+  assert.equal(sshThresholdError(sshScope),'');
+  for (const thresholds of [{},{memory:0},{disk:101},{cpu:89.9}])
+    assert.ok(sshThresholdError({kind:'ssh',thresholds}));
+});
+
+test('only explicit SSH probe results reveal current readings and threshold inputs',()=>{
+  const render=(success=false,error='')=>renderToStaticMarkup(createElement(SshDutyFields,{
+    scope:defaultSshScope,testing:false,disabled:false,sample:success?sample:undefined,error,
+    onTest(){assert.fail('rendering must not initiate a probe');},onChange(){assert.fail('rendering must not select thresholds');},
+  }));
+  assert.match(render(),/测试巡检/);
+  assert.doesNotMatch(render(),/type="number"|Webhook|Grafana/);
+  assert.match(render(false,'连接中断'),/状态未知.*连接中断/);
+  const html=render(true);
+  assert.match(html,/巡检测试通过/);
+  assert.match(html,/12.5%/);
+  assert.equal(html.match(/value="90"/g)?.length,3);
+  assert.equal(html.match(/type="checkbox"/g)?.length,3);
+});
+
+test('SSH duties show the latest sample and distinguish failures from confirmed recovery',()=>{
+  const ssh:LocalDuty={...duty,resourceId:host.id,scope:sshScope,minutes:5,receiverReady:undefined,
+    cases:[{...item,critical:false,sshMetric:'memory',sshSample:sample}]};
+  const render=(changes:Partial<LocalDuty>)=>renderToStaticMarkup(createElement(SpecialistDuty,{
+    workspace:{...workspace,resources:[host],duties:[{...ssh,sshSample:sample,...changes}]},channel,workers:[],onTask(){}}));
+  assert.equal(dutyStatus(ssh),'等待首次巡检');
+  assert.equal(dutyStatus({...ssh,sshSample:sample}),'巡检中');
+  assert.match(render({}),/内存 ≥ 85%/);
+  assert.match(render({}),/持续超限，触发排查/);
+  assert.match(render({}),/CPU 12.5% · 内存 89% · 根分区 67%/);
+  const failed=render({checkError:'SSH 连接超时'});
+  assert.match(failed,/巡检中断 · 状态未知/);
+  assert.doesNotMatch(failed,/Grafana|收件|告警投递|投递编号|告警补查|Webhook|已恢复/);
+  assert.match(render({cases:[{...ssh.cases[0],resolvedAt:at}]}),/巡检确认已低于阈值/);
 });

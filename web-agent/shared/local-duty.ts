@@ -1,5 +1,10 @@
+export type SshDutyMetric = 'cpu' | 'memory' | 'disk';
+export type SshDutySample = Record<SshDutyMetric, number> & { observedAt: string };
+export type SshDutyScope = { kind: 'ssh'; thresholds: Partial<Record<SshDutyMetric, number>> };
+
 /** Confirmed by a human in a project. Never supplied by an alert. */
 export type DutyScope =
+  | SshDutyScope
   | { kind: 'all' }
   | { kind: 'group'; group: string }
   | { kind: 'rules'; uids: string[] }
@@ -24,6 +29,8 @@ export type LocalDutyCase = {
   error?: string;
   note?: string;
   deliveryId: string;
+  sshMetric?: SshDutyMetric;
+  sshSample?: SshDutySample;
 };
 export type LocalDuty = {
   id: string;
@@ -40,6 +47,7 @@ export type LocalDuty = {
   checkError?: string;
   lastReceivedAt?: string;
   receiverReady?: boolean;
+  sshSample?: SshDutySample;
   cases: LocalDutyCase[];
 };
 export type DutyChange =
@@ -49,7 +57,8 @@ export type DutyChange =
       resourceId: string;
       expectedRevision: number;
       resourceRevision: number;
-      sourceRevision: number;
+      sourceRevision?: number;
+      probeId?: string;
       roleRevision: number;
       scope: DutyScope;
       instruction: string;

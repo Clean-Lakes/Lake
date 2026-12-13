@@ -3,6 +3,7 @@ import {directoryStateCommand, directoryStateRoot, validateDirectoryState} from 
 import type {SSHTarget} from "./ssh-target";
 import {networkProbe, networkProbeProgram, networkProbeShell} from "./network-probe";
 import {directoryProcessSample} from "./process-sampling";
+import {readDutySample} from "./ssh-duty-sample";
 import {Client, utils, type ClientChannel} from 'ssh2';
 import {EventEmitter} from 'node:events';
 import {createHash,createHmac,timingSafeEqual} from 'node:crypto';
@@ -187,7 +188,11 @@ export class LakeSSH {
   if(error?.code==='ETIMEDOUT'||error?.level==='client-timeout')return new HttpError(504,'SSH 连接或身份认证超时');
   return new HttpError(502,'SSH 连接中断，未取得完整结果');
  }
- async connect(session:string,resource:Resource,signal:AbortSignal):Promise<Client> {
+ connect(session:string,resource:Resource,signal:AbortSignal):Promise<Client> {
+  return this.openConnection(session,resource,signal);
+ }
+ private async openConnection(session:string,resource:Resource,signal:AbortSignal,
+   duty?:{expectedPeer?:string;verify:(peer?:string)=>void}):Promise<Client> {
   this.security.check();if(this.closed||signal.aborted)throw new HttpError(409,'SSH 连接已取消');
   if(resource.kind!=='ssh'||resource.projectId!==this.store.session(session).projectId||resource.status!=='available')throw new HttpError(403,'SSH 资源不在本项目或连接配置不可用');
   const revision=this.revision(resource);
@@ -234,6 +239,7 @@ export class LakeSSH {
     }
     try {
      this.security.check();
+     duty?.verify(peer);
      if (this.revision(this.store.require<Resource>('resources', resource.id)) !== revision)
       throw new HttpError(409, 'SSH 配置已变化');
      answered = true;
@@ -243,11 +249,22 @@ export class LakeSSH {
    conn.connect({host:config.host,port:config.port,username:gateway?.username ?? config.username,readyTimeout:135000,keepaliveInterval:15000,keepaliveCountMax:2,algorithms,
     tryKeyboard:usePassword,authHandler:usePassword?['password','keyboard-interactive']:['publickey'],password:usePassword?secret:undefined,
     privateKey,passphrase:config.authMethod==='key'?secret:undefined,
-    hostVerifier:(key:Buffer,callback:(accepted:boolean)=>void)=>{clearTimeout(timer);void Promise.resolve().then(()=>this.authorize(session,resource,key,verificationSignal)).then(accepted=>{
+    hostVerifier:(key:Buffer,callback:(accepted:boolean)=>void)=>{clearTimeout(timer);void Promise.resolve().then(()=>{
+     // A scheduled read must never reach the interactive key replacement
+     // path. Only an explicit first probe with no existing pins may enroll.
+     if(duty){
+      if(duty.expectedPeer!==undefined || pins.length || this.pins(config).length){
+       duty.verify(fingerprint(key));
+       return true;
+      }
+      duty.verify();
+     }
+     return this.authorize(session,resource,key,verificationSignal);
+    }).then(accepted=>{
      if(ended)return; // Cancellation already closed this protocol and invalidated its callback.
      if(!accepted){fail(new HttpError(403,'已取消 SSH 服务器指纹确认'));callback(false);return;}
      if(signal.aborted||this.revision(this.store.require<Resource>('resources',resource.id))!==revision){fail(new HttpError(409,'SSH 配置已变化'));callback(false);return;}
-     this.security.check();peer=fingerprint(key);timer=setTimeout(()=>fail(new HttpError(504,'SSH 身份认证超时')),15000);callback(true);
+     this.security.check();peer=fingerprint(key);duty?.verify(peer);timer=setTimeout(()=>fail(new HttpError(504,'SSH 身份认证超时')),15000);callback(true);
     }).catch(error=>{if(ended)return;fail(error);callback(false);});},
    });
   });
@@ -268,6 +285,29 @@ export class LakeSSH {
   }).catch(error=>{if(!ended){lastError=this.error(error).message;finish(1);}});
   return {get error(){return lastError;},write:data=>{if(!channel||ended)throw new HttpError(409,'SSH 终端尚未就绪');channel.write(data);},resize:(cols,rows)=>channel?.setWindow(rows,cols,0,0),
    kill:()=>{controller.abort();channel?.close();conn?.destroy();finish(1);},onData:callback=>events.on('data',callback),onExit:callback=>events.once('exit',callback)};
+ }
+ async sampleDuty(session:string,resource:Resource,signal:AbortSignal,guard:()=>void,expectedPeer?:string) {
+  if(resource.kind!=='ssh'||resource.jumpServer)throw new HttpError(400,'值守仅支持直连 SSH 服务器');
+  const revision=this.revision(resource);
+  const verify=(peer=expectedPeer)=>{
+   if(signal.aborted||this.closed)throw new HttpError(409,'SSH 巡检已取消');
+   guard();
+   if(this.security.host(resource.projectId,resource.id)!=='allow')
+    throw new HttpError(403,'主机检查需要人工确认，无法自动值守');
+   if(expectedPeer!==undefined&&(!expectedPeer||peer!==expectedPeer))
+    throw new HttpError(409,'SSH 主机指纹已变化，请重新核对值守');
+   this.revalidate(this.store.require<Resource>('resources',resource.id),revision,peer);
+  };
+  verify();
+  const conn=await this.openConnection(session,resource,signal,{verify,expectedPeer});
+  try{
+   const peer=this.peerKeys.get(conn);
+   if(!peer)throw new HttpError(409,'SSH 巡检缺少已验证的主机身份');
+   verify(peer);
+   const sample=await readDutySample(conn,signal);
+   verify(peer);
+   return {...sample,observedAt:new Date().toISOString(),peer};
+  }finally{conn.end();}
  }
  async inspect(session:string,resource:Resource,metric:string,signal:AbortSignal,guard:()=>void,processDirectory?:unknown,networkInput?:unknown,observationDirectory?:unknown) {
   const state=metric==="directory_state" ? directoryStateRoot(observationDirectory) : undefined;
