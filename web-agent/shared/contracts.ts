@@ -106,7 +106,31 @@ export type ExternalMessageOrigin = {
   clientMessageId?:string;
   specialistNotice?: ExternalSpecialistNotice;
 };
+/** Host snapshot at notification time. Live readings belong to this exact duty case. */
+export type DutyNoticeCard = {
+  dutyId: string;
+  caseId: string;
+  kind: 'triggered'|'recovered'|'failed';
+  roleId: string;
+  roleName: string;
+  avatarId?: LakeAvatarName;
+  execution?: AgentBackendRef;
+  resourceName: string;
+  title: string;
+  instance?: string;
+  startsAt: string;
+  resolvedAt?: string;
+  critical?: boolean;
+  sshMetric?: import('./local-duty').SshDutyMetric;
+  strict?: boolean;
+  threshold?: number;
+  value?: number;
+  observedAt?: string;
+};
 export type Message = {
+  /** Host-generated group notice, independent of the alert's untrusted title. */
+  dutyNotice?: DutyNoticeCard['kind'];
+  dutyCard?: DutyNoticeCard;
   codexActivity?:import('./codex-activity').CodexActivityItem[];
   specialistSteps?:import('./specialist-steps').SpecialistSteps;
   taskReference?: PilotTaskReference;
@@ -457,8 +481,8 @@ export type TaskCollaboration = {
 export type SuperTask = {taskId:string;executionGoalId?:string;collaboration?:TaskCollaboration;sessionId:string;projectId?:string;title:string;state:SuperTaskState;acceptanceState:SuperTaskAcceptance;reportedOutcome?:'completed'|'partial';revision:number;originRootTurnId:string;deadlineAt:string;updatedAt?:string;reason?:string;summary?:string;resources?:{runtime:string;assetRef?:string;terminalId?:string}[]};
 export type PilotTaskReference = Pick<SuperTask,'taskId'|'title'>;
 export type SuperProject = {projectId:string;routerSessionId:string;version:number};
-export type SuperWorkerActivity = {phase:'queued'|'thinking'|'tool'|'waiting_approval'|'waiting_input'|'waiting_external';label:string;toolName?:string;updatedAt:string;sourceMessageId?:string;sourceSessionId?:string};
-export type SuperWorker = {id:string;createdAt?:string;roleId:string;roleName:string;avatarId?:LakeAvatarName;sessionId:string;task:SuperTask;assignmentState:string;parentWorkerId?:string;sourceExternal?:boolean;sourceSessionId?:string;pilotSessionId?:string;pilotSourceMessageId?:string;activity?:SuperWorkerActivity;pilotReport?:{messageId:string;executionSettled:boolean};execution?:import('./external-agents').AgentExecutionSummary};
+export type SuperWorkerActivity = {dutyProgress?:{done:number;total:number};phase:'queued'|'thinking'|'tool'|'waiting_approval'|'waiting_input'|'waiting_external';label:string;toolName?:string;updatedAt:string;sourceMessageId?:string;sourceSessionId?:string};
+export type SuperWorker = {id:string;createdAt?:string;roleId:string;roleName:string;avatarId?:LakeAvatarName;sessionId:string;task:SuperTask;assignmentState:string;parentWorkerId?:string;sourceExternal?:boolean;sourceSessionId?:string;pilotSessionId?:string;pilotSourceMessageId?:string;activity?:SuperWorkerActivity;pilotReport?:{messageId:string;executionSettled:boolean};execution?:import('./external-agents').AgentExecutionSummary;localDuty?:true;dutyReport?:{messageId:string;seen:boolean}};
 export type SpecialistChannelInfo = {avatarId?:import('./specialist-avatars').LakeAvatarName;execution?:AgentBackendRef;messageRead?:ConversationReadState;id:string;projectId:string;roleId:string;roleName:string;duties?:string;roleRevision?:number;sessionId:string;revision:number;createdAt:string;needsConfirmation?:boolean;running?:boolean;preparing?:boolean;completionCursor?:string;seenCompletionCursor?:string};
 export type SpecialistChannelEntry = {id:string;sourceSessionId:string;taskId?:string;workerId?:string;createdAt:string;message?:Message;card?:AICard;reply?:{turnId:string;state:'working'|'settled'}};
 export type SpecialistChannelPage = {replyPresentation?:'invocation';channel:SpecialistChannelInfo;entries:SpecialistChannelEntry[];nextCursor:string;workers:SuperWorker[];active:SessionSnapshot[];routing:boolean;queued:number};
@@ -485,7 +509,7 @@ export type ChatGroup = {
   members:ChatGroupMember[];
   updatedAt:string;
   cursor?:number;
-  latest?:{text:string;author?:string};
+  latest?:{text:string;author?:string;duty?:{kind:DutyNoticeCard['kind']|'report';dutyId?:string;caseId?:string;taskId?:string;roleId?:string}};
 };
 export type BrowserGroupAccessState = {enabled:boolean;available:boolean;inviteUrl?:string};
 export type BrowserGroupReply = {
@@ -543,6 +567,7 @@ export type LakeEventSource = {
   webhookUrl: string;
   lastReceivedAt?: string;
   contactPoint?: GrafanaWebhookContactPoint;
+  injectionPending?: boolean;
   localReceiverReady?: boolean;
 };
 export type GrafanaWebhookContactPoint = {uid: string; name: string; receiverBase: string; localReceiver?: true; updatedAt: string};
@@ -562,11 +587,13 @@ export type GrafanaDelivery = {
 export type GrafanaDeliveryPage = {deliveries: GrafanaDelivery[]; nextCursor?: string};
 export type GrafanaDeliveryDetail = GrafanaDelivery & {payload: Record<string, unknown>};
 export type GrafanaReadInput =
+  | {operation:'duty-rules'}
   | {operation:'folders'|'dashboards';search?:string;page?:number}
   | {operation:'dashboard';uid:string}
   | {operation:'datasources'|'rules'|'alerts'}
   | {operation:'metrics'|'logs';datasourceUid:string;expression:string;start:number;end:number};
 export type GrafanaReadResult =
+  | {operation:'duty-rules';items:import('./local-duty').DutyRule[]}
   | {operation:'folders'|'dashboards';items:{uid:string;title:string;folderTitle:string}[];nextPage?:number}
   | {operation:'datasources';items:{uid:string;name:string;type:string}[]}
   | {operation:'dashboard'|'rules'|'alerts'|'metrics'|'logs';data:unknown};

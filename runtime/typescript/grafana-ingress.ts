@@ -1,6 +1,7 @@
 import { randomBytes, randomUUID, timingSafeEqual } from 'node:crypto';
 import { createServer, type IncomingMessage, type Server } from 'node:http';
 import { createConnection, isIPv4 } from 'node:net';
+import {networkInterfaces} from 'node:os';
 import { HttpError } from './store';
 
 export const grafanaIngressPath = (sourceId: string) => '/api/ingress/v1/grafana/' + sourceId;
@@ -101,7 +102,12 @@ export class GrafanaLocalIngress {
   ready(base: string) {
     return [...this.listeners].some(({server, host}) => {
       const address = server.address();
-      return !!address && typeof address !== 'string' && base === `http://${host}:${address.port}`;
+      if (!address || typeof address === 'string' || base !== `http://${host}:${address.port}`) return false;
+      // A listener may retain its socket even after the VPN interface disappears.
+      try {
+        return host.startsWith('127.') || Object.values(networkInterfaces()).some(entries =>
+          entries?.some(entry => entry.address === host));
+      } catch {return false}
     });
   }
 

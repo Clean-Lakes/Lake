@@ -37,7 +37,7 @@ const fallbackPhaseLabels: Record<NonNullable<SuperWorker['activity']>['phase'],
   queued: '排队等待',
 };
 
-function workerStepCounts(worker: SuperWorker, workerSnapshots?: ReadonlyMap<string, SessionSnapshot>): {done: number; total: number} {
+export function workerStepCounts(worker: SuperWorker, workerSnapshots?: ReadonlyMap<string, SessionSnapshot>): {done: number; total: number} {
   const snapshot = workerSnapshots?.get(worker.sessionId);
   const progress = snapshot?.ai?.specialistSteps;
   const activeRoot = snapshot?.ai?.rootTurnId ?? worker.task.originRootTurnId;

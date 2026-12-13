@@ -79,7 +79,9 @@ export function orderedTranscript(snapshot: SessionSnapshot, cards: AICard[], be
   const entries: TranscriptEntry[] = [
     ...snapshot.messages.filter(m => (before === 0 || compareTime(m.createdAt, earliest) >= 0 || m.id === earlierUser || sources.has(m.id))).map(message => ({
       at: message.createdAt, id: message.id, message,
-      separateIfUnbound: (snapshot.session?.workspaceRole === 'router' || snapshot.session?.workspaceRole === 'group') && !!message.author?.taskId && !message.conversation && !message.author.conversationId,
+      // A recovery posted after a standalone report must not jump back to the last human turn.
+      separateIfUnbound: (snapshot.session?.workspaceRole === 'group' && message.role === 'system' && message.id.startsWith('duty_notice_')) ||
+        ((snapshot.session?.workspaceRole === 'router' || snapshot.session?.workspaceRole === 'group') && !!message.author?.taskId && !message.conversation && !message.author.conversationId),
     })),
     ...cards.filter(card => card.type !== "compaction" && card.type !== "draft" && (!!card.content || ["operation", "chart", "diff", "image", "strategy_correction"].includes(card.type) || card.type === "thinking" && card.status === "running")).map(card => ({ at: card.at, id: card.id, card })),
     // The Go engine owns new tool cards. Keep earlier native approvals in their original turn.

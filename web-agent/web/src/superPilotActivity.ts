@@ -66,7 +66,7 @@ export function pendingPilotWorkPresentation(snapshot:SessionSnapshot|null|undef
 export function superPilotActivity(workspace:SuperWorkspace|null|undefined,session:Pick<WorkSession,'id'|'projectId'>|null|undefined,
  connected=true,reports?:ReportPresentation,latestSourceId?:string):SuperPilotActivity|null {
  if(!session||!workspace?.active||workspace.project.projectId!==session.projectId||workspace.project.routerSessionId!==session.id)return null;
- const scoped=workspace.workers.filter(worker=>!worker.parentWorkerId&&worker.assignmentState!=='archived'&&worker.assignmentState!=='stopped'&&
+ const scoped=workspace.workers.filter(worker=>!worker.localDuty&&!worker.parentWorkerId&&worker.assignmentState!=='archived'&&worker.assignmentState!=='stopped'&&
   worker.task.sessionId===worker.sessionId&&(!worker.task.projectId||worker.task.projectId===session.projectId));
  const workers=scoped.filter((worker):worker is ActiveWorker=>!!worker.activity&&!finished.has(worker.task.state));
  const rounds=workspace.conversations?.filter(round=>round.projectId===session.projectId&&round.sessionId===session.id&&['queued','running','summarizing'].includes(round.state))??[];

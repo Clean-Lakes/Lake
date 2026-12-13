@@ -125,11 +125,11 @@ export function SpecialistChannelEntries({entries,resources,workers=[],activeSou
  })}</>;
 }
 
-export function SpecialistChannel({snapshot,connected,onTask,onTasks,onActivity,onReady,sources,initialFilters,onOpenSource}:{
+export function SpecialistChannel({snapshot,connected,onTask,onTasks,onActivity,onReady,sources,initialFilters,onOpenSource,duty}:{
  snapshot:SessionSnapshot;connected:boolean;onTask:(worker:SuperWorker,filters:SpecialistTaskFilters)=>void;
  onTasks?:(sessionId:string,workers:SuperWorker[],page:SpecialistChannelPage)=>void;
  onActivity?:(sessionId:string,state:"running"|"waiting"|"idle")=>void;onReady?:(sessionId:string,ready:boolean)=>void;
- sources?:SpecialistTaskSources;initialFilters?:SpecialistTaskFilters;onOpenSource?:OpenSpecialistTaskSource;
+ duty?:{view:ReactNode;pending:number};sources?:SpecialistTaskSources;initialFilters?:SpecialistTaskFilters;onOpenSource?:OpenSpecialistTaskSource;
 }){
  const session=snapshot.session.id;
  const [page,setPage]=useState<SpecialistChannelPage|null>(null),[entries,setEntries]=useState<SpecialistChannelEntry[]>([]),[error,setError]=useState('');
@@ -168,6 +168,6 @@ export function SpecialistChannel({snapshot,connected,onTask,onTasks,onActivity,
  useEffect(()=>{onActivity?.(session,activity)},[session,activity,onActivity]);
  const rows=specialistTaskRows({workers:page?.workers??[],entries,active:page?.active,projectId:snapshot.session.projectId,resources:snapshot.resources,resourceTree:snapshot.resourceTree,sources});
  const channel=page?.channel??{id:session,sessionId:session,projectId:snapshot.session.projectId,roleId:'',roleName:snapshot.session.title,revision:0,createdAt:''};
- return <SpecialistTaskList channel={channel} rows={rows} sources={sources} initialFilters={initialFilters} onTask={onTask} onOpenSource={onOpenSource}
+ return <SpecialistTaskList duty={duty} channel={channel} rows={rows} sources={sources} initialFilters={initialFilters} onTask={onTask} onOpenSource={onOpenSource}
   connected={connected} loading={!page&&!error} routing={!!page?.routing||admitting} queued={page?.queued} error={error} onRetry={()=>refreshCurrent.current()}/>;
 }

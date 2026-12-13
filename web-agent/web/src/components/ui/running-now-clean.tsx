@@ -25,6 +25,8 @@ export type RunningTask = {
   /** Steps in all */
   total: number;
   state: RunningTaskState;
+  /** Override the shared done label when individual reports have different destinations. */
+  doneLabel?: string;
 };
 
 export type RunningNowLabels = {
@@ -412,11 +414,10 @@ function Row({
   onResume?: (id: string) => void;
   onOpen?: (id: string) => void;
 }) {
-  const value = progressOf(t);
   const total = Math.max(0, finite(t.total));
   const done = t.state === "done" ? total : Math.min(total, Math.max(0, finite(t.done)));
-  const step = t.state === "done" ? labels.done : t.state === "paused" ? `${labels.paused} · ${t.step}` : t.step;
-  const state = t.state === "needs-you" ? labels.needsYouBadge : t.state === "paused" ? labels.paused : t.state === "done" ? labels.done : labels.running;
+  const step = t.state === "done" ? t.doneLabel ?? labels.done : t.state === "paused" ? `${labels.paused} · ${t.step}` : t.step;
+  const state = t.state === "needs-you" ? labels.needsYouBadge : t.state === "paused" ? labels.paused : t.state === "done" ? step : labels.running;
   return (
     <li className="ui-rnc__row" data-state={t.state} data-id={t.id}>
       <button
@@ -425,7 +426,7 @@ function Row({
         aria-label={`${t.title} – ${state}. ${t.state === "done" || !t.step ? "" : `${t.step}. `}${num.format(done)} of ${num.format(total)} steps`}
         onClick={() => onOpen?.(t.id)}
       >
-        <Ring value={value} color={progressColor(t, value)} />
+        <RunningTaskRing task={t} />
         <span className="ui-rnc__text">
           <span className="ui-rnc__title" dir="auto" title={t.title}>
             {t.title}
@@ -466,7 +467,10 @@ function Row({
 }
 
 /** Linear's "In progress" circle: a ring with a pie inside that fills as the steps go by */
-function Ring({ value, color }: { value: number; color: string }) {
+/** Shared by the task row and Lake’s compact specialist rail. */
+export function RunningTaskRing({ task }: { task: RunningTask }) {
+  const value = progressOf(task);
+  const color = progressColor(task, value);
   const r = 2;
   const c = 2 * Math.PI * r;
   return (
