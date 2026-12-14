@@ -160,6 +160,9 @@ test('unifiedSpecialistModel builds CitedAnswer segments, findings, and 4 lifecy
   assert.equal(progressFinding?.tone, 'progress');
   assert.equal(progressFinding?.id, 'w-ops');
   assert.equal(deriveLiveSpecialistFinding({...baseLive, status: 'waiting'})?.tone, 'warning');
+  assert.equal(deriveLiveSpecialistFinding({...baseLive, status: 'waiting'})?.badge, '等待中');
+  assert.equal(deriveLiveSpecialistFinding({...baseLive, status: 'waiting', waitingFor:'question'})?.badge, '待回答');
+  assert.equal(deriveLiveSpecialistFinding({...baseLive, status: 'waiting', waitingFor:'approval'})?.badge, '待确认');
   assert.equal(deriveLiveSpecialistFinding({...baseLive, status: 'failed'})?.tone, 'critical');
   assert.equal(deriveLiveSpecialistFinding({...baseLive, status: 'done', settled: true})?.tone, 'success');
   assert.equal(deriveLiveSpecialistFinding({...baseLive, status: 'incomplete', statusLabel: '已暂停', settled: true})?.tone, 'neutral');

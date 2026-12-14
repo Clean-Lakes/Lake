@@ -1,9 +1,27 @@
-import type {AIQuestionRequest,SpecialistQuestion,SpecialistReplyAuthor,WorkSession} from '../../shared/contracts';
+import type {AIQuestionRequest,SpecialistQuestion,SpecialistReplyAuthor,SuperWorkspace,WorkSession} from '../../shared/contracts';
 import type {AvatarMotion, ConversationActivity} from './superAgentPresentation';
 import type {PilotParticipant, SuperPilotActivity} from './superPilotActivity';
 
 export type LakeIslandStage = 'idle' | 'intake' | 'working' | 'choose' | 'waiting' | 'summarizing';
 export type LakeIslandRosterMode = 'idle' | 'intake' | 'focus';
+
+/** Use the actual request, never a progress label, tool outcome or refresh timestamp.
+ * A second approval on the same worker must still open the island. */
+export function islandApprovalKey(
+  workspace: SuperWorkspace | null | undefined,
+  sessionId: string | null | undefined,
+  participants: readonly PilotParticipant[] | undefined,
+) {
+  if (!workspace?.active || !sessionId || workspace.project.routerSessionId !== sessionId) return;
+  for (const person of participants ?? []) {
+    if (person.phase !== 'waiting_approval' || !person.approvalWorkerId) continue;
+    const worker = workspace.workers.find(row => row.id === person.approvalWorkerId && row.roleId === person.roleId);
+    const activity = worker?.activity;
+    if (worker && activity?.phase === 'waiting_approval' && activity.approvalId) {
+      return JSON.stringify(['approval', sessionId, worker.id, activity.approvalId]);
+    }
+  }
+}
 
 export type IslandQuestionTarget = {
   key: string;

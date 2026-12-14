@@ -12,7 +12,7 @@ import {Glyph,ResourceIcon} from './Icons';
 import {InlineExecutionRecords} from './InlineExecutionRecords';
 import {LakeAgentTrail} from './LakeAgentTrail';
 import {LakeAIAnswer} from './LakeAIAnswer';
-import {continuePilotSpecialistTimeline,pilotSpecialistBinding,pilotSpecialistTimeline,pilotWorkerInvocation,specialistSnapshotMatches,type PilotSpecialistRow} from './pilotSpecialistReplies';
+import {continuePilotSpecialistTimeline,pilotSpecialistBinding,pilotSpecialistTimeline,pilotWorkerInvocation,specialistSnapshotMatches,specialistTurnStatus,type PilotSpecialistRow} from './pilotSpecialistReplies';
 import {useSpecialistReply} from './PilotSpecialistConversation';
 import type {SubscribePilotWorkerEvents} from './PilotWorkspace';
 import {specialistElapsed} from './replyDurationState';
@@ -25,8 +25,7 @@ import {SpecialistConclusionPending} from './SpecialistConclusionPending';
 import {StatusText} from './StatusText';
 import {SuperRoleAvatar} from './SuperRoleAvatar';
 import {compareTime} from './timeline';
-import {turnStatus} from './turnStatus';
-import {buildUnifiedCitedReport,computeUnifiedLifecycleStage,deriveLiveSpecialistFinding,unifiedSpecialistOutcome,type JointSummaryProgress,type UnifiedLiveSpecialistInput,type UnifiedSpecialistSourceInput} from './unifiedSpecialistModel';
+import {buildUnifiedCitedReport,computeUnifiedLifecycleStage,deriveLiveSpecialistFinding,specialistWaitBadge,unifiedSpecialistOutcome,type JointSummaryProgress,type UnifiedLiveSpecialistInput,type UnifiedSpecialistSourceInput} from './unifiedSpecialistModel';
 import {usePageVisible} from './usePageVisible';
 import {executionCard,nativeControlCard} from './workerExecutionModel';
 import {quietCoordination} from './coordinationActivity';
@@ -280,18 +279,16 @@ function useUnifiedRowState(
    executionCard(card)&&!nativeControlCard(card)&&!quietCoordination(card)&&!['TodoWrite','todo_write','TodoRead'].includes(card.title??'');
  })??[];
 
- const turn=statusSnapshot?.ai?turnStatus(undefined,statusSnapshot.ai,statusSnapshot.ai.cards,statusSnapshot.ai.turnStartedAt??row.sourceCreatedAt,Date.now()):undefined;
+ const {waitLabel,waitingFor}=specialistTurnStatus(row,statusSnapshot?.ai);
  const activeStep=currentSpecialistStep(progress);
  const totalSteps=progress?.steps.length??0;
  const doneSteps=progress?.steps.filter(s=>s.status==='completed').length??0;
- const waiting=turn?.phase==='waiting'||['waiting_approval','waiting_input','waiting_external'].includes(row.activity.phase);
- const status:UnifiedLiveSpecialistInput['status']=outcome?.status??(waiting?'waiting'
+ const status:UnifiedLiveSpecialistInput['status']=outcome?.status??(waitLabel?'waiting'
   :!available||row.activity.phase==='tool'||activity.some(i=>i.kind!=='text'&&i.kind!=='task')||totalSteps>0?'running'
   :'thinking');
  const idleLabel=allowTaskFallback&&row.worker.task.title.trim()?row.worker.task.title.trim()
   :(row.activity.label&&row.activity.label!=='思考中'?row.activity.label:'正在接入只读通道');
- const statusLabel=outcome?.statusLabel??(waiting?(turn?.state??row.activity.label??'等待确认')
-  :concluding?'正在整理结论'
+ const statusLabel=outcome?.statusLabel??waitLabel??(concluding?'正在整理结论'
   :activeStep?.title.trim()||idleLabel);
  const startMs=Date.parse(row.sourceCreatedAt),nowMs=Date.now();
  const elapsedMs=report?.author?.durationMs??(Number.isFinite(startMs)&&nowMs>=startMs?nowMs-startMs:undefined);
@@ -306,6 +303,7 @@ function useUnifiedRowState(
   execution:author.execution,
   taskTitle:row.worker.task.title.trim()||row.author.name,
   status,
+  waitingFor:status==='waiting'?waitingFor:undefined,
   statusLabel,
   doneSteps,
   totalSteps,
@@ -473,8 +471,8 @@ export function LakeUnifiedSpecialistReply({
   const totalSteps=steps?.steps.length??0;
   const doneSteps=steps?.steps.filter(s=>s.status==='completed').length??0;
   const outcome=unifiedSpecialistOutcome(row.worker.task,row.finalReport,pilotWorkerFailure(row.worker));
-  const waiting=['waiting_approval','waiting_input','waiting_external'].includes(row.activity.phase);
-  const status:UnifiedLiveSpecialistInput['status']=outcome?.status??(waiting?'waiting'
+  const {waitLabel,waitingFor}=specialistTurnStatus(row,statusSnap?.ai);
+  const status:UnifiedLiveSpecialistInput['status']=outcome?.status??(waitLabel?'waiting'
    :totalSteps>0||activity.some(i=>i.kind!=='text'&&i.kind!=='task')||row.activity.phase==='tool'?'running'
    :'thinking');
   const activeTitle=currentSpecialistStep(steps)?.title?.trim();
@@ -490,7 +488,8 @@ export function LakeUnifiedSpecialistReply({
    execution:row.author.execution,
    taskTitle:taskLabels?.get(row.worker.id)||row.worker.task.title.trim()||row.author.name,
    status,
-   statusLabel:outcome?.statusLabel??(waiting?(row.activity.label||'等待确认'):(activeTitle||fallbackIdle)),
+   waitingFor:status==='waiting'?waitingFor:undefined,
+   statusLabel:outcome?.statusLabel??waitLabel??(activeTitle||fallbackIdle),
    doneSteps,
    totalSteps,
    activeStepId:currentSpecialistStep(steps)?.id,
@@ -736,7 +735,7 @@ export function LakeUnifiedSpecialistReply({
              <span className="lake-unified-specialist-meta">
               <SpecialistRowMark status={item.status}/>
               {item.status==='waiting'
-               ?<span className="lake-unified-badge" data-tone="warning">待确认</span>
+               ?<span className="lake-unified-badge" data-tone="warning">{specialistWaitBadge(item.waitingFor)}</span>
                :item.totalSteps>0?<span>{item.doneSteps}/{item.totalSteps}</span>
                :(item.status==='running'||item.status==='thinking')&&<span>执行中</span>}
               {hasDetails&&<Glyph name="next" size={11} className="lake-unified-row-chevron"/>}
@@ -745,6 +744,7 @@ export function LakeUnifiedSpecialistReply({
             <UnifiedFold open={expanded&&hasDetails}>
              <div className="lake-unified-subtrail">
               <LakeAgentTrail progress={mappedSteps} activeId={item.activeStepId} activity={item.activity}
+               waitingFor={connected&&item.status==='waiting'?item.waitingFor:undefined}
                nativeCalls={item.nativeCalls} live={connected&&item.status==='running'} fallbackToActivity defaultCollapseSubsteps={!item.totalSteps}/>
              </div>
             </UnifiedFold>

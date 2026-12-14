@@ -13,8 +13,8 @@ export function SpecialistStepRecords({progress,activeId,activity,nativeCalls=[]
  const hasOperations=activity.some(item=>item.kind!=='text'&&item.kind!=='task');
  const showActivityTrail=steps.length===0&&hasOperations;
  const showTrail=steps.length>0||showActivityTrail;
- const other=chronological||showActivityTrail?[]:activity.filter(item=>item.kind==='text'
-  ?!!item.text.trim()&&item.text.trim()!==reportText?.trim()
+ const other=showActivityTrail||chronological&&!steps.length?[]:activity.filter(item=>item.kind==='text'
+  ?!chronological&&!!item.text.trim()&&item.text.trim()!==reportText?.trim()
   :!item.stepId||!stepIds.has(item.stepId));
  return <>
   {chronological&&!showTrail&&<CodexActivity items={activity} reportText={reportText} stageSummary/>}

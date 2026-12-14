@@ -85,6 +85,30 @@ test('worker text and model measurements stay on their stream while structural c
   assert.equal(f.store.events(f.router,before).at(-1)?.type,'specialist');
 });
 
+test('worker activity exposes only an actionable approval id, never tool or stale approval state',async t=>{
+  const f=await fixture(t);
+  f.agents.isRunning=()=>true;
+  Object.assign(f.agents,{currentActivity:()=>({toolName:'inspect_host',startedAt:'2026-12-14T00:00:00Z'})});
+  const {taskId}=await f.start(),worker=f.worker(taskId);
+  const activity=()=>f.host.workspace(f.project.id).workers.find(item=>item.id===worker.id)?.activity;
+  const view=f.store.view(worker.sessionId);
+  const approval={id:'req-1',call:{id:'call',name:'inspect_host',arguments:'{}'},target:'test',risk:'low',fingerprint:'test'};
+  assert.equal(activity()?.phase,'tool');
+  assert.equal(activity()?.approvalId,undefined);
+  view.pending=approval;
+  f.store.put('views',worker.sessionId,view);
+  assert.equal(activity()?.phase,'waiting_approval');
+  assert.equal(activity()?.approvalId,approval.id);
+  view.pending=undefined;
+  view.pendingApprovals=[{...approval,id:'req-2'}];
+  f.store.put('views',worker.sessionId,view);
+  assert.equal(activity()?.approvalId,'req-2');
+  view.pendingApprovals=[];
+  f.store.put('views',worker.sessionId,view);
+  assert.equal(activity()?.phase,'tool');
+  assert.equal(activity()?.approvalId,undefined);
+});
+
 test('external tool updates with text deltas notify the router and omit checklist bookkeeping from worker activity',async t=>{
   let current:{toolName:string;startedAt:string}|undefined;
   const f=await fixture(t);

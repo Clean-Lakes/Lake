@@ -60,7 +60,7 @@ export function SpecialistReplyFlow({binding,author,report,progress,step,animate
   status={reportStatus} action={reportAction?action:undefined}/>:undefined;
  const recordsNode=<InlineExecutionRecords id={id} open={open}>
   {visited&&<>
-   <SpecialistStepRecords progress={progress} activeId={step?.id} activity={activity} nativeCalls={nativeCalls} live={live} reportText={report?.text} chronological={!!report}/>
+   <SpecialistStepRecords progress={progress} activeId={step?.id} activity={activity} nativeCalls={nativeCalls} live={live&&!waiting} reportText={report?.text} chronological={!!report}/>
    {target&&(waiting
     ?<TaskExecutionRecords target={target} workerId={author.workerId} root={author.rootTurnId} live={live} hideChecklist/>
     :(hasOperations||report)&&<DeferredDisclosure className="reply-coordination-records" summary="原始执行记录">

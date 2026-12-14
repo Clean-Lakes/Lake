@@ -30,8 +30,8 @@ const integrationStages=[
 ] as const;
 
 function callPrefix(call:Call,live:boolean){
-  return call.status==='running'?(live?'正在':'待确认 · '):call.status==='completed'?'已':
-    call.status==='failed'?'失败 · ':call.status==='stopped'?'已停止 · ':'待确认 · ';
+  return call.status==='running'?(live?'正在':'结果待核实 · '):call.status==='completed'?'已':
+    call.status==='failed'?'失败 · ':call.status==='stopped'?'已停止 · ':'结果待核实 · ';
 }
 
 function callVerb(call:Call,live:boolean){
@@ -218,7 +218,7 @@ function TaskEvent({call}:{call:Call}){
     prefix=createdTask?'添加了':'将';
     if(!createdTask)suffix=taskState==='in_progress'?'标记为进行中':'标记为待处理';
   }else{
-    prefix={failed:'任务更新失败',running:'正在更新任务',stopped:'任务更新已停止',unknown:'任务状态待确认',
+    prefix={failed:'任务更新失败',running:'正在更新任务',stopped:'任务更新已停止',unknown:'任务状态待核实',
       completed:createdTask?'添加了任务':'更新了任务'}[status];
   }
   return <div className="codex-task-event"><Glyph name={actions.task.glyph} size={15}/><span>{prefix}</span>

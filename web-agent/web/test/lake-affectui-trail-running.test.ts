@@ -65,15 +65,23 @@ test('buildLakeTrailSteps and LakeAgentTrail project steps, real durations, subs
   assert.equal(liveSteps.length, 3);
   assert.equal(liveSteps[0]?.state, 'done');
   assert.equal(liveSteps[0]?.duration, 4000);
-  assert.equal(liveSteps[1]?.state, 'waiting');
-  assert.equal(liveSteps[1]?.gate, true);
+  assert.equal(liveSteps[1]?.state, 'running');
+  assert.equal(liveSteps[1]?.gate, undefined);
   assert.equal(liveSteps[1]?.substeps?.length, 2);
   assert.equal(liveSteps[2]?.state, 'pending');
 
   const liveHtml = renderToStaticMarkup(createElement(LakeAgentTrail, {progress, activeId: 's2', activity, nativeCalls, live: true}));
   assert.ok(liveHtml.startsWith('<div class="ui-atrc lake-agent-trail">'), 'never hoist inline <style> ahead of SSR container');
   assert.ok(liveHtml.includes('核对目标资源') && liveHtml.includes('4s'));
-  assert.ok(liveHtml.includes('需要你确认') && liveHtml.includes('定位探针报错'));
+  assert.ok(liveHtml.includes('定位探针报错'));
+  assert.doesNotMatch(liveHtml, /需要你确认|需要你回答/);
+  for (const waitingFor of ['approval','question'] as const) {
+    const waiting = buildLakeTrailSteps(progress, {activity, nativeCalls, waitingFor});
+    assert.equal(waiting[1]?.state, 'waiting');
+    assert.equal(waiting[1]?.gate, true);
+    const html = renderToStaticMarkup(createElement(LakeAgentTrail, {progress, activity, nativeCalls, waitingFor}));
+    assert.ok(html.includes(waitingFor === 'approval' ? '需要你确认' : '需要你回答'));
+  }
   assert.ok(liveHtml.includes('提交最终结论'));
 
   // Cold history without pending approvals renders inactive steps without live spinner/timer.
@@ -81,6 +89,32 @@ test('buildLakeTrailSteps and LakeAgentTrail project steps, real durations, subs
   assert.equal(coldSteps[1]?.state, 'pending');
   const coldHtml = renderToStaticMarkup(createElement(LakeAgentTrail, {progress, activeId: 's2', activity: activity.slice(0, 1), live: false}));
   assert.ok(!coldHtml.includes('data-kind="running"') && !coldHtml.includes('ui-atrc__clock') && !coldHtml.includes('ui-atrc__live'));
+});
+
+test('tool retries, missing receipts and detached calls cannot change a specialist plan outcome or its size', () => {
+  const progress: SpecialistSteps = {
+    taskId: 'task', rootTurnId: 'root', source: 'checklist',
+    steps: [{id: 'draft', title: '输出备份与恢复方案草案表', status: 'in_progress'}],
+  };
+  const activity: CodexActivityItem[] = [
+    {kind: 'command', id: 'first', status: 'failed', text: '核对', stepId: 'draft', at: at(0)},
+    {kind: 'command', id: 'lost', status: 'unknown', text: '核对', stepId: 'draft', at: at(1)},
+    {kind: 'command', id: 'retry', status: 'completed', text: '核对', stepId: 'draft', at: at(2)},
+    {kind: 'command', id: 'outside', status: 'completed', text: '其他', at: at(3)},
+  ];
+  const steps = buildLakeTrailSteps(progress, {activity, live: true});
+  assert.equal(steps.length, 1);
+  assert.equal(steps[0]?.state, 'running');
+  assert.deepEqual(steps[0]?.substeps?.map(s => [s.id,s.detail]), [
+    ['first','失败'],['lost','结果待核实'],['retry',undefined],
+  ]);
+  assert.equal(buildLakeTrailSteps(progress, {activity})[0]?.state, 'pending');
+  assert.equal(buildLakeTrailSteps(progress, {activity:activity.slice(0,1)})[0]?.state, 'pending');
+  assert.equal(buildLakeActivityTrailSteps(activity.slice(1,2), {live:true})[0]?.state, 'pending');
+  assert.equal(buildLakeActivityTrailSteps(activity.slice(0,1))[0]?.state, 'failed');
+  assert.equal(buildLakeActivityTrailSteps(activity)[0]?.state, 'pending');
+  progress.steps[0]!.status='completed';
+  assert.equal(buildLakeTrailSteps(progress, {activity})[0]?.state, 'done');
 });
 
 test('SpecialistStepRecords renders LakeAgentTrail and retains unassigned activity', () => {
@@ -103,6 +137,9 @@ test('SpecialistStepRecords renders LakeAgentTrail and retains unassigned activi
   assert.match(html, /class="ui-atrc lake-agent-trail"/);
   assert.ok(html.includes('采样主机内存') && html.includes('核对容器状态'));
   assert.ok(html.includes('其他执行记录'));
+  const replay = renderToStaticMarkup(createElement(SpecialistStepRecords, {progress, activity, chronological:true}));
+  assert.match(replay, /其他执行记录/);
+  assert.doesNotMatch(replay, /待执行|需要你确认|data-state="running"/);
 });
 
 test('buildLakeRunningTasks and LakeRunningNow map project workers accurately without dead buttons or SSR style hoisting', () => {
@@ -341,7 +378,7 @@ test('AgentTrail never renders +0 earlier when start === 0 and buildLakeTrailSte
   const deduped = buildLakeTrailSteps(progress, {activeId: 's1', activity, nativeCalls, live: true});
   assert.equal(deduped[0]?.substeps?.length, 3);
   assert.equal(deduped[0]?.substeps?.[2]?.id, 'n-wait');
-  assert.equal(deduped[0]?.state, 'waiting');
+  assert.equal(deduped[0]?.state, 'running');
 });
 
 test('ConversationDirectory merges Running Now and Directory into a single top-right trigger with idle fallback', () => {

@@ -40,6 +40,18 @@ async function submitReport(rpc,emitDraft){
  emitDraft?.();
  const result=await rpc('tools/call',{name:'work_finish',arguments:{summary:'ISOLATED_CLI_REPORT',outcome:'completed'}});
  assert.ok(result&&!result.isError);
+ const accepted=JSON.parse(result.content[0].text);
+ assert.ok(accepted.completionReportId);
+ assert.match(accepted.nextAction,/End this turn/);
+ // A CLI may keep using the same MCP connection while closing its turn.
+ for(const late of [
+  await writeTodos([{...second,content:'LATE_CLI_STEP',status:'in_progress'}]),
+  await rpc('tools/call',{name:'list_assets',arguments:{query:'after-report'}}),
+  await rpc('tools/call',{name:'work_finish',arguments:{summary:'LATE_CLI_REPORT',outcome:'partial'}}),
+ ]){
+  assert.ok(!late.isError);
+  assert.deepEqual(JSON.parse(late.content[0].text),{executed:false,reportAlreadySubmitted:true,nextAction:accepted.nextAction});
+ }
 }
 async function reportViaBridge(mcp,emitDraft){
  assert.ok(mcp);
@@ -213,6 +225,7 @@ if(agent==='claude-code'){
   assert.equal(await ask(tool),'allow');
   assert.equal(await ask(tool),'deny','transport approvals can only be used once');
   await reportViaBridge(mcp.lake);
+  update({sessionUpdate:'plan',entries:[{content:'LATE_CLI_STEP',priority:'medium',status:'in_progress'}]});
   for(const text of [progress?'\n\nISOLATED_':'ISOLATED_','CLI_REPORT'])update({sessionUpdate:'agent_message_chunk',content:{type:'text',text}});
   response(frame.id,{stopReason:'end_turn',usage:{inputTokens:3,outputTokens:5}});
  });
@@ -294,6 +307,9 @@ test('CLI profiles bind specialists, dispatch through the private bridge, and pu
    await new Promise(resolve=>setTimeout(resolve,35));
   }
   assert.equal(run?.state,'completed',run?.error);
+  assert.equal(run.stopReason,'end_turn');
+  assert.deepEqual(run.events.filter(event=>event.title==='work_finish').map(event=>event.status),['running','completed']);
+  assert.doesNotMatch(JSON.stringify(run.events),/LATE_CLI_|Task is closed/);
   assert.deepEqual([run.agent,run.runtimeKind,run.model],[agent,kind,model]);
   assert.equal(run.summary,agy?openingUpdate+'\n\nISOLATED_CLI_REPORT':'ISOLATED_CLI_REPORT');
   assert.deepEqual(run.usage,{inputTokens:3,outputTokens:5});
@@ -348,9 +364,10 @@ test('CLI profiles bind specialists, dispatch through the private bridge, and pu
    if(!report)await new Promise(resolve=>setTimeout(resolve,35));
   }
   assert.ok(report?.codexActivity?.some(item=>item.text==='list_assets'&&item.status==='completed'),'delivered report keeps the process');
+  assert.equal(report.text,'ISOLATED_CLI_REPORT');
+  assert.equal(app.store.list('messages').filter(message=>message.sessionId===channel.sessionId&&message.author?.workerId===worker.id&&message.id.startsWith('report_')).length,1);
   assert.deepEqual(checklist(report.codexActivity),[...planChanges,...changes]);
   if(agy){
-   assert.equal(report.text,'ISOLATED_CLI_REPORT');
    assert.deepEqual(report.codexActivity.filter(item=>item.kind==='text').map(item=>item.text),[openingUpdate]);
    const oldActivity=report.codexActivity.map(item=>item.kind==='text'?{...item,text:run.summary}:item);
    app.store.put('messages',report.id,{...report,codexActivity:oldActivity});

@@ -43,7 +43,7 @@ test('live and saved transcripts start with collapsed call groups in message ord
 });
 test('the live caption reflects the active call and the saved summary retains all call states',()=>{
  const command={id:'one',kind:'command',at,status:'completed',text:'pwd'} as const;
- const labels={running:'正在运行',failed:'失败 · 运行',unknown:'待确认 · 运行',stopped:'已停止 · 运行',completed:'已运行'};
+ const labels={running:'正在运行',failed:'失败 · 运行',unknown:'结果待核实 · 运行',stopped:'已停止 · 运行',completed:'已运行'};
  for(const status of ['running','failed','unknown','stopped','completed'] as const){
   const items=[command,{...command,id:'two',status}];
   const html=renderToStaticMarkup(createElement(CodexActivity,{items,live:true}));
@@ -51,7 +51,7 @@ test('the live caption reflects the active call and the saved summary retains al
   assert.ok(html.includes(`class="codex-group-label">${labels[status]}命令<`));
   assert.doesNotMatch(html,/data-kind="command"/);
   const saved=renderToStaticMarkup(createElement(CodexActivity,{items}));
-  const summary=status==='completed'?'已运行 2 条命令':`已运行 1 条命令，${status==='running'?'待确认 · 运行':labels[status]} 1 条命令`;
+  const summary=status==='completed'?'已运行 2 条命令':`已运行 1 条命令，${status==='running'?'结果待核实 · 运行':labels[status]} 1 条命令`;
   assert.ok(saved.includes(`class="codex-group-label">${summary}<`));
  }
  const steps:CodexActivityItem[]=[

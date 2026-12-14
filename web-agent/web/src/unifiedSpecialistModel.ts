@@ -31,6 +31,7 @@ export type UnifiedLiveSpecialistInput = {
   execution?: SpecialistReplyAuthor['execution'];
   taskTitle: string;
   status: 'thinking' | 'running' | 'waiting' | 'done' | 'reported' | 'incomplete' | 'failed';
+  waitingFor?: 'approval' | 'question';
   statusLabel: string;
   doneSteps: number;
   totalSteps: number;
@@ -355,11 +356,15 @@ export function buildUnifiedCitedReport(
   };
 }
 
+export function specialistWaitBadge(reason: UnifiedLiveSpecialistInput['waitingFor']) {
+  return reason === 'question' ? '待回答' : reason === 'approval' ? '待确认' : '等待中';
+}
+
 /** Extracts a single factual live finding from an active specialist row without inventing facts. */
 export function deriveLiveSpecialistFinding(input: UnifiedLiveSpecialistInput): UnifiedLiveFinding | undefined {
   const identity = {id: input.workerId, workerId: input.workerId, name: input.name};
   if (input.status === 'waiting') {
-    return {...identity, tone: 'warning', badge: '待确认', text: input.statusLabel || '等待确认后继续执行'};
+    return {...identity, tone: 'warning', badge: specialistWaitBadge(input.waitingFor), text: input.statusLabel || '等待中'};
   }
   if (input.status === 'failed') {
     return {...identity, tone: 'critical', badge: '执行失败', text: input.statusLabel || '执行未完成'};

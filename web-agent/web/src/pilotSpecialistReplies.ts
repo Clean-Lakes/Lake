@@ -8,6 +8,7 @@ import {compareTime} from './timeline';
 import {executionCard,nativeControlCard} from './workerExecutionModel';
 import {progressGlyph} from './activity';
 import {isTerminalCommand} from './miniBoxModel';
+import {turnStatus} from './turnStatus';
 
 type PilotSpecialistActivity=Omit<NonNullable<SuperWorker['activity']>,'phase'>&{phase:NonNullable<SuperWorker['activity']>['phase']|'updating'};
 export type PilotSpecialistRow={projectId:string;routerSessionId?:string;worker:SuperWorker;activity:PilotSpecialistActivity;sourceMessageId:string;sourceCreatedAt:string;author:SpecialistReplyAuthor;reportedTurns:string[];continuity?:'updating'|'terminal';observedRootTurnId?:string;finalReport?:Message};
@@ -119,10 +120,25 @@ export function specialistSnapshotMatches(row:PilotSpecialistRow,snapshot:Sessio
 /** Execution ending and its formal report can arrive on separate streams. */
 export function awaitingPilotReport(row:PilotSpecialistRow,snapshot?:SessionSnapshot){
  if(row.worker.assignmentState==='stopped'||['failed','cancelled'].includes(row.worker.task.state))return false;
+ if(row.worker.task.state==='completed'&&row.worker.pilotReport)return true;
  if(row.continuity==='terminal')return row.worker.task.state==='completed';
  // The worker snapshot can report completion before the workspace does.
  return !!row.observedRootTurnId&&!!snapshot&&specialistSnapshotMatches(row,snapshot)&&snapshot.superagent?.task.state==='completed'&&
   (!snapshot.ai?.rootTurnId||snapshot.ai.rootTurnId===row.observedRootTurnId);
+}
+
+/** A pending tool receipt is not an approval. Only the current turn or
+ * the owning worker can ask the user to make a decision. */
+export function specialistTurnStatus(row:PilotSpecialistRow,view?:AIView){
+ const status=view&&turnStatus(undefined,view,view.cards.filter(card=>card.status!=='pending'),view.turnStartedAt??row.sourceCreatedAt,Date.now());
+ const phase=row.activity.phase;
+ const waiting=status?.phase==='waiting'||['waiting_approval','waiting_input','waiting_external'].includes(phase);
+ const current=status?.phase==='waiting'?view:undefined;
+ const state=current?.status.startsWith('waiting_')?current.status:current?.replyStatus;
+ const waitingFor=current?.question||state==='waiting_input'||phase==='waiting_input'?'question' as const
+  :current?.pending||current?.pendingApprovals?.length||state==='waiting_approval'||phase==='waiting_approval'?'approval' as const:undefined;
+ const waitLabel=waiting?((status?.phase==='waiting'?status.state:undefined)||row.activity.label||'等待中'):undefined;
+ return {status,waitingFor,waitLabel};
 }
 
 export type PilotReplyPresentation={binding:string;entry?:SpecialistChannelEntry};
@@ -166,7 +182,7 @@ export function pilotSpecialistTimeline(view:AIView|undefined,taskId:string,root
   if(data.source==='external_agent')return specialistActivity({cards:[card]},taskId,root);
   if(external.length||!(card.type==='shell'||card.type==='operation'&&card.title)||quietCoordination(card)||nativeControlCard(card)||
     ['ask_user_question','TodoWrite','TodoRead','todo_write','todo_read'].includes(card.title??''))return [];
-  const status=['succeeded','success'].includes(card.status)?'completed':activityCallStatus(card.status);
+  const status=['succeeded','success'].includes(card.status)?'completed':card.status==='pending'?'unknown':activityCallStatus(card.status);
   return [{kind:nativeActivityKind(card),id:card.id,text:card.title??'调用工具',status,at:card.at,stepId:data.stepId}];
  });
 }
