@@ -24,6 +24,6 @@ export interface AgentConnection {
   close():Promise<void>;
 }
 type ScopedTools = {tools:import('./bridge').BridgeTool[];guard:()=>void};
-export type ScopedStdioMcp = ScopedTools & {command:string;args:string[]};
+export type ScopedStdioMcp = ScopedTools & {command:string;args:string[];reportOnly?:true};
 export type ScopedHttpMcp = ScopedTools & {serverUrl:string;headers:Record<string,string>};
 export type ObserveAgentModel = (model:string,provider:string,reasoningEffort?:string)=>void;

@@ -2,6 +2,8 @@
 
 ## 当前 TypeScript 合同（2026-11-12）
 
+Claude Code 主轮次在已有公开回答、正常退出但漏调 `work_finish` 时，可在原执行内[补交一次报告](../design/local-agent-runtime.md#claude-code-和-google-antigravity)。补交不能执行资源操作。宿主保留原记录，工具和报告各自按真实回执结算，不根据正文推断完成。
+
 用户明确要求取消后台待核实和验收机制。Agent 通过 `work_finish(summary, outcome)` 提交报告；completed 与 partial 均结束本次执行，partial 保留未完成部分和限制。报告结束执行，不提供独立业务成功证明。宿主不再要求成功工具集合、全部步骤验收或原 unknown 结清，不再写新的 `superAcceptance`。多人任务在成员提交后汇总报告，不生成共同验收或“已核验”公告。
 
 新调用不受旧任务、项目、共同成员或 MCP 服务的 unknown/dispatched、旧 Go 未决记录及参数去重锁阻断。原 call ID 仍幂等，不重复执行；不确定结果继续作为原操作事实保存。核实/影响复核 API 退役为 HTTP 410，页面移除核实表单。停止正常关闭执行，不因未知回执改成 blocked；实际后台命令与 child 的汇合、取消和清理仍保留。

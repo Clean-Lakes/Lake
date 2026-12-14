@@ -247,6 +247,13 @@ test('historical specialist headings use their own duration and keep the exact t
  assert.equal((html.match(/class="response-identity[^"]*">(?:(?!<\/div>).)*class="reply-duration reply-process-text specialist-process-link" data-inline="true"/gs)??[]).length,2);
  const positions=['data-specialist-process="task"','13 秒','第一份报告','data-specialist-process="task-two"','1 分钟 22 秒','第二份报告'].map(text=>html.indexOf(text));
  assert.ok(positions.every((n,i)=>n>=0&&(!i||n>positions[i-1]!)));
+ const workers:SuperWorkspace['workers']=[author,last.author!].map(({workerId,sessionId,taskId})=>({
+  id:workerId,roleId:'role',roleName:'检查专员',sessionId,assignmentState:'parked',
+  task:{taskId:taskId!,sessionId,projectId:'project',title:'内部任务名',state:'completed',acceptanceState:'not_evaluated',revision:1,originRootTurnId:'root',deadlineAt:at},
+ }));
+ const restored=renderToStaticMarkup(createElement(AITranscript,{snapshot,pilotWorkspace:{...workspace,workers,conversations:[]},assistantIdentity:{name:'Pilot',pilot:true}}));
+ assert.match(restored,/检查专员.*第一份报告.*检查专员.*第二份报告/s);
+ assert.doesNotMatch(restored,/pilot-specialist-task-label|内部任务名/);
  assert.doesNotMatch(html,/29 秒/);
  assert.match(html.match(/<button[^>]*data-specialist-process="task-two"[^>]*>[\s\S]*?<\/button>/)?.[0]??'',/用时 1 分钟 22 秒/);
  snapshot.messages[2]!.codexActivity=[{kind:'integration',id:'saved-call',text:'compare_fixture',at,status:'completed'}];
