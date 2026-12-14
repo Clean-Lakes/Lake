@@ -14,7 +14,7 @@ import {DutyDraftAction,ResourceDuties,SpecialistDuty} from './LocalDuty';
 import {dutyGroupPreviews} from './dutyGroupPreview';
 import {useLocalDuties,type DutyWorkspace} from './useLocalDuties';
 import {useDutyRail} from './useDutyRail';
-import type {DutyRailEntry} from './dutyRailModel';
+import {currentIslandDuty,type DutyRailEntry} from './dutyRailModel';
 import {dutyPending, supportsDuty} from './localDutyModel';
 import './localDuty.css';
 import {pilotConversationView,PilotWorkspace,usePilotWorkspace} from './PilotWorkspace';
@@ -2166,7 +2166,8 @@ function AppContent() {
     const active=pilotHeaderActivity?.participants.find(person=>person.roleId===member.roleId);
     return {key:member.roleId,roleId:member.roleId,name:member.roleName,avatarId:member.avatarId,
       phase:member.unavailable?undefined:active?.phase,approvalWorkerId:member.unavailable?undefined:active?.approvalWorkerId,
-      detail:member.unavailable?'已移除':active?.detail||member.duties||'',moving:!!active?.moving};
+      assignment:member.unavailable?undefined:active?.assignment,
+      detail:member.unavailable?'已移除':active?.detail||member.duties||'',moving:!member.unavailable&&!!active?.moving};
   });
   const openIslandApproval=(workerId:string)=>{
     const worker=pilotConversation?.workers.find(row=>row.id===workerId&&row.activity?.phase==='waiting_approval');
@@ -2291,6 +2292,8 @@ function AppContent() {
     hasPendingQuestion:!!activeIslandQuestion,
     questionAuthorName:activeIslandQuestion?.author?.name,
   });
+  const islandDuty=selectedSuperPilot&&pilotWorkspaceConnected&&lakeIsland.stage==='idle'&&!pilotHeaderActivity&&!activeIslandQuestion
+    ?currentIslandDuty(dutyRail.entries,selectedChatGroup):undefined;
   const activeCompactStage=lakeIsland.stage!=='idle'?lakeIsland.stage:undefined;
   const islandRunning=!!(sessionHeader&&(pilotHeaderActivity?.animated??(avatarActivity?.state==='running')));
   const islandSweepActive=selectedSuperPilot
@@ -2302,7 +2305,9 @@ function AppContent() {
     (lakeIslandStageTone??sessionBadgeState(superHeaderPresentation?.status??selectedSession.status,superHeaderPresentation?.label).tone):undefined;
   const islandCompactNormal=detachedConversation&&selectedSuperPilot&&activeCompactStage&&!headerPilot&&!headerPilotMode
     ?<LakeIslandCompactLive active={activeCompactStage==='intake'||activeCompactStage==='working'||activeCompactStage==='summarizing'} resetKey={selectedSession?.id} label={superHeaderPresentation?.label??lakeIsland.compactSummary??'处理中'} stage={activeCompactStage} summary={lakeIsland.compactSummary}/>
-    :(selectedSession?<SessionStateBadge session={selectedSession} {...superHeaderPresentation} iconOnly={selectedSuperPilot}/>:null);
+    :islandDuty?<span className="lake-duty-compact" title={islandDuty.task.title}>
+      {islandDuty.worker.activity?.phase==='queued'?'等待排查':'值守中'}
+    </span>:(selectedSession?<SessionStateBadge session={selectedSession} {...superHeaderPresentation} iconOnly={selectedSuperPilot}/>:null);
   const mobileNavigation=<button className="icon-button mobile-only" aria-label="打开项目导航" onClick={()=>setMobileMenu(true)}><Glyph name="menu" size={21}/></button>;
   const workspaceHeading=(controls?:WorkbenchIslandHeaderControls)=>selectedResource?.kind==='grafana'
     ?<header className="workspace-header">{mobileNavigation}<div className="breadcrumbs">
@@ -2627,7 +2632,13 @@ function AppContent() {
     {detachedConversation&&<WorkbenchIsland activity={headerSweep} conversation={workspaceHeading} terminal={sharedIsland?terminalHeading:null}
       terminalOpen={sharedIsland&&terminalOpen} pilotTone={pilotTone} sessionKey={selectedSession?.id}
       autoExpandKey={activeIslandQuestion?.key}
-      expandedPanel={selectedSession?({close})=><LakeIslandDrawer
+      expandedPanel={selectedSession?({close,expanded})=><LakeIslandDrawer
+        key={selectedSession.id}
+        expanded={expanded}
+        workspace={selectedSuperPilot?pilotConversation:undefined}
+        workspaceConnected={pilotWorkspaceConnected}
+        duty={islandDuty}
+        onOpenDuty={openDutyEntry}
         title={(superHeaderIdentity&&!selectedSuperPilot?selectedRoleName:headerTitle)??selectedSession.title}
         sessionKey={selectedSession.id}
         projectName={projectList.find(project=>project.id===selectedSession.projectId)?.name}

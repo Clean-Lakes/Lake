@@ -1,5 +1,8 @@
-import {useEffect, useState} from 'react';
-import type {SpecialistChannelInfo} from '../../shared/contracts';
+import {lazy, Suspense, useEffect, useLayoutEffect, useRef, useState} from 'react';
+import type {SpecialistChannelInfo,SuperWorkspace} from '../../shared/contracts';
+import type {DutyRailEntry} from './dutyRailModel';
+import {LakeIslandActivity, LakeIslandDuty} from './LakeIslandActivity';
+import {participantPhaseLabel} from './lakeIslandGraphModel';
 import type {ExternalAgentStatus} from '../../shared/external-agents';
 import {Glyph} from './Icons';
 import {LakeIslandQuestionCard} from './LakeIslandQuestionCard';
@@ -77,6 +80,11 @@ export function LakeIslandCompactLive({
 }
 
 export type LakeIslandDrawerProps = {
+  expanded?: boolean;
+  workspace?: SuperWorkspace | null;
+  workspaceConnected?: boolean;
+  duty?: DutyRailEntry;
+  onOpenDuty?: (entry: DutyRailEntry) => void;
   title: string;
   sessionKey?: string;
   projectName?: string;
@@ -109,21 +117,39 @@ export type LakeIslandDrawerProps = {
   onClose: () => void;
 };
 
-const participantPhaseLabel: Record<NonNullable<PilotParticipant['phase']>, string> = {
-  queued: '排队中',
-  thinking: '执行中',
-  tool: '执行中',
-  finishing: '收尾中',
-  waiting_approval: '待确认',
-  waiting_input: '等补充',
-  waiting_external: '等结果',
-  reported: '已提交',
-  incomplete: '未完成',
-  reconnecting: '重连中',
-};
+const Process = lazy(() => import('./LakeIslandProcess').then(({LakeIslandProcess}) => ({default: LakeIslandProcess})));
 
-/** Expanded Dynamic Island card matching Lake's unified frosted surface and single-line worker rows. */
-export function LakeIslandDrawer({
+type ProcessSelection = {members: readonly PilotParticipant[]; initialKey?: string};
+
+// Keep the selected assignments available for reading when the live island
+// returns to idle or a decision takes priority. App keys the drawer by session.
+export function LakeIslandDrawer(props: LakeIslandDrawerProps) {
+  const {expanded, workspace, workspaceConnected, sessionKey, participants} = props;
+  const [process, setProcess] = useState<ProcessSelection>();
+  const previous = useRef<ReadonlySet<string> | undefined>(undefined);
+  useLayoutEffect(() => {
+    previous.current = expanded && workspaceConnected
+      ? new Set(participants.flatMap(p => p.assignment ? [p.assignment.id] : [])) : undefined;
+  });
+  return <>
+    <IslandContent {...props} previousAssignments={previous.current}
+      onProcess={(members, initialKey) => setProcess({members, initialKey})}/>
+    {process && !props.guest && workspace?.active && sessionKey && workspace.project.routerSessionId === sessionKey &&
+      <Suspense fallback={null}>
+        <Process workspace={workspace} connected={!!workspaceConnected} members={process.members}
+          live={participants} initialKey={process.initialKey} onClose={() => setProcess(undefined)}/>
+      </Suspense>}
+  </>;
+}
+
+function IslandContent({
+  previousAssignments,
+  onProcess,
+  expanded = false,
+  workspace,
+  workspaceConnected = false,
+  duty,
+  onOpenDuty,
   title,
   sessionKey,
   projectName,
@@ -154,7 +180,10 @@ export function LakeIslandDrawer({
   onOpenApproval,
   onConfigureSpecialist,
   onClose,
-}: LakeIslandDrawerProps) {
+}: LakeIslandDrawerProps & {
+  previousAssignments?: ReadonlySet<string>;
+  onProcess: (members: readonly PilotParticipant[], initialKey?: string) => void;
+}) {
   const liveElapsed = useIslandElapsed(running, sessionKey);
   const displayElapsed = elapsedLabel ?? (running ? liveElapsed : undefined);
   const executors = channels.map(channel => {
@@ -213,6 +242,18 @@ export function LakeIslandDrawer({
         onClose={onClose}
       />
     </section>;
+  }
+
+  if (!guest && pilot && duty && stage === 'idle' && onOpenDuty) {
+    return <LakeIslandDuty title={title} entry={duty} onClose={onClose} onOpen={onOpenDuty}/>;
+  }
+
+  // Only the active conversation can supply execution details. Decisions and
+  // tool approvals keep their dedicated controls, even during a handoff.
+  if (!guest && pilot && sessionKey && workspace?.active && workspace.project.routerSessionId === sessionKey &&
+    stage !== 'waiting' && !waiting && participants.some(person => person.phase && person.key && person.roleId !== 'pilot')) {
+    return <LakeIslandActivity {...{title, expanded, previousAssignments, onProcess, participants, stage, stoppable, stopping,
+      onStop, onOpenSpecialist, onClose}} connected={workspaceConnected}/>;
   }
 
   return <section className="lake-island-drawer" data-tone={tone} data-lake-island-stage={stage && stage !== 'idle' ? stage : undefined} aria-label={`${title} 实时协同`}>

@@ -15,6 +15,34 @@ export type DutyRailEntry = {
   task: RunningTask;
 };
 
+/** Only one live investigation already announced to this exact group may stand in for the roster. */
+export function currentIslandDuty(
+  entries: ReadonlyMap<string, readonly DutyRailEntry[]>,
+  selectedChatGroup?: ChatGroup,
+): DutyRailEntry | undefined {
+  if (!selectedChatGroup) return;
+  const {sessionId, projectId, revision = 1} = selectedChatGroup;
+  let match: DutyRailEntry | undefined;
+  for (const rows of entries.values()) {
+    for (const row of rows) {
+      const {group, duty, item, worker} = row;
+      // Unlike the rail, don't expose work during the grace period or after a rebind.
+      if (row.unread || !item.notifiedAt || group?.sessionId !== sessionId || group.projectId !== projectId ||
+        duty.groupSessionId !== sessionId || duty.groupRevision !== revision ||
+        !boundDutyGroup([selectedChatGroup], duty.roleId, item)) continue;
+      const {activity, assignmentState, task} = worker;
+      if (!activity || (worker.sourceSessionId && worker.sourceSessionId !== sessionId) ||
+        (activity.sourceSessionId && activity.sourceSessionId !== sessionId) ||
+        (assignmentState !== 'active' && assignmentState !== 'queued') ||
+        (task.state !== 'queued' && task.state !== 'running') ||
+        !['queued', 'thinking', 'tool'].includes(activity.phase)) continue;
+      if (match) return;
+      match = row;
+    }
+  }
+  return match;
+}
+
 export function dutyRailEntries(
   local: DutyWorkspace | undefined,
   workspace: SuperWorkspace | null | undefined,
