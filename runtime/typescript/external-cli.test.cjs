@@ -1,17 +1,17 @@
 const {test}=require('node:test');
 const assert=require('node:assert/strict');
 const {createServer}=require('node:http');
-const {mkdtemp,mkdir,readdir,writeFile,rm,stat}=require('node:fs/promises');
+const {mkdtemp,mkdir,readdir,readFile,writeFile,rm,stat}=require('node:fs/promises');
 const {tmpdir}=require('node:os');
 const {join}=require('node:path');
 process.env.LAKE_TS_IMPORT_ONLY='1';
 const {startLakeServer}=require('../../bin/lake-runtime/server.cjs');
 
 const openingUpdate='我会先核对样例目录，再比较两份记录。';
-function cliFixture(agent,progress=false){
- return `#!${process.execPath}\nconst agent=${JSON.stringify(agent)};\nconst progress=${progress};\nconst openingUpdate=${JSON.stringify(openingUpdate)};\n`+String.raw`
+function cliFixture(agent,progress=false,repairMode=null){
+ return `#!${process.execPath}\nconst agent=${JSON.stringify(agent)};\nconst progress=${progress};\nconst openingUpdate=${JSON.stringify(openingUpdate)};\nconst repairMode=${JSON.stringify(repairMode)};\n`+String.raw`
 const assert=require('node:assert/strict');
-const {existsSync,readFileSync,writeFileSync}=require('node:fs');
+const {existsSync,readFileSync,writeFileSync,appendFileSync}=require('node:fs');
 const {spawn}=require('node:child_process');
 const {createInterface}=require('node:readline');
 const {join}=require('node:path');
@@ -41,7 +41,7 @@ async function submitReport(rpc,emitDraft){
  const result=await rpc('tools/call',{name:'work_finish',arguments:{summary:'ISOLATED_CLI_REPORT',outcome:'completed'}});
  assert.ok(result&&!result.isError);
 }
-async function reportViaBridge(mcp,emitDraft){
+async function reportViaBridge(mcp,emitDraft,submit=submitReport){
  assert.ok(mcp);
  if(mcp.serverUrl){
   assert.equal(new URL(mcp.serverUrl).hostname,'127.0.0.1');
@@ -51,22 +51,24 @@ async function reportViaBridge(mcp,emitDraft){
     body:JSON.stringify({jsonrpc:'2.0',id:++sequence,method,params})});
    assert.equal(response.status,200);return (await response.json()).result;
   };
-  await submitReport(rpc,emitDraft);
+  await submit(rpc,emitDraft);
   return;
  }
  const child=spawn(mcp.command,mcp.args,{stdio:['pipe','pipe','inherit']});
  const stream=createInterface({input:child.stdout})[Symbol.asyncIterator]();
- async function rpc(method,params){
+ async function rpc(method,params,expectRejection=false){
   const id=++sequence;
   child.stdin.write(JSON.stringify({jsonrpc:'2.0',id,method,params})+'\n');
   const frame=JSON.parse((await stream.next()).value);
-  assert.equal(frame.id,id);assert.ok(frame.result);
+  assert.equal(frame.id,id);
+  if(expectRejection)return !!frame.error||frame.result?.isError===true;
+  assert.ok(frame.result);
   return frame.result;
  }
  try{
   await rpc('initialize',{protocolVersion:'2025-11-25',capabilities:{},clientInfo:{name:'cli-fixture',version:'1'}});
   child.stdin.write(JSON.stringify({jsonrpc:'2.0',method:'notifications/initialized'})+'\n');
-  await submitReport(rpc,emitDraft);
+  await submit(rpc,emitDraft);
  }finally{child.stdin.end();child.kill();}
 }
 
@@ -95,7 +97,8 @@ if(agent==='claude-code'){
  }
  if(localClaude)assert.equal(args[args.indexOf('--effort')+1],'high');
  assert.equal(args[args.indexOf('--tools')+1],'');
- const session_id=args[args.indexOf('--session-id')+1];
+ const resume=args.includes('--resume');
+ const session_id=args[args.indexOf(resume?'--resume':'--session-id')+1];
  const mcp=JSON.parse(args[args.indexOf('--mcp-config')+1]).mcpServers;
  assert.deepEqual(Object.keys(mcp),['lake']);
  const gateway=process.env.ANTHROPIC_BASE_URL;
@@ -111,6 +114,35 @@ if(agent==='claude-code'){
    await result.body.cancel();
   }
   send({type:'system',subtype:'init',session_id,model});
+  if(repairMode){
+   const trace=process.argv[1]+'.trace';
+   appendFileSync(trace,JSON.stringify([resume?'resume':'open',session_id])+'\n');
+   await reportViaBridge(mcp.lake,undefined,async rpc=>{
+    if(!resume){
+     assert.ok(!args.includes('--max-turns'));
+     for(const [name,input] of [['list_assets',{}],['list_project_files',{path:'.'}]])
+      assert.ok(!(await rpc('tools/call',{name,arguments:input})).isError);
+     return;
+    }
+    assert.ok(!args.includes('--session-id'));
+    assert.equal(args[args.indexOf('--max-turns')+1],'1');
+    assert.deepEqual(args.filter(arg=>arg.startsWith('mcp__lake__')),['mcp__lake__work_finish']);
+    assert.deepEqual((await rpc('tools/list',{})).tools.map(tool=>tool.name),['work_finish']);
+    for(const name of ['list_assets','list_project_files'])
+     assert.ok(await rpc('tools/call',{name,arguments:{}},true),'rejected during repair: '+name);
+    if(repairMode==='partial'||repairMode==='completed'){
+     const result=await rpc('tools/call',{name:'work_finish',arguments:{summary:'SUBMITTED_CLI_FINDINGS',outcome:repairMode}});
+     assert.ok(!result.isError);
+     assert.ok((await rpc('tools/call',{name:'work_finish',arguments:{summary:'DUPLICATE',outcome:'completed'}})).isError);
+    }
+    appendFileSync(trace,JSON.stringify(['restricted',session_id])+'\n');
+   });
+   if(resume&&repairMode==='disconnect')process.exit(1);
+   const capped=resume&&repairMode==='partial';
+   send({type:'result',session_id,subtype:capped?'error_max_turns':'success',is_error:capped,
+    result:resume?'REPAIR_ONLY_REPLY':'ORIGINAL_CLI_FINDINGS',usage:{input_tokens:3,output_tokens:5}});
+   return;
+  }
   const message={id:'report',model,usage:{input_tokens:12,cache_read_input_tokens:3000,cache_creation_input_tokens:128}};
   await reportViaBridge(mcp.lake,()=>{
    send({type:'stream_event',session_id,event:{type:'message_start',message}});
@@ -388,6 +420,63 @@ test('CLI profiles bind specialists, dispatch through the private bridge, and pu
   assert.ok(disconnected.revision>status.revision);assert.equal(disconnected.keyConfigured,false);assert.equal(disconnected.assignmentReady,false);
   assert.equal(disconnected.modelOptions,undefined);
   assert.equal(app.store.require('superWorkers',worker.id).roleSnapshot.execution.revision,status.revision);
+ }
+});
+
+for(const [mode,expectedRepair] of [['completed','submitted'],['partial','submitted'],['stubborn','missing'],['disconnect','failed']])
+test('Claude resumes only once for an omitted report: '+mode,
+ {skip:process.platform!=='darwin',timeout:30000},async t=>{
+ const home=await mkdtemp(join(tmpdir(),'lake-claude-report-'));
+ const web=join(home,'web'),cli=join(home,'claude'),agent='claude-code';
+ await mkdir(web);await writeFile(join(web,'index.html'),'fixture');
+ const app=await startLakeServer({home,data:join(home,'data'),port:0,staticRoot:web});
+ t.after(async()=>{await app.close();await rm(home,{recursive:true,force:true});});
+ t.mock.method(globalThis,'fetch',async url=>{
+  assert.ok(String(url).startsWith('https://api.anthropic.com/v1/models?'));
+  return Response.json({data:[{id:'claude-test-model'}]});
+ });
+ await writeFile(cli,cliFixture(agent,false,mode),{mode:0o700});
+ const project=app.store.createProject('report repair fixture');
+ const prepared=await app.agents.external.prepare(project.id,agent,
+  {expectedRevision:0,enabled:true,executablePath:cli,apiKey:'synthetic-fixture-claude-code'},new AbortController().signal);
+ const execution={kind:'acp',agent,revision:prepared.agents.find(row=>row.id===agent).revision};
+ const channel=app.superagent.createSpecialist(project.id,{name:'CLI specialist',duties:'Inspect fixture files',avatarId:'beaver',requestId:'create-repair-role'});
+ const binding=app.superagent.setRoleExecution(project.id,channel.roleId,{expectedRevision:channel.roleRevision,execution});
+ const {assignment}=await app.superagent.send(channel.sessionId,'Inspect the isolated workspace',undefined,false,undefined,
+  {requestId:'report-repair-fixture',roleRevision:binding.revision,execution});
+ const worker=()=>app.store.require('superWorkers',assignment.workerId);
+ for(let i=0;i<350&&worker().state!=='parked';i++)await new Promise(resolve=>setTimeout(resolve,35));
+ assert.equal(worker().state,'parked');
+ const runs=app.store.list('acpRuns');
+ assert.equal(runs.length,1);
+ const [run]=runs;
+ assert.equal(run.workerId,assignment.workerId);
+ assert.equal(run.taskId,worker().taskId);
+ assert.equal(run.state,'completed',run.error);
+ const trace=(await readFile(cli+'.trace','utf8')).trim().split('\n').map(line=>JSON.parse(line));
+ assert.deepEqual(trace,['open','resume','restricted'].map(stage=>[stage,run.externalSessionId]));
+ assert.equal(run.reportRepair,expectedRepair);
+ assert.equal(run.summary,'ORIGINAL_CLI_FINDINGS');
+ assert.deepEqual(run.usage,mode==='disconnect'?{inputTokens:3,outputTokens:5}:{inputTokens:6,outputTokens:10});
+ assert.deepEqual(app.store.list('superOperations').map(op=>[op.goalId,op.generation,op.tool,op.status]),
+  [[run.taskId,run.generation,'list_project_files','succeeded']]);
+ assert.equal(run.events.filter(event=>event.title==='list_assets'&&event.status==='running').length,1);
+ const goal=app.store.require('superGoals',run.taskId);
+ const reports=app.store.messages(channel.sessionId).filter(message=>message.author?.workerId===run.workerId);
+ assert.equal(reports.length,1);
+ assert.equal(reports[0].author.rootTurnId,run.rootTurnId);
+ assert.equal(goal.acceptanceState,'not_evaluated');
+ const deliveries=app.store.list('superDeliveries');
+ if(expectedRepair==='submitted'){
+  assert.deepEqual(deliveries.map(row=>[row.taskId,row.generation,row.outcome]),[[run.taskId,run.generation,mode]]);
+  assert.equal(goal.status,'completed');
+  assert.equal(reports[0].text,'SUBMITTED_CLI_FINDINGS');
+ }else{
+  assert.equal(deliveries.length,0);
+  assert.equal(goal.status,'paused');
+  assert.match(reports[0].text,/未能补交最终报告/);
+  assert.match(reports[0].text,/ORIGINAL_CLI_FINDINGS/);
+  assert.doesNotMatch(reports[0].text,/REPAIR_ONLY_REPLY/);
  }
 });
 

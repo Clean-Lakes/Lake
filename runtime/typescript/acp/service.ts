@@ -44,6 +44,10 @@ type GoogleLogin={
   cleanup?:Promise<void>;
 };
 const googleExpired='本次 Google 登录已结束，请重新获取授权链接';
+const claudeReportReminder = 'Your previous turn returned text without a final Lake report. ' +
+  'Call mcp__lake__work_finish exactly once now. Use the previous answer in the user’s language as the summary, ' +
+  'retaining findings, constraints and unresolved issues. Use outcome partial if any requested work remains, otherwise completed. ' +
+  'Do not collect information, run commands, repeat actions or send any further text.';
 const claudeEfforts=['low','medium','high','xhigh','max'] as const;
 type ClaudeEffortMetadata={supported?:boolean}&Partial<Record<typeof claudeEfforts[number],{supported?:boolean}>>;
 function gatewayHeaders({credentialHeader}:ClaudeGateway,key:string){
@@ -508,7 +512,7 @@ export class LakeExternalAgents {
     live.guard=guard;
     const fence=setInterval(()=>{try{guard();}catch(error){controller.abort(error);}},1000);
     let bridge:Awaited<ReturnType<typeof openToolBridge>>|undefined,httpBridge:Awaited<ReturnType<typeof openHttpToolBridge>>|undefined;
-    let submittedReport='',eventBytes=0;
+    let submittedReport='',eventBytes=0,finishAttempted=false;
     const text=new ExternalPublicText(run.id,this.redact);
     const persist=()=>{run.updatedAt=now();this.store.put('acpRuns',run.id,run);};
     const event=(value:Omit<ExternalEvent,'sequence'|'at'>)=>{
@@ -532,6 +536,8 @@ export class LakeExternalAgents {
     const invoke=async(name:string,input:unknown,callId:string)=>{
       activePrompt();
       if(!tools.some(tool=>tool.metadata.name===name))throw new HttpError(403,'外部执行不能调用此工具');
+      if(run.reportRepair&&name!=='work_finish')throw new HttpError(403,'补交报告期间不能执行其他操作');
+      if(name==='work_finish')finishAttempted=true;
       const checklistWrite=rootWorker&&name==='TodoWrite';
       const detail=bridgeActivity&&!checklistWrite?codexToolDetail({type:'mcpToolCall',server:'lake',tool:name,arguments:input},this.redact):undefined;
       const recorded=bridgeActivity&&(detail||checklistWrite||name==='work_finish');
@@ -587,7 +593,8 @@ export class LakeExternalAgents {
         }else bridge=await openToolBridge(toolDefinitions,invoke);
       }
       const launcher=ownLauncher('--internal-acp-mcp');
-      const mcp=bridge?{command:'/usr/bin/env',args:['-i','PATH='+process.env.PATH,'HOME='+directory,'TMPDIR='+directory,'LANG='+(process.env.LANG??'en_US.UTF-8'),'LAKE_TS_IMPORT_ONLY=0',launcher.executable,...launcher.args,bridge.socket]}:undefined;
+      const stdio=(socket:string)=>({command:'/usr/bin/env',args:['-i','PATH='+process.env.PATH,'HOME='+directory,'TMPDIR='+directory,'LANG='+(process.env.LANG??'en_US.UTF-8'),'LAKE_TS_IMPORT_ONLY=0',launcher.executable,...launcher.args,socket]});
+      const mcp=bridge?stdio(bridge.socket):undefined;
       const publish=(update:AgentActivity)=>{
         if(controller.signal.aborted||!['dispatching','sent'].includes(run.dispatchPhase))return;
         if(update.kind==='input'){guard();actor.inputConsumed?.(update.inputId);}
@@ -631,6 +638,53 @@ export class LakeExternalAgents {
       run.dispatchPhase='sent';persist();
       const response=await prompt;guard();run.dispatchPhase='answered';run.stopReason=response.stopReason;
       if(response.error)run.error=this.redact(response.error);
+      // Claude can end normally with a public answer but omit work_finish. Keep
+      // this execution's original transcript, timing, deadline and cancellation.
+      const finishTool=toolDefinitions.find(tool=>tool.name==='work_finish');
+      if(profile.id==='claude-code'&&rootWorker&&bridge&&finishTool&&!finishAttempted&&
+         response.stopReason==='end_turn'&&!response.error&&run.externalSessionId&&
+         run.events.findLast(entry=>entry.kind==='text')?.publicText?.trim()&&actor.requestFinalReport?.()){
+        run.reportRepair='requested';persist();
+        const originalUsage=run.usage;
+        try{
+          // Retire the business socket before issuing the restricted one.
+          controller.signal.removeEventListener('abort',cancel);
+          await transport.close();
+          await bridge.close();bridge=undefined;
+          guard();
+          bridge=await openToolBridge([finishTool],async(name,input,callId)=>{
+            activePrompt();
+            if(name!=='work_finish'||finishAttempted)throw new HttpError(409,'本轮只允许补交一次报告');
+            finishAttempted=true;
+            const receipt=await invoke(name,input,callId) as {completionDeferred?:boolean;completionReportId?:string};
+            if(receipt?.completionDeferred)run.reportRepair='deferred';
+            else if(receipt?.completionReportId===digest([run.taskId,run.generation]))run.reportRepair='submitted';
+            return receipt;
+          });
+          const repair=await this.connectCli(profile,directory,controller.signal,update=>{
+            // A second prose response must never replace the original answer.
+            if(update.kind==='context')publish(update);
+            if(update.kind==='usage')publish({kind:'usage',usage:{
+              inputTokens:(originalUsage?.inputTokens??0)+update.usage.inputTokens,
+              outputTokens:(originalUsage?.outputTokens??0)+update.usage.outputTokens,
+            }});
+          },{...stdio(bridge.socket),tools:[finishTool],guard:activePrompt,reportOnly:true},
+          model,actor.systemPrompt,()=>{},probe);
+          live.process=repair;
+          await repair.initialize(controller.signal);
+          await repair.openSession({cwd:directory,threadId:run.externalSessionId,systemPrompt:actor.systemPrompt},controller.signal);
+          guard();run.dispatchPhase='sent';persist();
+          const answer=await repair.exec(claudeReportReminder,controller.signal);
+          // --max-turns can stop the CLI after the tool returned. The durable
+          // work_finish receipt, never exit status or prose, decides delivery.
+          if(run.reportRepair==='requested')run.reportRepair=answer.stopReason==='end_turn'?'missing':'failed';
+        }catch{
+          if(run.reportRepair==='requested')run.reportRepair='failed';
+        }finally{
+          run.dispatchPhase='answered';
+        }
+        guard();
+      }
       run.summary=this.redact(text.auditText||submittedReport).slice(0,32768);run.state=response.stopReason==='end_turn'?'completed':response.stopReason==='cancelled'?'cancelled':'failed';
       if(!run.summary&&run.state==='completed'){run.state='failed';run.error='外部 Agent 没有返回业务报告';}
       persist();event({kind:'status',status:run.state});

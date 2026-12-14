@@ -387,7 +387,7 @@ export function PilotSpecialistReplyView({
  const hasToolStages=stages.some(item=>item.kind!=='text'&&item.kind!=='task');
  const hasTrailCard=showTimeline&&(hasChecklist||hasToolStages);
  const taskTitle=row.worker.task.title.trim();
- const taskHeading=taskLabel?.trim();
+ const taskHeading=report||concluding||awaitingReport?undefined:taskLabel?.trim();
  const proseStages=stages.filter((item):item is Extract<CodexActivityItem,{kind:'text'}>=>item.kind==='text'&&!!item.text.trim());
  const latestProseStage=proseStages.at(-1);
  const visibleProseStages=concluding?proseStages.slice(0,-1):proseStages;
@@ -474,7 +474,7 @@ export function PilotSpecialistReplyView({
    renderHeader={(metadata,mergedBackend=false)=><>
     <ReplyIdentity identity={pilotIdentity} author={author} showBackendName={!mergedBackend&&(hasActivity||!!progress?.steps.length)} hideBackend={mergedBackend} authorMotion={moving?'working':'still'}
      nameMotion={statusMotion} onSpecialist={onSpecialist} metadata={metadata} trailing={summarySwitch}/>
-    {taskHeading&&(report||failure||taskHeading!==taskTitle)&&<small className="pilot-specialist-task-label">{taskHeading}</small>}
+    {taskHeading&&(failure||taskHeading!==taskTitle)&&<small className="pilot-specialist-task-label">{taskHeading}</small>}
    </>}>{reply}</SpecialistReplyFlow>
   {!report&&text&&(!available||updating&&!awaitingReport)&&<small className="pilot-specialist-connection" role="status">{label}</small>}
  </section>;

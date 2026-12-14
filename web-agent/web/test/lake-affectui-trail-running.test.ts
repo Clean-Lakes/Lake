@@ -566,6 +566,7 @@ test('buildSpecialistDualSummary, SpecialistSummarySwitch (style 1), and live pr
 
   const settledWithSwitch = renderToStaticMarkup(
     createElement(PilotSpecialistReplyView, {
+      taskLabel: '复测内存水位',
       row: {
         projectId: 'proj-1',
         routerSessionId: 'pilot-1',
@@ -606,7 +607,8 @@ test('buildSpecialistDualSummary, SpecialistSummarySwitch (style 1), and live pr
   );
   assert.match(settledWithSwitch, /class="response-identity[^"]*">.*用时 18 秒.*class="ui-seg lake-summary-switch"/s);
   assert.ok(settledWithSwitch.includes('结论：内存水位稳定在 28.2%'));
-  assert.doesNotMatch(settledWithSwitch, /MemAvailable/);
+  assert.match(settledWithSwitch, /服务器运维排查专员.*简洁.*详细/s);
+  assert.doesNotMatch(settledWithSwitch, /MemAvailable|pilot-specialist-task-label|复测内存水位/);
 
   const liveRow: any = {
     projectId: 'proj-1',
@@ -723,7 +725,8 @@ test('buildSpecialistDualSummary, SpecialistSummarySwitch (style 1), and live pr
       }],
     },
   };
-  const concludingHtml = renderToStaticMarkup(createElement(PilotSpecialistReplyView, {row: liveRow, snapshot: concludingSnap}));
+  const concludingHtml = renderToStaticMarkup(createElement(PilotSpecialistReplyView, {row: liveRow, snapshot: concludingSnap, taskLabel: '单独显示的任务名'}));
+  assert.doesNotMatch(concludingHtml, /pilot-specialist-task-label|单独显示的任务名/);
   assert.match(concludingHtml, /class="ui-atrc lake-agent-trail"/);
   assert.match(concludingHtml, /class="lake-concise-pending-row"><svg[^>]*class="lake-conclusion-sparkle"[^>]*aria-hidden="true"/);
   assert.match(concludingHtml, /class="lake-concise-pending" role="status">正在整理并汇总结论…/);

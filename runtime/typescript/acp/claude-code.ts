@@ -94,6 +94,11 @@ export class ClaudeCode implements AgentConnection {
     const args=[...streamArgs,...(apiCredentials?['--bare']:[]),'--include-partial-messages',
       options.threadId?'--resume':'--session-id',id];
     if(this.mcp){
+      if(this.mcp.reportOnly){
+        if(!options.threadId||this.mcp.tools.length!==1||this.mcp.tools[0].name!=='work_finish')
+          throw new Error('只能在原 Claude Code 会话中补交本轮报告');
+        args.push('--max-turns','1');
+      }
       args.push('--mcp-config',JSON.stringify({mcpServers:{lake:{type:'stdio',command:this.mcp.command,args:this.mcp.args}}}),
         '--allowedTools',...this.mcp.tools.map(tool=>'mcp__lake__'+tool.name));
     }
