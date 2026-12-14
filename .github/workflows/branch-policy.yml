@@ -1,6 +1,6 @@
 name: Lake branch policy
 on:
-  pull_request_target:
+  pull_request:
     branches: [master]
     types: [opened, reopened, synchronize, edited, ready_for_review]
 permissions:
@@ -10,10 +10,12 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 3
     steps:
-      # Policy lives on the protected integration branch, including release PRs
-      # whose master base has not received this policy yet. Never use PR head.
+      # Read only the policy from this repository's protected branch. Never
+      # select scripts or executables using a pull request's head or merge ref.
       - uses: actions/checkout@v4
         with:
-          ref: develop
+          ref: refs/heads/develop
+          sparse-checkout: /scripts/check_branch_policy.py
+          sparse-checkout-cone-mode: false
           persist-credentials: false
-      - run: python3 scripts/check_branch_policy.py
+      - run: python3 -I scripts/check_branch_policy.py
