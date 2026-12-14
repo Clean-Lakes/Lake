@@ -5,7 +5,7 @@ import {renderToStaticMarkup} from 'react-dom/server';
 import {PilotWorkspace} from '../src/PilotWorkspace';
 import type {ChatGroup, SessionSnapshot, SuperWorker, SuperWorkspace} from '../../shared/contracts';
 import type {LocalDuty, LocalDutyCase} from '../../shared/local-duty';
-import {dutyRailEntries} from '../src/dutyRailModel';
+import {currentIslandDuty, dutyRailEntries} from '../src/dutyRailModel';
 import type {DutyWorkspace} from '../src/useLocalDuties';
 
 const at = '2026-12-13T10:15:00Z';
@@ -28,6 +28,57 @@ const finished: SuperWorker = {...running, assignmentState:'parked', activity:un
   dutyReport:{messageId:'report_1', seen:false}, pilotReport:{messageId:'report_1', executionSettled:true}};
 const workspace: SuperWorkspace = {active:true, project:{projectId:'p', routerSessionId:'router', version:1}, workers:[running]};
 const seen = new Set<string>();
+
+const boundDuty = {...duty, groupSessionId:group.sessionId, groupRevision:group.revision};
+const boundLocal = {...local, duties:[boundDuty]};
+
+test('the island shows only the notified live duty for the selected group and reviewed membership', () => {
+  const entries = dutyRailEntries(boundLocal, workspace, seen);
+  assert.equal(currentIslandDuty(entries, group)?.worker, running);
+  assert.equal(currentIslandDuty(entries), undefined);
+  for (const other of [{projectId:'elsewhere'}, {sessionId:'another'}, {revision:4}, {members:[]},
+    {members:[{...group.members[0], unavailable:true}]}]) {
+    assert.equal(currentIslandDuty(entries, {...group, ...other}), undefined);
+  }
+  for (const patch of [{enabled:false}, {blocker:'暂不可用'}, {groupSessionId:'new-group'}, {groupRevision:4},
+    {cases:[{...item, notifiedAt:undefined}]}, {cases:[{...item, takenAt:at}]}]) {
+    const rows = dutyRailEntries({...local, duties:[{...boundDuty, ...patch}]}, workspace, seen);
+    assert.equal(currentIslandDuty(rows, group), undefined);
+  }
+});
+
+test('queued duty retains its real phase, but stale, waiting or completed work never animates the island', () => {
+  const select = (worker: SuperWorker) =>
+    currentIslandDuty(dutyRailEntries(boundLocal, {...workspace, workers:[worker]}, seen), group);
+  const queued = {...running, assignmentState:'queued', task:{...running.task, state:'queued' as const},
+    activity:{...running.activity!, phase:'queued' as const, label:'等待开始'}};
+  assert.equal(select(queued)?.worker.activity?.phase, 'queued');
+  for (const state of ['waiting_user', 'paused', 'waiting_external', 'blocked'] as const) {
+    assert.equal(select({...running, task:{...running.task, state}}), undefined);
+  }
+  for (const phase of ['waiting_input', 'waiting_approval', 'waiting_external'] as const) {
+    assert.equal(select({...running, activity:{...running.activity!, phase}}), undefined);
+  }
+  for (const worker of [finished, {...running, activity:undefined}, {...running, assignmentState:'parked'},
+    {...running, sourceSessionId:'elsewhere'}, {...running, activity:{...running.activity!, sourceSessionId:'elsewhere'}}]) {
+    assert.equal(select(worker), undefined);
+  }
+});
+
+test('a second live case in the same group suppresses the single-duty summary, unlike work for another group', () => {
+  const other = {...group, sessionId:'other'};
+  function select(destination: ChatGroup) {
+    const second = {...item, id:'second', taskId:'task2', groupSessionId:destination.sessionId};
+    const secondDuty = {...boundDuty, id:'second-duty', groupSessionId:destination.sessionId, cases:[second]};
+    const worker = {...running, id:'worker2', pilotSessionId:destination.sessionId, sessionId:'s2',
+      task:{...running.task, taskId:'task2', sessionId:'s2'}};
+    const rows = dutyRailEntries({...local, groups:[group, other], duties:[boundDuty, secondDuty]},
+      {...workspace, workers:[running, worker]}, seen);
+    return currentIslandDuty(rows, group);
+  }
+  assert.equal(select(group), undefined);
+  assert.equal(select(other)?.worker, running);
+});
 
 test('the rail counts real checklist steps, falling back to confirmed duty milestones for stale snapshots', () => {
   function row(rootTurnId:string) {

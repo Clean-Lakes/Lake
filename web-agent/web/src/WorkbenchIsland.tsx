@@ -44,7 +44,7 @@ export function WorkbenchIsland({
   pilotTone?:string;
   sessionKey?:string;
   autoExpandKey?:string;
-  expandedPanel?:(controls:{close:()=>void})=>ReactNode;
+  expandedPanel?:(controls:{close:()=>void;expanded:boolean})=>ReactNode;
 }){
  const root=useRef<HTMLDivElement>(null),conversationIsland=useRef<HTMLDivElement>(null),terminalIsland=useRef<HTMLDivElement>(null);
  const drawer=useRef<HTMLDivElement>(null),drawerTrigger=useRef<HTMLButtonElement>(null),drawerId=useId();
@@ -63,6 +63,9 @@ export function WorkbenchIsland({
  const [collapsing,setCollapsing]=useState(false);
  const collapseTimer=useRef<number|undefined>(undefined);
  const collapsePrev=useRef({expanded:false,sessionKey});
+ // Keep the visible graph mounted through the first closing frame, before
+ // the collapse timer is armed. Hidden drawers must not run its renderer.
+ const renderDetails=expanded||collapsing||(collapsePrev.current.expanded&&collapsePrev.current.sessionKey===sessionKey);
  const expandedRef=useRef(expanded);
  expandedRef.current=expanded;
  const pressTimers=useRef<{swell?:number;longPress?:number}>({});
@@ -420,7 +423,7 @@ export function WorkbenchIsland({
    })}
    {expandedPanel&&<div ref={drawer} id={drawerId} className="island-expand-drawer" data-open={expanded} aria-hidden={!expanded} inert={!expanded}>
     <div className="island-expand-inner">
-     {expandedPanel({close:()=>closeDrawer(true)})}
+     {expandedPanel({close:()=>closeDrawer(true),expanded:renderDetails})}
     </div>
    </div>}
   </div>

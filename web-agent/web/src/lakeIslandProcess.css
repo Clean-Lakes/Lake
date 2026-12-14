@@ -1,0 +1,72 @@
+.modal.workbench-dialog.lake-island-process {
+  --workbench-dialog-inset: 16px;
+  justify-self: end;
+  width: min(382px, 100%);
+  min-width: 0;
+  height: calc(100dvh - 36px);
+}
+.lake-island-process .workbench-dialog-header {
+  align-items: center;
+  padding-block: 12px;
+  border-bottom: 1px solid var(--border);
+}
+.lake-island-process .workbench-dialog-header h2 { font-size: var(--font-size-section); }
+.lake-island-process .workbench-dialog-body {
+  min-width: 0;
+  padding: 10px;
+  overflow-wrap: anywhere;
+}
+.island-process-summary, .island-process-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 10px 8px;
+  font-size: var(--font-size-ui);
+}
+.island-process-summary {
+  margin-bottom: 6px;
+  padding-bottom: 14px;
+  border-bottom: 1px solid var(--border);
+}
+.island-process-row {
+  width: 100%;
+  min-height: 48px;
+  text-align: start;
+  border: 0;
+  border-radius: var(--radius-settings-control);
+  corner-shape: var(--corner-window);
+  background: transparent;
+  color: var(--foreground);
+}
+.island-process-row[aria-expanded="true"] { background: var(--surface-subtle); }
+button.island-process-row:hover { background: var(--surface-hover); }
+.island-process-row:focus-visible { outline: 2px solid var(--focus-outline); outline-offset: 1px; }
+.island-process-summary strong, .island-process-identity {
+  flex: 1;
+  min-width: 0;
+}
+.island-process-summary strong, .island-process-identity strong { font-weight: var(--font-weight-semibold); }
+.island-process-summary strong, .island-process-identity > * {
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.island-process-summary > span:last-child, .island-process-identity span, .island-process-phase {
+  font-size: var(--font-size-process);
+  color: var(--reply-meta-ink);
+}
+.island-process-identity span { margin-top: 3px; }
+.island-process-phase { white-space: nowrap; }
+.island-process-phase:is([data-phase="tool"], [data-phase="thinking"], [data-phase="finishing"]) { color: var(--info); }
+.island-process-phase:is([data-phase="waiting_approval"], [data-phase="waiting_input"]) { color: var(--warning); }
+.island-process-phase[data-phase="reported"] { color: var(--success); }
+.island-process-phase[data-phase="incomplete"] { color: var(--danger); }
+.island-process-chevron { flex: none; color: var(--reply-meta-ink); }
+.island-process-row[aria-expanded="true"] .island-process-chevron { transform: rotate(90deg); }
+.island-process-member .turn-execution-body {
+  margin: 8px 4px 12px 19px;
+  padding-inline-start: 10px;
+  overflow-x: auto;
+  scrollbar-width: thin;
+}

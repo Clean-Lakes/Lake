@@ -678,6 +678,110 @@ html.lake-windows-chrome .app-shell.has-workbench-island .terminal-session .xter
 .lake-workbench-island.island-conversation[data-island-decision="true"] {
   border-color:color-mix(in srgb,var(--info) 38%,var(--border));
 }
+/* The floating glass and press/resize animation belong to WorkbenchIsland.
+   Only the active canvas takes up space here. */
+.lake-island-drawer.lake-live {
+  gap:0;
+  padding:0 15px 6px;
+  font-size:var(--font-size-ui);
+}
+.lake-live-heading,
+.lake-live-actions button,
+.lake-live-duty {
+  display:flex;
+  align-items:center;
+  gap:7px;
+  padding:0;
+  border:0;
+  border-radius:var(--radius-settings-control);
+  background:transparent;
+  color:var(--text-secondary);
+  font:inherit;
+  text-align:start;
+  cursor:pointer;
+}
+.lake-live-heading {
+  width:100%;
+  min-height:43px;
+  gap:10px;
+}
+.lake-live-heading strong,.lake-live-summary strong,.lake-live-duty strong {
+  font-weight:var(--font-weight-semibold);
+  color:var(--foreground);
+}
+.lake-live-heading strong,
+.lake-live-summary :is(strong,small),
+.lake-live-duty :is(strong,small,span:not(.super-role-avatar)) {
+  overflow:hidden;
+  text-overflow:ellipsis;
+  white-space:nowrap;
+}
+.lake-live-heading > span,.lake-duty-compact {
+  display:inline-flex;
+  align-items:center;
+  gap:7px;
+  flex:none;
+  margin-inline-start:auto;
+  color:var(--info);
+  font-size:var(--font-size-process);
+}
+.lake-live-heading > span::before,.lake-duty-compact::before {
+  content:"";
+  width:6px;
+  height:6px;
+  border-radius:50%;
+  background:currentColor;
+}
+.lake-live-heading > svg { transform:rotate(180deg); flex:none; }
+.lake-live-heading:hover > svg { color:var(--foreground); }
+.lake-live-map {
+  --aui-surface:var(--surface-subtle);
+  --aui-radius-lg:var(--radius-settings-panel);
+  min-width:0;
+  height:200px;
+}
+.lake-live-summary,.lake-live-actions {
+  display:flex;
+  align-items:center;
+  justify-content:space-between;
+  gap:8px;
+  font-size:var(--font-size-process);
+}
+.lake-live-summary { min-height:52px; padding-block:6px; }
+.lake-live-summary > span:first-child,.lake-live-duty > span:nth-child(2) {
+  display:grid;
+  min-width:0;
+  gap:2px;
+  flex:1;
+}
+.lake-live-summary > span:last-child {
+  flex:none;
+  font-variant-numeric:tabular-nums;
+}
+.lake-live-summary small,.lake-live-summary > span:last-child,.lake-live-duty small {
+  color:var(--text-muted);
+  font-size:var(--font-size-process);
+}
+.lake-live-actions { border-top:1px solid var(--border); padding-top:4px; flex-wrap:wrap; }
+.lake-live-actions button { min-height:30px; padding-inline:6px; gap:5px; }
+.lake-live-actions button:hover,.lake-live-duty:hover { background:var(--surface-hover); color:var(--foreground); }
+.lake-live-actions button:disabled { cursor:default; opacity:.55; }
+.lake-live-actions .lake-live-process { margin-inline-start:auto; }
+.lake-live-actions .lake-live-stop { padding-inline:9px; background:var(--surface-muted); color:var(--foreground); }
+.lake-live-actions .lake-live-stop svg { fill:currentColor; }
+.lake-live-actions .lake-live-stop:hover { color:var(--danger); }
+.lake-live .lake-island-participants { margin-bottom:9px; }
+.lake-live-duty { width:100%; padding:8px; gap:10px; margin-bottom:6px; background:var(--surface-subtle); }
+.lake-live-duty > svg { flex:none; }
+.lake-live button:focus-visible { outline-offset:-2px; }
+@container (max-width: 319px) {
+  .lake-island-drawer.lake-live { padding-inline:10px; }
+  .lake-live-heading,.lake-live-actions { gap:4px; }
+  .lake-live .lake-island-participant-row { flex-wrap:wrap; gap:5px; }
+  .lake-live .lake-island-participant-detail { order:1; flex-basis:100%; }
+  .lake-live .lake-island-participant-state { margin-inline-start:auto; }
+}
+
 .lake-island-drawer[data-decision="true"] {
   gap:10px;
 }

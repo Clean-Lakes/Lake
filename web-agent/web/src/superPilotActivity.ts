@@ -28,6 +28,7 @@ export type PilotParticipant=SpecialistTaskMember&{
  avatarId?:LakeAvatarName;
  phase?:SuperWorkerActivity['phase']|'finishing'|'reported'|'incomplete'|'reconnecting';
  approvalWorkerId?:string;
+ assignment?:{id:string;workerId?:string;startedAt?:string;endedAt?:string;received?:boolean};
 };
 
 function reconnecting(phase:SuperPilotActivity['phase'],workerCount:number,participants:PilotParticipant[]):SuperPilotActivity {
@@ -36,6 +37,12 @@ function reconnecting(phase:SuperPilotActivity['phase'],workerCount:number,parti
 
 export function isPreparationLabel(label?:string) {
  return label?.trim()==='准备处理';
+}
+
+// A shared task may have several workers. Tool changes, task revisions and
+// report presentation are updates to the original assignment, not new calls.
+export function pilotWorkerAssignmentId(worker:SuperWorker) {
+ return JSON.stringify(['worker',worker.sessionId,worker.id,worker.task.taskId,worker.task.executionGoalId]);
 }
 
 function activityLabel(activity:SuperWorkerActivity) {
@@ -70,7 +77,10 @@ export function superPilotActivity(workspace:SuperWorkspace|null|undefined,sessi
   worker.task.sessionId===worker.sessionId&&(!worker.task.projectId||worker.task.projectId===session.projectId));
  const workers=scoped.filter((worker):worker is ActiveWorker=>!!worker.activity&&!finished.has(worker.task.state));
  const rounds=workspace.conversations?.filter(round=>round.projectId===session.projectId&&round.sessionId===session.id&&['queued','running','summarizing'].includes(round.state))??[];
- const roundMembers=rounds.flatMap(round=>round.members.filter(member=>['queued','running'].includes(member.state)));
+ const summoned=rounds.flatMap(round=>round.members.map(member=>({member,assignment:{
+  id:JSON.stringify(['conversation',round.id,member.id]),startedAt:round.createdAt,
+ }})));
+ const roundMembers=summoned.filter(({member})=>member.state==='queued'||member.state==='running');
  const closing=reports?scoped.filter(worker=>{
   const report=worker.pilotReport;
   // Only a report in the loaded transcript can acknowledge presentation.
@@ -79,34 +89,47 @@ export function superPilotActivity(workspace:SuperWorkspace|null|undefined,sessi
  }):[];
  workers.sort((a,b)=>priority[a.activity.phase]-priority[b.activity.phase]||b.activity.updatedAt.localeCompare(a.activity.updatedAt)||a.sessionId.localeCompare(b.sessionId));
  const people=new Map<string,PilotParticipant>();
- const add=(roleId:string,name:string,detail:string,phase:NonNullable<PilotParticipant['phase']>,moving:boolean,approvalWorkerId?:string)=>{
+ const add=({roleId,roleName:name,avatarId}:Pick<SuperWorker,'roleId'|'roleName'|'avatarId'>,detail:string,
+  phase:NonNullable<PilotParticipant['phase']>,moving:boolean,assignment:PilotParticipant['assignment'],approvalWorkerId?:string)=>{
   if(!roleId||roleId==='pilot')return;
   if(people.has(roleId))return;
-  people.set(roleId,{key:roleId,roleId,name,detail:connected?detail:'等待重新连接',phase:connected?phase:'reconnecting',
+  people.set(roleId,{key:roleId,roleId,name,avatarId,assignment,detail:connected?detail:'等待重新连接',phase:connected?phase:'reconnecting',
    moving:connected&&moving,approvalWorkerId:connected?approvalWorkerId:undefined});
  };
+ const assignmentFor=(worker:SuperWorker)=>({
+  id:pilotWorkerAssignmentId(worker),workerId:worker.id,
+  startedAt:worker.createdAt??worker.execution?.assignedAt,
+  endedAt:worker.task.state==='completed'?worker.task.updatedAt:undefined,
+  received:!!worker.pilotReport&&reports?.loadedMessageIds.has(worker.pilotReport.messageId),
+ });
  for(const worker of workers){
   const phase=worker.activity.phase;
-  add(worker.roleId,worker.roleName,activityLabel(worker.activity),phase,phase==='thinking'||phase==='tool',
+  add(worker,activityLabel(worker.activity),phase,phase==='thinking'||phase==='tool',assignmentFor(worker),
    phase==='waiting_approval'?worker.id:undefined);
  }
- for(const worker of closing)add(worker.roleId,worker.roleName,'正在提交报告','finishing',true);
- for(const member of roundMembers)add(member.roleId,member.roleName,member.state==='running'?'正在回应':'等待回应',
-  member.state==='running'?'thinking':'queued',member.state==='running');
+ for(const worker of closing)add(worker,'正在提交报告','finishing',true,assignmentFor(worker));
+ for(const {member,assignment} of roundMembers)add(member,member.state==='running'?'正在回应':'等待回应',
+  member.state==='running'?'thinking':'queued',member.state==='running',assignment);
  const liveSources=new Set([...workers,...closing].flatMap(worker=>worker.pilotSourceMessageId?[worker.pilotSourceMessageId]:[]));
  const incomplete=scoped.flatMap(worker=>{
   const source=worker.pilotSourceMessageId;
   if(!source||source!==latestSourceId&&!liveSources.has(source))return [];
   const error=pilotWorkerFailure(worker);
   if(!error)return [];
-  add(worker.roleId,worker.roleName,error,'incomplete',false);
+  add(worker,error,'incomplete',false,assignmentFor(worker));
   return [worker];
  });
  const relevantSources=new Set([...liveSources,...incomplete.map(worker=>worker.pilotSourceMessageId!)]);
- if(reports&&relevantSources.size)for(const worker of scoped){
+ const summaries=rounds.filter(round=>round.kind==='task-summary'&&round.summary?.taskId);
+ if(reports&&(relevantSources.size||summaries.length))for(const worker of scoped){
   if(worker.task.state!=='completed'||!worker.pilotReport?.executionSettled||!reports.presentedReportIds.has(worker.pilotReport.messageId)||
-    !worker.pilotSourceMessageId||!relevantSources.has(worker.pilotSourceMessageId))continue;
-  add(worker.roleId,worker.roleName,'报告已送达','reported',false);
+    !worker.pilotSourceMessageId||(!relevantSources.has(worker.pilotSourceMessageId)&&
+    !summaries.some(round=>round.sourceMessageId===worker.pilotSourceMessageId&&round.summary?.taskId===worker.task.taskId)))continue;
+  add(worker,'报告已送达','reported',false,assignmentFor(worker));
+ }
+ for(const {member,assignment} of summoned){
+  if(member.state==='replied')add(member,'已回应','reported',false,assignment);
+  else if(member.state==='failed'||member.state==='timed_out')add(member,member.reason||'未能回应','incomplete',false,assignment);
  }
  const participants=[...people.values()].sort((a,b)=>a.key.localeCompare(b.key));
  if(!workers.length){
