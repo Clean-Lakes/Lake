@@ -4,6 +4,10 @@ import type {AvatarMotion} from './superAgentPresentation';
 import type {SpecialistTaskMember} from './specialistTaskListModel';
 
 type ActiveWorker=SuperWorker&{activity:SuperWorkerActivity};
+type ReportPresentation={
+ loadedMessageIds:ReadonlySet<string>;
+ presentedReportIds:ReadonlySet<string>;
+};
 const priority:Record<SuperWorkerActivity['phase'],number>={waiting_approval:0,waiting_input:1,tool:2,thinking:3,waiting_external:4,queued:5};
 const fallbackLabels:Record<SuperWorkerActivity['phase'],string>={waiting_approval:'等待确认',waiting_input:'等待你补充信息',tool:'正在执行操作',thinking:'正在分析',waiting_external:'等待外部结果',queued:'等待开始'};
 const finished=new Set<SuperWorker['task']['state']>(['completed','failed','cancelled']);
@@ -30,7 +34,12 @@ function reconnecting(phase:SuperPilotActivity['phase'],workerCount:number,parti
  return {status:'idle',label:'进度暂未更新，正在重连',idleLabel:'重连中',phase,animated:false,motion:'still',workerCount,participants};
 }
 
+export function isPreparationLabel(label?:string) {
+ return label?.trim()==='准备处理';
+}
+
 function activityLabel(activity:SuperWorkerActivity) {
+ if(isPreparationLabel(activity.label))return '';
  return activity.label.trim()||fallbackLabels[activity.phase];
 }
 
@@ -49,21 +58,25 @@ export function pendingPilotWorkPresentation(snapshot:SessionSnapshot|null|undef
  const {session,cursor}=snapshot;
  if(workspace?.active&&workspace.project.projectId===session.projectId&&workspace.project.routerSessionId===session.id&&
    (workspace.cursor??-1)>=cursor)return;
- return {status:'idle' as const,label:'准备处理',idleLabel:'准备处理'};
+ return {status:'idle' as const,label:'已派发',idleLabel:''};
 }
 
 // This is a view of live host activity, never an inference from a task's last
 // status or report. Completing the Router reply does not complete its workers.
 export function superPilotActivity(workspace:SuperWorkspace|null|undefined,session:Pick<WorkSession,'id'|'projectId'>|null|undefined,
- connected=true,presentedReports?:ReadonlySet<string>,latestSourceId?:string):SuperPilotActivity|null {
+ connected=true,reports?:ReportPresentation,latestSourceId?:string):SuperPilotActivity|null {
  if(!session||!workspace?.active||workspace.project.projectId!==session.projectId||workspace.project.routerSessionId!==session.id)return null;
- const scoped=workspace.workers.filter(worker=>!worker.parentWorkerId&&worker.assignmentState!=='archived'&&worker.assignmentState!=='stopped'&&
+ const scoped=workspace.workers.filter(worker=>!worker.localDuty&&!worker.parentWorkerId&&worker.assignmentState!=='archived'&&worker.assignmentState!=='stopped'&&
   worker.task.sessionId===worker.sessionId&&(!worker.task.projectId||worker.task.projectId===session.projectId));
  const workers=scoped.filter((worker):worker is ActiveWorker=>!!worker.activity&&!finished.has(worker.task.state));
  const rounds=workspace.conversations?.filter(round=>round.projectId===session.projectId&&round.sessionId===session.id&&['queued','running','summarizing'].includes(round.state))??[];
  const roundMembers=rounds.flatMap(round=>round.members.filter(member=>['queued','running'].includes(member.state)));
- const closing=presentedReports?scoped.filter(worker=>worker.task.state==='completed'&&worker.pilotReport&&
-   (!worker.pilotReport.executionSettled||!presentedReports.has(worker.pilotReport.messageId))):[];
+ const closing=reports?scoped.filter(worker=>{
+  const report=worker.pilotReport;
+  // Only a report in the loaded transcript can acknowledge presentation.
+  return worker.task.state==='completed'&&report&&(!report.executionSettled||
+   reports.loadedMessageIds.has(report.messageId)&&!reports.presentedReportIds.has(report.messageId));
+ }):[];
  workers.sort((a,b)=>priority[a.activity.phase]-priority[b.activity.phase]||b.activity.updatedAt.localeCompare(a.activity.updatedAt)||a.sessionId.localeCompare(b.sessionId));
  const people=new Map<string,PilotParticipant>();
  const add=(roleId:string,name:string,detail:string,phase:NonNullable<PilotParticipant['phase']>,moving:boolean,approvalWorkerId?:string)=>{
@@ -90,8 +103,8 @@ export function superPilotActivity(workspace:SuperWorkspace|null|undefined,sessi
   return [worker];
  });
  const relevantSources=new Set([...liveSources,...incomplete.map(worker=>worker.pilotSourceMessageId!)]);
- if(presentedReports&&relevantSources.size)for(const worker of scoped){
-  if(worker.task.state!=='completed'||!worker.pilotReport?.executionSettled||!presentedReports.has(worker.pilotReport.messageId)||
+ if(reports&&relevantSources.size)for(const worker of scoped){
+  if(worker.task.state!=='completed'||!worker.pilotReport?.executionSettled||!reports.presentedReportIds.has(worker.pilotReport.messageId)||
     !worker.pilotSourceMessageId||!relevantSources.has(worker.pilotSourceMessageId))continue;
   add(worker.roleId,worker.roleName,'报告已送达','reported',false);
  }
@@ -118,9 +131,10 @@ export function superPilotActivity(workspace:SuperWorkspace|null|undefined,sessi
  if(!connected)return reconnecting(phase,workers.length,participants);
  const animated=phase==='thinking'||phase==='tool';
  const waiting=phase==='waiting_approval'||phase==='waiting_input';
- const descriptions=workers.slice(0,4).map(worker=>`${worker.roleName}：${activityLabel(worker.activity)}`);
- if(workers.length>descriptions.length)descriptions.push(`另有 ${workers.length-descriptions.length} 位专员`);
- return {status:waiting?'waiting_approval':animated?'investigating':'idle',label:descriptions.join('；'),phase,
-  idleLabel:phase==='queued'||phase==='waiting_external'?activityLabel(workers[0].activity):undefined,
+ const described=workers.map(worker=>({name:worker.roleName,detail:activityLabel(worker.activity)})).filter(worker=>worker.detail);
+ const descriptions=described.slice(0,4).map(({name,detail})=>`${name}：${detail}`);
+ if(described.length>descriptions.length)descriptions.push(`另有 ${described.length-descriptions.length} 位专员`);
+ return {status:waiting?'waiting_approval':animated?'investigating':'idle',label:descriptions.join('；')||'已派发',phase,
+  idleLabel:phase==='queued'||phase==='waiting_external'?described[0]?.detail??'':undefined,
   animated,motion:animated?'working':'still',workerCount:workers.length,participants};
 }

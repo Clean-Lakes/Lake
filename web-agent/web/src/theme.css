@@ -5,6 +5,7 @@
   --font-size-ui: 13px;
   --font-size-body: var(--font-size-ui);
   --font-size-reading: 14px;
+  --line-height-reading: 1.75;
   --font-size-process: 12px;
   --font-size-toolbar: 11px;
   --font-size-caption: 10.5px;
@@ -33,6 +34,7 @@
   --foreground: #1a1c1f;
   --text-secondary: var(--text-muted);
   --text-muted: #8e8f90;
+  --reply-meta-ink: color-mix(in srgb, var(--text-muted) 70%, var(--foreground));
   --text-disabled: var(--text-muted);
   --border: #e5e5e5;
   --border-strong: #cccccc;

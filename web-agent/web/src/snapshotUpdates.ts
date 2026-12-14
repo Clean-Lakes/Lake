@@ -1,4 +1,14 @@
-import type {ConversationModeUpdate,SessionModelState,SessionSnapshot} from '../../shared/contracts';
+import type {ConversationModeUpdate,SavedMessageReceipt,SessionModelState,SessionSnapshot} from '../../shared/contracts';
+
+export function applyMessageReceipt(previous: (SessionSnapshot & {serverSnapshotCursor?: number}) | null, receipt: SavedMessageReceipt) {
+ const {message,cursor}=receipt;
+ if (!previous||previous.session.id!==message.sessionId||message.role!=='user'||!Number.isSafeInteger(cursor)) return previous;
+ if (cursor<=(previous.serverSnapshotCursor??0)||previous.messages.some(item=>item.id===message.id)) return previous;
+ const messages=[...previous.messages,message].sort((a,b)=>a.createdAt.localeCompare(b.createdAt)||a.id.localeCompare(b.id));
+ // The receipt advances the local snapshot. A delayed full response from
+ // before the save cannot remove the accepted message.
+ return {...previous,messages,cursor:Math.max(previous.cursor,cursor)};
+}
 
 // Both the save response and the live event carry the same ordered mode delta.
 // Keep every unrelated branch intact and reject replies from an older session

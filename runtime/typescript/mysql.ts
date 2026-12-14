@@ -1,3 +1,4 @@
+import { privateFileAccess } from "./private-files";
 import {redactModelValue} from "./model-errors";
 import { boundResourceRevision } from "./resource-pin";
 import { createConnection, type Connection, type FieldPacket } from "mysql2";
@@ -70,19 +71,15 @@ export class LakeMySQL {
       parent = lstatSync(root),
       info = lstatSync(path);
     if (
-      parent.isSymbolicLink() ||
       !parent.isDirectory() ||
-      parent.mode & 0o077 ||
+      !privateFileAccess(root, parent) ||
       !info.isFile() ||
-      info.isSymbolicLink() ||
-      info.mode & 0o077 ||
+      !privateFileAccess(path, info) ||
       info.size > 16384 ||
       !(
         path.startsWith(root + sep) &&
         realpathSync(path).startsWith(realpathSync(root) + sep)
-      ) ||
-      (process.platform !== "win32" &&
-        (parent.uid !== process.getuid?.() || info.uid !== process.getuid?.()))
+      )
     )
       throw new HttpError(409, "MySQL 凭据须为当前 Dev Home 内的私有文件");
     return path;
@@ -158,10 +155,7 @@ export class LakeMySQL {
         mkdirSync(root, { recursive: true, mode: 0o700 });
         const info = lstatSync(root);
         if (
-          info.isSymbolicLink() ||
-          !info.isDirectory() ||
-          info.mode & 0o077 ||
-          (process.platform !== "win32" && info.uid !== process.getuid?.())
+          !info.isDirectory() || !privateFileAccess(root, info)
         )
           throw new HttpError(409, "Dev 凭据目录权限无效");
         const ref = "mysql-" + id() + ".json";

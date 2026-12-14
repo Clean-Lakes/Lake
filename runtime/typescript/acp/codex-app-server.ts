@@ -1,6 +1,7 @@
 import type {AgentActivity,AgentConnection,AgentLaunch,AgentTurnResult} from './client';
-import {CodexChecklist,codexToolDetail,CodexOutputBuffer,outputLine,readCodexChecklist,type CodexChecklistSnapshot,type CodexDetail} from './codex-activity';
+import {CodexChecklist,codexToolDetail,CodexOutputBuffer,outputLine,publicSpecialistChecklist,readCodexChecklist,type CodexChecklistSnapshot,type CodexDetail} from './codex-activity';
 import {JsonRpcProcess} from './process';
+import {contextMeasurement} from '../context-usage';
 
 type Tokens={inputTokens:number;outputTokens:number};
 type Turn={id?:string;done:boolean;resolve:(result:AgentTurnResult)=>void;reject:(error:Error)=>void;
@@ -179,7 +180,10 @@ export class CodexAppServer implements AgentConnection {
       },200);
     }else if(method==='turn/plan/updated'){
       const plan=readCodexChecklist(params.plan,'step');
-      if(plan)this.publishChecklist(turn,turn.plan.update(plan),'更新计划');
+      if(plan){
+        this.activity({kind:'steps',steps:publicSpecialistChecklist(plan),source:'plan'});
+        this.publishChecklist(turn,turn.plan.update(plan),'更新计划');
+      }
     }else if(method==='item/started'||method==='item/completed') {
       const item=params.item;if(!item||typeof item.id!=='string')return;
       if(item.type==='userMessage'&&typeof item.clientId==='string') {
@@ -221,6 +225,9 @@ export class CodexAppServer implements AgentConnection {
           status,...detail});
       }
     }else if(method==='thread/tokenUsage/updated') {
+      const last=params.tokenUsage?.last;
+      const context=contextMeasurement('input',last?.inputTokens,params.tokenUsage?.modelContextWindow,last?.outputTokens);
+      if(context)this.activity({kind:'context',context});
       const total=tokens(params.tokenUsage?.total);if(!total)return;
       this.totalTokens=total;
       if(turn.baseline&&total.inputTokens>=turn.baseline.inputTokens&&total.outputTokens>=turn.baseline.outputTokens)

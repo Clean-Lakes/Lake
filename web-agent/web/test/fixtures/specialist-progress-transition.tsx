@@ -145,7 +145,7 @@ function Fixture(){
    onWheel={event=>{if(pausesConversationFollow(box.current!,event.deltaY,following.current)){following.current=false;follower.current?.stop();}}}
    onKeyDown={event=>{if(['ArrowUp','PageUp','Home'].includes(event.key)){following.current=false;follower.current?.stop();}}}
    onScroll={()=>{scrolls.current++;following.current=followsConversationScroll(box.current!,following.current);}}>
-   <SpecialistAvatarProvider channels={channels}><ObjectReferencesProvider><AITranscript snapshot={snapshot} pilotWorkspace={workspace} pilotConnected={stage!=='断线'} assistantIdentity={{name:'Pilot',pilot:true}} onSpecialist={author=>setOpened(author.workerId)} onInspectSpecialist={author=>setOpened(author.workerId)}/></ObjectReferencesProvider></SpecialistAvatarProvider>
+   <SpecialistAvatarProvider channels={channels}><ObjectReferencesProvider><AITranscript snapshot={snapshot} pilotWorkspace={workspace} pilotConnected={stage!=='断线'} assistantIdentity={{name:'Pilot',pilot:true}} onSpecialist={author=>setOpened(author.workerId)}/></ObjectReferencesProvider></SpecialistAvatarProvider>
   </div>
   <details style={{marginTop:12}}><summary>查看当前合成源事件</summary><pre style={{fontSize:11,whiteSpace:'pre-wrap'}}>{JSON.stringify({cards:sourceCards(),worker:worker()},null,2)}</pre></details>
  </main>;

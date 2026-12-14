@@ -1,3 +1,4 @@
+import { privateFileAccess } from "./private-files";
 import { existsSync, lstatSync, readFileSync } from "node:fs";
 import { memoryContextUnavailable } from "./memory-errors";
 import {
@@ -145,9 +146,7 @@ export class LakeMemory {
       const info = lstatSync(controlPath, { throwIfNoEntry: false });
       if (
         info?.isFile() &&
-        !info.isSymbolicLink() &&
-        (info.mode & 0o077) === 0 &&
-        (process.platform === "win32" || info.uid === process.getuid?.())
+        privateFileAccess(controlPath, info)
       )
         established = JSON.parse(readFileSync(controlPath, "utf8")).storeID;
     } catch {

@@ -1,6 +1,7 @@
 import {Children,cloneElement,isValidElement,useEffect,useRef,useState,type ComponentPropsWithoutRef,type ReactNode} from 'react';
 import type {ExtraProps} from 'react-markdown';
 import {Glyph} from './Icons';
+import {copyChatText} from './copyChatText';
 
 // A single shell command uses the compact command/arguments colors. Keep every
 // original character as a text node so copying never changes the command.
@@ -26,7 +27,7 @@ export function MarkdownCodeBlock({node,children,...props}:ComponentPropsWithout
  async function copy(){
   if(!pre.current)return;
   try{
-   await navigator.clipboard.writeText(pre.current.textContent??'');
+   await copyChatText(pre.current.textContent??'');
    setState('copied');
   }catch{setState('error');}
  }

@@ -22,6 +22,55 @@ export function followsConversationScroll(box: ScrollBox, following: boolean) {
   return following || atConversationTail(box);
 }
 
+// A selected report belongs to the reader's current turn, even in history.
+// Reveal its fold after it has gained height without enabling follow-to-tail.
+export function revealConversationPreview(panel: HTMLElement) {
+  const box = panel.closest<HTMLElement>('.conversation');
+  if (!box) return;
+
+  const interaction = new AbortController();
+  const cancel = () => {
+    cancelAnimationFrame(frame);
+    interaction.abort();
+  };
+  const reveal = () => {
+    if (interaction.signal.aborted) return;
+    cancel();
+    if (!panel.isConnected || panel.inert) return;
+
+    const style = getComputedStyle(box);
+    const boxTop = box.getBoundingClientRect().top + box.clientTop;
+    const top = boxTop + (parseFloat(style.scrollPaddingTop) || 0) + 12;
+    const bottom = boxTop + box.clientHeight - (parseFloat(style.scrollPaddingBottom) || 0) - 12;
+    const bounds = panel.getBoundingClientRect();
+    // Keep the start of a report in view when the rest needs manual scrolling.
+    const down = Math.min(bounds.bottom - bottom, bounds.top - top);
+    if (down > 1 && bottom > top) {
+      box.scrollTo({
+        top: box.scrollTop + down,
+        behavior: window.matchMedia('(prefers-reduced-motion: reduce)').matches ? 'instant' : 'smooth',
+      });
+    }
+  };
+  const frame = requestAnimationFrame(() => {
+    if (!panel.isConnected || panel.inert) {
+      cancel();
+      return;
+    }
+    const expansion = panel.getAnimations().find(animation =>
+      'transitionProperty' in animation && animation.transitionProperty === 'grid-template-rows',
+    );
+    if (expansion) void expansion.finished.then(reveal, cancel);
+    else reveal();
+  });
+  const options = {passive:true, signal:interaction.signal};
+  box.addEventListener('wheel', cancel, options);
+  box.addEventListener('touchmove', cancel, options);
+  box.addEventListener('pointerdown', cancel, options);
+  box.addEventListener('keydown', cancel, options);
+  return cancel;
+}
+
 // Snapshot arrival changes the destination, not the animation cadence. All
 // geometry reads and the single scroll write are coalesced into display frames.
 export class FollowScroll {

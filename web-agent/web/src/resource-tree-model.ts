@@ -17,6 +17,28 @@ export function compareTreeNodes(a: ResourceTreeNode,b: ResourceTreeNode): numbe
   return rank(a)-rank(b)||a.position-b.position||a.id.localeCompare(b.id);
 }
 
+export function indexResourceTreeChildren(nodes: ResourceTreeNode[]): Map<string | null, ResourceTreeNode[]> {
+  const children = new Map<string | null, ResourceTreeNode[]>();
+  for (const node of nodes) {
+    const siblings = children.get(node.parentId) ?? [];
+    siblings.push(node);
+    children.set(node.parentId, siblings);
+  }
+  for (const siblings of children.values()) siblings.sort(compareTreeNodes);
+  return children;
+}
+
+export const expandedResourceFoldersKey = (projectId: string) => `lake.resource-folders.expanded.${projectId}`;
+
+export function readExpandedResourceFolders(projectId: string): string[] {
+  try {
+    const saved: unknown = JSON.parse(localStorage.getItem(expandedResourceFoldersKey(projectId)) ?? "[]");
+    return Array.isArray(saved) ? saved.filter(id => typeof id === "string") : [];
+  } catch {
+    return [];
+  }
+}
+
 // Vertical movement sorts siblings; move right over a folder's middle to nest.
 export function treeDropZone(target:ResourceTreeNode,ratio:number,offsetX:number):'before'|'inside'|'after' {
   if(target.kind==='folder'&&offsetX>=48&&ratio>=.25&&ratio<=.75)return 'inside';

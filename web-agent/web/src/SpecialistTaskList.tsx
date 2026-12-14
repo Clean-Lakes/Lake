@@ -3,7 +3,7 @@ import type {SpecialistChannelInfo,SessionSnapshot} from '../../shared/contracts
 import {Glyph} from './Icons';
 import {SuperRoleAvatar} from './SuperRoleAvatar';
 import {ExecutionAgentIcon} from './ExecutionAgentIcon';
-import {filterSpecialistTasks,groupTaskSource,specialistTaskRows,specialistTaskSteps,specialistTaskTime,type SpecialistTaskFilters,type SpecialistTaskRow,type SpecialistTaskSource,type SpecialistTaskSources} from './specialistTaskListModel';
+import {filterSpecialistTasks,groupTaskSource,specialistTaskRows,specialistTaskTime,type SpecialistTaskFilters,type SpecialistTaskRow,type SpecialistTaskSource,type SpecialistTaskSources} from './specialistTaskListModel';
 import type {SuperWorker} from '../../shared/contracts';
 import {usePageVisible} from './usePageVisible';
 import {ConversationReadButton,ConversationReadMarker} from './ConversationReadMarker';
@@ -12,18 +12,8 @@ import {ActivityDots} from './ActivityIndicator';
 import {AgentBackendLogo,agentTypeName} from './AgentBackendLogo';
 import {ChatGroupAvatars} from './ChatGroup';
 import {channelTaskPresentation} from './superAgentPresentation';
+import {WorkerContextIndicator} from './WorkerContextUsage';
 
-export function SpecialistTaskSteps({snapshot,worker,connected}:{snapshot:SessionSnapshot;worker?:SuperWorker;connected:boolean}){
- const visible=usePageVisible();
- const steps=specialistTaskSteps(snapshot);
- const working=connected&&snapshot.ai?.status==='running'&&!['completed','failed','cancelled'].includes(snapshot.superagent?.task.state??'');
- const labels:Record<string,string>={completed:'已完成',running:working?'执行中':'上次进行至此',pending:'待执行',queued:'排队中',waiting_user:'待确认',waiting_external:'等待外部结果',blocked:'未完成',unknown:'结果不确定',failed:'执行失败',cancelled:'已停止',paused:'已暂停'};
- const latest=worker?.sessionId===snapshot.session.id&&worker.task.taskId===snapshot.superagent?.task.taskId?worker.activity?.label:undefined;
- return <section className="specialist-inspector-steps" aria-label="任务步骤" data-hidden={!visible||undefined}>
-  {steps.length>0?<><p className="specialist-step-caption">任务进度 {steps.filter(step=>step.status==='completed').length} / {steps.length}</p><ol>{steps.map(step=><li key={step.id} data-state={step.status}><span className="specialist-step-mark"><Glyph name={step.status==='completed'?'check':step.status==='running'&&working?'loader':['failed','blocked','waiting_user'].includes(step.status)?'alert':'clock'} size={15}/></span><div><strong>{step.title}</strong><small>{labels[step.status]??'状态未报告'}</small></div></li>)}</ol></>:<p className="inspector-empty">尚无已记录的执行步骤，后续进展会显示在这里。</p>}
-  {latest&&<div className="specialist-task-latest"><span><ExecutionAgentIcon agent={worker?.execution?.backend.kind==='acp'?worker.execution.backend.agent:undefined} size={15}/>最新进展</span><p>{latest}</p></div>}
- </section>;
-}
 export function SpecialistTaskMetadata({snapshot,worker,details=false,connected=true,sources,onOpenSource}:{
  snapshot:SessionSnapshot;worker?:SuperWorker;details?:boolean;connected?:boolean;sources?:SpecialistTaskSources;onOpenSource?:OpenSpecialistTaskSource;
 }){
@@ -52,12 +42,12 @@ export function SpecialistTaskMetadata({snapshot,worker,details=false,connected=
   {details&&row.paths.length>0&&<div><dt>关联资源</dt><dd>{row.paths.map(path=><span className="specialist-detail-resource" key={path} title={path}>{path}</span>)}</dd></div>}
  </dl>;
 }
-const sourceOrder={group:0,lake:1,external:2,specialist:3,unknown:4};
+const sourceOrder={group:0,lake:1,external:2,specialist:3,duty:4,unknown:5};
 export type OpenSpecialistTaskSource=(sessionId:string,filters?:SpecialistTaskFilters,worker?:SuperWorker)=>void;
 
 function TaskSourceIcon({kind,size=13}:{kind:SpecialistTaskSource['kind'];size?:number}){
  if(kind==='lake')return <SuperRoleAvatar pilot size={size} motion="still"/>;
- return <Glyph name={kind==='external'?'plug':kind==='unknown'?'document':'chat'} size={size}/>;
+ return <Glyph name={kind==='duty'?'shield':kind==='external'?'plug':kind==='unknown'?'document':'chat'} size={size}/>;
 }
 
 export function SpecialistTaskSourceChip({source,active,onFilter,onOpen,icon}:{
@@ -72,8 +62,8 @@ export function SpecialistTaskSourceChip({source,active,onFilter,onOpen,icon}:{
  </span>;
 }
 
-export function SpecialistTaskList({channel,rows,sources,initialFilters,onTask,onOpenSource,connected=true,loading=false,routing=false,queued=0,error='',onRetry}:{
- channel:SpecialistChannelInfo;rows:SpecialistTaskRow[];sources?:SpecialistTaskSources;initialFilters?:SpecialistTaskFilters;
+export function SpecialistTaskList({channel,rows,sources,initialFilters,onTask,onOpenSource,connected=true,loading=false,routing=false,queued=0,error='',onRetry,duty}:{
+ duty?:{view:ReactNode;pending:number};channel:SpecialistChannelInfo;rows:SpecialistTaskRow[];sources?:SpecialistTaskSources;initialFilters?:SpecialistTaskFilters;
  onTask:(worker:SuperWorker,filters:SpecialistTaskFilters)=>void;onOpenSource?:OpenSpecialistTaskSource;
  connected?:boolean;loading?:boolean;routing?:boolean;queued?:number;error?:string;onRetry?:()=>void;
 }){
@@ -81,6 +71,7 @@ export function SpecialistTaskList({channel,rows,sources,initialFilters,onTask,o
  const surface=useRef<HTMLDivElement>(null);
  const search=useRef<HTMLInputElement>(null);
  const id=useId();
+ const [showDuty,setShowDuty]=useState(initialFilters?.duty??false);
  const [query,setQuery]=useState(initialFilters?.query??'');
  const [selectedSource,setSource]=useState(initialFilters?.source??'all');
  const groups=(sources?.groups??[]).filter(group=>group.projectId===channel.projectId&&group.members.some(member=>member.roleId===channel.roleId&&!member.unavailable))
@@ -102,7 +93,7 @@ export function SpecialistTaskList({channel,rows,sources,initialFilters,onTask,o
  const visible=filterSpecialistTasks(rows,query,source);
  const filtered=source!=='all'||!!query.trim();
  const reset=()=>{setQuery('');setSource('all');};
- const toggleSource=(key:string)=>setSource(key===source?'all':key);
+ const toggleSource=(key:string)=>{setShowDuty(false);setSource(key===source?'all':key);};
  const openSource=({sessionId}:SpecialistTaskSource,worker?:SuperWorker)=>sessionId&&onOpenSource
   ? ()=>onOpenSource(sessionId,filters,worker):undefined;
  function moveTab(event:KeyboardEvent<HTMLDivElement>){
@@ -133,9 +124,15 @@ export function SpecialistTaskList({channel,rows,sources,initialFilters,onTask,o
      })}</div>}
     </div>
    </div>
-   <div className="specialist-page-actions"><ConversationReadButton key={channel.sessionId} session={channel.sessionId} state={channel.messageRead} disabled={!connected}/></div>
+   <div className="specialist-page-actions">
+    {duty&&<div role="group" aria-label="专员页面" className="duty-switch">
+      <button type="button" aria-pressed={!showDuty} onClick={()=>setShowDuty(false)}>任务</button>
+      <button type="button" aria-pressed={showDuty} onClick={()=>setShowDuty(true)}>值守{duty.pending>0&&<small aria-label={duty.pending+' 条值守待确认'}>{duty.pending}</small>}</button>
+    </div>}
+    <ConversationReadButton key={channel.sessionId} session={channel.sessionId} state={channel.messageRead} disabled={!connected}/></div>
   </header>
   <ConversationReadMarker session={channel.sessionId} state={channel.messageRead} enabled={connected&&!loading&&!error} surface={surface}/>
+  {showDuty&&duty?duty.view:<>
   <div className="specialist-task-toolbar">
    <div className="specialist-task-filters" role="tablist" aria-label="任务来源筛选" onKeyDown={moveTab}>
     {tabs.map(tab=><button type="button" key={tab.key} role="tab" id={`${id}-${tab.key}`} aria-selected={source===tab.key}
@@ -157,16 +154,21 @@ export function SpecialistTaskList({channel,rows,sources,initialFilters,onTask,o
     const collaborators=row.members.slice(1);
     const names=collaborators.map(member=>member.name).join('、');
     const descriptionId=`${id}-${worker.id}`;
+    const contextId=`${descriptionId}-context`;
+    const contextStatus=row.needsConfirmation?'waiting_approval':row.moving?'investigating':
+     worker.task.state==='completed'?'completed':worker.task.state==='failed'?'failed':undefined;
     const updated=specialistTaskTime(row.updatedAt);
     return <li className="specialist-task-record" key={`task:${worker.id}`} data-task-id={worker.task.taskId} data-session-id={worker.sessionId}>
      <div className="specialist-task-start">
-      {origin.kind==='lake'||origin.kind==='external'?<>
+      {origin.kind==='lake'||origin.kind==='external'||origin.kind==='duty'?<>
        <span className="specialist-task-source-icon" data-kind={origin.kind}><TaskSourceIcon kind={origin.kind} size={17}/></span>
        <span className="visually-hidden" id={descriptionId}>参与专员：{row.members.map(member=>member.name).join('、')}</span>
       </>:<TaskSpecialistAvatars members={row.members} descriptionId={descriptionId} connected={connected}/>}
      </div>
-     <button type="button" className="specialist-task-open" aria-label={`查看任务：${worker.task.title}`} aria-describedby={descriptionId}
-      onClick={()=>onTask(worker,filters)}><strong title={worker.task.title}>{worker.task.title}</strong></button>
+     <button type="button" className="specialist-task-open" aria-label={`查看任务：${worker.task.title}`} aria-describedby={`${descriptionId} ${contextId}`}
+      onClick={()=>onTask(worker,filters)}><strong title={worker.task.title}>{worker.task.title}</strong>
+      <WorkerContextIndicator id={contextId} usage={row.context} status={contextStatus}/>
+     </button>
      <span className="specialist-task-when">
       {connected&&row.needsConfirmation?<span className="specialist-task-status" data-state="waiting">待确认</span>:connected&&row.moving&&
        <span className="specialist-task-status" data-state="running"><ActivityDots compact/>执行中{progress&&<span role="progressbar"
@@ -187,5 +189,6 @@ export function SpecialistTaskList({channel,rows,sources,initialFilters,onTask,o
    })}</ul>:<div className="specialist-tasks-empty"><Glyph name={filtered?'search':'layers'} size={26}/><h2>{loading?'正在读取任务…':filtered?'没有匹配的任务':'还没有任务'}</h2><p>{loading?'正在获取这位专员的任务记录。':filtered?'试试调整来源筛选，或搜索任务名称、群聊和资源。':'由 Lake 派发任务，进展和结果会显示在这里。'}</p>{filtered&&<button type="button" className="button secondary" onClick={reset}>查看全部任务</button>}</div>}
    {visible.length>0&&filtered&&<div className="specialist-task-list-count"><span role="status">已显示 {visible.length} 项任务，共 {rows.length} 项</span><button type="button" onClick={reset}>查看全部</button></div>}
   </div>
+  </>}
  </div>;
 }

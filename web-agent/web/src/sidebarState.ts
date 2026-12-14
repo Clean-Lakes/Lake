@@ -13,6 +13,15 @@ export function defaultWorkspaceSession(sessions: WorkSession[], projectId: stri
   return candidates.find(session => session.workspaceRole === "router") ?? candidates[0];
 }
 
+export function defaultGroupOrWorkspaceSession(sessions: WorkSession[], projectId: string | null, preferGroup: boolean) {
+  if (preferGroup) {
+    const groups = sessions.filter(session => session.projectId === projectId && session.workspaceRole === "group");
+    groups.sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
+    if (groups[0]) return groups[0];
+  }
+  return defaultWorkspaceSession(sessions, projectId);
+}
+
 export function initialSidebarProject(catalog: WorkspaceCatalog, route: WorkspaceRoute, savedProjectId?: string | null) {
   const resource = catalog.resources.find(item => item.id === route.resourceId);
   const session = catalog.sessions.find(item => item.id === route.sessionId && item.workspaceRole !== 'conversation');

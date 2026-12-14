@@ -1,8 +1,8 @@
 const test=require('node:test');
 const assert=require('node:assert/strict');
-const {createServer}=require('node:http');
-const {mkdtemp,mkdir,writeFile,rm}=require('node:fs/promises');
-const {tmpdir}=require('node:os');
+const {createServer,request:httpRequest}=require('node:http');
+const {mkdtemp,mkdir,writeFile,realpath,rm}=require('node:fs/promises');
+const {networkInterfaces,tmpdir}=require('node:os');
 const {join}=require('node:path');
 process.env.LAKE_TS_IMPORT_ONLY='1';
 const {startLakeServer}=require('../../bin/lake-runtime/server.cjs');
@@ -24,6 +24,7 @@ async function until(read,predicate){
 async function fixture(t,{count=6,failRole,hold=false,acp=false,acpScenario='conversation',summarize=false,streamReplies=false,pilotReply}={}){
  const home=await mkdtemp(join(tmpdir(),'lake-dialogue-sdk-')),web=join(home,'web');
  await mkdir(web);await writeFile(join(web,'index.html'),'<html>dialogue fixture</html>');
+ await writeFile(join(web,'group-chat.html'),'<html>guest group fixture</html>');
  const requests=[];let release;const gate=new Promise(resolve=>{release=resolve;});
  const provider=createServer(async(req,res)=>{
   const chunks=[];for await(const chunk of req)chunks.push(chunk);
@@ -40,6 +41,8 @@ async function fixture(t,{count=6,failRole,hold=false,acp=false,acpScenario='con
   }else if(system.includes('summarizing a shared conversation')){
    const data=JSON.parse(input),missing=data.members.filter(member=>member.state!=='replied').map(member=>member.name);
    delta={content:`${data.replied} / ${data.total} 位干员已回应。${missing.length?'未回应：'+missing.join('、')+'。':'全部到齐。'}`};
+  }else if(system.includes("Give the task's outcome")){
+   delta={content:'已汇总本轮样例结果。'};
   }else if(pilotReply)delta=await pilotReply(pilotTurn(request),gate);
   else if(request.messages.some(message=>message.role==='tool'))delta={content:'已召集全部干员，请各自回应。'};
   else{
@@ -58,11 +61,11 @@ async function fixture(t,{count=6,failRole,hold=false,acp=false,acpScenario='con
  await new Promise(resolve=>provider.listen(0,'127.0.0.1',resolve));
  const codexHome=join(home,'local-codex');
  if(acp){await mkdir(codexHome);await writeFile(join(codexHome,'config.toml'),'model = "gpt-6.1-sol"\nmodel_reasoning_effort = "max"\n');await writeFile(join(codexHome,'auth.json'),JSON.stringify({tokens:{access_token:'synthetic-protocol-token'}}),{mode:0o600});}
- const app=await startLakeServer({home,codexHome,data:join(home,'data'),port:0,staticRoot:web});
+ const app=await startLakeServer({home,codexHome,data:join(home,'data'),port:0,staticRoot:await realpath(web)});
  if(!acp)enableNativeSpecialistFixture(app.superagent);
  t.after(async()=>{release();await app.close();await new Promise(resolve=>provider.close(resolve));await rm(home,{recursive:true,force:true});});
- const api=async(path,method='GET',body,expected=200)=>{
-  const response=await fetch(app.origin+path,{method,headers:{Authorization:`Bearer ${app.token}`,...(body===undefined?{}:{'Content-Type':'application/json'})},body:body===undefined?undefined:JSON.stringify(body)});
+ const api=async(path,method='GET',body,expected=200,token=app.token)=>{
+  const response=await fetch(app.origin+path,{method,headers:{Authorization:`Bearer ${token}`,...(body===undefined?{}:{'Content-Type':'application/json'})},body:body===undefined?undefined:JSON.stringify(body)});
   const value=await response.json();assert.equal(response.status,expected,JSON.stringify(value));return value;
  };
  await api('/api/settings/model','PUT',{url:`http://127.0.0.1:${provider.address().port}/v1/chat/completions`,name:'fixture',apiKey:'synthetic-dialogue-key'});
@@ -75,7 +78,8 @@ async function fixture(t,{count=6,failRole,hold=false,acp=false,acpScenario='con
   await writeFile(join(root,'node_modules/@openai/codex/package.json'),JSON.stringify({version:'0.170.0'}));
   app.agents.external.launch=async(_profile,directory,_signal,mcp,model)=>{
    launches.push({mcp,model});
-   return {executable:process.execPath,args:[join(__dirname,'test-fixtures/codex-app-server.cjs')],cwd:directory,env:{LAKE_TEST_ACP_SCENARIO:acpScenario,LAKE_TEST_ACP_SOCKET:mcp?.args.at(-1)},observed:{model:model??'gpt-6.1-sol',modelProvider:'fixture',reasoningEffort:'max',authenticated:true,authMode:'chatgpt'}};
+   return {executable:process.execPath,args:[join(__dirname,'test-fixtures/codex-app-server.cjs')],cwd:directory,env:{LAKE_TEST_ACP_SCENARIO:acpScenario,LAKE_TEST_ACP_SOCKET:mcp?.args.at(-1),
+    ...(['group-partial-continuation','group-browser-progress'].includes(acpScenario)&&{LAKE_TEST_ACP_RELEASE_FILE:join(home,'release-first-report')})},observed:{model:model??'gpt-6.1-sol',modelProvider:'fixture',reasoningEffort:'max',authenticated:true,authMode:'chatgpt'}};
   };
   await registry.save(project.id,'codex',{enabled:true,expectedRevision:0,nodePath:process.execPath});
   await app.agents.external.probe(project.id,'codex',AbortSignal.timeout(5000));
@@ -85,8 +89,118 @@ async function fixture(t,{count=6,failRole,hold=false,acp=false,acpScenario='con
  for(const role of roles)app.store.put('superRoles',role.id,role);
  const path=`/api/projects/${project.id}/superagent`;
  const start=()=>api(`/api/sessions/${pilot.routerSessionId}/messages`,'POST',{text:summarize?'全部干员亲自回应，最后请 Pilot 综合各位的意见。':summarize===false?'全部干员给我报数，各自回应即可。':'全部干员给我报数！'},202);
- return {app,api,project,pilot,roles,path,requests,launches,start,release};
+ return {app,api,project,pilot,roles,path,requests,launches,start,release,web};
 }
+
+test('LAN browser invitations bind to one group and isolate its dialogue',async t=>{
+ const hasLan=Object.values(networkInterfaces()).flat().some(address=>address.family==='IPv4'&&!address.internal&&
+  /^(10\.|172\.(1[6-9]|2[0-9]|3[01])\.|192\.168\.)/.test(address.address));
+ if(!hasLan){t.skip('a private LAN address is required for the browser listener');return;}
+ const f=await fixture(t,{count:3,pilotReply:({event,reply})=>{
+  if(event.text==='全员报数'&&!reply.some(message=>message.role==='tool'))
+   return toolCall('convene_specialists',{event_id:event.id,part_key:'guest-attendance',quote:event.text,instruction:'请各自报数',audience:'all'},'guest-'+event.id);
+  return {content:event.text==='全员报数'?'已邀请群成员。':'收到访客问候。'};
+ }});
+ const roster=f.roles.slice(0,2).map((role,index)=>{
+  const avatarId=['heron','beaver'][index];
+  f.app.store.put('superRoles',role.id,{...role,avatarId});
+  return {roleId:role.id,roleName:role.name,avatarId};
+ });
+ const [group,other]=await Promise.all([
+  f.api(f.path+'/groups','POST',{title:'受邀群组',roleIds:f.roles.slice(0,2).map(role=>role.id),requestId:'guest-group'},201),
+  f.api(f.path+'/groups','POST',{title:'另一群组',roleIds:f.roles.slice(1).map(role=>role.id),requestId:'other-guest-group'},201),
+ ]);
+ const path=f.path+'/groups/'+group.sessionId+'/browser-access';
+ const otherPath=f.path+'/groups/'+other.sessionId+'/browser-access';
+ f.app.store.addMessage(group.sessionId,'user','PRIVATE_GROUP_HISTORY_FIXTURE');
+ const session=f.app.store.session(group.sessionId);
+ f.app.store.put('sessions',session.id,{...session,options:{...session.options,userPrompt:'PRIVATE_GROUP_PROMPT_FIXTURE'}});
+ assert.deepEqual(await f.api(path),{enabled:false,available:false});
+ const workbench=await fetch(f.app.origin);
+ assert.match(await workbench.text(),/dialogue fixture/);
+ const link=new URL((await f.api(path,'POST',{})).inviteUrl);
+ const token=link.hash.slice(1);
+ assert.notEqual(link.origin,f.app.origin);
+ assert.deepEqual(await f.api(path),{enabled:true,available:true});
+ const guest=async({url=link,bearer=token,route='/api/chat',input,origin,status=200}={})=>{
+  const response=await fetch(url.origin+route,{
+   method:input===undefined?'GET':'POST',
+   headers:{...(bearer&&{Authorization:'Bearer '+bearer}),...(origin&&{Origin:origin}),...(input!==undefined&&{'Content-Type':'application/json'})},
+   body:input===undefined?undefined:JSON.stringify(input),
+  });
+  assert.equal(response.status,status);
+  return response.json();
+ };
+ const page=await fetch(link.origin);
+ assert.match(await page.text(),/guest group fixture/);
+ assert.match(page.headers.get('content-security-policy'),/frame-ancestors 'none'/);
+ await mkdir(join(f.web,'providers'));
+ const badge='<svg xmlns="http://www.w3.org/2000/svg"/>';
+ await writeFile(join(f.web,'providers','claude.svg'),badge);
+ await writeFile(join(f.web,'providers','other.svg'),badge);
+ const icon=await fetch(link.origin+'/providers/claude.svg');
+ assert.equal(icon.headers.get('content-type'),'image/svg+xml');
+ assert.equal(await icon.text(),badge);
+ assert.equal((await fetch(link.origin+'/providers/other.svg')).status,404);
+ await guest({bearer:null,status:401});
+ await guest({bearer:f.app.token,status:401});
+ await guest({origin:'http://unrelated.invalid',status:403});
+ await guest({route:'/api/bootstrap',status:404});
+ await guest({route:'/api/sessions/'+other.sessionId+'/snapshot',status:404});
+ await guest({route:'/api/gateway/connections',status:404});
+ await f.api('/api/settings/gateway/connections','GET',undefined,401,token);
+ const empty=await guest();
+ assert.match(empty.threadId,/^[a-f0-9]{64}$/);
+ assert.deepEqual(empty,{threadId:empty.threadId,title:group.title,members:roster.map(member=>member.roleName),roster,turns:[]});
+ await guest({input:{text:'你好',requestId:'guest-invalid',sessionId:other.sessionId},status:400});
+ const hello={text:'你好',requestId:'guest-message-01'};
+ const [sent,retry]=await Promise.all([guest({input:hello,status:202}),guest({input:hello,status:202})]);
+ assert.deepEqual(retry,sent);
+ await guest({input:{...hello,text:'内容已改变'},status:409});
+ const greeting=await until(guest,value=>value.turns[0]?.state==='answered');
+ assert.equal(greeting.turns[0].id,sent.id);
+ assert.deepEqual(greeting.turns[0].replies.map(({author,text})=>[author,text]),[['Pilot','收到访客问候。']]);
+ await guest({input:{text:'全员报数',requestId:'guest-message-02'},status:202});
+ const dialogue=await until(guest,value=>value.turns[0]?.state==='answered'&&value.turns.length===2);
+ const specialistReplies=dialogue.turns[0].replies.filter(reply=>reply.specialist).sort((a,b)=>a.author.localeCompare(b.author));
+ assert.deepEqual(specialistReplies.map(({author,specialist:{roleId,avatarId,agent}})=>({author,roleId,avatarId,agent})),
+  roster.map(({roleId,roleName,avatarId})=>({author:roleName,roleId,avatarId,agent:'native'})));
+ const [round]=dialogue.turns[0].rounds;
+ assert.equal(round.state,'completed');
+ assert.deepEqual(round.members.map(member=>member.roleId),roster.map(member=>member.roleId));
+ assert.ok(round.members.every(member=>!('sessionId' in member)&&!('channelSessionId' in member)&&!('execution' in member)));
+ for(const reply of specialistReplies){
+  assert.equal(reply.conversation.id,round.id);
+  assert.equal(reply.conversation.kind,'reply');
+  assert.ok(round.members.some(member=>member.id===reply.specialist.memberId&&member.roleId===reply.specialist.roleId));
+  assert.ok(reply.id&&reply.createdAt);
+ }
+ assert.ok(!JSON.stringify(dialogue).includes('PRIVATE_GROUP_'));
+ assert.ok(f.requests.every(request=>!JSON.stringify(request).includes('PRIVATE_GROUP_')));
+ const router=f.requests.find(request=>request.messages.some(message=>content(message).includes('browser guest conversation')));
+ assert.match(router.messages.filter(message=>message.role==='system').map(content).join('\n'),/You are Lake, the user's assistant and coordinator/);
+ assert.deepEqual(router.tools.map(tool=>tool.function.name).sort(),
+  ['convene_specialists','inspect_specialist_conversation','list_resource_config','list_specialists','manage_resource','read_super_object','route_work','search_super_tasks']);
+ const {capabilities}=pilotTurn(router).context;
+ assert.ok(capabilities.workerTools.includes('Bash'));
+ assert.ok(capabilities.workerTools.includes('call_mcp_tool'));
+ assert.equal(f.app.store.list('superGoals').length,0);
+ assert.equal(f.app.store.list('superOperations').length,0);
+ const snapshot=await f.api('/api/sessions/'+group.sessionId+'/snapshot');
+ assert.equal(snapshot.messages.filter(message=>message.id===sent.id&&message.external?.kind==='web').length,1);
+ assert.ok(snapshot.messages.some(message=>message.replyToMessageId===sent.id&&message.text==='收到访客问候。'));
+ assert.deepEqual((await f.api('/api/sessions/'+other.sessionId+'/snapshot')).messages,[]);
+
+ const otherLink=new URL((await f.api(otherPath,'POST',{})).inviteUrl);
+ assert.deepEqual((await guest({url:otherLink,bearer:otherLink.hash.slice(1)})).turns,[]);
+ await guest({url:otherLink,bearer:otherLink.hash.slice(1),route:'/api/chat?cursor='+sent.id,status:400});
+ const rotated=new URL((await f.api(path,'POST',{})).inviteUrl);
+ await guest({status:401});
+ assert.deepEqual((await guest({url:rotated,bearer:rotated.hash.slice(1)})).turns,[]);
+ assert.equal((await f.api(path,'DELETE')).enabled,false);
+ await guest({url:rotated,bearer:rotated.hash.slice(1),status:401});
+ assert.equal((await guest({url:otherLink,bearer:otherLink.hash.slice(1)})).title,other.title);
+});
 
 test('HTTP and actual SDK deliver six independent replies without another Pilot summary call for roll call',async t=>{
  const f=await fixture(t);await f.start();
@@ -228,6 +342,7 @@ test('Lake main chat can create a specialist and a fixed group, and group chat c
  await until(()=>f.api(groupSession+'/snapshot'),view=>view.messages.some(message=>message.text==='请在 Lake 主对话新建专员和群组。'));
  const groupRequests=f.requests.filter(request=>pilotTurn(request).event.text===denied);
  assert.ok(groupRequests.length);
+ assert.match(groupRequests[0].messages.filter(message=>message.role==='system').map(content).join('\n'),/You are Lake, the user's assistant and coordinator/);
  assert.ok(groupRequests.every(request=>!request.tools?.some(tool=>['create_chat_group','manage_specialist'].includes(tool.function.name))));
  assert.match(JSON.stringify(groupRequests.map(pilotTurn).flatMap(turn=>turn.reply)),/群组只可派单给固定成员/);
  const after=await f.api(f.path);
@@ -246,7 +361,9 @@ test('groups save a fixed roster and use separate continuous Pilot conversations
  const group=await f.api(f.path+'/groups','POST',input,201);
  assert.deepEqual(await f.api(f.path+'/groups','POST',input,201),group);
  await f.api(f.path+'/groups','POST',{...input,title:'不同的群名'},409);
- await f.api(f.path+'/groups','POST',{...input,requestId:'single',roleIds:roleIds.slice(0,1)},400);
+ await f.api(f.path+'/groups','POST',{...input,requestId:'empty',roleIds:[]},400);
+ const single=await f.api(f.path+'/groups','POST',{...input,title:'个人工作群',requestId:'single',roleIds:roleIds.slice(0,1)},201);
+ assert.deepEqual(single.members.map(member=>member.roleId),roleIds.slice(0,1));
  const other=await f.api(f.path+'/groups','POST',{title:'发布协调群',roleIds:f.roles.slice(1).map(role=>role.id),requestId:'group-b'},201);
  const foreign=await f.api('/api/projects','POST',{name:'another project'});
  const foreignPath=`/api/projects/${foreign.id}/superagent/groups`;
@@ -307,7 +424,7 @@ test('editing group members and basic information preserves committed replies an
  const newMembers={expectedRevision:1,roleIds:['role-0','role-2']};
  await f.api(`/api/projects/${foreign.id}/superagent/groups/${group.sessionId}`,'PATCH',{expectedRevision:1,title:'其他项目覆盖'},404);
  await f.api(path,'PATCH',{expectedRevision:1,title:'整次保存应回滚',roleIds:['role-0','foreign-role']},404);
- await f.api(path,'PATCH',{expectedRevision:1,roleIds:['role-0']},400);
+ await f.api(path,'PATCH',{expectedRevision:1,roleIds:[]},400);
  await f.api(path,'PATCH',{expectedRevision:1,roleIds:['role-0','role-0']},400);
  assert.equal((await f.api(sessionPath)).title,group.title);
  const edited=await f.api(path,'PATCH',newMembers);
@@ -318,11 +435,16 @@ test('editing group members and basic information preserves committed replies an
  const information=await f.api(path,'PATCH',{expectedRevision:2,title:'周末值班群',description:'例行工作交接'});
  assert.equal(information.revision,3);
  assert.equal(information.description,'例行工作交接');
- assert.equal(information.sessionId,group.sessionId);
+ const narrowed=await f.api(path,'PATCH',{expectedRevision:3,roleIds:['role-0']},200);
+ assert.equal(narrowed.revision,4);
+ assert.deepEqual(narrowed.members.map(member=>member.roleId),['role-0']);
+ const restoredGroup=await f.api(path,'PATCH',{expectedRevision:4,roleIds:['role-0','role-2']},200);
+ assert.equal(restoredGroup.revision,5);
+ assert.equal(restoredGroup.sessionId,group.sessionId);
  assert.equal((await f.api(sessionPath+'/snapshot')).session.title,'周末值班群');
  assert.equal((await f.api('/api/catalog')).sessions.find(row=>row.id===group.sessionId).title,'周末值班群');
  const saved=(await f.api(f.path)).chatGroups.find(row=>row.sessionId===group.sessionId);
- assert.deepEqual([saved.title,saved.description,saved.members,saved.revision],[information.title,information.description,information.members,information.revision]);
+ assert.deepEqual([saved.title,saved.description,saved.members,saved.revision],[restoredGroup.title,restoredGroup.description,restoredGroup.members,restoredGroup.revision]);
 
  f.release();
  const original=await until(()=>readRound(initial.id),round=>round?.state==='completed');
@@ -390,6 +512,98 @@ test('an explicit group invitation uses text-only Codex for the selected roster'
  assert.deepEqual(f.app.store.messages(f.pilot.routerSessionId),[]);
 });
 
+test('a browser group isolates messages, execution steps and reports by source IP',async t=>{
+ const lan=Object.values(networkInterfaces()).flat().some(address=>address.family==='IPv4'&&!address.internal&&
+  /^(10\.|172\.(1[6-9]|2[0-9]|3[01])\.|192\.168\.)/.test(address.address));
+ if(!lan){t.skip('a private LAN address is required for the browser listener');return;}
+ const firstText='请核对项目目录。',secondText='访客 B 的独立请求。',reviewText='回顾刚才的记录。';
+ const f=await fixture(t,{count:2,acp:true,acpScenario:'group-browser-progress',pilotReply:({event,reply})=>{
+  if(event.text!==firstText)return {content:`已收到 ${event.text}`};
+  if(reply.some(message=>message.role==='tool'))return {content:'已请核对专员处理。'};
+  return toolCall('route_work',{event_id:event.id,part_key:'inspect',action:'create',role_id:'role-0',
+   title:'核对项目目录',quote:event.text,reason:'查询项目目录'},'dispatch-'+event.id);
+ }});
+ const group=await f.api(f.path+'/groups','POST',{title:'共享执行验证群',roleIds:['role-0','role-1'],requestId:'browser-process-group'},201);
+ const view=f.app.store.view(group.sessionId);
+ view.cards.push({id:'private-route',type:'message',status:'completed',at:new Date().toISOString(),
+  content:'PRIVATE_WORKBENCH_PROCESS',data:{root_turn_id:'private-root',source_message_id:'private-message'}});
+ f.app.store.put('views',group.sessionId,view);
+ const access=f.path+'/groups/'+group.sessionId+'/browser-access';
+ const link=new URL((await f.api(access,'POST',{})).inviteUrl);
+ const {id:shareId}=f.app.store.require('browserGroupShares',group.sessionId);
+ const external={kind:'web',connectionId:shareId,connectionName:'浏览器访客',threadId:shareId,clientMessageId:'legacy-message'};
+ const legacy=f.app.store.addMessage(group.sessionId,'user','LEGACY_SHARED_HISTORY',{external});
+ f.app.store.put('superInputs','legacy-browser-event',{id:'legacy-browser-event',projectId:f.project.id,sessionId:group.sessionId,
+  messageId:legacy.id,payload:legacy.text,external,disposition:'routed',receivedAt:legacy.createdAt,revision:1,ignoreMemory:true});
+ function client(localAddress){
+  return async ({input,headers,route='/api/chat',status=input?202:200}={})=>{
+   const response=await new Promise((resolve,reject)=>{
+    const req=httpRequest(new URL(route,link),{localAddress,agent:false,method:input?'POST':'GET',
+     headers:{Authorization:'Bearer '+link.hash.slice(1),...(input&&{'Content-Type':'application/json'}),...headers}},resolve);
+    req.on('error',reject).end(input&&JSON.stringify(input));
+   });
+   assert.equal(response.statusCode,status);
+   const chunks=[];for await(const chunk of response)chunks.push(chunk);
+   return JSON.parse(Buffer.concat(chunks).toString());
+  };
+ }
+ const guest=client(link.hostname),otherGuest=client('127.0.0.1');
+ const [first,second]=await Promise.all([guest(),otherGuest()]);
+ assert.notEqual(first.threadId,second.threadId);
+ assert.deepEqual(first.turns,[]);
+ assert.deepEqual(second.turns,[]);
+ const requestId='browser-process-fixture';
+ const firstInput={text:firstText,requestId},secondInput={text:secondText,requestId};
+ const [sent,otherSent]=await Promise.all([guest({input:firstInput}),otherGuest({input:secondInput})]);
+ assert.notEqual(sent.id,otherSent.id);
+ assert.deepEqual(await guest({input:firstInput}),sent);
+ assert.deepEqual(await otherGuest({input:secondInput}),otherSent);
+ const otherView=await until(otherGuest,page=>page.turns[0]?.state==='answered');
+ assert.deepEqual(otherView.turns.map(turn=>turn.id),[otherSent.id]);
+ assert.deepEqual(await otherGuest({headers:{'X-Forwarded-For':link.hostname,Forwarded:`for=${link.hostname}`}}),otherView);
+ await otherGuest({route:'/api/chat?cursor='+sent.id,status:400});
+ await otherGuest({input:{text:'来自旧会话的草稿',requestId:'stale-thread-draft'},headers:{'X-Lake-Chat-Thread':first.threadId},status:409});
+ assert.deepEqual(await otherGuest(),otherView);
+
+ const live=await until(guest,page=>page.turns[0]?.workers?.[0]?.process?.cards.some(card=>
+  card.data?.codex_activity?.some(item=>item.kind==='integration'&&item.status==='completed')));
+ const [turn]=live.turns,[worker]=turn.workers;
+ assert.equal(live.turns.length,1);
+ assert.equal(turn.id,sent.id);
+ assert.equal(turn.state,'pending');
+ assert.equal(turn.timing.status,'completed');
+ assert.ok(turn.pilot.cards.some(card=>card.title==='route_work'));
+ assert.equal(worker.roleId,'role-0');
+ assert.equal(worker.execution.backend.agent,'codex');
+ const operation=worker.process.cards.find(card=>card.data?.source==='external_agent');
+ assert.ok(operation.data.codex_activity.some(item=>item.kind==='text'&&item.text==='正在核对项目目录。'));
+ assert.doesNotMatch(JSON.stringify(live),/PRIVATE_WORKBENCH_PROCESS|external_session_id|"arguments"|"output"/);
+ const savedWorker=(await f.api(f.path)).workers.find(row=>row.id===worker.id);
+ assert.ok(!JSON.stringify(live).includes(savedWorker.sessionId));
+ await writeFile(join(f.app.store.home,'release-first-report'),'release');
+ const settled=await until(guest,page=>page.turns[0]?.replies.some(reply=>reply.specialist?.roleId==='role-0'));
+ const report=settled.turns[0].replies.find(reply=>reply.specialist);
+ assert.equal(report.text,'项目目录已核对。\n\n### 核对结果\n\n- 已读取项目文件清单。\n\n### 待确认\n\n- 文件内容待逐项核对。');
+ assert.ok(report.codexActivity.some(item=>item.kind==='integration'&&item.status==='completed'));
+ assert.equal(settled.turns[0].workers[0].pilotReport.messageId,report.id);
+ assert.deepEqual(await otherGuest(),otherView);
+ const review=await guest({input:{text:reviewText,requestId:'browser-process-review'},headers:{'X-Lake-Chat-Thread':first.threadId}});
+ const reopened=await until(guest,page=>page.turns[0]?.id===review.id&&page.turns[0].state==='answered');
+ assert.equal(reopened.threadId,first.threadId);
+ assert.deepEqual(reopened.turns.map(turn=>turn.id),[review.id,sent.id]);
+ for(const request of f.requests){
+  const {event}=pilotTurn(request),serialized=JSON.stringify(request);
+  assert.ok(!serialized.includes(legacy.text));
+  assert.ok(!serialized.includes(event.text===secondText?firstText:secondText));
+  if(event.text===secondText)assert.ok(!serialized.includes(report.text));
+  if(event.text===reviewText)assert.ok(serialized.includes(firstText));
+ }
+ const snapshot=await f.api('/api/sessions/'+group.sessionId+'/snapshot');
+ assert.ok([sent.id,otherSent.id,legacy.id,report.id].every(id=>snapshot.messages.some(message=>message.id===id)));
+ await f.api(access,'DELETE');
+ await Promise.all([guest({status:401}),otherGuest({status:401})]);
+});
+
 test('group Pilot runs Codex work for a member and keeps the task, events and report in that group',async t=>{
  const f=await fixture(t,{count:3,acp:true,acpScenario:'group-work',pilotReply:({event,reply})=>{
   if(reply.some(message=>message.role==='tool'))return {content:'已处理分派请求。'};
@@ -437,6 +651,50 @@ test('group Pilot runs Codex work for a member and keeps the task, events and re
  } finally {controller.abort();}
  const followup=await f.api(path+'/messages','POST',{text:'继续已有任务',taskId:worker.task.taskId},202);
  assert.equal(followup.taskReference.taskId,worker.task.taskId);
+});
+
+test('group retries wait for the partial report and continue the same external Worker with the newly configured model',async t=>{
+ const f=await fixture(t,{count:2,acp:true,acpScenario:'group-partial-continuation',pilotReply:({event,reply,context})=>{
+  if(reply.some(message=>message.role==='tool'))return {content:'已处理本轮请求。'};
+  const current={event_id:event.id,part_key:'inspect',role_id:'role-0',quote:event.text,reason:'核对同一个项目目录'};
+  if(event.text!=='再试试')return toolCall('route_work',{...current,action:'create',title:'核对项目文件'},'dispatch-'+event.id);
+  const focus=context.focus.find(task=>task.canContinuePartial);
+  if(focus)return toolCall('route_work',{...current,action:'followup',task_id:focus.task.id},'retry-'+event.id);
+  return {content:'没有找到正在续办的任务。'};
+ }});
+ const group=await f.api(f.path+'/groups','POST',{title:'排查讨论',roleIds:['role-0','role-1'],requestId:'partial-retry'},201);
+ const path=`/api/sessions/${group.sessionId}`;
+ await f.api(`/api/sessions/${f.pilot.routerSessionId}/ai/configure`,'POST',{silentReadFiles:true});
+ await writeFile(join(await f.app.store.workspace(f.project.id),'continue-evidence.txt'),'synthetic continuation evidence');
+ const first=await f.api(path+'/messages','POST',{text:'核对项目文件清单和内容'},202);
+ const goal=await until(()=>f.app.store.list('superGoals')[0],row=>row?.reportedOutcome==='partial');
+ const oldWorker=f.app.store.require('superWorkers',goal.workerId);
+ const oldReport=f.app.store.require('superDeliveries',goal.completionReportId);
+ assert.equal(oldWorker.state,'active');
+ const updated=await f.api(`/api/projects/${f.project.id}/external-agents/codex/prepare`,'POST',
+  {enabled:true,expectedRevision:1,modelOverride:'gpt-6.2-sol'});
+ assert.equal(updated.agents.find(agent=>agent.id==='codex').assignmentReady,true);
+ const retry=await f.api(path+'/messages','POST',{text:'再试试'},202);
+ const event=await until(()=>f.app.store.list('superInputs').find(row=>row.messageId===retry.id),row=>row?.disposition==='routed');
+ const resolution=f.app.store.list('superDecisions').find(decision=>decision.eventId===event.id);
+ assert.equal(resolution.action,'followup');
+ assert.equal(resolution.workerId,oldWorker.id);
+ assert.equal(f.app.store.require('superWorkers',oldWorker.id).generation,oldWorker.generation);
+ assert.equal(f.app.store.require('superGoals',goal.id).completionReportId,goal.completionReportId);
+ assert.equal(f.launches.filter(launch=>launch.mcp).length,1);
+ assert.equal(f.app.store.messages(group.sessionId).filter(message=>message.author?.kind==='specialist').length,0);
+
+ await writeFile(join(f.app.store.home,'release-first-report'),'settled');
+ const view=await until(()=>f.api(path+'/snapshot'),result=>result.messages.some(message=>message.author?.kind==='specialist'&&message.replyToMessageId===retry.id));
+ const reports=view.messages.filter(message=>message.author?.kind==='specialist');
+ assert.deepEqual(reports.map(report=>report.replyToMessageId),[first.id,retry.id]);
+ assert.ok(reports.every(report=>report.author.workerId===oldWorker.id&&report.author.taskId===goal.id&&report.author.sessionId===oldWorker.sessionId));
+ assert.deepEqual(reports.map(report=>report.author.execution.model.modelId),['gpt-6.1-sol','gpt-6.2-sol']);
+ assert.match(reports[1].text,/沿用上次清单并完成内容核对/);
+ assert.equal(f.app.store.require('superGoals',goal.id).reportedOutcome,'completed');
+ assert.equal(f.app.store.list('superWorkers').length,1);
+ assert.deepEqual(f.app.store.require('superDeliveries',goal.completionReportId),oldReport);
+ assert.deepEqual(f.launches.filter(launch=>launch.mcp).map(launch=>launch.model),['gpt-6.1-sol','gpt-6.2-sol']);
 });
 
 test('stopping a group leaves another group involving the same specialist active',async t=>{

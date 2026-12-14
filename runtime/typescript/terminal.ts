@@ -34,7 +34,11 @@ export class LakeTerminals {
       entry.status = "unknown"; entry.finishedAt = now(); store.put("terminalEntries", entry.id, entry);
     }
   }
-  get supported() { return process.platform === "darwin" && existsSync(join(root(), "native/node-pty/prebuilds", `${process.platform}-${process.arch}`, "pty.node")); }
+  get supported() {
+    const addon = process.platform === "win32" ? "conpty.node" : "pty.node";
+    return ["darwin", "win32"].includes(process.platform) &&
+      existsSync(join(root(), "native/node-pty/prebuilds", `${process.platform}-${process.arch}`, addon));
+  }
   private emit(terminal: TerminalSession) { this.store.put("terminals", terminal.id, terminal); this.publish(this.store.event(terminal.sessionId, "terminal")); }
   private resource(resourceId: string) { return this.store.require<Resource>("resources", resourceId); }
   private signature(resource: Resource) { return digest([resource.id, resource.projectId, resource.kind, resource.settings, resource.ssh, this.store.get("resourceRevisions", resource.id)]); }
@@ -82,9 +86,13 @@ export class LakeTerminals {
     if (!["local","ssh"].includes(resource.kind)) throw new HttpError(400, "此资源不支持终端");
     const remote=resource.kind==="ssh"; if(remote&&!this.ssh)throw new HttpError(501,"SSH 适配器未接入");
     if (resource.status !== "available") throw new HttpError(409, "此资源尚未完成迁移核验，请使用 TS 项目工作区");
-    const shell = data.shell ?? (remote?resource.ssh?.shell:resource.settings?.shell) ?? (remote?"bash":"zsh");
+    const windows = !remote && process.platform === "win32";
+    const shell = data.shell ?? (remote ? resource.ssh?.shell : resource.settings?.shell) ?? (remote || windows ? "bash" : "zsh");
     if (!["sh", "bash", "zsh", "fish"].includes(shell)) throw new HttpError(400, "Shell 必须是 sh、bash、zsh 或 fish");
-    const program = ["/bin/" + shell, "/usr/bin/" + shell, "/opt/homebrew/bin/" + shell].find(existsSync);
+    const portable = join(dirname(root()), "git");
+    const programs = windows ? [join(portable, "usr/bin", shell + ".exe")] :
+      ["/bin/" + shell, "/usr/bin/" + shell, "/opt/homebrew/bin/" + shell];
+    const program = programs.find(existsSync);
     if (!program&&!remote) throw new HttpError(400, "所选 Shell 未安装");
     if (this.closing || this.live.size + this.reservations >= 16) throw new HttpError(409, "最多同时连接 16 个终端");
     this.reservations++;
@@ -101,6 +109,20 @@ export class LakeTerminals {
         ? `stty -echo; ${remote?'cd -- "$HOME"; ':''}${hooks}\nset -g __lake_interactive 1; set -g __lake_managed 1; stty echo; printf '\\036LAKE_READY_${marker}\\037'; set -e __lake_managed`
         : `stty -echo; ${remote?'cd -- "$HOME"; ':''}${hooks}\n${shell === "sh" ? shPrompt : shell === "bash" ? "PS1='[\\u@\\h \\w]\\$ '" : "PS1='[%n@%m %~]%# '"}; PS2='> '; HISTFILE=/dev/null; __lake_managed=1; stty echo; printf '\\036LAKE_READY_${marker}\\037'; __lake_managed=`;
       const env: Record<string, string> = { HOME: this.store.home, PATH: "/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin", LANG: "en_US.UTF-8", LC_ALL: "en_US.UTF-8", TERM: "xterm-256color", COLORTERM: "truecolor" };
+      if (windows) {
+        // Git Bash uses the system directory and Windows PATH for subprocesses.
+        const systemRoot = process.env.SystemRoot ?? "C:\\Windows";
+        Object.assign(env, {
+          HOME: this.store.home.replaceAll("\\", "/"),
+          USERPROFILE: process.env.USERPROFILE ?? this.store.home,
+          SystemRoot: systemRoot,
+          WINDIR: systemRoot,
+          COMSPEC: join(systemRoot, "System32", "cmd.exe"),
+          TEMP: process.env.TEMP ?? this.store.home,
+          PATH: [join(portable, "usr/bin"), join(portable, "mingw64/bin"), process.env.PATH ?? ""].join(";"),
+          MSYSTEM: "MINGW64",
+        });
+      }
       // Staging command is environment data, not an echoed command containing hook bodies.
       env.__lake_init = initialization;
       const args = shell === "bash" ? ["--noprofile", "--norc", "-i"] : shell === "zsh" ? ["-f", "-i"] : shell === "fish" ? ["--no-config", "--private", "-i"] : ["-i"];
@@ -244,7 +266,7 @@ export class LakeTerminals {
   }
   private async stop(live: Live) {
     // Only this process's registered child handle can be signalled.
-    const signal = (value: NodeJS.Signals) => { if (!live.closed) { try { if(live.pty.pid)process.kill(-live.pty.pid,value);else live.pty.kill(value); } catch { try { live.pty.kill(value); } catch {} } } };
+    const signal = (value: NodeJS.Signals) => { if (!live.closed) { try { if(live.pty.pid&&process.platform!=="win32")process.kill(-live.pty.pid,value);else live.pty.kill(value); } catch { try { live.pty.kill(value); } catch {} } } };
     signal("SIGTERM");
     let timer: ReturnType<typeof setTimeout> | undefined;
     await Promise.race([live.exited, new Promise<void>((resolve) => { timer = setTimeout(resolve, 500); })]); clearTimeout(timer);

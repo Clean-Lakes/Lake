@@ -79,14 +79,14 @@ function kubeDocument(raw: string) {
 }
 
 /** Uploaded content only: no plugin execution, proxy, environment or file lookup. */
-function resolve(settings: Settings, secrets: Secrets, registerSecret: (value: string) => void): Connection {
+function resolve(settings: Settings, secrets: Secrets, registerSecret: (value: string) => void, draft = false): Connection {
   const method = settings.authMethod ?? "token", tlsMode = settings.tlsMode ?? "config", timeout = settings.requestTimeout ?? 10;
   if (!["kubeconfig", "token"].includes(method)) invalid("不支持的 Kubernetes 认证方式");
   if (!["config", "verify", "skip"].includes(tlsMode)) invalid("不支持的 TLS 验证方式");
   if (!Number.isSafeInteger(timeout) || timeout < 1 || timeout > 60) invalid("Kubernetes 超时须为 1～60 秒的整数");
   let selected = field(settings.context, "Context"), ns = namespace(settings.namespace), address = settings.endpoint;
   const result: Connection = { metadata: {}, token: "", username: "", password: "", serverName: "", verify: true };
-  if (method === "kubeconfig") {
+  if (method === "kubeconfig" && !draft) {
     const doc = kubeDocument(secrets.kubeconfig ?? "");
     const contexts = namedEntries(doc.contexts, "Context"), clusters = namedEntries(doc.clusters, "集群"), users = namedEntries(doc.users, "用户");
     selected ||= field(doc["current-context"], "current-context");
@@ -129,12 +129,14 @@ function resolve(settings: Settings, secrets: Secrets, registerSecret: (value: s
   if (tlsMode === "skip") result.verify = false;
   try { createSecureContext({ ca: result.ca, cert: result.cert, key: result.key, minVersion: "TLSv1.2" }); }
   catch { invalid("Kubeconfig 客户端证书与密钥无效或不匹配"); }
-  result.metadata = { authMethod: method, endpoint: endpoint(address), context: selected, namespace: ns || "default", requestTimeout: timeout, tlsMode };
+  const server = draft && (address === undefined || address === "") ? undefined : endpoint(address);
+  result.metadata = { authMethod: method, ...(server && { endpoint: server }), context: selected,
+    namespace: ns || (draft ? "" : "default"), requestTimeout: timeout, tlsMode };
   return result;
 }
 
-export function normalizeKubernetesSettings(settings: Settings, secrets: Secrets, registerSecret: (value: string) => void) {
-  return resolve(settings, secrets, registerSecret).metadata;
+export function normalizeKubernetesSettings(settings: Settings, secrets: Secrets, registerSecret: (value: string) => void, draft = false) {
+  return resolve(settings, secrets, registerSecret, draft).metadata;
 }
 
 /** Explicit GET only. HTTP redirects are errors and never receive credentials. */

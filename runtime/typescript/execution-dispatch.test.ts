@@ -4,6 +4,7 @@ import { EventEmitter } from "node:events";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import type { Resource } from "../../web-agent/shared/contracts";
 import { LakeExecution } from "./execution";
 import { LakeSecurity } from "./security";
 import { LakeStore } from "./store";
@@ -14,7 +15,10 @@ import { TaskLedger, digest, type Operation } from "./tasks";
 async function fixture(t: TestContext,scrub:(text:string)=>string=value=>value) {
   const home = await mkdtemp(join(tmpdir(), "lake-ssh-dispatch-")), data = join(home, "data");
   const store = await LakeStore.open(home, data), project = store.createProject("dispatch test"), session = store.createSession(project.id);
-  const resource = store.put<any>("resources", "host", {id:"host", projectId:project.id, name:"SSH fixture", kind:"ssh", status:"available"});
+  const resource = store.put<Resource>("resources", "host", {
+    id:"host", projectId:project.id, name:"SSH fixture", description:"", kind:"ssh", status:"available",
+    ssh:{host:"127.0.0.1",port:22,username:"fixture",authMethod:"password",credentialRef:"ssh-secret-fixture"},
+  });
   let mode = "connect-failure", execCalls = 0;
   const ssh = { revision: () => "configuration", connect: async () => {
     if (mode === "connect-failure") throw new Error("SSH 网络连接超时");

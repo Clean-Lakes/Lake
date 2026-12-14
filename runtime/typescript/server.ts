@@ -1,3 +1,4 @@
+import { privateFileAccess } from "./private-files";
 import {redactModelValue} from "./model-errors";
 import { permissionDefaults } from "../../web-agent/shared/execution-preferences";
 import {acknowledgeConversation} from "./conversation-reads";
@@ -41,13 +42,15 @@ import {providerConnection, modelCatalogHeaders} from './provider-connection';
 import {reasoningModelIdentity, reasoningSettings, reasoningUpdate} from './reasoning';
 import {LakeMagpie} from './magpie';
 import {LakeMySQL} from "./mysql";
+import {LakePostgres} from "./postgres";
 import {LakeExecution} from "./execution";
 import {agentCapabilityCatalog,nativeSearchSupported} from "./capabilities";
 import { importLegacyModelSettings } from "./dev-settings";
 import {validateRuntimeProfile} from './runtime-profile';
 import { LakeSuperagent } from "./superagent";
 import { LakeGateway, type GatewayAuth } from "./gateway";
-import { GatewayLanIngress } from "./gateway-ingress";
+import { BrowserGroupAccess } from "./browser-group-access";
+import { DesktopGroupNotifications } from "./desktop-group-notifications";
 import { LakeEventReceiver } from "./event-receiver";
 import { applyLegacyMigration, importLegacySSH, importLegacyMySQL, importLegacyMCP, importLegacyServices, importLegacyWorkflows, loadLegacyView } from "./migration";
 import { digest } from "./tasks";
@@ -66,7 +69,7 @@ export { LakeMemory } from "./memory";
 export {sessionArchiveName, legacySessionArchiveName} from "./session-archive";
 
 declare const __LAKE_VERSION__:string;
-export type ServerOptions = { codexHome?:string; home: string; data: string; port: number; staticRoot: string; development?: boolean; production?:boolean; importLegacy?: boolean; importOnly?:boolean; resourceImport?:HexHubImportOptions; grafanaReceiverBase?:string;
+export type ServerOptions = { codexHome?:string; home: string; data: string; port: number; staticRoot: string; development?: boolean; production?:boolean; importLegacy?: boolean; importOnly?:boolean; desktopOwner?: boolean; resourceImport?:HexHubImportOptions; grafanaReceiverBase?:string;
   /** Exercise stored automation settings in isolated compatibility fixtures. */
   allowAutomationOverrides?: boolean;
 };
@@ -86,12 +89,12 @@ async function canonicalNewPath(path: string): Promise<string> {
     return join(await canonicalNewPath(parent), basename(path));
   }
 }
-async function body(request: IncomingMessage): Promise<Record<string, any>> {
+async function body(request: IncomingMessage, maximum = 24 * 1024 * 1024): Promise<Record<string, any>> {
   const chunks: Buffer[] = [];
   let size = 0;
   for await (const chunk of request) {
     size += chunk.length;
-    if (size > 24 * 1024 * 1024) throw new HttpError(413, "请求内容过大");
+    if (size > maximum) throw new HttpError(413, "请求内容过大");
     chunks.push(chunk);
   }
   // Existing Lake DELETE callers intentionally send no JSON body or content type.
@@ -125,9 +128,10 @@ export async function startLakeServer(options: ServerOptions) {
   await privateDirectory(options.home);
   await privateDirectory(options.data);
   try {
-    if ((await lstat(join(options.data, "runtime.json"))).isSymbolicLink())
-      throw new Error("运行记录不能是符号链接");
-    const runtime = JSON.parse(await readFile(join(options.data, "runtime.json"), "utf8")) as {
+    const runtimePath = join(options.data, "runtime.json"), info = await lstat(runtimePath);
+    if (!info.isFile() || !privateFileAccess(runtimePath, info) || info.size > 4096)
+      throw new Error("运行记录必须是当前用户的私有文件");
+    const runtime = JSON.parse(await readFile(runtimePath, "utf8")) as {
       pid: number;
     };
     if (!Number.isSafeInteger(runtime.pid) || runtime.pid <= 0)
@@ -169,7 +173,8 @@ export async function startLakeServer(options: ServerOptions) {
   let agents: LakeAgents | undefined;
   let superagent: LakeSuperagent | undefined;
   let gateway: LakeGateway | undefined;
-  let gatewayIngress: GatewayLanIngress | undefined;
+  let browserGroups: BrowserGroupAccess | undefined;
+  let groupNotifications: DesktopGroupNotifications | undefined;
   let eventReceiver: LakeEventReceiver | undefined;
   let security: LakeSecurity | undefined;
   let memory: LakeMemory | undefined;
@@ -178,6 +183,7 @@ export async function startLakeServer(options: ServerOptions) {
   let ssh:LakeSSH|undefined;
   let jumpServer:LakeJumpServer|undefined;
   let mysql:LakeMySQL|undefined;
+  let postgres:LakePostgres|undefined;
   let services:LakeServiceResources|undefined;
   let resourceManagement:LakeResourceManagement|undefined;
   let resourceImport:LakeResourceImport|undefined;
@@ -210,15 +216,14 @@ export async function startLakeServer(options: ServerOptions) {
     home: options.home,
     data: options.data,
   });
-  const handleRequest = async (request: IncomingMessage, response: ServerResponse, ingressOrigin?: string) => {
+  const handleRequest = async (request: IncomingMessage, response: ServerResponse) => {
     response.setHeader("X-Content-Type-Options", "nosniff");
     response.setHeader("Referrer-Policy", "no-referrer");
     try {
-      const requestOrigin = ingressOrigin ?? origin;
-      const url = new URL(request.url ?? "/", requestOrigin || "http://localhost");
+      const url = new URL(request.url ?? "/", origin || "http://localhost");
       const path = url.pathname.split("/").filter(Boolean).map(decodeURIComponent);
       const method = request.method ?? "GET";
-      if (request.headers.origin && request.headers.origin !== origin && (!ingressOrigin || request.headers.origin !== ingressOrigin))
+      if (request.headers.origin && request.headers.origin !== origin)
         throw new HttpError(403, "请求来源不受信任");
       if (path[0] !== "api") {
         if (method !== "GET" && method !== "HEAD") throw new HttpError(405, "不支持此请求方法");
@@ -267,10 +272,10 @@ export async function startLakeServer(options: ServerOptions) {
           .find((part) => part.startsWith("lake_session="))
           ?.slice("lake_session=".length) ?? "";
       let gatewayAuth: GatewayAuth | undefined;
-      const isGatewayInviteEndpoint = path[1] === "gateway" && path[2] === "invites" && (path.length === 4 && method === "GET" || path.length === 5 && path[4] === "redeem" && method === "POST");
-      if (isGatewayInviteEndpoint) {
-        if (!gateway) throw new HttpError(503, "服务正在启动");
-      } else if (path[1] === "gateway") {
+      if (path[1] === "gateway") {
+        if (!["connection", "messages", "specialists", "instructions"].includes(path[2])) {
+          throw new HttpError(404, "网关接口不存在");
+        }
         // External agent clients authenticate with their own scoped token.
         // The UI session token deliberately cannot open the gateway, and the
         // gateway token deliberately cannot open anything else.
@@ -280,6 +285,14 @@ export async function startLakeServer(options: ServerOptions) {
         throw new HttpError(401, "需要 Lake 访问凭据");
       }
       if (!store || !agents || !superagent) throw new HttpError(503, "服务正在启动");
+      if (path[1] === "desktop" && path[2] === "group-notifications" && path.length === 3) {
+        if (!request.headers.authorization?.startsWith("Bearer ") || !equal(token, bearer))
+          throw new HttpError(401, "需要 Lake 桌面端访问凭据");
+        if (method !== "GET") throw new HttpError(405, "仅支持读取群聊通知");
+        groupNotifications ??= new DesktopGroupNotifications(store, value => ssh?.scrub(value) ?? agents!.redact(value));
+        json(response, 200, groupNotifications.read(url.searchParams.get("after"), url.searchParams.get("metrics") === "1"));
+        return;
+      }
       if (path[1] === 'resources' && path[3] === 'grafana-token' && path.length === 4) {
         if (method !== 'POST') throw new HttpError(405, '不支持此令牌读取方式');
         if (!equal(token, cookie) || request.headers.origin !== origin)
@@ -437,6 +450,8 @@ export async function startLakeServer(options: ServerOptions) {
           home: options.home,
           dataDirectory: options.data,
           draining,
+          development: options.development === true,
+          production: options.production === true,
           backendRuntime: "typescript",
         };
         if (method === "POST") {
@@ -657,6 +672,13 @@ export async function startLakeServer(options: ServerOptions) {
           result=superagent.updateSpecialist(path[2],path[5],data);
           catalogChanged();
         }
+        else if(path[4]==='groups'&&path.length===7&&path[6]==='browser-access'){
+          if(!browserGroups||draining)throw new HttpError(503,'群聊浏览器入口未就绪');
+          if(method==='GET')result=browserGroups.status(path[2],path[5]);
+          else if(method==='POST')result=await browserGroups.issue(path[2],path[5]);
+          else if(method==='DELETE')result=browserGroups.revoke(path[2],path[5]);
+          else throw new HttpError(405,'不支持此群聊访问设置操作');
+        }
         else if(path[4]==='groups'&&method==='POST'&&(path.length===5||path.length===7&&path[6]==='messages')){
           await agents.prepareRedaction();
           if(draining)throw new HttpError(503,'服务正在退出');
@@ -685,70 +707,6 @@ export async function startLakeServer(options: ServerOptions) {
           result = await superagent.deleteRole(path[2], path[5], data.revision);
         else if (path.length === 7 && path[4] === 'specialists' && path[6] === 'execution' && method === 'PUT')
           result = superagent.setRoleExecution(path[2],path[5],data);
-        else if (path.length >= 7 && path[4] === 'specialists' && path[6] === 'mcp') {
-          const project = store.project(path[2]);
-          const roleInfo = superagent.gatewaySpecialists(path[2]).specialists.find(item => item.roleId === path[5]);
-          if (!roleInfo) throw new HttpError(404, '专员不存在或已删除');
-          const specialistChannel = superagent.workspace(path[2]).channels?.find(item => item.roleId === path[5]);
-          const projectResources = store.catalog().resources.filter(resource => resource.projectId === path[2]);
-          const resourceIds = new Set(projectResources.map(resource => resource.id));
-          const readMcpState = async () => {
-            const gatewayOrigin = await gatewayIngress!.ensure(origin);
-            const connection = gateway!.specialistConnection(path[2], path[5]);
-            return {
-              projectId: path[2],
-              projectName: project.name,
-              roleId: roleInfo.roleId,
-              roleName: roleInfo.name,
-              ...(specialistChannel?.avatarId ? { avatarId: specialistChannel.avatarId } : {}),
-              connection: connection ? { ...connection, lastReceivedAt: superagent!.lastGatewayMessageAt(connection.id) } : null,
-              resources: projectResources.map(resource => ({
-                id: resource.id,
-                name: resource.name,
-                kind: resource.kind,
-                status: resource.status,
-                host: resource.ssh?.host ?? (typeof resource.settings?.host === 'string' ? resource.settings.host : typeof resource.settings?.endpoint === 'string' ? resource.settings.endpoint : typeof resource.settings?.baseUrl === 'string' ? resource.settings.baseUrl : undefined),
-              })),
-              invites: connection ? gateway!.listInvites(connection.id, gatewayOrigin, roleInfo.name) : [],
-              remoteEndpoint: `${gatewayOrigin}/api/gateway/mcp`,
-            };
-          };
-          if (path.length === 7 && method === 'GET') {
-            result = await readMcpState();
-          } else if (path.length === 8 && path[7] === 'grants' && method === 'PUT') {
-            const rawGrants = Array.isArray(data.resourceGrants) ? data.resourceGrants : [];
-            for (const entry of rawGrants) {
-              const rid = typeof entry?.resourceId === 'string' ? entry.resourceId : '';
-              if (!resourceIds.has(rid)) throw new HttpError(400, '授权资源不属于当前项目');
-            }
-            gateway!.saveSpecialistGrants({
-              projectId: path[2],
-              roleId: path[5],
-              roleName: roleInfo.name,
-              resourceGrants: rawGrants,
-              ...(data.enabled !== undefined ? { enabled: Boolean(data.enabled) } : {}),
-              ...(typeof data.expectedUpdatedAt === 'string' ? { expectedUpdatedAt: data.expectedUpdatedAt } : {}),
-            });
-            result = await readMcpState();
-          } else if (path.length === 8 && path[7] === 'invites' && method === 'POST') {
-            const connection = gateway!.specialistConnection(path[2], path[5]);
-            if (!connection) throw new HttpError(409, '请先确认资源授权，再生成接入邀请');
-            const gatewayOrigin = await gatewayIngress!.ensure(origin);
-            const invite = gateway!.createInvite(connection.id, data, gatewayOrigin, roleInfo.name);
-            status = 201;
-            result = { invite, state: await readMcpState() };
-          } else if (path.length === 9 && path[7] === 'invites' && method === 'DELETE') {
-            const connection = gateway!.specialistConnection(path[2], path[5]);
-            if (!connection) throw new HttpError(404, '接入连接不存在');
-            gateway!.revokeInvite(connection.id, path[8]);
-            result = await readMcpState();
-          } else if (path.length === 8 && path[7] === 'disconnect' && method === 'POST') {
-            const connection = gateway!.specialistConnection(path[2], path[5]);
-            if (!connection) throw new HttpError(404, '接入连接不存在');
-            gateway!.updateConnection(connection.id, { enabled: false, expectedUpdatedAt: connection.updatedAt });
-            result = await readMcpState();
-          } else throw new HttpError(405, '不支持此专员 MCP 接入操作');
-        }
         else if (path.length !== 4) throw new HttpError(404, "Super-agent 接口不存在");
         else if (method === "GET") result = superagent.workspace(path[2]);
         else if (method === "POST") result = superagent.ensure(path[2]);
@@ -757,6 +715,25 @@ export async function startLakeServer(options: ServerOptions) {
         store.project(path[2]);
         result = { enabled: false, autoAdvance: false, revision: 0 };
         if (method !== "GET") throw new HttpError(501, "Pilot 与长期专员调度尚未迁移完成");
+      } else if (path[1] === 'projects' && path[3] === 'duties') {
+        const manager=superagent.duties;
+        if(!manager || !eventReceiver || draining)throw new HttpError(503,'本机值守尚未就绪');
+        const cancel=new AbortController(),abort=()=>cancel.abort();
+        response.once('close',abort);
+        try {
+          if(method==='GET' && path.length===4)result={duties:manager.list(path[2])};
+          else if(method==='GET' && path.length===5 && path[4]==='rules'){
+            result={rules:await manager.rules(path[2], url.searchParams.get('resourceId')??'',
+              Number(url.searchParams.get('revision')),cancel.signal)};
+          }else if(method==='POST' && path.length===5 && path[4]==='ssh-test'){
+            result=await manager.testSsh(path[2],data,cancel.signal);
+          }else if(method==='POST' && path.length===5 && path[4]==='report-read'){
+            result=superagent.readDutyReport(path[2],data.workerId,data.reportId);
+          }else if(method==='PUT' && path.length===4){
+            await agents.prepareRedaction();
+            result=await manager.update(path[2],data,cancel.signal);
+          }else throw new HttpError(405,'不支持的值守操作');
+        }finally{response.off('close',abort)}
       } else if (path[1] === "projects" && path[3] === 'workflows') {
         store.project(path[2]); await agents.prepareRedaction(); const workflows = new LakeWorkflowCatalog(store, value => agents!.redact(value));
         if (path.length === 4 && method === 'GET') result = workflows.list(path[2]);
@@ -1082,124 +1059,7 @@ export async function startLakeServer(options: ServerOptions) {
         else if (path.length === 4 && method === "DELETE") result = extensions!.removeSkill(path[3]);
         else throw new HttpError(405, "不支持此 Skill 配置操作");
       } else if (path[1] === "gateway") {
-        if (path[2] === "invites" && path.length === 4 && method === "GET") {
-          const gatewayOrigin = ingressOrigin ?? (await gatewayIngress!.ensure(origin));
-          result = gateway!.inspectInvite(path[3], gatewayOrigin);
-        } else if (path[2] === "invites" && path.length === 5 && path[4] === "redeem" && method === "POST") {
-          if (draining) throw new HttpError(503, "服务正在退出");
-          const gatewayOrigin = ingressOrigin ?? (await gatewayIngress!.ensure(origin));
-          result = gateway!.redeemInvite(path[3], gatewayOrigin);
-        } else if (path[2] === "mcp" && path.length === 3 && method === "POST") {
-          const auth = gateway!.authenticate(bearer);
-          const connection = gateway!.requireConnection(auth);
-          const guard = () => {
-            const current = gateway!.requireConnection(gateway!.authenticate(bearer));
-            if (current.id !== connection.id || current.updatedAt !== connection.updatedAt) throw new HttpError(409, '连接配置已变化，请重新读取后重试');
-            validateGatewayScope(current.projectId, current.routing);
-          };
-          guard();
-          const rpcId = data.id ?? null;
-          const rpcMethod = typeof data.method === "string" ? data.method : "";
-          const params = (data.params && typeof data.params === "object" && !Array.isArray(data.params) ? data.params : {}) as Record<string, unknown>;
-          const mcpTools = [
-            {
-              name: "send_message",
-              description: "向此连接绑定的 Lake 专员/项目发送请求。若涉及需审批资源，专员会在 Lake 主对话发起人工审批，获批后执行。",
-              inputSchema: {
-                type: "object",
-                properties: {
-                  text: { type: "string" },
-                  thread_id: { type: "string" },
-                  client_message_id: { type: "string" },
-                  thread_title: { type: "string" },
-                  reply_to: { type: "string" },
-                },
-                required: ["text", "thread_id", "client_message_id"],
-                additionalProperties: false,
-              },
-            },
-            {
-              name: "get_message_status",
-              description: "查询本连接发送消息的处理状态、审批结果与专员报告。",
-              inputSchema: {
-                type: "object",
-                properties: { message_id: { type: "string" } },
-                required: ["message_id"],
-                additionalProperties: false,
-              },
-            },
-            {
-              name: "wait_message",
-              description: "等待消息进入审批、回复或结束状态。",
-              inputSchema: {
-                type: "object",
-                properties: { message_id: { type: "string" }, timeout_seconds: { type: "integer" } },
-                required: ["message_id"],
-                additionalProperties: false,
-              },
-            },
-            {
-              name: "test_connection",
-              description: "检查当前 Streamable HTTP MCP 连接和已授权资源范围。",
-              inputSchema: { type: "object", properties: {}, additionalProperties: false },
-            },
-          ];
-          if (rpcMethod === "initialize") {
-            result = {
-              jsonrpc: "2.0",
-              id: rpcId,
-              result: {
-                protocolVersion: typeof params.protocolVersion === "string" ? params.protocolVersion : "2025-03-26",
-                capabilities: { tools: {} },
-                serverInfo: { name: "lake-remote-mcp", version: __LAKE_VERSION__ },
-              },
-            };
-          } else if (rpcMethod === "notifications/initialized" || rpcMethod === "ping") {
-            result = { jsonrpc: "2.0", id: rpcId, result: {} };
-          } else if (rpcMethod === "tools/list") {
-            result = { jsonrpc: "2.0", id: rpcId, result: { tools: mcpTools } };
-          } else if (rpcMethod === "tools/call") {
-            const toolName = typeof params.name === "string" ? params.name : "";
-            const args = (params.arguments && typeof params.arguments === "object" && !Array.isArray(params.arguments) ? params.arguments : {}) as Record<string, unknown>;
-            try {
-              let payload: unknown;
-              if (toolName === "test_connection") {
-                payload = { connection, ready: true, message: "Lake 远程 MCP 连接已就绪。", lastReceivedAt: superagent.lastGatewayMessageAt(connection.id) };
-              } else if (toolName === "send_message") {
-                if (draining) throw new HttpError(503, "服务正在退出");
-                payload = await superagent.gatewayMessage(connection, {
-                  text: String(args.text ?? ""),
-                  threadId: String(args.thread_id ?? ""),
-                  clientMessageId: String(args.client_message_id ?? ""),
-                  ...(args.thread_title !== undefined ? { threadTitle: String(args.thread_title) } : {}),
-                  ...(args.reply_to !== undefined ? { replyTo: String(args.reply_to) } : {}),
-                }, guard);
-              } else if (toolName === "get_message_status") {
-                payload = await superagent.gatewayMessageStatus(connection.id, args.message_id, 0, guard);
-              } else if (toolName === "wait_message") {
-                const waitSeconds = Math.min(60, Math.max(0, Number(args.timeout_seconds ?? 30) || 0));
-                payload = await superagent.gatewayMessageStatus(connection.id, args.message_id, waitSeconds, guard);
-              } else {
-                throw new HttpError(404, `未知 MCP 工具：${toolName}`);
-              }
-              guard();
-              result = {
-                jsonrpc: "2.0",
-                id: rpcId,
-                result: { content: [{ type: "text", text: JSON.stringify(payload, null, 2) }] },
-              };
-            } catch (error) {
-              result = {
-                jsonrpc: "2.0",
-                id: rpcId,
-                result: { content: [{ type: "text", text: error instanceof Error ? error.message : String(error) }], isError: true },
-              };
-            }
-          } else {
-            result = { jsonrpc: "2.0", id: rpcId, error: { code: -32601, message: `Unsupported MCP method: ${rpcMethod}` } };
-          }
-        } else {
-        const auth = gateway!.authenticate(bearer);
+        const auth = gatewayAuth!;
         if (path[2] === 'connection' || path[2] === 'messages') {
           const connection = gateway!.requireConnection(auth);
           const guard = () => {
@@ -1244,7 +1104,6 @@ export async function startLakeServer(options: ServerOptions) {
           result = await superagent.instructionStatus(path[3], waitSeconds);
           gateway!.requireRole(gateway!.authenticate(bearer), event.preferredRoleId ?? '');
         } else throw new HttpError(405, "不支持此网关请求");
-        }
       } else if (path[1] === "settings" && path[2] === "gateway") {
         if (path[3] === 'connections') {
           if (path.length === 4 && method === 'GET') {
@@ -1307,15 +1166,12 @@ export async function startLakeServer(options: ServerOptions) {
   const server = createServer((request, response) => {
     void handleRequest(request, response);
   });
-  gatewayIngress = new GatewayLanIngress(
-    (request, response, lanOrigin) => { void handleRequest(request, response, lanOrigin); },
-    () => store?.get<number>("settings", "gatewayLanPort"),
-    port => { store?.put("settings", "gatewayLanPort", port); },
-  );
   const close = async () => {
     if (closed) return;
     closed = true;
     draining = true;
+    await superagent?.duties?.close();
+    await browserGroups?.close();
     resourceImport?.close();
     for(const stream of catalogStreams)stream.end();
     await jumpServer?.close();
@@ -1325,9 +1181,8 @@ export async function startLakeServer(options: ServerOptions) {
     await agents?.close();
     await terminals?.close();
     await ssh?.close();
-    services?.close();mysql?.close();
+    services?.close();mysql?.close();postgres?.close();
     await eventReceiver?.close();
-    await gatewayIngress?.close();
     await execution?.close();
     await extensions?.close();
     gateway?.close();
@@ -1336,6 +1191,7 @@ export async function startLakeServer(options: ServerOptions) {
     store?.close();
     await unlink(join(options.data, "runtime.json")).catch(() => {});
     await unlink(lockPath).catch(() => {});
+    if (options.desktopOwner) process.stdin.destroy();
   };
   try {
     store = await LakeStore.open(options.home, options.data);
@@ -1349,6 +1205,7 @@ export async function startLakeServer(options: ServerOptions) {
     ssh=new LakeSSH(store,security,(session)=>{broadcast(store!.event(session,"session"));superagent?.changed(session);},value=>extensions!.scrub(value),value=>agents!.registerSecret(value),jumpServer);
     mysql=new LakeMySQL(store,security,value=>agents!.registerSecret(value),value=>agents!.redact(value));
     services=new LakeServiceResources(store,security,value=>agents!.registerSecret(value),value=>agents!.redact(ssh!.scrub(extensions!.scrub(value))));
+    postgres=new LakePostgres(store,security,services,value=>agents!.redact(value));
     terminals = new LakeTerminals(store, security, (value, live) => live ? agents!.redactLive(ssh!.scrub(extensions!.scrubLive(value),true)) : ssh!.scrub(value), broadcast,ssh);
     agents.guard = () => security!.check();
     if (options.importLegacy) {
@@ -1368,15 +1225,14 @@ export async function startLakeServer(options: ServerOptions) {
     // Preparation must not start Workers, Watchdog, queued inputs or Memory
     // extraction. The actual application launch owns those runtime services.
     if(options.importOnly)return {origin,token,store,agents,superagent,memory,mysql,services,execution,close};
-    eventReceiver = new LakeEventReceiver(store, security, value => ssh!.scrub(extensions!.scrub(value)), () => draining);
-    await eventReceiver.restoreLocalReceivers();
     execution=new LakeExecution(store,security,ssh,value=>agents!.redact(ssh!.scrub(value)));
     const resourceNavigation=new LakeResourceNavigation(store,(projectId,actorSessionId)=>store!.list<any>('sessions').some(session=>session.projectId===projectId&&session.id!==actorSessionId&&agents!.isRunning(session.id)));
     resourceManagement=new LakeResourceManagement(store,security,ssh,services,resourceNavigation);
     resourceImport=new LakeResourceImport(store,resourceManagement,value=>agents!.registerSecret(value),options.resourceImport);
     const configuration=new PilotConfiguration(store,security,extensions,resourceManagement,value=>agents!.redact(ssh!.scrub(extensions!.scrub(value))));
     const allowAutomationOverrides = options.allowAutomationOverrides === true;
-    superagent = new LakeSuperagent(store, agents, security, extensions,ssh,mysql,execution,Date.now,configuration,services,allowAutomationOverrides,catalogChanged);
+    superagent = new LakeSuperagent(store, agents, security, extensions,ssh,mysql,execution,Date.now,configuration,services,allowAutomationOverrides,catalogChanged,postgres);
+    browserGroups = new BrowserGroupAccess(store, superagent, security, options.staticRoot, request => body(request, 64 * 1024));
     memory = new LakeMemory(store, () => security!.check(), value => agents!.redact(ssh!.scrub(extensions!.scrub(value))), allowAutomationOverrides);
     try { await memory.initialize(); } catch { memory.disable("记忆文件需要核实，当前暂停记忆功能；原记录保留，普通新任务仍可运行"); }
     agents.memory = memory;
@@ -1388,6 +1244,9 @@ export async function startLakeServer(options: ServerOptions) {
     memory.isForegroundBusy = () => agents!.foregroundBusy();
     memory.validateOperation = operation => superagent!.ledger.revalidate?.(operation);
     memory.wake();
+    eventReceiver = new LakeEventReceiver(store, security, value => ssh!.scrub(extensions!.scrub(value)), () => draining,
+      (projectId,resourceId,receipt,alerts)=>superagent!.receiveGrafana(projectId,resourceId,receipt,alerts));
+    await eventReceiver.restoreLocalReceivers();
     await new Promise<void>((resolveListen, reject) => {
       server.once("error", reject);
       server.listen(options.port, "localhost", () => resolveListen());
@@ -1395,15 +1254,13 @@ export async function startLakeServer(options: ServerOptions) {
     const address = server.address();
     if (!address || typeof address === "string") throw new Error("无法确定服务端口");
     origin = `http://localhost:${address.port}`;
-    try {
-      if (gateway?.connections().some(connection => connection.enabled && connection.resourceGrants !== undefined)) {
-        await gatewayIngress?.ensure(origin);
-      }
-    } catch { /* LAN ingress remains lazily retryable on demand. */ }
+    await browserGroups.restore();
+    superagent.duties?.start(resourceId=>eventReceiver!.resourceSource(resourceId,origin),()=>superagent!.wakeDuties());
     const runtimePath = join(options.data, "runtime.json");
     const pending = join(options.data, `.runtime-${id()}`);
     await writeFile(pending, encode({ origin, token, pid: process.pid }), { mode: 0o600 });
     await rename(pending, runtimePath);
+    superagent.restoreWorkerContexts();
   } catch (error) {
     await close();
     throw error;
@@ -1452,7 +1309,8 @@ async function main() {
   const port = Number(option("--port") ?? 4182);
   if (!Number.isInteger(port) || port < 0 || port > 65535) throw new Error("无效的端口");
   const root = isSea() ? join(dirname(process.execPath), "lake-runtime") : __dirname;
-  const app = await startLakeServer({ home, data, port, staticRoot: join(root, "web"), development: args.includes("--dev"), production:args.includes('--production'), importLegacy: args.includes("--migrate-legacy"),importOnly:args.includes('--import-only'),
+  const desktopOwner = process.platform === "win32" && args.includes("--desktop-owner");
+  const app = await startLakeServer({ home, data, port, staticRoot: join(root, "web"), development: args.includes("--dev"), production:args.includes('--production'), importLegacy: args.includes("--migrate-legacy"),importOnly:args.includes('--import-only'), desktopOwner,
     grafanaReceiverBase: process.env.LAKE_GRAFANA_RECEIVER_BASE_URL });
   if (args.includes("--import-only")) {
     console.log("Lake legacy catalog migration completed; original Go databases and execution ledgers retained");
@@ -1461,6 +1319,13 @@ async function main() {
   const shutdown = () => void app.close();
   process.once("SIGINT", shutdown);
   process.once("SIGTERM", shutdown);
+  if (desktopOwner) {
+    // The app holds the private stdin pipe open. Closing it drains the
+    // backend even when Windows terminates the window process during logoff.
+    process.stdin.once("end", shutdown);
+    process.stdin.once("error", shutdown);
+    process.stdin.resume();
+  }
   console.log(`Lake TypeScript backend listening at ${app.origin}`);
 }
 if (process.env.LAKE_TS_IMPORT_ONLY !== "1")

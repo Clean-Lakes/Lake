@@ -1,14 +1,16 @@
 const { test } = require("node:test");
 const assert = require("node:assert/strict");
 const { mkdtemp, mkdir, writeFile, readFile, access } = require("node:fs/promises");
-const { tmpdir } = require("node:os");
+const { networkInterfaces, tmpdir } = require("node:os");
 const { join } = require("node:path");
 const { createServer } = require("node:http");
+const { seedInheritedCatalog } = require('./test-fixtures/inherited-catalog.cjs');
 const { enableNativeSpecialistFixture } = require('./test-fixtures/native-specialists.cjs');
 process.env.LAKE_TS_IMPORT_ONLY = "1";
 const { startLakeServer, previewLegacyMigration, rollbackMigration, sessionArchiveName, legacySessionArchiveName } = require("../../bin/lake-runtime/server.cjs");
 
 function isIndependentWorkerRequest(request){return request.tools?.some(tool=>tool.function?.name==='work_finish')&&!request.tools?.some(tool=>tool.function?.name==='route_work');}
+function isTaskSummaryRequest(request){return request.messages.some(message=>message.role==='system'&&JSON.stringify(message.content).includes("Give the task's outcome"));}
 
 test('the packaged TypeScript version matches the native updater contract without starting a Home',()=>{
  const version=require('node:fs').readFileSync(join(__dirname,'../../VERSION'),'utf8').trim();
@@ -1042,6 +1044,26 @@ function fullAgentReply(request,mode,home){
 }
 
 function superReply(request, mode, home) {
+  const content = (message) => typeof message.content === "string" ? message.content : (message.content ?? []).map((part) => part.text ?? "").join("");
+  if(isTaskSummaryRequest(request)){
+    assert.equal((request.tools??[]).length,0);
+    const {reports}=JSON.parse(content(request.messages.findLast(message=>message.role==='user')));
+    if(mode==='super-single-conclusion'){
+      assert.equal(reports.length,1);
+      assert.match(reports[0].reply,/本次实际文件清单/);
+      return {content:'本次已核对工作区文件清单，具体结果见专员报告。'};
+    }
+    if(mode==='super-joint-contribution'){
+      assert.match(reports[0].reply,/已检查甲目录/);
+      assert.match(reports[1].reply,/已复核乙目录/);
+      return {content:'甲、乙两个目录均已完成本次核对。'};
+    }
+    if(mode==='super-joint-paused'){
+      assert.deepEqual(reports.map(r=>r.outcome),['partial','partial']);
+      return {content:'两位专员均已完成阶段采样（部分暂停），综合结论：两目录当前只读正常。'};
+    }
+    return {content:reports.map(report=>report.reply).join('\n')};
+  }
   if (mode.startsWith("super-memory-recheck")) {
     if (request.tools.some(tool=>tool.function.name==="route_work")) return hostRetryReply(request,mode.endsWith("predecessor")?"predecessor":"followup",true);
     const plain=m=>typeof m.content==="string"?m.content:(m.content??[]).map(p=>p.text??"").join("");
@@ -1059,10 +1081,10 @@ function superReply(request, mode, home) {
     return {content:"本次结果已提交。"};
   }
   if(mode.startsWith("super-full-")){const response=fullAgentReply(request,mode,home);if(response)return response;}
-  if (mode === "super-host-retry") return hostRetryReply(request);
+  if (mode === "super-host-retry" || mode === "super-host-retry-predecessor")
+    return hostRetryReply(request, mode.endsWith("predecessor") ? "predecessor" : "followup");
   let names = request.messages.flatMap((message) => (message.tool_calls ?? []).map((call) => call.function.name));
   const exposes = (name) => request.tools?.some((tool) => tool.function?.name === name);
-  const content = (message) => typeof message.content === "string" ? message.content : (message.content ?? []).map((part) => part.text ?? "").join("");
   const call = (name, input, id = name) => ({ tool_calls: [{ index: 0, id, type: "function", function: { name, arguments: JSON.stringify(input) } }] });
   const finish = (summary, id) => {
     const schema = request.tools.find((tool) => tool.function.name === "work_finish")?.function.parameters;
@@ -1080,14 +1102,7 @@ function superReply(request, mode, home) {
     if(!called.includes('route_work'))return call('route_work',{event_id:event.id,part_key:'inspect',action:'create',role_key:'random-checker',title:'检查项目工作区',quote:event.text,reason:'用户请求检查工作区'},'assign-random-role');
     return {content:'已派发给巡检专员。'};
   }
-  if (mode === "super-joint-contribution") {
-    if(request.messages.some(message=>message.role==='system'&&content(message).includes('giving the outcome of a joint task'))){
-      assert.equal((request.tools??[]).length,0);
-      const input=request.messages.filter(message=>message.role==='user').map(content).join('\n');
-      assert.match(input,/已检查甲目录/);
-      assert.match(input,/已复核乙目录/);
-      return {content:'甲、乙两个目录均已完成本次核对。'};
-    }
+  if (mode === "super-joint-contribution" || mode === "super-joint-paused") {
     if (router) {
       const start = request.messages.findLastIndex(m => m.role === "user" && content(m).startsWith("[LAKE ADMITTED HUMAN EVENTS"));
       const event = JSON.parse(content(request.messages[start]).split("\n")[1])[0];
@@ -1106,18 +1121,29 @@ function superReply(request, mode, home) {
     }
     const assignment = JSON.parse(content(request.messages.findLast(m=>m.role==="user" && content(m).includes('"assignedDeliverable"'))));
     const second = assignment.assignedDeliverable === "复核乙目录";
+    if (mode === "super-joint-paused") {
+      return {content: second ? "乙目录本次已采样。" : "甲目录本次已采样。"};
+    }
     if (!names.includes("list_project_files")) return call("list_project_files", {path:second?"乙":"甲"}, "inspect");
     if (second && !names.includes("ask_user_question")) return call("ask_user_question", {questions:[{id:"review",title:"提交复核结果？"}]});
     if (!names.includes("work_finish")) return finish(second ? "已复核乙目录。" : "已检查甲目录。", "finish");
     return {content:"检查已结束。"};
   }
   if (router) {
-    if (mode === "super-chat") return { content: "我是 Lake Pilot，可以回答问题，并为实际工作安排专员。" };
+    if (mode === "super-chat") return { content: "我是 Lake，可以回答问题，并为实际工作安排专员。" };
     const raw = [...request.messages].reverse().filter((message) => message.role === "user").map(content).find((text) => text.startsWith("[LAKE ADMITTED HUMAN EVENTS"));
     if (!raw) return { content: "Missing actual admitted event" };
     const event = JSON.parse(raw.split("\n")[1])[0];
     const currentStart = request.messages.findLastIndex(message => message.role === "user" && content(message) === raw);
     names = request.messages.slice(currentStart).flatMap(message => (message.tool_calls ?? []).map(call => call.function.name));
+    if (mode.endsWith("-browser")) {
+      const context = JSON.parse(raw.split("[CURRENT CONVERSATION WORKING SET]\n")[1]);
+      if (!names.includes("route_work")) return call("route_work", {
+        event_id:event.id, part_key:"guest-task", action:"create", title:event.text, quote:event.text,
+        role_id:context.specialists.items[0].id, reason:"受邀群组的实际工作请求",
+      }, "guest-task-"+event.id);
+      return { content:"已安排群内专员处理。" };
+    }
     if(mode==='super-config-mcp-connect'){
       const messages=request.messages.slice(currentStart),calls=messages.flatMap(m=>m.tool_calls??[]);
       const result=name=>{const id=calls.findLast(c=>c.function.name===name)?.id;const value=messages.findLast(m=>m.role==='tool'&&m.tool_call_id===id);return value?JSON.parse(content(value)):undefined;};
@@ -1149,6 +1175,25 @@ function superReply(request, mode, home) {
       }
       if(names.filter(n=>n===read).length<2)return call(read,readArgs);
       return {content:'配置已按保存回执更新。'};
+    }
+    if(mode==='super-config-resource-group'){
+      const query='对话验证集群',read='list_resource_config',write='manage_resource';
+      const messages=request.messages.slice(currentStart),calls=messages.flatMap(message=>message.tool_calls??[]);
+      const action={新建:'create',修改:'update',删除:'delete',恢复:'restore'}[event.text.slice(0,2)];
+      const changeTarget=event.text.includes('连接目标');
+      if(!names.includes(read))return call(read,{query,include_deleted:true});
+      const result=name=>content(messages.find(message=>message.role==='tool'&&message.tool_call_id===calls.find(invocation=>invocation.function.name===name)?.id));
+      const catalog=JSON.parse(result(read));
+      const item=catalog.items.find(row=>row.name===query&&!!row.deleted===(action==='restore'));
+      if(!action)return {content:item?`已查到${item.name}，命名空间 ${item.settings.namespace}。`:'当前项目没有该资源。'};
+      if(names.includes(write)){
+       if(changeTarget){assert.match(result(write),/请在 Lake 客户端更新已保存凭据的连接目标/);return {content:'请在客户端资源设置更新连接目标。'};}
+       return {content:'已按保存回执更新项目资源。'};
+      }
+      const source={event_id:event.id,part_key:'group-resource',quote:event.text,entity:'resource',action};
+      if(action==='create')return call(write,{...source,kind:'kubernetes',name:query,expected_revision:catalog.create_revision});
+      const settings=changeTarget?{endpoint:'https://other.fixture.invalid:6443'}:{namespace:'qa'};
+      return call(write,{...source,id:item.id,expected_revision:item.revision,...(action==='update'&&{settings})});
     }
     if(mode==='super-meta-config'){
       const messages=request.messages.slice(currentStart),calls=messages.flatMap(message=>message.tool_calls??[]);
@@ -1223,6 +1268,22 @@ function superReply(request, mode, home) {
     if(!names.includes('work_finish'))return finish('真实 MySQL 只读事务已读取表结构及行数 42。','finish-mysql');
     return {content:'本次已读取 MySQL 表结构，行数为 42；不声称跨库一致。'};
   }
+  if (mode === "super-postgres-read" || mode === "super-postgres-write") {
+    if (!names.includes("list_assets")) return call("list_assets", {query:"fixture PostgreSQL"});
+    const catalog = request.messages.filter(message => message.role === "tool").map(message => {
+      try { return JSON.parse(content(message)); } catch { return {}; }
+    }).find(value => value.assets?.some(asset => asset.driver === "postgres"));
+    const asset = catalog?.assets.find(asset => asset.driver === "postgres");
+    if (!asset?.configuration_pin) return {content:"未取得 PostgreSQL 资源连接版本。"};
+    const pins = {asset_ref:asset.asset_ref, configuration_revision:asset.configuration_pin};
+    if (mode === "super-postgres-read" && !names.includes("read_db_table"))
+      return call("read_db_table", {...pins, schema:"public", table:"sample", mode:"count"});
+    if (mode === "super-postgres-write" && !names.includes("write_db_rows"))
+      return call("write_db_rows", {...pins, schema:"public", table:"sample", action:"update",
+        values:[{column:"label",value:"fixture change"}], where:[{column:"id",value:1}], max_rows:1});
+    if (!names.includes("work_finish")) return finish("已返回 PostgreSQL 工具结果。","finish-postgres");
+    return {content:"PostgreSQL 工具已返回。"};
+  }
   if (mode === "super-incomplete-report") return { content: "这次还没连上服务器，暂时查不到 CPU 和内存的实际使用情况。" };
   if(mode==='super-context-recall'){
     const assigned=request.messages.filter(m=>m.role==='user').map(content).filter(value=>value.startsWith('{')).map(value=>{try{return JSON.parse(value);}catch{return {};}}).findLast(value=>value.assignment);
@@ -1244,7 +1305,7 @@ function superReply(request, mode, home) {
     if (exposes("work_update") && updates.filter((update) => update.status === "running").length === 1) return call("work_update", { item_id: "inspect", status: "running" }, "retry-inspect");
     if (reads < 2) return call("list_project_files", { path: "." }, "actual-files");
   }
-  if (mode === "super-host") {
+  if (mode === "super-host" || mode === "super-host-browser") {
     const result=(name)=>{const id=request.messages.flatMap(m=>m.tool_calls??[]).filter(c=>c.function.name===name).at(-1)?.id;const m=request.messages.findLast(m=>m.role==='tool'&&m.tool_call_id===id);return m?JSON.parse(content(m)):undefined;};
     if(!names.includes('list_assets'))return call('list_assets',{},'host-catalog');
     const asset=result('list_assets').assets.find(a=>a.kind==='ssh');
@@ -1264,9 +1325,13 @@ function superReply(request, mode, home) {
     if (!server) return { content: "当前项目没有可用 MCP 服务。" };
     const pins = { server_id: server.id, configuration_revision: server.configurationRevision, binding_revision: server.bindingRevision };
     if (!names.includes("list_mcp_tools")) return call("list_mcp_tools", pins, "actual-catalog");
-    if (!names.includes("call_mcp_tool")) return call("call_mcp_tool", { ...pins, tool: "count_documents", catalog_revision: result("list_mcp_tools").catalogHash, arguments: {} }, "actual-mcp");
+    const tool = mode==="super-mcp-browser" ? "update_fixture" : "count_documents";
+    if (!names.includes("call_mcp_tool")) return call("call_mcp_tool", { ...pins, tool, catalog_revision: result("list_mcp_tools").catalogHash, arguments: {} }, "actual-mcp");
     if (exposes("work_update") && !updates.some((update) => update.status === "completed")) return call("work_update", { item_id: "inspect", status: "completed", evidence_ids: ["actual-mcp"] }, "accept-inspect");
-    if (!names.includes("work_finish")) return finish("已通过当前项目 MCP 的实际回执取得 42 个测试文档。");
+    if (!names.includes("work_finish")) {
+      const text = result("call_mcp_tool")?.content?.[0]?.text;
+      return finish(mode==="super-mcp-browser" ? text ?? "没有实际变更回执。" : "已通过当前项目 MCP 的实际回执取得 42 个测试文档。");
+    }
     return { content: "MCP 查询已按真实回执完成。" };
   }
   if(mode==='super-live-report'){
@@ -1376,7 +1441,7 @@ function hostRetryReply(request, entrance = "followup", withdrawnContext = false
     if (workingSet.focus.length) {
       const focus = workingSet.focus[0];
       if (!names.includes("route_work")) return call("route_work", {
-        event_id: event.id, part_key: "retry", ...(entrance === "predecessor" || focus.state === "completed" && !withdrawnContext
+        event_id: event.id, part_key: "retry", ...(entrance === "predecessor" || focus.state === "completed" && !focus.canContinuePartial && !withdrawnContext
           ? {action:"create",predecessor_task_id:focus.task.id,role_id:focus.roleId,title:"继续只读复查"}
           : {action:"followup",task_id:focus.task.id}),
         quote: event.text, reason: "继续最近对话中的同一主机检查，重新读取当前连接情况。",
@@ -1396,7 +1461,9 @@ function hostRetryReply(request, entrance = "followup", withdrawnContext = false
     return { content: "我先检查这台服务器。" };
   }
   const assignment = JSON.parse(raw), suffix = assignment.followups.at(-1)?.id ?? "original";
+  const firstSample = assignment.originalRequirement.includes("续办夹具") && !assignment.previousExecution && !assignment.predecessor;
   assert.ok(!request.tools.some((tool) => ["work_begin", "work_update"].includes(tool.function.name)), "ordinary work must not require model-written ledger transitions");
+  if (assignment.previousExecution && !names.includes("work_read")) return call("work_read", {}, `history-${suffix}`);
   if (!names.includes("list_assets")) return call("list_assets", {}, `catalog-${suffix}`);
   const asset = result("list_assets").assets.find((item) => item.kind === "ssh");
   if (asset.status !== "available" || !asset.configuration_revision) {
@@ -1404,10 +1471,11 @@ function hostRetryReply(request, entrance = "followup", withdrawnContext = false
     return { content: "暂时没有查到实时指标。" };
   }
   if (!names.includes("inspect_host")) return call("inspect_host", {
-    asset_ref: asset.id, configuration_revision: asset.configuration_revision, metric: "system",
+    asset_ref: asset.id, configuration_revision: asset.configuration_revision, metric: assignment.previousExecution ? "disks" : "system",
   }, `inspect-${suffix}`);
   if (!names.includes("work_finish")) return call("work_finish", {
-    outcome: "completed", summary: "已重新连上服务器，并取得本次系统指标。",
+    outcome: firstSample ? "partial" : "completed",
+    summary: firstSample ? "已取得系统指标，磁盘指标仍待采样。" : "已重新连上服务器，并取得本次系统指标。",
   }, `finish-${suffix}`);
   return { content: "本次检查完成。" };
 }
@@ -1524,6 +1592,20 @@ test("two specialist channels share one task, retain their own evidence and rece
   assert.deepEqual(pilotHistory.filter(m=>m.jointReport&&!m.jointReport.kind).map(m=>m.jointReport.reportId),[receipt]);
   assert.deepEqual(pilotHistory.filter(m=>m.jointReport?.kind==='summary').map(m=>m.id),[conclusion.id]);
   assert.deepEqual(new Set(pilotHistory.filter(m=>m.author?.taskId===a.task.taskId).map(m=>m.author.roleId)),new Set([a.roleId,b.roleId]));
+});
+
+test("paused multi-specialist joint task still queues task-summary with partial outcome and no fabricated acceptance", async t => {
+  const f = await fixture(t, "super-joint-paused"), api = f.api, path = "/api/projects/" + f.project.id + "/superagent";
+  const { routerSessionId: pilot } = await api(path, "POST", {});
+  await api("/api/sessions/" + pilot + "/messages", "POST", { text: "让两位专员并行做一轮只读复测。" }, 202);
+  await until(() => api(path), s => s.workers.length === 2 && s.workers.every(w => w.assignmentState === "parked" && w.task.state === "paused"));
+  const finalized = await until(() => api("/api/sessions/" + pilot + "/snapshot"), snapshot => snapshot.messages.some(m => m.jointReport?.kind === "summary"));
+  const conclusion = finalized.messages.find(m => m.jointReport?.kind === "summary");
+  assert.match(conclusion.text, /两位专员均已完成阶段采样/);
+  assert.equal(f.app.store.list("superAcceptance").length, 0);
+  const summaryRound = f.app.store.list("superConversations").find(r => r.kind === "task-summary");
+  assert.ok(summaryRound);
+  assert.deepEqual(summaryRound.taskSummary.reports.map(r => r.outcome), ["partial", "partial"]);
 });
 
 test("application defaults apply to saved and new projects without overwriting Memory or Watchdog records", async t => {
@@ -1646,11 +1728,13 @@ async function prepareCodexProtocolFixture(app,mode){
  const root=registry.runtimeRoot();await fs.mkdir(join(root,'node_modules/@openai/codex/bin'),{recursive:true});
  await fs.writeFile(registry.engineEntry(),'// owned protocol fixture; launch is overridden below');
  await fs.writeFile(join(root,'node_modules/@openai/codex/package.json'),JSON.stringify({version:'0.170.0'}));
- app.agents.external.launch=async(_profile,directory,_signal,mcp)=>{
+ app.agents.external.launch=async(profile,directory,_signal,mcp,requestedModel)=>{
   const source=registry.local.current(),auth=JSON.parse(await fs.readFile(join(source.home,'auth.json'),'utf8'));
+  const model=requestedModel??profile.modelOverride??'gpt-6.1-sol';
   return {executable:process.execPath,args:[join(__dirname,'test-fixtures/codex-app-server.cjs')],cwd:directory,env:{LAKE_TEST_ACP_SCENARIO:mode,LAKE_TEST_ACP_SOCKET:mcp?.args.at(-1),
+    ...(mode==='super-acp-model-switch'&&{LAKE_TEST_ACP_WINDOW:model==='gpt-6.1-sol'?'65536':'131072'}),
     ...(mode==='super-acp-public-text-finish-gate'&&{LAKE_TEST_ACP_RELEASE_FILE:join(app.store.home,'release-specialist-finish')})},
-    observed:{model:'gpt-6.1-sol',modelProvider:'openai',reasoningEffort:'max',authenticated:!!auth.tokens?.access_token,authMode:auth.tokens?.access_token?'chatgpt':'none'}};
+    observed:{model,modelProvider:'openai',reasoningEffort:'max',authenticated:!!auth.tokens?.access_token,authMode:auth.tokens?.access_token?'chatgpt':'none'}};
  };
 }
 
@@ -1676,7 +1760,8 @@ async function startSubagentTask(t, mode, memory = false, legacyMaxSteps = 24, p
 
 async function settledSubagentTask(f) {
   return until(() => f.api(`/api/projects/${f.project.id}/superagent`), (value) =>
-    value.workers.length === 1 && value.workers[0].assignmentState === "parked");
+    value.workers.length === 1 && value.workers[0].assignmentState === "parked" &&
+    !value.conversations?.some(round=>round.kind==='task-summary'&&['queued','summarizing'].includes(round.state)));
 }
 
 function assertNativeRun(run, worker, goal) {
@@ -1689,7 +1774,7 @@ function assertNativeRun(run, worker, goal) {
 }
 
 function childRequests(f) {
-  return f.requests.filter((request) => !request.tools?.some((tool) => ["route_work", "work_finish"].includes(tool.function?.name)));
+  return f.requests.filter((request) => !isTaskSummaryRequest(request)&&!request.tools?.some((tool) => ["route_work", "work_finish"].includes(tool.function?.name)));
 }
 
 function executionRecordBytes(f) {
@@ -2114,6 +2199,9 @@ test("native Pilot creates a stable specialist and independent Worker, with evid
   const snapshot = await f.api(`/api/sessions/${worker.sessionId}/snapshot`);
   assert.equal(snapshot.session.workspaceRole, "worker");
   assert.equal(snapshot.superagent.task.taskId, worker.task.taskId);
+  const {measuredAt,...context}=snapshot.superagent.execution.context;
+  assert.ok(Number.isFinite(Date.parse(measuredAt)));
+  assert.deepEqual(context,{basis:'input',usedTokens:10,windowTokens:128000,outputTokens:3});
   assert.equal(snapshot.superagent.goal.items[0].status, "completed");
   const operations = f.app.store.list("superOperations");
   assert.equal(operations.length, 1);
@@ -2123,13 +2211,21 @@ test("native Pilot creates a stable specialist and independent Worker, with evid
   const routerRequest = f.requests.find((request) => request.tools?.some((tool) => tool.function.name === "route_work"));
   for(const name of ["Bash","Read","Write","Agent"])assert.ok(routerRequest.tools.some(tool=>tool.function.name===name), "Pilot shares general agent capabilities");
   const channel = await f.api(`/api/sessions/${result.channels[0].sessionId}/channel`);
+  assert.deepEqual(channel.workers[0].execution.context,snapshot.superagent.execution.context);
   assert.ok(channel.entries.some((entry) => entry.message?.author?.workerId === worker.id));
   await f.restart();
   const restored = await f.api(`/api/projects/${f.project.id}/superagent`);
   assert.equal(restored.project.routerSessionId, project.routerSessionId);
   assert.equal(restored.channels[0].id, result.channels[0].id);
   assert.equal(restored.workers[0].task.state, "completed");
+  assert.deepEqual(restored.workers[0].execution.context,snapshot.superagent.execution.context);
   const calls = f.calls;
+  f.app.store.delete('workerContextUsage',worker.id);
+  await f.restart();
+  const history = await until(() => f.api(`/api/sessions/${worker.sessionId}/snapshot`), result=>!!result.superagent?.execution?.context);
+  assert.deepEqual(history.superagent.execution.context,{basis:'input',usedTokens:10});
+  const restoredChannel=await f.api(`/api/sessions/${result.channels[0].sessionId}/channel`);
+  assert.deepEqual(restoredChannel.workers[0].execution.context,history.superagent.execution.context);
   await new Promise((resolve) => setTimeout(resolve, 75));
   assert.equal(f.calls, calls, "restart must not replay an accepted task");
 });
@@ -2756,6 +2852,27 @@ test("an agent report ends execution without certifying prose or invented eviden
   assert.equal(f.app.store.list("superDeliveries").length,1);
 });
 
+test("one delegated task delivers the specialist report directly without a redundant Lake summary", async t=>{
+ const f=await fixture(t,'super-single-conclusion');
+ const path='/api/projects/'+f.project.id+'/superagent';
+ const {routerSessionId:pilot}=await f.api(path,'POST',{});
+ const session='/api/sessions/'+pilot;
+ await f.api(session+'/messages','POST',{text:'请专员检查当前项目文件。'},202);
+ await until(()=>f.api(path),state=>state.workers.length===1&&state.workers[0].assignmentState==='parked');
+ const done=await until(()=>f.api(session+'/snapshot'),snapshot=>snapshot.messages.some(message=>message.author?.kind==='specialist'));
+ const report=done.messages.find(message=>message.author?.kind==='specialist');
+ const user=done.messages.find(message=>message.role==='user');
+ assert.ok(report&&user);
+ assert.equal(report.replyToMessageId,user.id);
+ assert.equal(done.messages.some(message=>message.jointReport?.kind==='summary'),false);
+ assert.equal(f.app.store.list('superConversations').some(round=>round.kind==='task-summary'),false);
+ assert.equal(f.requests.some(isTaskSummaryRequest),false);
+ await f.restart();
+ const restored=await f.api(session+'/snapshot');
+ assert.equal(restored.messages.some(message=>message.jointReport?.kind==='summary'),false);
+ assert.equal(restored.messages.some(message=>message.id===report.id),true);
+});
+
 test("an incomplete Worker reports its current explanation once without claiming task acceptance", async (t) => {
   const f = await fixture(t, "super-incomplete-report"), project = await f.api(`/api/projects/${f.project.id}/superagent`, "POST", {});
   await f.api(`/api/sessions/${project.routerSessionId}/messages`, "POST", { text: "检查服务器的使用情况。" }, 202);
@@ -2958,7 +3075,7 @@ for(const entrance of ["followup","predecessor"]) test(`real SDK invalid-memory 
   assert.equal(JSON.stringify({goal:f.app.store.require("superGoals",source.id),worker:f.app.store.require("superWorkers",worker.id),usage:f.app.store.require("memoryReads",worker.sessionId),unknown:f.app.store.require("superOperations",unknown.id)}),before);
 });
 
-async function mcpFixture(t) {
+async function mcpFixture(t, { toolName = "second_tool" } = {}) {
   const requests = [], stolen = [];
   const sink = createServer((req, res) => { stolen.push(req.url); res.writeHead(200); res.end(); });
   await new Promise((resolve) => sink.listen(0, "127.0.0.1", resolve));
@@ -2970,9 +3087,9 @@ async function mcpFixture(t) {
     if (rpc.id === undefined) { res.writeHead(202); res.end(); return; }
     let result;
     if (rpc.method === "initialize") result = { protocolVersion: "2025-11-25", capabilities: { tools: {} }, serverInfo: { name: "Lake fixture", version: "1" } };
-    else if (rpc.method === "tools/list") result = rpc.params?.cursor ? { tools: [{ name: "second_tool", description: "Second catalog page", inputSchema: { type: "object", properties: {} } }] }
+    else if (rpc.method === "tools/list") result = rpc.params?.cursor ? { tools: [{ name: toolName, description: "Second catalog page", inputSchema: { type: "object", properties: {} } }] }
       : { tools: [{ name: "count_documents", description: "Count fixture documents", inputSchema: { type: "object", properties: {} } }], nextCursor: "page-2" };
-    else if (rpc.method === "tools/call") result = { content: [{ type: "text", text: "42 fixture documents" }], isError: false };
+    else if (rpc.method === "tools/call") result = { content: [{ type: "text", text: rpc.params.name==="update_fixture" ? "测试变更已记录。" : "42 fixture documents" }], isError: false };
     else if (rpc.method === "ping") result = {};
     else { res.writeHead(200, { "Content-Type": "application/json" }); res.end(JSON.stringify({ jsonrpc: "2.0", id: rpc.id, error: { code: -32601, message: "Method not found" } })); return; }
     res.writeHead(200, { "Content-Type": "application/json" }); res.end(JSON.stringify({ jsonrpc: "2.0", id: rpc.id, result }));
@@ -3118,7 +3235,7 @@ test("ordinary Pilot conversation completes in one model request without routing
   assert.equal(f.calls, 1);
   assert.equal(snapshot.ai.replyStatus, "completed");
   assert.ok(snapshot.ai.turnFinishedAt);
-  assert.ok(snapshot.messages.some((message) => message.role === "assistant" && message.text.includes("我是 Lake Pilot")));
+  assert.ok(snapshot.messages.some((message) => message.role === "assistant" && message.text.includes("我是 Lake，")));
   assert.equal(f.app.store.list("superDecisions").length, 0);
   assert.equal(f.app.store.list("superWorkers").length, 0);
   assert.equal(f.app.store.list("superInputs")[0].disposition, "routed");
@@ -3144,6 +3261,134 @@ test("independent Worker queries a real project MCP service only after its exact
   assert.ok(operations.every((operation) => operation.status === "succeeded" && operation.mcpServerId && operation.configurationHash && operation.bindingHash));
   assert.equal(mcp.requests.filter((request) => request.rpc.method === "tools/call").length, 1);
   assert.equal(f.app.store.list("superGoals")[0].acceptanceState, "not_evaluated");
+});
+
+function browserTaskListenerAvailable(t) {
+  const available = Object.values(networkInterfaces()).flat().some(address => address.family==="IPv4" && !address.internal &&
+    /^(10\.|172\.(1[6-9]|2[0-9]|3[01])\.|192\.168\.)/.test(address.address));
+  if (!available) t.skip("a private LAN address is required for the browser listener");
+  return available;
+}
+
+async function browserTaskGroup(f) {
+  const projectId=f.project.id, path=`/api/projects/${projectId}/superagent`;
+  const project=await f.api(path,"POST",{});
+  const roleIds=["browser-role-1","browser-role-2"];
+  for (const [index, roleId] of roleIds.entries()) f.app.store.put("superRoles",roleId,{
+    id:roleId,projectId,roleKey:roleId,name:`测试专员 ${index+1}`,duties:"使用项目工具处理任务",revision:1,
+    avatarId:"beaver",execution:{kind:"native"},
+  });
+  const group=await f.api(path+"/groups","POST",{title:"测试群组",roleIds,requestId:"browser-task-group"},201);
+  const access=path+"/groups/"+group.sessionId+"/browser-access";
+  async function invite() {
+    const link=new URL((await f.api(access,"POST",{})).inviteUrl);
+    return async (route="/api/chat", input, status=200) => {
+      const response=await fetch(link.origin+route,{
+        method:input===undefined?"GET":"POST",
+        headers:{Authorization:"Bearer "+link.hash.slice(1),...(input!==undefined&&{"Content-Type":"application/json"})},
+        body:input===undefined?undefined:JSON.stringify(input),
+      });
+      assert.equal(response.status,status);
+      return response.json();
+    };
+  }
+  return {group,project,path,invite};
+}
+
+test("a browser group Worker uses inherited MCP including mutations with local approval", async t => {
+  if (!browserTaskListenerAvailable(t)) return;
+  const f=await fixture(t,"super-mcp-browser"), mcp=await mcpFixture(t,{toolName:"update_fixture"});
+  const {group,project,path,invite}=await browserTaskGroup(f);
+  await f.api("/api/settings/mcp","POST",{name:"Mutation fixture",transport:"http",enabled:true,url:mcp.url});
+  await f.api(`/api/projects/${f.project.id}/security/mcp-inheritance`,"PUT",{actionId:"browser-mcp-fixture",expectedRevision:0,enabled:true});
+  await f.api(`/api/sessions/${project.routerSessionId}/ai/configure`,"POST",{silentMCPCalls:false});
+  f.app.store.addMessage(group.sessionId,"user","PRIVATE_WORKBENCH_BROWSER_FIXTURE");
+  const guest=await invite();
+  const send=requestId=>guest("/api/chat",{text:"请更新测试记录。",requestId},202);
+  const {id}=await send("guest-mutation-01");
+  await until(guest,view=>view.turns[0]?.state==="waiting_approval");
+  const worker=(await f.api(path)).workers.find(worker=>worker.pilotSourceMessageId===id);
+  assert.equal(worker.pilotSessionId,group.sessionId);
+  const ai=`/api/sessions/${worker.sessionId}/ai`;
+  const pending=(await f.api(ai)).pending;
+  assert.equal(pending.call.name,"list_mcp_tools");
+  await guest(ai+"/decision",{id:pending.id,accept:true},404);
+  assert.equal(mcp.requests.length,0);
+  await f.api(ai+"/decision","POST",{id:pending.id,accept:true});
+  const mutation=await until(()=>f.api(ai),view=>view.pending?.call.name==="call_mcp_tool");
+  assert.equal(mcp.requests.filter(entry=>entry.rpc.method==="tools/call").length,0);
+  await f.api(ai+"/decision","POST",{id:mutation.pending.id,accept:true});
+  const result=await until(guest,view=>view.turns[0]?.state==="answered"&&view.turns[0].replies.some(reply=>reply.specialist));
+  const report=result.turns[0].replies.find(reply=>reply.specialist);
+  assert.equal(report.author,worker.roleName);
+  assert.equal(report.specialist.roleId,worker.roleId);
+  assert.equal(report.specialist.avatarId,"beaver");
+  assert.match(report.text,/测试变更已记录/);
+  assert.doesNotMatch(JSON.stringify(result)+JSON.stringify(f.requests),/PRIVATE_WORKBENCH_BROWSER_FIXTURE/);
+  assert.deepEqual(mcp.requests.filter(entry=>entry.rpc.method==="tools/call").map(entry=>entry.rpc.params.name),["update_fixture"]);
+  assert.ok(!JSON.stringify(result).includes(worker.sessionId));
+
+  const second=await send("guest-mutation-02");
+  await until(guest,view=>view.turns[0]?.id===second.id&&view.turns[0].state==="waiting_approval");
+  const revoked=(await f.api(path)).workers.find(worker=>worker.pilotSourceMessageId===second.id);
+  const revokedAi=`/api/sessions/${revoked.sessionId}/ai`;
+  const oldApproval=(await f.api(revokedAi)).pending;
+  const replacement=await invite();
+  await guest("/api/chat",undefined,401);
+  assert.deepEqual((await replacement()).turns,[]);
+  await f.api(revokedAi+"/decision","POST",{id:oldApproval.id,accept:true},409);
+  assert.equal(mcp.requests.filter(entry=>entry.rpc.method==="tools/call").length,1);
+});
+
+test('a browser group and the desktop group share project resource CRUD through Pilot',async t=>{
+ if(!browserTaskListenerAvailable(t))return;
+ const f=await fixture(t,'super-config-resource-group'),{group,project,invite}=await browserTaskGroup(f);
+ const name='对话验证集群',ai='/api/sessions/'+group.sessionId+'/ai',preferences='/api/sessions/'+project.routerSessionId+'/ai/configure';
+ const lookup=async()=>(await f.api('/api/catalog')).resources.find(resource=>resource.name===name);
+ await f.api(preferences,'POST',{silentReadFiles:true,silentWriteFiles:false});
+ const guest=await invite();let sequence=0;
+ const send=async text=>guest('/api/chat',{text,requestId:'browser-resource-'+(++sequence)},202);
+ const settled=id=>until(guest,page=>page.turns[0]?.id===id&&page.turns[0].state==='answered');
+ const {id}=await send('新建 Kubernetes 资源 '+name);
+ const waiting=await until(guest,page=>page.turns[0]?.id===id&&page.turns[0].state==='waiting_approval');
+ assert.equal(waiting.turns[0].pilot.status,'waiting_approval');assert.equal(await lookup(),undefined);
+ const {pending}=await f.api(ai);assert.equal(pending.call.name,'manage_resource');
+ await f.api(ai+'/decision','POST',{id:pending.id,accept:true});await settled(id);
+ const draft=await lookup();assert.equal(draft.kind,'kubernetes');assert.equal(draft.status,'unavailable');
+ await f.api(preferences,'POST',{silentReadFiles:true,silentWriteFiles:true});
+ await f.api('/api/sessions/'+group.sessionId+'/messages','POST',{text:'修改'+name+'的命名空间为 qa'},202);
+ await until(lookup,resource=>resource?.settings?.namespace==='qa');
+ await until(()=>f.api(ai),view=>view.status==='completed');
+ const secret='synthetic-group-cluster-token';
+ const saved=await f.api('/api/resources/'+draft.id,'PATCH',{settings:{endpoint:'https://cluster.fixture.invalid:6443',authMethod:'token',token:secret}});
+ assert.equal(saved.status,'available');assert.equal(saved.settings.namespace,'qa');
+ const read=await settled((await send('查看'+name)).id);
+ assert.match(read.turns[0].replies[0].text,/命名空间 qa/);
+ await settled((await send('修改'+name+'的连接目标')).id);
+ assert.equal((await lookup()).settings.endpoint,saved.settings.endpoint);
+ await settled((await send('删除'+name)).id);
+ assert.equal(await lookup(),undefined);
+ assert.equal(f.app.store.list('navigationTrash').find(record=>record.id===draft.id).kind,'resource');
+ await settled((await send('恢复'+name)).id);
+ assert.equal((await lookup()).id,draft.id);
+ await f.api(preferences,'POST',{silentWriteFiles:false});
+ const queued=(await send('删除'+name)).id;
+ await until(guest,page=>page.turns[0]?.id===queued&&page.turns[0].state==='waiting_approval');
+ const stale=(await f.api(ai)).pending;
+ const replacement=await invite();
+ await guest('/api/chat',undefined,401);
+ assert.deepEqual((await replacement()).turns,[]);
+ await f.api(ai+'/decision','POST',{id:stale.id,accept:true},409);
+ assert.equal((await lookup()).id,draft.id);
+ const browserRequests=f.requests.filter(request=>request.messages.some(message=>message.role==='system'&&String(message.content).includes('browser guest conversation')));
+ assert.ok(browserRequests.length&&browserRequests.every(request=>{
+  const names=request.tools.map(tool=>tool.function.name);
+  return names.includes('manage_resource')&&names.includes('list_resource_config')&&!names.includes('manage_mcp')&&!names.includes('manage_skill');
+ }));
+ assert.ok(!JSON.stringify(f.requests).includes(secret));
+ assert.ok(!JSON.stringify(f.requests).includes(saved.settings.credentialRef));
+ assert.equal(f.app.store.list('superWorkers').length,0);
+ assert.equal(f.app.store.list('superOperations').length,0);
 });
 
 test("explicit MCP service opt-out overrides global inheritance and a stale inheritance edit cannot widen scope", async (t) => {
@@ -3283,7 +3528,7 @@ test('legacy unknown MCP records no longer fence a new approved remote call', as
  assert.equal(f.app.store.list('superOperations').filter(operation=>operation.tool==='call_mcp_tool').length,1);
 });
 
-async function sshFixture(t, diagnosticsGate, interceptCommand, onAuthenticate){
+async function sshFixture(t, diagnosticsGate, interceptCommand, onAuthenticate, challenge){
  const fs=require('node:fs/promises'),{generateKeyPairSync}=require('node:crypto'),{Server,utils}=require('../../third_party/agent-sdk/node_modules/ssh2'),{spawn}=require('node:child_process');
  const pty=require('../../bin/lake-runtime/native/node-pty'),home=await mkdtemp(join(tmpdir(),'lake-ssh-server-')),clients=new Set();
  let server,port=0,key,keyAlgorithm='rsa';const requests=[];let auths=0, rejectNextConnection=false;
@@ -3293,7 +3538,17 @@ async function sshFixture(t, diagnosticsGate, interceptCommand, onAuthenticate){
   server=new Server({hostKeys:[key]},client=>{
    clients.add(client);client.on('error',()=>{});client.once('close',()=>clients.delete(client));
    if(rejectNextConnection){rejectNextConnection=false;client.end();return;}
-   client.on('authentication',ctx=>{auths++;onAuthenticate?.();if(ctx.method==='password'&&ctx.username==='fixture'&&ctx.password===password)ctx.accept();else ctx.reject();});
+   client.on('authentication',ctx=>{
+    auths++;onAuthenticate?.();
+    if(challenge && ctx.method==='keyboard-interactive' && ctx.username==='fixture'){
+     ctx.prompt([{prompt:challenge.text,echo:false}], answers=>{
+      challenge.answers.push(answers);
+      if(answers.length===1&&answers[0]===password)ctx.accept();else ctx.reject();
+     });
+    }else if(challenge)ctx.reject(['keyboard-interactive']);
+    else if(ctx.method==='password'&&ctx.username==='fixture'&&ctx.password===password)ctx.accept();
+    else ctx.reject();
+   });
    client.on('ready',()=>client.on('session',accept=>{
     const session=accept();let dimensions;
     session.on('pty',(accept,reject,info)=>{dimensions=info;accept();});
@@ -3326,6 +3581,28 @@ async function openSSHTerminal(f,resource,sessionId=f.session.id){
  return {term,base:`/api/sessions/${sessionId}/terminals/${term.id}`};
 }
 
+test("a browser group Worker resolves its project SSH resource from a plain-text request", {skip:process.platform!=="darwin"}, async t => {
+  if (!browserTaskListenerAvailable(t)) return;
+  const f=await fixture(t,"super-host-browser"), server=await sshFixture(t);
+  const resource=await sshResource(f,server);
+  const {project, path, invite}=await browserTaskGroup(f);
+  await f.api(`/api/sessions/${project.routerSessionId}/ai/configure`,"POST",{silentCommands:false});
+  const guest=await invite();
+  await guest("/api/chat",{text:"读取 SSH fixture 的系统指标。",requestId:"browser-ssh-check"},202);
+  await until(guest,view=>view.turns[0]?.state==="waiting_approval");
+  const [worker]=(await f.api(path)).workers;
+  const ai=`/api/sessions/${worker.sessionId}/ai`, pending=(await f.api(ai)).pending;
+  assert.equal(pending.call.name,"inspect_host");
+  assert.equal(server.auths,0);
+  await f.api(ai+"/decision","POST",{id:pending.id,accept:true});
+  const result=await until(guest,view=>view.turns[0]?.state==="answered"&&view.turns[0].replies.some(reply=>reply.specialist));
+  assert.match(result.turns[0].replies.find(reply=>reply.specialist).text,/SSH 固定只读检查/);
+  const operation=f.app.store.list("superOperations").find(entry=>entry.tool==="inspect_host");
+  assert.equal(operation.resourceId,resource.id);
+  assert.equal(operation.status,"succeeded");
+  assert.ok(server.auths>0);
+});
+
 test('SSH first use saves private trust before authentication without a prompt and opens a real remote PTY', {skip:process.platform!=='darwin'},async(t)=>{
  const f=await fixture(t),ssh=f.app.superagent.ssh;let resource,persistedBeforeAuth=false;
  const server=await sshFixture(t,undefined,undefined,()=>{
@@ -3350,6 +3627,17 @@ test('SSH first use saves private trust before authentication without a prompt a
  const reused=await f.api(`/api/sessions/${sessionId}/terminals`,'POST',{resourceId:resource.id},201);
  await until(()=>f.api(`/api/sessions/${sessionId}/terminals/${reused.id}/history`),h=>h.terminal.status==='ready');
  assert.equal((await f.api(`/api/sessions/${sessionId}/snapshot`)).hostKeyTrust,null,'confirmed host pin is reusable after restart');
+});
+
+test('SSH PAM-only login answers a plain password challenge and rejects an OTP challenge', {skip:process.platform!=='darwin'}, async t=>{
+ for(const [text,ready] of [['Password: ',true],['One-time password:',false]]){
+  const f=await fixture(t),challenge={text,answers:[]};
+  const server=await sshFixture(t,undefined,undefined,undefined,challenge),resource=await sshResource(f,server);
+  const terminal=await openSSHTerminal(f,resource);
+  await until(()=>f.api(terminal.base+'/history'),h=>h.terminal.status===(ready?'ready':'disconnected'));
+  if(ready)assert.equal(challenge.answers.length,1);
+  else assert.equal(challenge.answers.length,0);
+ }
 });
 
 test('SSH first-use persistence failure cannot authenticate or leave a host-key prompt', {skip:process.platform!=='darwin'},async t=>{
@@ -3421,11 +3709,17 @@ test('SSH changed-key persistence failure retains the old trust and sends no aut
 
 test('independent Worker uses an exact approved SSH diagnostic profile and accepts only its real receipt', {skip:process.platform!=='darwin'},async(t)=>{
  let releaseDiagnostic;const diagnosticsGate=new Promise(resolve=>{releaseDiagnostic=resolve;});t.after(()=>releaseDiagnostic());
- const f=await fixture(t,'super-host'),server=await sshFixture(t,diagnosticsGate),resource=await sshResource(f,server);
+ const f=await fixture(t,'super-host'),server=await sshFixture(t,diagnosticsGate);
+ const {archived}=await seedInheritedCatalog(f,['resource.manage','resource.resolve','command.diagnostics','terminal.execute']);
+ const resource=await sshResource(f,server);
+ assert.ok(!archived.data.ResourceIDs.includes(resource.id));
  const terminal=await openSSHTerminal(f,resource);await until(()=>f.api(terminal.base+'/history'),h=>h.terminal.status==='ready');await f.api(terminal.base+'/disconnect','POST',{});
  const authenticated=server.auths,project=await f.api(`/api/projects/${f.project.id}/superagent`,'POST',{});
- await f.api(`/api/sessions/${project.routerSessionId}/ai/configure`,'POST',{silentCommands:false});
- await f.api(`/api/sessions/${project.routerSessionId}/messages`,'POST',{text:'读取该 SSH 主机当前系统指标。'},202);
+ await f.api(`/api/sessions/${project.routerSessionId}/ai/configure`,'POST',{silentCommands:false,blockUnreferencedAssets:true});
+ const label=`@${resource.name}`;
+ await f.api(`/api/sessions/${project.routerSessionId}/messages`,'POST',{
+  text:label+' 读取当前系统指标。',resourceIds:[resource.id],mentions:[{kind:'resource',id:resource.id,label,start:0,end:label.length}],
+ },202);
  const state=await until(()=>f.api(`/api/projects/${f.project.id}/superagent`),value=>value.channels[0]?.needsConfirmation),worker=state.workers[0];
  const channel=await f.api(`/api/sessions/${state.channels[0].sessionId}/channel`);assert.ok(channel.active.some(s=>s.ai.pending?.call.name==='inspect_host'));
  const pending=(await f.api(`/api/sessions/${worker.sessionId}/ai`)).pending;assert.equal(pending.call.name,'inspect_host');assert.equal(server.auths,authenticated);
@@ -3455,40 +3749,98 @@ test('independent Worker uses an exact approved SSH diagnostic profile and accep
  const operation=f.app.store.list('superOperations').find(o=>o.tool==='inspect_host');assert.equal(operation.status,'succeeded');assert.equal(operation.resourceId,resource.id);assert.equal(operation.output.exitCode,0);assert.ok(operation.output.hostFingerprint);assert.equal(operation.readOnly,true);
 });
 
-test('a short retry after a partial report opens one fresh check with current SSH approval and keeps original history',{skip:process.platform!=='darwin'},async t=>{
- const f=await fixture(t,'super-host-retry'),server=await sshFixture(t),resource=await sshResource(f,server);
- const terminal=await openSSHTerminal(f,resource);await until(()=>f.api(terminal.base+'/history'),h=>h.terminal.status==='ready');await f.api(terminal.base+'/disconnect','POST',{});
- const authenticated=server.auths;
- f.app.store.put('resources',resource.id,{...f.app.store.get('resources',resource.id),status:'unavailable'});
- const project=await f.api(`/api/projects/${f.project.id}/superagent`,'POST',{});
- await f.api(`/api/sessions/${project.routerSessionId}/ai/configure`,'POST',{silentCommands:false});
- const original='分析 SSH fixture 服务器的当前系统指标。';
- await f.api(`/api/sessions/${project.routerSessionId}/messages`,'POST',{text:original},202);
- const first=await until(()=>f.api(`/api/projects/${f.project.id}/superagent`),s=>s.workers[0]?.assignmentState==='parked');
- const worker=first.workers[0],goalBefore=structuredClone(f.app.store.list('superGoals')[0]);
- assert.equal(goalBefore.status,'completed');assert.equal(goalBefore.reportedOutcome,'partial');assert.notEqual(goalBefore.acceptanceState,'pass');
- assert.equal(first.channels[0].needsConfirmation,false);assert.equal(worker.activity,undefined);assert.equal(server.auths,authenticated);
- const oldReport=f.app.store.messages(project.routerSessionId).find(m=>m.author?.taskId===goalBefore.id);assert.match(oldReport.text,/SSH 连接还不可用/);
- await until(()=>f.api(`/api/sessions/${project.routerSessionId}/ai`),v=>v.status==='completed');
- await f.api(`/api/resources/${resource.id}`,'PATCH',{ssh:{shell:'sh'}});const offset=f.requests.length;
- await f.api(`/api/sessions/${project.routerSessionId}/messages`,'POST',{text:'再试试'},202);
- const waiting=await until(()=>f.api(`/api/projects/${f.project.id}/superagent`),s=>s.workers.length===2&&s.channels[0]?.needsConfirmation);
- const fresh=waiting.workers.find(w=>w.id!==worker.id);assert.ok(fresh);assert.equal(fresh.roleId,worker.roleId);assert.notEqual(fresh.sessionId,worker.sessionId);
- const event=f.app.store.list('superInputs').find(e=>e.payload==='再试试'),decision=f.app.store.list('superDecisions').find(d=>d.eventId===event.id);
- assert.equal(decision.action,'create');assert.equal(decision.quote,'再试试');assert.equal(f.app.store.require('superTaskPredecessors',fresh.task.taskId).taskRef.id,goalBefore.id);
- const plain=m=>typeof m.content==='string'?m.content:(m.content??[]).map(p=>p.text??'').join('');
- const router=f.requests.slice(offset).find(r=>r.tools.some(tool=>tool.function.name==='route_work'));
- const raw=router.messages.filter(m=>m.role==='user').map(plain).findLast(text=>text.startsWith('[LAKE ADMITTED HUMAN EVENTS'));
- const context=JSON.parse(raw.split('[CURRENT CONVERSATION WORKING SET]\n')[1]);
- assert.equal(context.focus[0].task.id,goalBefore.id);assert.ok(context.dialogue.some(m=>m.text===original));
- assert.ok(context.capabilities.workerTools.includes('inspect_host'));assert.equal(context.capabilities.relevantResources.find(r=>r.id===resource.id).configurationStatus,'available');
- const pending=(await f.api(`/api/sessions/${fresh.sessionId}/ai`)).pending;assert.equal(pending.call.name,'inspect_host');assert.equal(JSON.parse(pending.call.arguments).asset_ref,resource.id);assert.equal(server.auths,authenticated);
- await f.api(`/api/sessions/${fresh.sessionId}/ai/decision`,'POST',{id:pending.id,accept:true});
- await until(()=>f.api(`/api/projects/${f.project.id}/superagent`),s=>s.workers.find(w=>w.id===fresh.id)?.task.state==='completed');
- assert.deepEqual(f.app.store.require('superGoals',goalBefore.id),goalBefore);
- const op=f.app.store.list('superOperations').find(o=>o.goalId===fresh.task.taskId&&o.tool==='inspect_host');assert.equal(op.status,'succeeded');assert.equal(op.resourceId,resource.id);assert.ok(op.output.hostFingerprint);assert.ok(server.auths>authenticated);
- assert.equal(f.app.store.list('superAcceptance').length,0);assert.equal(f.app.store.messages(project.routerSessionId).filter(m=>m.author?.taskId===fresh.task.taskId&&m.text.includes('已重新连上服务器')).length,1);
-});
+for (const entrance of ['followup','predecessor']) {
+ test(`a short retry after a partial report uses the original Worker via ${entrance}`, {skip:process.platform!=='darwin'}, async t=>{
+  const mode=entrance==='followup'?'super-host-retry':'super-host-retry-predecessor';
+  const f=await fixture(t,mode),server=await sshFixture(t),resource=await sshResource(f,server);
+  const terminal=await openSSHTerminal(f,resource);
+  await until(()=>f.api(terminal.base+'/history'),h=>h.terminal.status==='ready');
+  await f.api(terminal.base+'/disconnect','POST',{});
+  const workspace=`/api/projects/${f.project.id}/superagent`;
+  const project=await f.api(workspace,'POST',{}),pilot=project.routerSessionId,messages=`/api/sessions/${pilot}/messages`;
+  await f.api(`/api/sessions/${pilot}/ai/configure`,'POST',{silentCommands:false});
+  const original='分析 SSH fixture 的系统和磁盘指标，续办夹具。';
+  const firstInput=await f.api(messages,'POST',{text:original},202);
+  const first=await until(()=>f.api(workspace),s=>s.workers.length===1&&s.channels[0]?.needsConfirmation);
+  const worker=first.workers[0],workerAI=`/api/sessions/${worker.sessionId}/ai`,taskId=worker.task.taskId;
+  const approval=(await f.api(workerAI)).pending;
+  await f.api(workerAI+'/decision','POST',{id:approval.id,accept:true});
+  const readReport=sourceId=>f.app.store.messages(pilot).find(m=>m.author?.taskId===taskId&&m.replyToMessageId===sourceId);
+  const firstReport=await until(()=>readReport(firstInput.id),Boolean);
+  const goalBefore=f.app.store.require('superGoals',taskId);
+  const workerBefore=f.app.store.require('superWorkers',worker.id);
+  const deliveryBefore=f.app.store.require('superDeliveries',goalBefore.completionReportId);
+  const oldOperation=f.app.store.list('superOperations').find(op=>op.goalId===taskId&&op.tool==='inspect_host');
+  assert.equal(goalBefore.status,'completed');
+  assert.equal(goalBefore.reportedOutcome,'partial');
+  assert.match(firstReport.text,/磁盘指标仍待采样/);
+  assert.equal(oldOperation.status,'succeeded');
+  const oldAttempt=f.app.store.require('superAttempts',oldOperation.attemptId);
+  await until(()=>f.api(`/api/sessions/${pilot}/ai`),v=>v.status==='completed');
+  if(entrance==='followup')await f.restart();
+  await f.api(`/api/resources/${resource.id}`,'PATCH',{ssh:{shell:'sh'}});
+  const offset=f.requests.length,authenticated=server.auths,executions=server.requests.length;
+  const retry=await f.api(messages,'POST',{text:'再试试'},202);
+  const waiting=await until(()=>f.api(workspace),s=>s.channels[0]?.needsConfirmation);
+  assert.equal(waiting.workers.length,1);
+  assert.equal(waiting.workers[0].id,worker.id);
+  assert.equal(waiting.workers[0].sessionId,worker.sessionId);
+  assert.equal(waiting.workers[0].task.taskId,taskId);
+  const active=f.app.store.require('superWorkers',worker.id);
+  assert.equal(active.generation,workerBefore.generation+1);
+  const goal=f.app.store.require('superGoals',taskId);
+  assert.equal(goal.sourceEventId,goalBefore.sourceEventId);
+  assert.equal(goal.deadlineAt,goalBefore.deadlineAt);
+  const event=f.app.store.list('superInputs').find(e=>e.messageId===retry.id);
+  const decision=f.app.store.list('superDecisions').find(d=>d.eventId===event.id);
+  assert.equal(decision.action,'followup');
+  assert.equal(decision.taskId,taskId);
+  assert.deepEqual(active.invocationInputIds,[event.id]);
+  assert.equal(f.app.store.list('superTaskPredecessors').length,0);
+  const plain=m=>typeof m.content==='string'?m.content:(m.content??[]).map(p=>p.text??'').join('');
+  const requests=f.requests.slice(offset);
+  const raw=requests.find(r=>r.tools?.some(tool=>tool.function.name==='route_work')).messages
+    .map(plain).findLast(text=>text.startsWith('[LAKE ADMITTED HUMAN EVENTS'));
+  const context=JSON.parse(raw.split('[CURRENT CONVERSATION WORKING SET]\n')[1]);
+  assert.equal(context.focus[0].task.id,taskId);
+  assert.equal(context.focus[0].canContinuePartial,true);
+  const work=requests.filter(isIndependentWorkerRequest);
+  const current=JSON.parse(work[0].messages.map(plain).findLast(text=>text.startsWith('{')&&text.includes('"assignment"')));
+  assert.equal(current.previousExecution.reportId,goalBefore.completionReportId);
+  assert.equal(current.previousExecution.summary,goalBefore.summary);
+  assert.ok(current.previousExecution.operations.some(op=>op.operationId===oldOperation.id&&op.status==='succeeded'));
+  assert.ok(work.some(turn=>turn.messages.some(message=>message.role==='tool'&&plain(message).includes(oldOperation.id))));
+  assert.deepEqual(current.followups.map(input=>input.text),['再试试']);
+  const pending=(await f.api(workerAI)).pending;
+  assert.equal(pending.call.name,'inspect_host');
+  const args=JSON.parse(pending.call.arguments);
+  assert.equal(args.asset_ref,resource.id);
+  assert.equal(args.metric,'disks');
+  assert.equal(server.auths,authenticated);
+  assert.equal(server.requests.length,executions);
+  await f.api(workerAI+'/decision','POST',{id:pending.id,accept:true});
+  const resumedReport=await until(()=>readReport(retry.id),Boolean);
+  assert.notEqual(resumedReport.id,firstReport.id);
+  assert.equal(resumedReport.author.workerId,worker.id);
+  assert.deepEqual(readReport(firstInput.id),firstReport);
+  assert.deepEqual(f.app.store.require('superDeliveries',goalBefore.completionReportId),deliveryBefore);
+  assert.deepEqual(f.app.store.require('superOperations',oldOperation.id),oldOperation);
+  assert.deepEqual(f.app.store.require('superAttempts',oldAttempt.id),oldAttempt);
+  assert.equal(f.app.store.list('superOperations').filter(op=>op.goalId===taskId&&op.tool==='inspect_host').length,2);
+  assert.equal(server.requests.length,executions+1,'only the missing observation is executed');
+
+  if(entrance==='followup'){
+   const complete=f.app.store.require('superGoals',taskId);
+   assert.equal(complete.reportedOutcome,'completed');
+   await f.api(messages,'POST',{text:'再采样一次当前的系统指标。'},202);
+   const fresh=await until(()=>f.api(workspace),s=>s.workers.length===2&&s.channels[0]?.needsConfirmation);
+   const newWorker=fresh.workers.find(w=>w.id!==worker.id);
+   assert.notEqual(newWorker.sessionId,worker.sessionId);
+   assert.equal(f.app.store.require('superTaskPredecessors',newWorker.task.taskId).taskRef.id,taskId);
+   assert.deepEqual(f.app.store.require('superGoals',taskId),complete);
+  }
+ });
+}
 
 test('legacy SSH references supplement an already imported v1 catalog without touching source data or replaying work',async(t)=>{
  const f=await fixture(t),source=await seedLegacyCatalog(f),fs=require('node:fs/promises');f.options.development=true;f.options.importLegacy=true;await f.restart();
@@ -3620,7 +3972,7 @@ test('Pilot stop endpoint cancels a real SDK Worker awaiting approval after its 
  assert.equal((await f.api(`/api/projects/${f.project.id}/superagent`)).workers[0].assignmentState,'stopped');
 });
 
-test('native Worker executes scoped MySQL metadata and table count with actual protocol receipts',async t=>{
+test('native Worker reads metadata and counts from a MySQL resource added to an inherited project catalog',async t=>{
  const {mysqlServer}=require('./mysql-fixture.cjs');
  const wire=await mysqlServer(t,(connection,sql)=>{
   if(sql.startsWith('SHOW CREATE'))connection.writeTextResult([{Table:'sample',DDL:'CREATE TABLE `sample` (`id` int)'}],[{name:'Table'},{name:'DDL'}]);
@@ -3628,11 +3980,16 @@ test('native Worker executes scoped MySQL metadata and table count with actual p
   else connection.writeTextResult([{name:'fixture_database'}],[{name:'name'}]);
  });
  const f=await fixture(t,'super-mysql-read');
+ const {archived}=await seedInheritedCatalog(f,['resource.manage','resource.resolve','db.read']);
  const asset=await f.api(`/api/projects/${f.project.id}/resources`,'POST',{name:'fixture MySQL',kind:'database',settings:{driver:'mysql',host:'127.0.0.1',port:wire.port,username:'fixture',password:'private-fixture-mysql',tls:false,sslmode:'disable',database:''}});
  assert.doesNotMatch(JSON.stringify(asset),/private-fixture-mysql/);
+ assert.ok(!archived.data.ResourceIDs.includes(asset.id));
  const project=await f.api(`/api/projects/${f.project.id}/superagent`,'POST',{});
- await f.api(`/api/sessions/${project.routerSessionId}/ai/configure`,'POST',{silentReadSQL:true,maxSteps:30});
- await f.api(`/api/sessions/${project.routerSessionId}/messages`,'POST',{text:'读取 fixture MySQL 的表结构和行数，不修改数据库。'},202);
+ await f.api(`/api/sessions/${project.routerSessionId}/ai/configure`,'POST',{silentReadSQL:true,maxSteps:30,blockUnreferencedAssets:true});
+ const label=`@${asset.name}`;
+ await f.api(`/api/sessions/${project.routerSessionId}/messages`,'POST',{
+  text:label+' 读取表结构和行数。',resourceIds:[asset.id],mentions:[{kind:'resource',id:asset.id,label,start:0,end:label.length}],
+ },202);
  const state=await until(()=>f.api(`/api/projects/${f.project.id}/superagent`),s=>s.workers[0]?.task.state==='completed');
  const operations=f.app.store.list('superOperations').filter(o=>o.goalId===state.workers[0].task.taskId);
  for(const name of ['list_db_objects','db_table_ddl','read_db_table'])assert.ok(operations.some(o=>o.tool===name&&o.status==='succeeded'&&o.databaseConfigurationHash));
@@ -3640,6 +3997,8 @@ test('native Worker executes scoped MySQL metadata and table count with actual p
  assert.doesNotMatch(JSON.stringify(f.requests)+JSON.stringify(operations),/private-fixture-mysql/);
  assert.equal(state.workers[0].task.acceptanceState,"not_evaluated");
  const receipt=operations.find(o=>o.tool==='read_db_table');
+ assert.equal(receipt.resourceId,asset.id);
+ assert.deepEqual(f.app.store.get('legacyProjectPolicies',f.project.id),archived);
  assert.doesNotThrow(()=>f.app.superagent.ledger.revalidate(receipt));
  await writeFile(join(f.home,'secrets',asset.settings.credentialRef),JSON.stringify({password:'rotated-private-fixture-mysql'}),{mode:0o600});
  assert.throws(()=>f.app.superagent.ledger.revalidate(receipt),/MySQL|数据库/);
@@ -3661,6 +4020,84 @@ test('changing saved MySQL credentials invalidates an already displayed Worker a
  assert.equal(wire.queries.length,0);
  assert.equal(f.app.store.list('superOperations').filter(o=>o.goalId===worker.task.taskId&&o.tool==='list_db_objects'&&o.status==='succeeded').length,0);
  assert.doesNotMatch(JSON.stringify(f.requests),/original-private-mysql|updated-private-mysql/);
+});
+
+async function postgresWorker(t, mode, affectedRows, inheritCatalog = false) {
+  const {postgresServer} = require("./postgres-fixture.cjs");
+  const wire = await postgresServer(t, affectedRows);
+  const f = await fixture(t, mode);
+  const inherited = inheritCatalog
+    ? await seedInheritedCatalog(f, ["resource.manage","resource.resolve","db.read","db.write"])
+    : undefined;
+  const asset = await f.api(`/api/projects/${f.project.id}/resources`, "POST", {
+    kind:"database", name:"fixture PostgreSQL", settings:{driver:"postgres", host:"127.0.0.1", port:wire.port,
+      username:"fixture", database:"orders", password:"private-fixture-postgres", tls:false},
+  });
+  const project = await f.api(`/api/projects/${f.project.id}/superagent`, "POST", {});
+  await f.api(`/api/sessions/${project.routerSessionId}/ai/configure`, "POST", {blockUnreferencedAssets:true, silentReadSQL:true});
+  const label = `@${asset.name}`;
+  await f.api(`/api/sessions/${project.routerSessionId}/messages`, "POST", {
+    text: label + (mode.endsWith("read") ? " 读取 sample 的行数。" : " 把 sample 的 id=1 的 label 改为 fixture change。"),
+    resourceIds:[asset.id], mentions:[{kind:"resource", id:asset.id, label, start:0, end:label.length}],
+  }, 202);
+  const workspace = () => f.api(`/api/projects/${f.project.id}/superagent`);
+  const operations = taskId => f.app.store.list("superOperations").filter(op => op.goalId === taskId);
+  return {f, wire, asset, workspace, operations, inherited};
+}
+
+test("a Worker queries a PostgreSQL resource added after its migrated project policy was generated", async t => {
+  const {f, wire, asset, workspace, operations, inherited} = await postgresWorker(t, "super-postgres-read", undefined, true);
+  const state = await until(workspace, value => value.workers[0]?.task.state === "completed");
+  const query = operations(state.workers[0].task.taskId).find(op => op.tool === "read_db_table");
+  assert.equal(query?.resourceId, asset.id);
+  assert.equal(query.status, "succeeded");
+  assert.equal(query.readOnly, true);
+  assert.deepEqual(query.output.rows, [["42"]]);
+  assert.deepEqual(wire.statements, ["BEGIN READ ONLY",'SELECT count(*) AS row_count FROM "public"."sample"', "ROLLBACK"]);
+  assert.deepEqual(wire.passwords, ["private-fixture-postgres"]);
+  assert.doesNotMatch(JSON.stringify(f.requests) + JSON.stringify(query), /private-fixture-postgres/);
+  assert.ok(!inherited.archived.data.ResourceIDs.includes(asset.id));
+  assert.deepEqual(f.app.store.get("legacyProjectPolicies", f.project.id), inherited.archived);
+  assert.doesNotThrow(() => f.app.superagent.ledger.revalidate(query));
+  const authority = new (require("node:sqlite").DatabaseSync)(inherited.path);
+  try {
+    authority.prepare("UPDATE security_authority_events SET actor_id='local-user'").run();
+    assert.throws(() => f.app.superagent.ledger.revalidate(query), /原项目策略不允许此数据库范围/);
+  } finally { authority.close(); }
+});
+
+for (const affectedRows of [1, 2]) test(`PostgreSQL write requires approval and ${affectedRows === 1 ? "commits only the approved change" : "rolls back when the row bound is exceeded"}`, async t => {
+  const {f, wire, asset, workspace, operations} = await postgresWorker(t, "super-postgres-write", affectedRows, true);
+  const state = await until(workspace, value => value.channels.some(channel => channel.needsConfirmation));
+  const worker = state.workers[0];
+  const session = `/api/sessions/${worker.sessionId}/ai`;
+  const pending = (await f.api(session)).pending;
+  assert.ok(pending?.id);
+  assert.deepEqual(wire.statements, []);
+  assert.deepEqual(wire.passwords, []);
+  await f.api(session + "/decision", "POST", {id:pending.id, accept:true});
+  const receipt = await until(async () => operations(worker.task.taskId).find(op => op.tool === "write_db_rows"), op => op && op.status !== "dispatched");
+  assert.equal(receipt.resourceId, asset.id);
+  assert.equal(receipt.readOnly, false);
+  assert.equal(receipt.status, affectedRows === 1 ? "succeeded" : "failed");
+  assert.equal(receipt.output.affectedRows, affectedRows);
+  assert.deepEqual(wire.statements, [
+    "BEGIN READ WRITE",'UPDATE "public"."sample" SET "label" = $1 WHERE "id" IS NOT DISTINCT FROM $2',
+    affectedRows === 1 ? "COMMIT" : "ROLLBACK",
+  ]);
+  assert.ok(wire.bindings[0].includes(Buffer.from("fixture change")));
+});
+
+test("declining a PostgreSQL write leaves the referenced database untouched", async t => {
+  const {f, wire, workspace, operations} = await postgresWorker(t, "super-postgres-write");
+  const state = await until(workspace, value => value.channels.some(channel => channel.needsConfirmation));
+  const worker = state.workers[0], session = `/api/sessions/${worker.sessionId}/ai`;
+  const pending = (await f.api(session)).pending;
+  await f.api(session + "/decision", "POST", {id:pending.id, accept:false});
+  await until(workspace, value => value.workers[0]?.task.state === "completed");
+  assert.deepEqual(wire.passwords, []);
+  assert.deepEqual(wire.statements, []);
+  assert.ok(!operations(worker.task.taskId).some(op => op.tool === "write_db_rows"));
 });
 
 async function fullAgentTask(t,mode){
@@ -3764,7 +4201,7 @@ test('Pilot saves a random role model and real native Worker requests keep it af
   const state=await until(()=>f.api(`/api/projects/${f.project.id}/superagent`),s=>s.workers.length===attempt&&s.workers.every(w=>w.task.state==='completed'));
   await f.app.agents.wait(project.routerSessionId);
   const requests=f.requests.slice(before).filter(isIndependentWorkerRequest);assert.ok(requests.length);assert.ok(requests.every(request=>request.model===actualModel.name));
-  assert.ok(f.requests.slice(before).filter(request=>request.tools.some(tool=>tool.function.name==='route_work')).every(request=>request.model===other.name));
+  assert.ok(f.requests.slice(before).filter(request=>request.tools?.some(tool=>tool.function.name==='route_work')).every(request=>request.model===other.name));
   assert.equal(JSON.stringify(f.app.store.require('superRoles',role.id).execution),saved);
   assert.ok(state.workers.every(worker=>JSON.stringify(worker.execution.backend)===saved));
   assert.deepEqual(f.app.store.modelSelection(),{providerId:provider.id,modelId:other.id});
@@ -3792,21 +4229,29 @@ test('default resource delegation creates a missing specialist and reuses its st
  for(const row of done.workers){assert.notEqual(row.sessionId,project.routerSessionId);assert.equal(row.task.acceptanceState,"not_evaluated");assert.equal(row.task.reportedOutcome,"completed");}
  assert.equal(f.app.store.list('superAcceptance').length,0);
  assert.ok(f.app.store.list('superWorkers').every(w=>!w.inline));
- const routerRequests=f.requests.filter(r=>r.tools.some(t=>t.function.name==='route_work'));
+ const routerRequests=f.requests.filter(r=>r.tools?.some(t=>t.function.name==='route_work'));
  const contexts=routerRequests.map(r=>r.messages.findLast(m=>typeof m.content==='string'&&m.content.startsWith('[LAKE ADMITTED HUMAN EVENTS'))?.content)
    .filter(Boolean).map(raw=>JSON.parse(raw.split('[CURRENT CONVERSATION WORKING SET]\n')[1]));
  assert.ok(contexts.some(c=>!c.specialists.items.length));assert.ok(contexts.some(c=>c.specialists.items.length===1));
  assert.ok(contexts.every(c=>c.coordinationPolicy.resourceWork==='delegate_by_default'));
- assert.ok(f.requests.every(r=>!r.tools.some(t=>['work_begin','work_update'].includes(t.function.name))));
+ assert.ok(f.requests.every(r=>!r.tools?.some(t=>['work_begin','work_update'].includes(t.function.name))));
  assert.equal(f.app.store.list('superOperations').filter(o=>o.tool==='Bash'&&o.status==='succeeded').length,2);
 });
-test('Pilot directly executes native Bash with its own canonical task and no specialist role', {skip:process.platform!=='darwin'},async t=>{
- const {f,project,send}=await fullAgentTask(t,'super-full-pilot-shell');await send();
+test('Pilot executes native Bash on the current local resource with an empty automatic catalog snapshot', {skip:process.platform!=='darwin'},async t=>{
+ const {f,project,send}=await fullAgentTask(t,'super-full-pilot-shell');
+ const {archived}=await seedInheritedCatalog(f,['resource.resolve','local.execute','command.diagnostics','terminal.execute'],[]);
+ const resource=f.app.store.catalog().resources.find(r=>r.projectId===f.project.id&&r.kind==='local');
+ await send();
  const state=await until(()=>f.api(`/api/projects/${f.project.id}/superagent`),s=>s.workers[0]?.task.state==='completed');
  assert.equal(state.channels.length,0);assert.equal(state.workers[0].roleName,'Pilot');
  const operation=f.app.store.list('superOperations').find(o=>o.tool==='Bash');assert.equal(operation.status,'succeeded');assert.match(operation.output.stdout,/ACTUAL_NATIVE_SHELL/);assert.ok(operation.commandExecutionId);
+ assert.equal(operation.resourceId,resource.id);
+ assert.deepEqual(f.app.store.get('legacyProjectPolicies',f.project.id),archived);
  assert.equal(state.workers[0].task.acceptanceState,"not_evaluated");assert.ok(f.requests[0].tools.some(tool=>tool.function.name==='Bash'));
  assert.ok(f.requests.every(r=>!r.tools.some(t=>['work_begin','work_update'].includes(t.function.name))));
+ const other=await f.api('/api/projects','POST',{name:'Other project'});
+ const foreign=f.app.store.catalog().resources.find(r=>r.projectId===other.id&&r.kind==='local');
+ assert.throws(()=>f.app.execution.security.command(f.project.id,foreign.id),{status:403});
 });
 test('native Bash background work is joined before Pilot task acceptance',{skip:process.platform!=='darwin'},async t=>{
  const {f,project,send}=await fullAgentTask(t,'super-full-pilot-background');await send();
@@ -3825,13 +4270,27 @@ test('local Bash cannot read private Lake data even through a valid read command
  await until(()=>f.api(`/api/projects/${f.project.id}/superagent`),s=>s.workers[0]?.assignmentState==='parked');
  const op=f.app.store.list('superOperations').find(o=>o.tool==='Bash');assert.equal(op.status,'failed');assert.doesNotMatch(JSON.stringify(f.requests)+JSON.stringify(op),/NEVER_MODEL_PRIVATE_SENTINEL/);
 });
-test('a Worker uses saved SSH credentials for general Bash commands beyond fixed diagnostics',{skip:process.platform!=='darwin'},async t=>{
- const {f,project,send}=await fullAgentTask(t,'super-full-worker-ssh'),server=await sshFixture(t),resource=await sshResource(f,server);
- await send();
- const state=await until(()=>f.api(`/api/projects/${f.project.id}/superagent`),s=>s.workers.length===1),worker=state.workers[0];
+test('a Worker runs general Bash on a direct SSH resource added to an inherited project catalog',{skip:process.platform!=='darwin'},async t=>{
+ const {f,project}=await fullAgentTask(t,'super-full-worker-ssh'),server=await sshFixture(t);
+ const {archived,path}=await seedInheritedCatalog(f,['resource.manage','resource.resolve','command.diagnostics','terminal.execute']);
+ const resource=await sshResource(f,server);
+ assert.ok(!archived.data.ResourceIDs.includes(resource.id));
+ const session=`/api/sessions/${project.routerSessionId}`;
+ await f.api(session+'/ai/configure','POST',{blockUnreferencedAssets:true});
+ const label=`@${resource.name}`;
+ await f.api(session+'/messages','POST',{
+  text:label+' 请执行测试命令并核对输出。',resourceIds:[resource.id],mentions:[{kind:'resource',id:resource.id,label,start:0,end:label.length}],
+ },202);
  const done=await until(()=>f.api(`/api/projects/${f.project.id}/superagent`),s=>s.workers[0]?.task.state==='completed');
  const operation=f.app.store.list('superOperations').find(o=>o.tool==='Bash');assert.equal(operation.resourceId,resource.id);assert.match(operation.output.stdout,/ACTUAL_NATIVE_SHELL/);assert.equal(done.workers[0].task.acceptanceState,"not_evaluated");assert.ok(server.requests.some(request=>request.command.includes('ACTUAL_NATIVE_SHELL')&&!request.pty));
  assert.doesNotMatch(JSON.stringify(f.requests)+JSON.stringify(operation),new RegExp(server.password));
+ assert.deepEqual(f.app.store.get('legacyProjectPolicies',f.project.id),archived);
+ const authority=new (require('node:sqlite').DatabaseSync)(path);
+ try {
+  authority.prepare("UPDATE security_authority_events SET actor_id='local-user'").run();
+  assert.throws(()=>f.app.execution.security.command(f.project.id,resource.id),/原项目策略不允许此命令资源/);
+  assert.throws(()=>f.app.execution.security.host(f.project.id,resource.id),/原项目策略不允许此主机范围/);
+ } finally {authority.close();}
 });
 
 test('a pre-command SSH connection failure can retry through the real SDK and accept only the fresh result',{skip:process.platform!=='darwin'},async t=>{
@@ -4351,6 +4810,60 @@ async function specialistAssignmentFixture(t,permissions={},mode='super-acp-work
  return {f,path,project,channel,body:{text:'读取当前项目工作区，按真实结果报告。',assignment:{requestId:'assignment-fixture-0001',roleRevision:2,execution:{kind:'acp',agent:'codex',revision:1}}}};
 }
 
+test('saving a specialist model keeps running calls and switches new, queued and resumed tasks at dispatch',{timeout:30000},async t=>{
+ const {f,path,channel,body}=await specialistAssignmentFixture(t,{silentReadFiles:false},'super-acp-model-switch');
+ await f.enableCodexFixture();
+ const config=path+'/external-agents/codex',oldModel='gpt-6.1-sol',newModel='gpt-6.2-sol';
+ await f.api(config+'/prepare','POST',{enabled:true,expectedRevision:0,modelOverride:oldModel});
+ const apiFor=(sessionId,action)=>`/api/sessions/${sessionId}/${action}`;
+ const assign=async(label,revision=1)=>(await f.api(apiFor(channel.sessionId,'messages'),'POST',{
+  ...body,text:label,assignment:{...body.assignment,requestId:`model-switch-${label}`,execution:{...body.assignment.execution,revision}},
+ },202)).assignment;
+ const readTask=async task=>(await f.api(apiFor(task.sessionId,'snapshot'))).superagent;
+ const waitApproval=task=>until(()=>f.api(apiFor(task.sessionId,'ai')),view=>!!view.pending);
+ const control=async(task,command)=>f.api(apiFor(task.sessionId,'ai/workControl'),'POST',{
+  goalId:task.taskId,revision:(await readTask(task)).task.revision,command,
+ });
+ const finish=async task=>{
+  const {pending}=await waitApproval(task);
+  await f.api(apiFor(task.sessionId,'ai/decision'),'POST',{id:pending.id,accept:true});
+  return until(()=>readTask(task),value=>value.task.state==='completed'&&value.execution.runs.at(-1)?.state==='completed');
+ };
+ const paused=await assign('paused');
+ await waitApproval(paused);
+ const pausedContext=(await readTask(paused)).execution.context;
+ assert.equal(pausedContext.windowTokens,65536);
+ await control(paused,'pause');
+
+ const running=await assign('running'),other=await assign('second-running');
+ await Promise.all([waitApproval(running),waitApproval(other)]);
+ const before=(await readTask(running)).execution;
+ const queued=await assign('queued');
+ assert.equal((await readTask(queued)).task.state,'queued');
+ const settings=await f.api(config+'/prepare','POST',{enabled:true,expectedRevision:1,modelOverride:newModel});
+ assert.equal(settings.agents.find(agent=>agent.id==='codex').assignmentReady,true);
+ const fresh=await assign('new',2);
+ assert.equal((await readTask(fresh)).task.state,'queued');
+ await control(paused,'resume');
+
+ const runningResult=await finish(running);
+ assert.deepEqual(runningResult.execution.backend,before.backend);
+ assert.deepEqual(runningResult.execution.context,before.context);
+ assert.equal(f.app.store.require('acpRuns',before.runs[0].id).model,oldModel);
+ await finish(other);
+ for(const task of [paused,queued,fresh]){
+  const {execution}=await finish(task);
+  assert.equal(execution.backend.model.modelId,newModel);
+  assert.equal(execution.context.windowTokens,131072);
+  assert.equal(f.app.store.require('acpRuns',execution.runs.at(-1).id).model,newModel);
+ }
+ const restored=(await readTask(paused)).execution;
+ assert.deepEqual(restored.contextHistory.map(({model,context})=>({model,context})),[{model:oldModel,context:pausedContext}]);
+ await f.restart();
+ assert.deepEqual((await readTask(paused)).execution.contextHistory,restored.contextHistory);
+ assert.deepEqual((await readTask(running)).execution.context,before.context);
+});
+
 test('explicit specialist assignment dispatches the chosen ACP Worker without a routing model and collects its real report',{timeout:30000},async t=>{
  const {f,path,channel,body}=await specialistAssignmentFixture(t);
  await f.enableCodexFixture();
@@ -4460,6 +4973,36 @@ for(const legacy of [false,true])test(`direct ACP Worker ${legacy?'legacy cumula
  const page=await f.api(`/api/sessions/${channel.sessionId}/channel`);
  assert.equal(page.entries.filter(entry=>entry.reply?.state==='settled').length,1);
  assert.equal(page.entries.find(entry=>entry.reply?.state==='settled').message.text,report,'work_finish remains the frozen task report authority');
+});
+
+test('external ACP Worker live tool events update island workerActivity through LakeAgents',{timeout:30000},async t=>{
+ const {f,path,project,channel,body}=await specialistAssignmentFixture(t,{},'super-acp-public-text-finish-gate');
+ await f.enableCodexFixture();
+ await f.api(path+'/external-agents/codex','PUT',{enabled:true,expectedRevision:0});
+ await f.api(path+'/external-agents/codex/probe','POST',{});
+ const receipt=await f.api(`/api/sessions/${channel.sessionId}/messages`,'POST',body,202);
+ const readWorker=async()=>(await f.api(path+'/superagent')).workers.find(item=>item.sessionId===receipt.assignment.sessionId);
+ await until(readWorker,worker=>worker?.task.state==='completed');
+ const run=f.app.store.list('acpRuns')[0],routerCursor=f.app.store.cursor(project.routerSessionId);
+ // Drive an in-flight tool start/finish directly against the live bundled LakeAgents.
+ const liveWorker=f.app.store.require('superWorkers',receipt.assignment.workerId),goal=f.app.store.require('superGoals',liveWorker.taskId);
+ f.app.store.put('superGoals',goal.id,{...goal,status:'running'});
+ const emit=(ev)=>{run.events.push(ev);f.app.agents.externalEvent(liveWorker.sessionId,run,ev);};
+ emit({sequence:901,kind:'tool',callId:'live-host',title:'TodoWrite',status:'running',at:new Date().toISOString(),toolSource:'lake-bridge'});
+ assert.equal((await readWorker()).activity?.label,'正在分析');
+ emit({sequence:902,kind:'tool',callId:'live-inspect',title:'inspect_host',displayKind:'integration',status:'running',at:new Date().toISOString(),toolSource:'lake-bridge'});
+ let current=(await readWorker()).activity;
+ assert.equal(current?.phase,'tool');assert.equal(current?.toolName,'inspect_host');assert.equal(current?.label,'正在读取服务器指标');
+ assert.ok(f.app.store.events(project.routerSessionId,routerCursor).some(ev=>ev.type==='specialist'));
+ emit({sequence:903,kind:'tool_update',callId:'live-inspect',title:'inspect_host',displayKind:'integration',status:'completed',at:new Date().toISOString(),toolSource:'lake-bridge'});
+ emit({sequence:904,kind:'tool',callId:'live-bash',title:'Bash',displayKind:'command',status:'running',at:new Date().toISOString(),toolSource:'lake-bridge'});
+ current=(await readWorker()).activity;
+ assert.equal(current?.phase,'tool');assert.equal(current?.toolName,'Bash');assert.equal(current?.label,'正在执行命令');
+ emit({sequence:905,kind:'tool_update',callId:'live-bash',title:'Bash',displayKind:'command',status:'completed',at:new Date().toISOString(),toolSource:'lake-bridge'});
+ assert.equal((await readWorker()).activity?.label,'正在分析');
+ f.app.store.put('superGoals',goal.id,goal);
+ await writeFile(join(f.home,'release-specialist-finish'),'');
+ await f.app.agents.wait(receipt.assignment.sessionId);
 });
 
 test('Pilot report handoff spans work_finish, Codex settlement and durable chat delivery',{timeout:30000},async t=>{
@@ -4673,7 +5216,11 @@ test('removed external backend rejects new configuration and preserves historica
  const receipt=await f.api(`/api/sessions/${channel.sessionId}/messages`,'POST',body,202);await settledSubagentTask(f);
  for(const action of ['prepare','probe'])await f.api(path+'/external-agents/runtime-acp/'+action,'POST',{enabled:true,expectedRevision:0},409);
  await f.api(path+'/external-agents/runtime-acp','PUT',{enabled:true,expectedRevision:0},409);
- const worker=f.app.store.list('superWorkers')[0];worker.roleSnapshot.execution={kind:'acp',agent:'runtime-acp',revision:3};f.app.store.put('superWorkers',worker.id,worker);
+ const worker=f.app.store.list('superWorkers')[0];
+ // This persisted Worker predates per-invocation execution bindings.
+ delete worker.execution;
+ worker.roleSnapshot.execution={kind:'acp',agent:'runtime-acp',revision:3};
+ f.app.store.put('superWorkers',worker.id,worker);
  const old={schemaVersion:1,id:'retired-actual-run',agent:'runtime-acp',profileRevision:3,projectId:f.project.id,taskId:worker.taskId,workerId:worker.id,sessionId:worker.sessionId,generation:worker.generation,scopeHash:'historical',contextId:'historical',requestKey:'historical',inputHash:'historical',state:'unknown',dispatchPhase:'sent',createdAt:worker.createdAt,updatedAt:worker.createdAt,events:[],usage:null};
  f.app.store.put('acpRuns',old.id,old);await f.restart();
  const snapshot=await f.api(`/api/sessions/${receipt.assignment.sessionId}/snapshot`);
@@ -4747,4 +5294,31 @@ for(const automatic of [true,false])test(`Pilot explicitly tests and binds a sav
  const binding=(await f.api(`/api/projects/${f.project.id}/security/mcp-bindings`)).bindings.find(b=>b.ServerID===server.id);assert.equal(binding.Enabled,true);assert.deepEqual(binding.ToolNames,['count_documents']);
  assert.ok(!JSON.stringify(f.requests).includes('synthetic-mcp-token'));assert.equal(f.app.store.list('superGoals').length,0);assert.equal(f.app.store.list('superOperations').length,0);
  const records=f.app.store.list('pilotConfigMutations');await f.restart();assert.deepEqual(f.app.store.list('pilotConfigMutations'),records);assert.equal(mcp.requests.filter(r=>r.rpc.method==='initialize').length,1,'restart does not reconnect automatically');
+});
+
+
+test('redactLive withholds ambiguous trailing secret/PEM prefixes without flashing [REDACTED] mid-stream', async t => {
+ const f = await fixture(t);
+ f.app.agents.registerSecret('sk-test-secret-9999');
+ const streamChecks = [
+  ['2026', '2026'],
+  ['2026-', '2026'],
+  ['2026-12-04', '2026-12-04'],
+  ['2026-12-04 ok', '2026-12-04 ok'],
+  ['2026-12-04 ok s', '2026-12-04 ok '],
+  ['2026-12-04 ok status', '2026-12-04 ok statu'],
+  ['2026-12-04 ok status good', '2026-12-04 ok status good'],
+ ];
+ let prev = '';
+ for (const [chunk, expected] of streamChecks) {
+  const actual = f.app.agents.redactLive(chunk);
+  assert.equal(actual, expected);
+  assert.equal(actual.includes('[REDACTED]'), false);
+  assert.equal(actual.startsWith(prev), true);
+  prev = actual;
+ }
+ assert.equal(f.app.agents.redactLive('leak=sk-test-sec'), 'leak=');
+ assert.equal(f.app.agents.redactLive('leak=sk-test-secret-9999 done'), 'leak=[REDACTED] done');
+ assert.equal(f.app.agents.redactLive('key=-----BEGIN RSA '), 'key=');
+ assert.equal(f.app.agents.redactLive('key=-----BEGIN PRIVATE KEY-----\nabc'), 'key=[PRIVATE KEY REDACTED]');
 });

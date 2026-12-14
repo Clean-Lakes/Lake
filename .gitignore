@@ -82,7 +82,8 @@ client/desktop/frontend/dist/
 /assets/web/.stage.*/
 /client/macos/.build/
 /client/macos/.swiftpm/
-/client/windows/*.syso
+/client/windows/bin/
+/client/windows/obj/
 
 # Python build caches
 __pycache__/

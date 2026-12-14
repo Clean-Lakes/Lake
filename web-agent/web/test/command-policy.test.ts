@@ -64,31 +64,35 @@ for (const command of [
 }
 
 test("compiled lookup preserves the inspected PATH and never executes discovered programs", (t) => {
-  const directory = mkdtempSync(join(tmpdir(), "lake-lookup-")),
-    executable = join(directory, "lake_fixture_lookup_cli"),
-    marker = join(directory, "executed");
+  let shell = "/bin/sh";
+  if (process.platform === "win32") {
+    const gitCore = execFileSync("git", ["--exec-path"], { encoding: "utf8" }).trim();
+    shell = join(gitCore, "..", "..", "..", "usr", "bin", "sh.exe");
+  }
+  const directory = mkdtempSync(join(tmpdir(), "lake-lookup-"));
+  const bin = join(directory, "lookup-bin");
+  const program = "lake_fixture_lookup_cli";
+  const executable = join(bin, program);
   t.after(() => rmSync(directory, { recursive: true, force: true }));
-  writeFileSync(executable, `#!/bin/sh\nprintf executed > '${marker}'\n`);
+  mkdirSync(bin);
+  writeFileSync(executable, "#!/bin/sh\nprintf executed > executed\n");
   chmodSync(executable, 0o700);
-  const policy = commandPolicy("command -v lake_fixture_lookup_cli");
-  const output = execFileSync("/bin/sh", ["-c", policy.safeCommand!], {
-    env: { PATH: directory + ":/usr/bin:/bin" },
+
+  const run = (command: string) => execFileSync(shell, ["-c", command], {
+    cwd: directory,
     encoding: "utf8",
   });
-  assert.equal(output.trim(), executable);
-  assert.equal(existsSync(marker), false);
-  assert.throws(
-    () =>
-      execFileSync(
-        "/bin/sh",
-        [
-          "-c",
-          commandPolicy("command -v lake_fixture_absent_cli").safeCommand!,
-        ],
-        { env: { PATH: directory + ":/usr/bin:/bin" } },
-      ),
-    { status: 1 },
-  );
+  const lookup = (name: string) => {
+    const { safeCommand } = commandPolicy(`command -v ${name}`);
+    assert.ok(safeCommand);
+    // Set PATH inside the POSIX shell so Git for Windows receives POSIX paths.
+    return run(`export PATH="$(pwd -P)/lookup-bin:/usr/bin:/bin"\n${safeCommand}`);
+  };
+
+  const shellDirectory = run("pwd -P").trim();
+  assert.equal(lookup(program).trim(), `${shellDirectory}/lookup-bin/${program}`);
+  assert.equal(existsSync(join(directory, "executed")), false);
+  assert.throws(() => lookup("lake_fixture_absent_cli"), { status: 1 });
 });
 
 for (const command of [

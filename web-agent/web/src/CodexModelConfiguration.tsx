@@ -162,6 +162,7 @@ export function CodexModelConfiguration({projectId,projectName,anchor,channel,on
   },[executor,connectionExpanded]);
 
   const dirty=apiKey!==undefined||!!(initial&&draft&&Object.keys(initial).some(key=>initial[key as keyof Preferences]!==draft[key as keyof Preferences]));
+  const interruptsCalls=connectionChanged||initial?.enabled!==draft?.enabled;
   const canSave=!!draft&&(!customGateway||!!draft.gatewayBaseURL.trim());
   const canPrepareForAssignment=canSave&&agent?.transportReady===true&&agent.authMode!=='none'&&!connectionChanged&&
     (!customGateway||!!draft?.model.trim());
@@ -190,7 +191,9 @@ export function CodexModelConfiguration({projectId,projectName,anchor,channel,on
   const blocker=enableOnApply&&!!role?.roleRevision&&roleAgent!==executor?undefined:
     codexSelected?agent?.assignmentBlocker:cliStatus;
   const status=error||feedback||(awaitingGoogle?(busy?'正在处理 Google 授权…':''):
-    dirty&&agent?.enabled?`保存会中止此项目正在运行的 ${name} 调用。`:blocker);
+    dirty&&agent?.enabled
+      ? interruptsCalls?`连接变更会中止此项目正在运行的 ${name} 调用。`:'模型将在新任务开始、排队任务启动或暂停任务恢复时生效。'
+      : blocker);
   const update=(value:Partial<Preferences>)=>{setFeedback('');if(draft)setDrafts(current=>({...current,[executor]:{...draft,...value}}));};
   const selectAuthentication=(authentication:CliAuthentication)=>{
     const gatewaySwitch=authentication==='claude-custom-api'||customGateway;
@@ -249,7 +252,8 @@ export function CodexModelConfiguration({projectId,projectName,anchor,channel,on
 
   function save(autoDetect=false){
     if(!agent||!draft||!canSave)return;
-    void change(()=>prepare(agent,draft,autoDetect),autoDetect?'已重新识别运行路径':'模型配置已保存');
+    void change(()=>prepare(agent,draft,autoDetect),autoDetect?'已重新识别运行路径':
+      interruptsCalls?'模型配置已保存':'模型已保存，将在任务下次开始或恢复时生效');
   }
 
   function reconnect(){

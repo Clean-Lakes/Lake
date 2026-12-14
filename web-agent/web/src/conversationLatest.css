@@ -1,9 +1,9 @@
 .conversation-latest {
- position:absolute;z-index:3;left:50%;bottom:calc(100% + 10px + var(--pending-messages-height, 0px));transform:translateX(-50%);
- display:inline-flex;align-items:center;justify-content:center;width:36px;height:36px;padding:0;
+ position:absolute;z-index:3;left:50%;bottom:calc(100% + 8px + var(--pending-messages-height, 0px));transform:translateX(-50%);
+ display:inline-flex;align-items:center;justify-content:center;width:30px;height:30px;padding:0;
  border:1px solid var(--border);border-radius:50%;background:var(--floating-bubble-background);color:var(--foreground);
  -webkit-backdrop-filter:var(--floating-bubble-filter);backdrop-filter:var(--floating-bubble-filter);
- box-shadow:0 2px 8px color-mix(in srgb,var(--foreground) 10%,transparent);cursor:pointer;
+ cursor:pointer;
  transition:background 120ms,border-color 120ms;
 }
 .conversation-latest[hidden] { display:none; }

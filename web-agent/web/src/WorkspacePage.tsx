@@ -5,6 +5,15 @@ import {BulkCheckbox, type BulkSelection} from './BulkNavigationDelete';
 import {Glyph} from './Icons';
 
 const projectDate = new Intl.DateTimeFormat('zh-CN', {year: 'numeric', month: 'long', day: 'numeric'});
+const monogramTones = ['info', 'success', 'warning', 'purple', 'database'] as const;
+
+function ProjectMonogram({project}: {project: Pick<Project, 'id' | 'name'>}) {
+  let hash = 0;
+  for (let i = 0; i < project.id.length; i += 1) hash = (hash * 31 + project.id.charCodeAt(i)) >>> 0;
+  const tone = monogramTones[hash % monogramTones.length];
+  const initial = Array.from(project.name.trim())[0]?.toUpperCase() || '项';
+  return <span className="workspace-project-monogram" data-tone={tone} aria-hidden="true">{initial}</span>;
+}
 
 export function WorkspacePageHeader({id, title, actions}: {
   id: string;
@@ -91,6 +100,7 @@ function CurrentProject({project, resourceCount, canRename, canDelete, onRename,
       <div className="workspace-setting-row">
         <div className="workspace-setting-copy">
           <div className="workspace-current-project-head">
+            <ProjectMonogram project={project}/>
             <strong aria-live="polite">{project.name}</strong>
             <span className="workspace-current-project-badge">当前项目</span>
           </div>
@@ -162,11 +172,32 @@ export function WorkspacePage({projects, project, resources, connected, bulkSele
       event.preventDefault();
       row.focus();
     }
-    if (event.key === 'Enter' && needle && !bulkSelection && visibleProjects.length === 1) {
+    if (event.key === 'Enter' && needle && !bulkSelection && visibleProjects.length > 0) {
       const match = visibleProjects[0];
       if (!match) return;
       event.preventDefault();
       onOpenProject(match);
+    }
+  };
+  const handleListKey = (event: KeyboardEvent<HTMLUListElement>) => {
+    if (event.nativeEvent.isComposing || event.keyCode === 229) return;
+    const rows = Array.from(list.current?.querySelectorAll<HTMLElement>('button.workspace-project-row, .workspace-project-select input:not(:disabled)') ?? []);
+    if (!rows.length) return;
+    const index = rows.indexOf(document.activeElement as HTMLElement);
+    if (index < 0) return;
+    if (event.key === 'ArrowDown') {
+      event.preventDefault();
+      rows[(index + 1) % rows.length]?.focus();
+    } else if (event.key === 'ArrowUp') {
+      event.preventDefault();
+      if (index === 0) search.current?.focus();
+      else rows[index - 1]?.focus();
+    } else if (event.key === 'Home') {
+      event.preventDefault();
+      rows[0]?.focus();
+    } else if (event.key === 'End') {
+      event.preventDefault();
+      rows[rows.length - 1]?.focus();
     }
   };
   return <section id="workspace-page" className="workspace-page workspace-project-page" role="tabpanel" aria-labelledby="workspace-console-tab">
@@ -198,7 +229,7 @@ export function WorkspacePage({projects, project, resources, connected, bulkSele
         {!!projects.length && <div className="workspace-project-toolbar">
           <div className="workspace-project-search">
             <Glyph name="search" size={16}/>
-            <input ref={search} type="search" aria-label="搜索项目" placeholder="搜索项目" value={query}
+            <input id="workspace-project-search" ref={search} type="search" aria-label="搜索项目" placeholder="搜索项目" value={query}
               aria-keyshortcuts={bulkSelection ? 'ArrowDown' : 'ArrowDown Enter'}
               onChange={event => setQuery(event.target.value)} onKeyDown={handleSearchKey}/>
             {query && <button type="button" className="icon-button" aria-label="清除项目搜索"
@@ -214,10 +245,10 @@ export function WorkspacePage({projects, project, resources, connected, bulkSele
         </div>}
         <div className="workspace-project-sheet workspace-setting-card">
           {visibleProjects.length ? <>
-            <ul ref={list} className="workspace-projects-list" aria-label="项目列表">{visibleProjects.map(item => {
+            <ul ref={list} className="workspace-projects-list" aria-label="项目列表" onKeyDown={handleListKey}>{visibleProjects.map(item => {
               const current = item.id === project?.id || undefined;
               const row = <>
-                <span className="workspace-project-row-icon"><Glyph name="folder" size={17}/></span>
+                <span className="workspace-project-row-icon"><ProjectMonogram project={item}/></span>
                 <span className="workspace-project-name">{item.name}</span>
                 <span className="workspace-project-resource-count">
                   {resourceCounts.get(item.id) ?? 0}<span> 项资源</span>

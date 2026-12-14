@@ -73,6 +73,40 @@ test('SSH public patches retain private credentials; fresh incomplete entries ne
     assert.throws(() => f.ssh.configuration(f.store.require('resources', draft.item.id).ssh), /私钥引用缺失/);
     await assert.rejects(f.change('manage_resource', { entity: 'resource', action: 'create', kind: 'ssh', name: '泄露', ssh: { host: 'x', username: 'x', password: 'forbidden' }, expected_revision: (await f.resourceList()).create_revision }), /不支持/);
 });
+test('Kubernetes and Grafana drafts can be edited and then completed in resource settings', async t=>{
+ const f=await fixture(t);
+ const create=async(kind,name,settings)=>await f.change('manage_resource',{entity:'resource',action:'create',kind,name,
+  ...(settings&&{settings}),expected_revision:(await f.resourceList()).create_revision});
+ const update=async(id,settings)=>await f.change('manage_resource',{entity:'resource',action:'update',id,settings,
+  expected_revision:(await f.resourceList({id})).items[0].revision});
+ const cluster=await create('kubernetes','集群草稿');
+ assert.equal(cluster.item.status,'unavailable');assert.equal(cluster.item.settings.authMethod,'kubeconfig');
+ assert.equal(cluster.item.settings.endpoint,undefined);assert.equal(cluster.credential_setup_required,true);
+ assert.equal(cluster.connection_tested,false);
+ const id=cluster.item.id, endpoint='https://cluster.fixture.invalid:6443';
+ const draft=await update(id,{endpoint,context:'fixture',namespace:'qa',requestTimeout:15,tlsMode:'verify'});
+ assert.equal(draft.item.status,'unavailable');assert.equal(draft.item.settings.endpoint,endpoint);
+ assert.equal(draft.item.settings.namespace,'qa');
+ await assert.rejects(update(id,{kubeconfig:'synthetic-input-forbidden'}),/不支持/);
+ await assert.rejects(update(id,{endpoint:'https://user:synthetic@cluster.fixture.invalid'}),/不含凭据/);
+ const secret='synthetic-kubernetes-credential';
+ const kubeconfig=JSON.stringify({kind:'Config',apiVersion:'v1','current-context':'fixture',
+  clusters:[{name:'cluster',cluster:{server:endpoint}}],users:[{name:'reader',user:{token:secret}}],
+  contexts:[{name:'fixture',context:{cluster:'cluster',user:'reader'}}]});
+ const configured=f.resources.update(f.store.require('resources',id),{settings:{authMethod:'kubeconfig',kubeconfig}});
+ assert.equal(configured.status,'available');assert.ok(configured.settings.credentialRef);
+ const patch=await update(id,{namespace:'production'});
+ assert.equal(patch.item.settings.namespace,'production');assert.equal(patch.credential_setup_required,false);
+ assert.equal(f.store.require('resources',id).settings.credentialRef,configured.settings.credentialRef);
+ await assert.rejects(update(id,{authMethod:'token'}),/认证方式/);
+ const grafana=await create('grafana','Grafana 草稿',{endpoint:'https://grafana.fixture.invalid'});
+ assert.equal(grafana.item.status,'unavailable');assert.equal(grafana.credential_setup_required,true);
+ const saved=f.resources.update(f.store.require('resources',grafana.item.id),{settings:{token:'synthetic-grafana-credential'}});
+ assert.equal(saved.status,'available');assert.equal(saved.settings.endpoint,'https://grafana.fixture.invalid');
+ const list=JSON.stringify(await f.resourceList());
+ assert.ok(!list.includes(secret)&&!list.includes(configured.settings.credentialRef));
+ assert.ok(!list.includes('synthetic-grafana-credential')&&!list.includes(saved.settings.credentialRef));
+});
 test('configuration sources, revisions, project scope, Plan and cancellation are checked before I/O', async (t) => {
     const f = await fixture(t), resource = (await f.resourceList()).items.find((i) => i.entity === 'resource');
     const args = { event_id: f.event.id, part_key: 'stable', quote: f.event.payload, entity: 'resource', action: 'update', id: resource.id, name: '已改名', expected_revision: resource.revision };

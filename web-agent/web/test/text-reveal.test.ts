@@ -6,13 +6,44 @@ import {renderToStaticMarkup} from 'react-dom/server';
 import {AssistantMarkdown} from '../src/AssistantMarkdown';
 import {remarkRevealText} from '../src/markdownReveal';
 
-test('a specialist cursor keeps the final grapheme and leaves inline links intact',()=>{
- const render=(children:string)=>renderToStaticMarkup(createElement(AssistantMarkdown,{children,cursorAvatar:'rabbit'}));
+test('specialist prose keeps formatted graphemes and inline links without appending a marker',()=>{
+ const render=(children:string)=>renderToStaticMarkup(createElement(AssistantMarkdown,{children,waitingSweep:true}));
  const formatted=render('正在核对 **记录👩🏽‍💻**');
- assert.match(formatted,/class="specialist-reply-cursor-tail">👩🏽‍💻<span class="specialist-reply-cursor"/);
+ assert.match(formatted,/<strong>记录👩🏽‍💻<\/strong><\/p>/);
  const link=render('正在核对 [记录](https://example.com)');
- assert.match(link,/<a[^>]*>记录<\/a><span class="specialist-reply-cursor"/);
+ assert.match(link,/<a[^>]*>记录<\/a><\/p>/);
 });
+test('the first painted paragraph reads in place while a later paragraph is still buffered',()=>{
+ const html=renderToStaticMarkup(createElement(AssistantMarkdown,{
+  children:'先核对资源。\n\n接着检查指标。',waitingSweep:true,reveal:true,animateInitial:true,
+ }));
+ assert.match(html,/<p>先<\/p>/);
+ assert.doesNotMatch(html,/class="specialist-reply-cursor/);
+ assert.doesNotMatch(html,/接着检查指标/);
+});
+
+test('the first specialist packet keeps its Markdown formatting at the start of a stage',()=>{
+ const html=renderToStaticMarkup(createElement(AssistantMarkdown,{
+  children:'\n\n**继续核对指标**',waitingSweep:true,reveal:true,
+ }));
+ assert.match(html,/<p><strong>继续核对指标<\/strong><\/p>/);
+});
+
+test('specialist prose and a trailing code block keep their original structure',()=>{
+ const html=renderToStaticMarkup(createElement(AssistantMarkdown,{
+  children:'检查记录\n\n\`\`\`text\n本地样例\n\`\`\`',waitingSweep:true,
+ }));
+ assert.match(html,/<p>检查记录<\/p>/);
+ assert.match(html,/<code[^>]*>本地样例/);
+});
+test('a code-only reply keeps its code without adding a prose line',()=>{
+ const html=renderToStaticMarkup(createElement(AssistantMarkdown,{
+  children:'```text\n仅代码块\n```',waitingSweep:true,
+ }));
+ assert.doesNotMatch(html,/<p[ >]|specialist-reply-cursor/);
+ assert.match(html,/<code[^>]*>仅代码块/);
+});
+
 function fixture(initial='',paceBursts=false){
  let now=0,id=0;const pending=new Map<number,FrameRequestCallback>(),values:string[]=[];
  const reveal=new TextReveal(initial,text=>values.push(text),{request:cb=>{pending.set(++id,cb);return id},cancel:n=>{pending.delete(n)},now:()=>now},paceBursts);

@@ -3,8 +3,10 @@ import test from 'node:test';
 import {createElement} from 'react';
 import {renderToStaticMarkup} from 'react-dom/server';
 import type {Message,SessionSnapshot,SuperWorker,SuperWorkspace} from '../../shared/contracts';
-import {awaitingPilotReport,continuousPilotDispatchRows,pilotDispatchRows,pilotSpecialistBinding,pilotSpecialistPresentation,pilotSpecialistReply,type PilotSpecialistRow} from '../src/pilotSpecialistReplies';
+import type {CodexActivityItem} from '../../shared/codex-activity';
+import {awaitingPilotReport,continuePilotSpecialistTimeline,continuousPilotDispatchRows,pilotDispatchRows,pilotSpecialistBinding,pilotSpecialistPresentation,pilotSpecialistReply,pilotSpecialistTimeline,type PilotSpecialistRow} from '../src/pilotSpecialistReplies';
 import {PilotSpecialistReplyView} from '../src/PilotSpecialistConversation';
+import {ReplyExecutionSource} from '../src/TaskExecutionRecords';
 import {SpecialistLiveReply} from '../src/SpecialistChannel';
 import {redundantJointReports} from '../src/pilotReportGroups';
 
@@ -20,7 +22,180 @@ const snapshot=(row:PilotSpecialistRow,root='sdk-root'):SessionSnapshot=>({sessi
  ai:{session:row.worker.sessionId,status:'running',replyStatus:'running',rootTurnId:root,turnStartedAt:at,cards:[{id:'public',type:'message',status:'running',at,content:'这是真实公开进度。',data:{root_turn_id:root}}],cardsOffset:0,totalCards:1}} as SessionSnapshot);
 const html=(row:PilotSpecialistRow,state?:SessionSnapshot)=>renderToStaticMarkup(createElement(PilotSpecialistReplyView,{row,snapshot:state}));
 
-test('both specialist surfaces keep one animal on the latest Codex prose through a tool call',()=>{
+test('the running reply shows the latest public progress and keeps history collapsed below it',()=>{
+ const row=advance([],workspace())[0]!,state=snapshot(row),root=state.ai!.rootTurnId;
+ const activity=[
+  {kind:'text' as const,id:'first',text:'第一阶段已核对样例。'},
+  {kind:'read' as const,id:'read',text:'fixture.yml',status:'completed' as const,at},
+  {kind:'text' as const,id:'next',text:'第二阶段开始比对记录。'},
+  {kind:'command' as const,id:'next-command',text:'示例命令',status:'running' as const,at},
+ ];
+ state.ai!.cards=[{id:'run',type:'operation',at,status:'running',data:{source:'external_agent',external_agent:'claude-code',
+  external_run_id:'run',taskId:row.worker.task.executionGoalId,root_turn_id:root,codex_activity:activity}}];
+ const running=renderToStaticMarkup(createElement(PilotSpecialistReplyView,{row,snapshot:state,taskLabel:` ${row.worker.task.title} `}));
+ assert.match(running,/class="ui-atrc lake-agent-trail"/);
+ assert.match(running.replace(/<[^>]*>/g,''),/读取了文件.*正在运行 示例命令.*第二阶段开始比对记录.*进展记录 · 1 条/s);
+ assert.match(running,/<details class="specialist-progress-history"><summary[^>]*>/);
+ assert.doesNotMatch(running,/第一阶段已核对样例|fixture\.yml|项失败|已处理/);
+ assert.doesNotMatch(running,/pilot-specialist-task-label/,'the step card already shows this task title');
+ const distinct=renderToStaticMarkup(createElement(PilotSpecialistReplyView,{row,snapshot:state,taskLabel:'独立任务说明'}));
+ assert.match(distinct,/<small class="pilot-specialist-task-label">独立任务说明<\/small>/);
+ const final={...report(row),author:{...row.author,rootTurnId:root,durationMs:23000},codexActivity:activity};
+ const finished=html({...row,finalReport:final},state);
+ assert.match(finished,/aria-expanded="false".*用时 23 秒.*正式结果/s);
+ assert.match(finished,/class="response-identity[^"]*">(?:(?!<\/div>).)*data-inline="true".*用时 23 秒/s);
+ assert.doesNotMatch(finished,/第一阶段|第二阶段|正在运行命令|specialist-progress-history/);
+});
+
+test('completed calls render chronologically with public stages and concluding checklist writing switches cleanly to final result prose',()=>{
+ const row=advance([],workspace())[0]!,state=snapshot(row);
+ const taskId=row.worker.task.executionGoalId!,rootTurnId=state.ai!.rootTurnId!;
+ const activity:CodexActivityItem[]=[
+  {kind:'integration',id:'lookup',text:'lookup_fixture',status:'completed',at},
+  {kind:'command',id:'read',text:'样例命令',status:'completed',at},
+  {kind:'text',id:'result',text:'样例记录一致，未发现遗漏。'},
+ ];
+ state.ai!.cards=[{id:'run',type:'operation',at,status:'running',data:{source:'external_agent',external_agent:'claude-code',
+  external_run_id:'run',taskId,root_turn_id:rootTurnId,codex_activity:activity}}];
+ state.ai!.specialistReplyPhase={taskId,rootTurnId,phase:'writing'};
+ const streamed=html(row,state);
+ assert.match(streamed.replace(/<[^>]*>/g,''),/已查询信息，运行了命令.*样例记录一致，未发现遗漏/s);
+ state.ai!.specialistSteps={source:'checklist',taskId,rootTurnId,steps:[{id:'check',title:'核对样例',status:'completed'}]};
+ const concluding=html(row,state);
+ assert.match(concluding,/class="ui-atrc lake-agent-trail"/);
+ assert.match(concluding,/class="lake-concise-pending"[^>]*>正在整理并汇总结论…/);
+ assert.doesNotMatch(concluding,/样例记录一致，未发现遗漏|codex-group-toggle/);
+ assert.deepEqual(pilotSpecialistTimeline(state.ai,taskId,rootTurnId),activity);
+});
+
+test('writing preserves earlier stages while working, and checklist completion switches to conclusion only',()=>{
+ const row=advance([],workspace())[0]!,state=snapshot(row);
+ const taskId=row.worker.task.executionGoalId!,rootTurnId=state.ai!.rootTurnId!;
+ const activity:CodexActivityItem[]=[
+  {kind:'text',id:'first',text:'开始核对样例。'},
+  {kind:'command',id:'read',text:'样例命令',status:'completed',at},
+  {kind:'text',id:'result',text:'样例记录一致，未发现遗漏。'},
+  {kind:'integration',id:'compare',text:'compare_fixture',status:'completed',at},
+ ];
+ state.ai!.cards=[{id:'run',type:'operation',at,status:'running',data:{source:'external_agent',external_agent:'claude-code',
+  external_run_id:'run',taskId,root_turn_id:rootTurnId,codex_activity:activity}}];
+ state.ai!.specialistReplyPhase={taskId,rootTurnId,phase:'writing'};
+ const continuing=html(row,state);
+ assert.match(continuing,/class="ui-atrc lake-agent-trail"/);
+ assert.match(continuing.replace(/<[^>]*>/g,''),/运行了命令.*样例记录一致.*进展记录 · 1 条/s);
+ assert.doesNotMatch(continuing,/开始核对样例/);
+ assert.doesNotMatch(continuing,/已核对结果/,'a tool recorded after a reused prose ID does not resurface while writing');
+ state.ai!.specialistSteps={source:'checklist',taskId,rootTurnId,steps:[{id:'check',title:'核对样例',status:'completed'}]};
+ const concluding=html(row,state);
+ assert.match(concluding,/class="ui-atrc lake-agent-trail"/);
+ assert.match(concluding,/class="lake-concise-pending"[^>]*>正在整理并汇总结论…/);
+ assert.doesNotMatch(concluding,/样例记录一致，未发现遗漏|codex-group-toggle|specialist-progress-history/);
+ state.ai!.specialistReplyPhase.phase='working';
+ activity.push({kind:'integration',id:'verify-again',text:'verify_fixture',status:'running',at});
+ assert.match(html(row,state).replace(/<[^>]*>/g,''),/正在核对结果.*样例记录一致.*进展记录 · 1 条/s,'a new real call can start the next stage');
+});
+
+test('native public stages use real card order and never display earlier invocations',()=>{
+ const row=advance([],workspace())[0]!,state=snapshot(row),data={root_turn_id:state.ai!.rootTurnId};
+ state.ai!.cards=[
+  {id:'old',type:'message',status:'completed',at,content:'前一次任务正文。',data:{root_turn_id:'older'}},
+  {id:'start',type:'message',status:'completed',at,content:'正在核对今日样例。',data},
+  {id:'lookup',type:'operation',title:'list_files',status:'completed',at,data},
+  {id:'next',type:'message',status:'running',at,content:'今日样例数量已确认。',data},
+ ];
+ const markup=html(row,state);
+ assert.match(markup.replace(/<[^>]*>/g,''),/读取了文件.*今日样例数量已确认.*进展记录 · 1 条/s);
+ assert.doesNotMatch(markup,/前一次任务正文|正在核对今日样例/);
+ const timeline=pilotSpecialistTimeline(state.ai,row.worker.task.executionGoalId!,data.root_turn_id);
+ const [first,operation,second]=timeline;
+ const liveWithoutTool=[first!,second!];
+ assert.deepEqual(continuePilotSpecialistTimeline(liveWithoutTool,timeline),timeline,'recovery inserts a missed tool at its recorded position');
+ assert.deepEqual(continuePilotSpecialistTimeline(timeline,[operation!,second!]),timeline,'a rolling snapshot keeps earlier visible stages');
+});
+
+test('a preparing specialist shows its identity without an empty execution entry',()=>{
+ const current=advance([],workspace())[0]!;
+ const row={...current,activity:{...current.activity,phase:'queued' as const,label:' 准备处理 '}};
+ const queued=snapshot(row);queued.ai!.status='queued';queued.ai!.cards=[];
+ const render=(value:PilotSpecialistRow,state?:SessionSnapshot)=>renderToStaticMarkup(createElement(ReplyExecutionSource.Provider,{
+  value:{projectId:row.projectId,connected:true},children:createElement(PilotSpecialistReplyView,{row:value,snapshot:state}),
+ }));
+ assert.match(render(row),/服务器专员的回复/);
+ assert.doesNotMatch(render(row),/准备处理|data-specialist-process|reply-process-status|pilot-specialist-opening-stage/);
+ assert.doesNotMatch(render(row,queued),/准备处理|排队等待|data-specialist-process|reply-process-status/);
+ const actualQueue=render({...row,activity:{...row.activity,label:'等待开始'}});
+ assert.match(actualQueue,/等待开始/);
+ assert.doesNotMatch(actualQueue,/data-specialist-process/);
+ assert.equal(renderToStaticMarkup(createElement(SpecialistLiveReply,{worker:{...row.worker,activity:row.activity}})),'');
+});
+
+test('an active specialist shows its identity until the first checklist, tool or public progress',()=>{
+ const row=advance([],workspace())[0]!,state=snapshot(row),root=state.ai!.rootTurnId;
+ const title=row.worker.task.title;
+ const render=(value:PilotSpecialistRow,packet?:SessionSnapshot)=>renderToStaticMarkup(createElement(PilotSpecialistReplyView,{
+  row:value,snapshot:packet,taskLabel:title,
+ }));
+ const initialHtml=render(row);
+ assert.match(initialHtml,/aria-label="服务器专员的回复"/);
+ assert.doesNotMatch(initialHtml,/读取服务器指标|pilot-specialist-task-label|lake-agent-trail|reply-process-status/);
+ const calls=[{kind:'integration',id:'sample',text:'get_metrics',status:'completed',stepId:'lookup',at}];
+ const data={source:'external_agent',external_agent:'claude-code',external_run_id:'run',
+  taskId:row.worker.task.executionGoalId,root_turn_id:root};
+ const run={id:'run',type:'operation',at,status:'running',data};
+ state.ai!.cards=[run];
+ for(const phase of ['thinking','tool'] as const){
+  const active={...row,activity:{...row.activity,phase}};
+  for(const snapshot of [undefined,state]){
+   const started=render(active,snapshot);
+   assert.match(started,/aria-label="服务器专员的回复"/);
+   assert.doesNotMatch(started,/读取服务器指标|pilot-specialist-task-label|lake-agent-trail|reply-process-status/);
+  }
+ }
+ state.ai!.cards=[{...run,data:{...data,codex_activity:calls}}];
+ const withCall=render(row,state);
+ assert.match(withCall.replace(/<[^>]*>/g,''),/读取服务器指标.*已查询信息/s);
+ assert.match(withCall,/class="ui-atrc lake-agent-trail"/);
+ assert.doesNotMatch(withCall,/pilot-specialist-task-label|reply-process-status|get_metrics|specialist-live-step-meta/);
+ // A checklist can arrive before either an operation or a public message.
+ state.ai!.cards=[run];
+ state.ai!.specialistSteps={source:'checklist',taskId:row.worker.task.executionGoalId!,rootTurnId:root!,
+  steps:[{id:'lookup',title:'查询过去一小时的服务器指标',status:'in_progress'}]};
+ const process=render(row,state);
+ assert.match(process.replace(/<[^>]*>/g,''),/读取服务器指标.*查询过去一小时的服务器指标/s);
+ assert.match(process,/class="ui-atrc lake-agent-trail"/);
+ assert.doesNotMatch(process,/pilot-specialist-task-label|reply-process-status|data-specialist-process|get_metrics/);
+ assert.doesNotMatch(html(row,{...state,ai:{...state.ai!,rootTurnId:'foreign'}}),/查询过去一小时的服务器指标/);
+ state.ai!.cards=[{...run,data:{...data,codex_activity:[...calls,{kind:'text',id:'stage-text',text:'主机已找到，接下来核对指标。'}]}}];
+ const spoken=html(row,state);
+ assert.doesNotMatch(spoken,/pilot-specialist-opening-stage|data-specialist-process/);
+ assert.match(spoken,/已查询信息.*主机已找到/s);
+});
+
+test('the first real operation uses the trail without a separate execution entry',()=>{
+ const initial=advance([],workspace())[0]!;
+ const row={...initial,activity:{...initial.activity,phase:'tool' as const}};
+ const state=snapshot(row),[publicCard]=state.ai!.cards;
+ const externalCall={id:'run',type:'operation',at,status:'running',data:{
+  source:'external_agent',external_agent:'claude-code',external_run_id:'run',
+  taskId:row.worker.task.executionGoalId,root_turn_id:state.ai!.rootTurnId,
+  external_tool_progress:{total:1,running:1,failed:0},
+  codex_activity:[{kind:'integration',id:'call',text:'inspect_fixture',status:'running',at}],
+ }};
+ const render=()=>renderToStaticMarkup(createElement(ReplyExecutionSource.Provider,{
+  value:{projectId:row.projectId,connected:true},children:createElement(PilotSpecialistReplyView,{row,snapshot:state,taskLabel:row.worker.task.title}),
+ }));
+ state.ai!.cards=[externalCall];
+ const opening=render();
+ assert.match(opening.replace(/<[^>]*>/g,''),/读取服务器指标.*正在核对结果/s);
+ assert.match(opening,/class="ui-atrc lake-agent-trail"/);
+ assert.doesNotMatch(opening,/pilot-specialist-task-label|inspect_fixture|specialist-waiting-entry|data-specialist-process|执行过程/);
+ state.ai!.cards=[publicCard!];
+ const speaking=render();
+ assert.match(speaking.replace(/<[^>]*>/g,''),/这是真实公开进度/);
+ assert.doesNotMatch(speaking,/读取服务器指标|pilot-specialist-task-label|specialist-waiting-entry|data-specialist-process|执行过程/);
+});
+
+test('both specialist surfaces keep Codex prose and tool progress without an inline avatar',()=>{
  const row=advance([],workspace())[0]!,state=snapshot(row),turnId=state.ai!.rootTurnId;
  state.ai!.cards.push({id:'run',type:'operation',at,status:'running',data:{
   source:'external_agent',external_agent:'codex',external_run_id:'run',taskId:row.worker.task.executionGoalId,root_turn_id:turnId,
@@ -32,14 +207,16 @@ test('both specialist surfaces keep one animal on the latest Codex prose through
   for(const html of [pilot,channel]){
    assert.doesNotMatch(html,/>date<\/code>/);
    assert.match(html,/aria-expanded="false"/);
-   assert.ok(html.includes(connected?'正在运行 1 条命令':'待确认 · 运行 1 条命令'));
-   assert.equal((html.match(/class="specialist-reply-cursor"/g)??[]).length,connected?1:0);
-   if(connected)assert.match(html,/class="specialist-reply-cursor-tail">录<span/);
+   assert.doesNotMatch(html,/class="specialist-reply-cursor/);
+   assert.match(html,/<p>接着核对记录<\/p>/);
   }
+  assert.match(pilot.replace(/<[^>]*>/g,''),connected?/正在运行 date.*接着核对记录.*进展记录 · 1 条/s:/运行了命令.*接着核对记录.*进展记录 · 1 条/s);
+  assert.doesNotMatch(pilot,/第一阶段/);
+  assert.match(channel.replace(/<[^>]*>/g,''),connected?/正在运行 date/:/运行了命令/);
  }
 });
 
-test('an Antigravity turn with only saved tool events renders the process before public prose',()=>{
+test('saved Antigravity tool events appear in the report records without an early disclosure',()=>{
  const row=advance([],workspace())[0]!,state=snapshot(row),turnId=state.ai!.rootTurnId;
  state.ai!.cards=[{id:'run',type:'operation',at,status:'running',data:{
   source:'external_agent',external_agent:'antigravity',external_run_id:'run',taskId:row.worker.task.executionGoalId,root_turn_id:turnId,
@@ -49,10 +226,27 @@ test('an Antigravity turn with only saved tool events renders the process before
    {kind:'tool',callId:'two',title:'核对记录',status:'in_progress',at},
   ],
  }}];
- assert.match(html(row,state),/已调用 1 个工具，正在调用 1 个工具/);
- assert.doesNotMatch(html(row,state),/工具调用 ·|>检查资源<|>核对记录</);
+ assert.doesNotMatch(html(row,state),/执行过程|工具调用 ·|>检查资源<|>已调用 1 个工具<|正在调用 核对记录/);
+ const final=report(row);
+ assert.match(html({...row,finalReport:{...final,author:{...final.author!,durationMs:3000}}},state),/查看服务器专员的执行过程.*用时 3 秒/s);
  const foreign={...state,ai:{...state.ai!,rootTurnId:'other-root'}};
- assert.doesNotMatch(html(row,foreign),/已调用 1 个工具|正在调用 1 个工具/);
+ assert.doesNotMatch(html(row,foreign),/查看服务器专员的执行过程|正在调用 核对记录/);
+});
+
+test('tool-only activity does not replace public prose supplied separately by the same worker turn',()=>{
+ const row=advance([],workspace())[0]!,state=snapshot(row),root=state.ai!.rootTurnId;
+ state.ai!.cards.push({id:'run',type:'operation',at,status:'running',data:{
+  source:'external_agent',external_agent:'claude-code',external_run_id:'run',taskId:row.worker.task.executionGoalId,root_turn_id:root,
+  codex_activity:[{kind:'read',id:'read',text:'fixture.yml',at,status:'running'}],
+ }});
+ const markup=html(row,state);
+ assert.match(markup,/class="ai-markdown assistant-prose specialist-latest-progress"/);
+ assert.doesNotMatch(markup,/specialist-progress-history/);
+ const visibleText=markup.replace(/<[^>]*>/g,'');
+ assert.match(visibleText,/正在读取 fixture\.yml[^]*这是真实公开进度/);
+ assert.equal(visibleText.split('这是真实公开进度').length-1,1);
+ state.ai!.cards.shift();
+ assert.doesNotMatch(html(row,state),/class="ai-markdown assistant-prose"/);
 });
 
 test('an observed dispatch survives an activity gap in its original slot without inventing work',()=>{
@@ -238,12 +432,15 @@ test('the live specialist process is hidden as the formal report first arrives',
  ]};
  const delivered={...row,finalReport:final};
  const render=(arriveReport:boolean)=>renderToStaticMarkup(createElement(PilotSpecialistReplyView,{
-  row:delivered,arriveReport,onInspectSpecialist(){},
+  row:delivered,arriveReport,onSpecialist(){},
  }));
  for(const arrives of [true,false]){
   const html=render(arrives);
-  assert.match(html,/正式结果[\s\S]*aria-label="查看服务器专员的执行过程"[^>]*aria-expanded="false"[\s\S]*2 分钟 15 秒[\s\S]*aria-hidden="true" inert="" hidden=""[\s\S]*正在核对记录。/);
-  assert.doesNotMatch(html,/data-placement="side"/);
+  const header=html.slice(0,html.indexOf('class="pilot-specialist-flow"'));
+  assert.match(header,/class="response-author"/);
+  assert.match(header,/data-inline="true".*用时 2 分钟 15 秒/s);
+  assert.match(html,/aria-label="查看服务器专员的执行过程"[^>]*aria-expanded="false"[\s\S]*用时 2 分钟 15 秒[\s\S]*正式结果[\s\S]*aria-hidden="true" inert="" role="region"[\s\S]*aria-label="回复操作"/);
+  assert.doesNotMatch(html,/data-placement="side"|正在核对记录。/);
  }
 });
 
@@ -254,24 +451,24 @@ test('published stage prose keeps working motion and trims only its terminal ful
   cards:ai.cards.map(card=>({...card,status:'completed',content:'先核对版本 1.4。正在查看样例记录。'}))}});
  assert.match(rendered,/data-motion="working"/);
  assert.match(rendered.replace(/<[^>]*>/g,''),/先核对版本 1\.4。正在查看样例记录(?!。)/);
- assert.match(rendered,/class="specialist-reply-cursor-tail">录<span class="specialist-reply-cursor" data-cursor-avatar="[a-z-]+" aria-hidden="true"/);
+ assert.doesNotMatch(rendered,/class="specialist-reply-cursor/);
 
  const paused=renderToStaticMarkup(createElement(PilotSpecialistReplyView,{row,snapshot:live,available:false}));
  assert.doesNotMatch(paused,/class="specialist-reply-cursor"/);
 });
 
-test('Pilot uses the speaking specialist’s avatar for the cursor and removes it on delivery',()=>{
- for(const [avatar,feature] of [['rabbit','ear'],['kingfisher','plume'],['owl','eyes'],['beaver','artwork']] as const){
+test('Pilot keeps the speaker avatar in the identity row during streaming and after delivery',()=>{
+ for(const avatar of ['rabbit','kingfisher','owl','beaver'] as const){
   const initial=advance([],workspace())[0]!;
   const row={...initial,author:{...initial.author,avatarId:avatar}};
   const live=snapshot(row);
   const rendered=html(row,live);
   assert.match(rendered,new RegExp(`class="super-role-avatar" data-role="${avatar}"`));
-  assert.match(rendered,new RegExp(`class="specialist-reply-cursor" data-cursor-avatar="${avatar}" aria-hidden="true"`));
-  assert.match(rendered,new RegExp(`class="specialist-cursor-${feature}"`));
-  if(avatar==='beaver')assert.match(rendered,/class="specialist-cursor-artwork" data-family="otter" data-part="tail"/);
+  assert.equal((rendered.match(/class="response-avatar"/g)??[]).length,1);
+  assert.doesNotMatch(rendered,/class="specialist-reply-cursor/);
   const delivered=html({...row,finalReport:{...report(row),text:'核对已完成。'}},live);
   assert.doesNotMatch(delivered,/class="specialist-reply-cursor"/);
+  assert.match(delivered,new RegExp(`class="super-role-avatar" data-role="${avatar}"`));
   assert.match(delivered,/核对已完成。/);
  }
 });
@@ -375,4 +572,86 @@ test('current identity metadata updates during a retained slot without preservin
  for(const [state,label] of [['waiting_user','等待你补充信息'],['waiting_external','等待外部结果'],['paused','已暂停']] as const){
   item.task={...item.task,state};assert.equal(advance(initial,workspace([item]))[0]!.activity.label,label);
  }
+});
+
+test('specialist chronological timeline interleaves completed groups, prose, and fading running commands without step meta',()=>{
+ const row=advance([],workspace())[0]!,state=snapshot(row),root=state.ai!.rootTurnId!;
+ const taskId=row.worker.task.executionGoalId!,stepId='pin-resource';
+ const data={source:'external_agent',external_agent:'claude-code',external_run_id:'run',taskId,root_turn_id:root};
+ state.ai!.specialistSteps={source:'checklist',taskId,rootTurnId:root,steps:[
+  {id:stepId,title:'确认目标资源的配置',status:'in_progress'},
+ ]};
+ state.ai!.cards=[{id:'run',type:'operation',at,status:'running',data:{...data,codex_activity:[
+  {kind:'integration',id:'1',text:'list_assets',status:'completed',stepId,at},
+  {kind:'integration',id:'2',text:'inspect_host',status:'completed',stepId,at},
+  {kind:'text',id:'p1',text:'主机已找到，继续检查审计计数。'},
+  {kind:'command',id:'3',text:'python3 -u /private/tmp/check.py',status:'running',stepId,at},
+ ]}}];
+ const running=html(row,state);
+ assert.match(running,/class="ui-atrc lake-agent-trail"/);
+ assert.match(running.replace(/<[^>]*>/g,''),/查找了资源.*检查了主机状态.*正在运行 python3 -u \/private\/tmp\/check\.py.*主机已找到，继续检查审计计数/s);
+ assert.match(running,/data-state="running"/);
+ assert.doesNotMatch(running,/data-shown|class="specialist-live-step"|specialist-live-step-meta/);
+ state.ai!.cards=[{id:'run',type:'operation',at,status:'running',data:{...data,codex_activity:[
+  {kind:'integration',id:'1',text:'list_assets',status:'completed',stepId,at},
+  {kind:'integration',id:'2',text:'inspect_host',status:'completed',stepId,at},
+  {kind:'text',id:'p1',text:'主机已找到，继续检查审计计数。'},
+  {kind:'command',id:'3',text:'python3 -u /private/tmp/check.py',status:'completed',stepId,at},
+ ]}}];
+ const settledTool=html(row,state);
+ assert.match(settledTool,/class="ui-atrc lake-agent-trail"/);
+ assert.match(settledTool.replace(/<[^>]*>/g,''),/确认目标资源的配置.*查找了资源.*检查了主机状态.*运行了命令.*主机已找到，继续检查审计计数/s);
+ assert.doesNotMatch(settledTool,/正在运行/);
+});
+
+test('completed checklist switches live stages cleanly to conclusion prose and settled report omits process stages',()=>{
+ const row=advance([],workspace())[0]!,state=snapshot(row);
+ const taskId=row.worker.task.executionGoalId!,rootTurnId=state.ai!.rootTurnId!;
+ const activity:CodexActivityItem[]=[
+  {kind:'text',id:'stage-1',text:'我先确认资源。'},
+  {kind:'integration',id:'op-1',text:'list_assets',status:'completed',at},
+  {kind:'command',id:'op-2',text:'uptime',status:'completed',at},
+  {kind:'text',id:'stage-3',text:'主机目前正常。'},
+ ];
+ state.ai!.cards=[{id:'run',type:'operation',at,status:'running',data:{source:'external_agent',external_agent:'claude-code',
+  external_run_id:'run',taskId,root_turn_id:rootTurnId,codex_activity:activity}}];
+ state.ai!.specialistReplyPhase={taskId,rootTurnId,phase:'writing'};
+ state.ai!.specialistSteps={source:'checklist',taskId,rootTurnId,steps:[{id:'check',title:'核对主机',status:'completed'}]};
+ const concluding=html(row,state);
+ assert.match(concluding,/class="ui-atrc lake-agent-trail"/);
+ assert.match(concluding.replace(/<[^>]*>/g,''),/我先确认资源.*正在整理并汇总结论…/s);
+ assert.doesNotMatch(concluding,/主机目前正常|codex-group-toggle/);
+ const final={...report(row,rootTurnId),text:'这次检查还没完成，已暂停。\n\n主机目前正常，容器全部在线。',
+  author:{...row.author,rootTurnId,durationMs:42000},codexActivity:activity};
+ const settled=html({...row,finalReport:final},state);
+ assert.match(settled,/aria-expanded="false".*用时 42 秒.*这次检查还没完成，已暂停.*主机目前正常，容器全部在线/s);
+ assert.doesNotMatch(settled,/我先确认资源|codex-group-toggle|class="specialist-reply-cursor"|lake-concise-pending/);
+});
+
+test('awaiting formal report retains trailing completed grey stage until the settled conclusion replaces it',()=>{
+ const base=advance([],workspace())[0]!;
+ const row:PilotSpecialistRow={...base,observedRootTurnId:snapshot(base).ai!.rootTurnId,continuity:'terminal',
+  worker:{...base.worker,task:{...base.worker.task,state:'completed'}}};
+ const state=snapshot(row);
+ const taskId=row.worker.task.executionGoalId!,rootTurnId=state.ai!.rootTurnId!;
+ const activity:CodexActivityItem[]=[
+  {kind:'text',id:'stage-1',text:'主机层与审计计数已经采集完成。现在核对 PostgreSQL 探针报错和业务可用性'},
+  {kind:'command',id:'op-last',text:'docker ps --format "{{.Names}}"',status:'completed',at},
+ ];
+ state.superagent!.task.state='completed';
+ state.ai!.cards=[{id:'run',type:'operation',at,status:'completed',data:{source:'external_agent',external_agent:'claude-code',
+  external_run_id:'run',taskId,root_turn_id:rootTurnId,codex_activity:activity}}];
+ state.ai!.specialistReplyPhase={taskId,rootTurnId,phase:'working'};
+ state.ai!.specialistSteps={source:'checklist',taskId,rootTurnId,steps:[{id:'check',title:'核对业务可用性',status:'completed'}]};
+ const awaiting=html(row,state);
+ assert.ok(awaiting.includes('class="ui-ansc lake-ai-answer"'));
+ assert.match(awaiting,/class="ui-atrc lake-agent-trail"/);
+ assert.match(awaiting.replace(/<[^>]*>/g,''),/核对业务可用性.*运行了命令.*主机层与审计计数已经采集完成/s);
+
+ const final={...report(row,rootTurnId),text:'复测完成：主机和业务均正常。',
+  author:{...row.author,rootTurnId,durationMs:18000},codexActivity:activity};
+ const settled=html({...row,finalReport:final},state);
+ assert.ok(settled.includes('class="ui-ansc lake-ai-answer"'));
+ assert.match(settled,/复测完成：主机和业务均正常/);
+ assert.doesNotMatch(settled,/codex-group-toggle|ui-atrc lake-agent-trail/);
 });

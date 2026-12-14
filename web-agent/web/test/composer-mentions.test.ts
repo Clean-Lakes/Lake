@@ -1,8 +1,9 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import type {MCPServerConfig,Resource,SkillConfig} from "../../shared/contracts";
+import type {MCPServerConfig,Resource,ResourceTreeNode,SkillConfig} from "../../shared/contracts";
 import {rebaseMentions,referencedExtensions,referencedResources,rebaseExtensionReferences} from "../../shared/references";
-import {composerMentionQuery,composerClipboardFragment,composerToken,replaceComposerRange,composerMessage,composerResourceIds,selectComposerMention,appendComposerMention,appendResourceMention,filterMentions,mentionInsertion,mentionOptions,nextMentionCategory,mentionTypeLabel,type MentionOption} from "../src/composerMentionState";
+import {composerMentionQuery,composerMentionRows,composerClipboardFragment,composerToken,replaceComposerRange,composerMessage,composerResourceIds,selectComposerMention,appendComposerMention,appendResourceMention,filterMentions,mentionInsertion,mentionOptions,nextMentionCategory,mentionTypeLabel,type MentionOption} from "../src/composerMentionState";
+import {projectResourceTree} from "../src/resource-tree-model";
 
 test("left and right cycle visible categories including empty categories",()=>{
  assert.equal(nextMentionCategory("all",[],{key:"ArrowRight"}),"resource");
@@ -85,6 +86,56 @@ test("JumpServer separates managed assets in the menu and inserts an ordinary re
  assert.equal(mentionTypeLabel(managed),"JumpServer");
  const picked=selectComposerMention("@同名",3,[],managed);
  assert.deepEqual(composerMessage(picked.next,picked.references,["direct","managed","browse"]).resourceIds,["managed"]);
+});
+test("resource mentions follow the current directory tree and stay searchable inside collapsed folders",()=>{
+ const database: Resource = {id:"db",projectId:"project",name:"共享实例",kind:"database",description:"db.example.test:5432",status:"available"};
+ const host: Resource = {...database,id:"host",name:"旧主机",kind:"ssh"};
+ const foreign: Resource = {...database,id:"foreign",projectId:"another"};
+ const resources = [database, host, foreign];
+ const nodes: ResourceTreeNode[] = [
+  {id:"branch",projectId:"project",kind:"folder",name:"韦二",parentId:null,position:0},
+  {id:"databases",projectId:"project",kind:"folder",name:"数据库",parentId:"branch",position:0},
+  {id:"primary",projectId:"project",kind:"resource",name:"",parentId:"databases",position:0,resourceId:"db"},
+  {id:"foreign-folder",projectId:"another",kind:"folder",name:"其他项目",parentId:null,position:0},
+ ];
+ const options = mentionOptions(resources.filter(resource=>resource.projectId==="project"),[],[]);
+ const tree = projectResourceTree("project",nodes,resources);
+ assert.deepEqual(composerMentionRows(options,tree,[],"","all").map(row=>row.key),["folder:branch","node:host"]);
+ const opened = composerMentionRows(options,tree,["branch","databases"],"","resource");
+ assert.deepEqual(opened.map(row=>[row.key,row.depth]),[
+  ["folder:branch",0],["folder:databases",1],["node:primary",2],["node:host",0],
+ ]);
+ const query = "韦二/数据库/共享";
+ const results = composerMentionRows(options,tree,[],query,"resource");
+ assert.equal(results.length,1);
+ const row = results[0]!;
+ assert.equal(row.kind,"option");
+ assert.equal(row.path,"韦二 / 数据库");
+ const picked = selectComposerMention(`@${query}`,query.length+1,[],row.option);
+ assert.deepEqual(composerMessage(picked.next,picked.references,["db","host"]).resourceIds,["db"]);
+ assert.equal(composerMentionRows(options,tree,[],"5432","resource")[0]?.key,"node:primary");
+});
+
+test("live tree changes add and move candidates, and aliases keep their own row identity",()=>{
+ const host: Resource = {id:"host",projectId:"project",name:"共享主机",kind:"ssh",description:"",status:"available"};
+ const managed: Resource = {...host,id:"managed",jumpServer:{bindingId:"binding",assetId:"asset",endpointHash:"hash"}};
+ const nodes: ResourceTreeNode[] = [
+  {id:"project-folder",projectId:"project",kind:"folder",name:"项目主机",parentId:null,position:0},
+  {id:"jump-folder",projectId:"project",kind:"folder",name:"JumpServer",parentId:null,position:1},
+  {id:"direct",projectId:"project",kind:"resource",name:"",parentId:"project-folder",position:0,resourceId:"host"},
+  {id:"managed-primary",projectId:"project",kind:"resource",name:"",parentId:"jump-folder",position:0,resourceId:"managed"},
+  {id:"managed-alias",projectId:"project",kind:"resource",name:"",parentId:"project-folder",position:1,resourceId:"managed"},
+ ];
+ const open = ["project-folder","jump-folder"];
+ assert.deepEqual(composerMentionRows(mentionOptions([host],[],[]),nodes,open,"","all").map(row=>row.key),["folder:project-folder","node:direct"]);
+ const updated = mentionOptions([host,managed],[],[]);
+ const jumpRows = composerMentionRows(updated,nodes,open,"","jumpserver");
+ assert.deepEqual(jumpRows.map(row=>row.key),["folder:project-folder","node:managed-alias","folder:jump-folder","node:managed-primary"]);
+ assert.deepEqual(jumpRows.flatMap(row=>row.kind==="option"?[row.option.id]:[]),["managed","managed"]);
+ const moved = nodes.map(node=>node.id==="direct"?{...node,parentId:"jump-folder"}:node);
+ assert.deepEqual(composerMentionRows(updated,moved,open,"","resource").map(row=>[row.key,row.path]),[
+  ["folder:jump-folder","JumpServer"],["node:direct","JumpServer"],
+ ]);
 });
 test("mentions expose enabled Skills and MCP services without mixing same-name identities",()=>{
  const resources=[{id:"tools",name:"Team tools",status:"available"}] as Resource[];

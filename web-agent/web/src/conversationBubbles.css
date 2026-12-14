@@ -10,9 +10,14 @@
   color: var(--user-message-foreground);
 }
 
+.user-message-arrival { animation: user-message-arrival 260ms cubic-bezier(.22,1,.36,1); }
+@keyframes user-message-arrival { from { opacity: 0; transform: translateY(8px); } to { opacity: 1; transform: translateY(0); } }
+@media (prefers-reduced-motion: reduce) { .user-message-arrival { animation: none; } }
+
 /* Assistant replies share a reading column; only human messages use bubbles. */
 .ai-transcript { --reply-avatar-size:24px; --reply-avatar-column:40px; --reply-body-width:720px; }
-.ai-transcript[data-reply-avatar=hidden] { --reply-avatar-column:0px; }
+.group-history-older { align-self:center; }
+.ai-transcript:is([data-reply-avatar=hidden],[data-reply-avatar=inline]) { --reply-avatar-column:0px; }
 .ai-transcript[data-reply-avatar=hidden] :is(.response-avatar,.turn-thinking-avatar) { display:none; }
 .ai-chat-message.ai-role-assistant,
 .ai-card:is(.ai-text, .ai-message),
@@ -54,20 +59,22 @@
   width: var(--reply-avatar-size);
   height: var(--reply-avatar-size);
 }
+.ai-transcript[data-reply-avatar=inline] .response-identity .response-avatar { position:static; }
 .response-avatar :is(svg,.super-role-avatar) { width:var(--reply-avatar-size,24px); height:var(--reply-avatar-size,24px); }
 .response-avatar svg { max-width:none; max-height:none; }
 .ai-transcript .response-identity { min-width:0; min-height:22px; line-height:22px; margin-bottom:8px; font-size:var(--font-size-ui); }
 .reply-continued-author { position:absolute; width:1px; height:1px; padding:0; margin:-1px; overflow:hidden; clip-path:inset(50%); white-space:nowrap; }
 .ai-transcript :is(.ai-chat-message.ai-role-assistant,.ai-card.ai-text,.ai-card.ai-message,.sre-role-body) .ai-markdown.assistant-prose {
   width:100%; min-width:0; max-width:var(--reply-body-width,720px);
-  font-size:var(--font-size-reading); line-height:1.75;
+  font-size:var(--font-size-reading); line-height:var(--line-height-reading);
 }
 .ai-transcript :is(.ai-chat-message.ai-role-assistant,.ai-card.ai-text,.ai-card.ai-message,.sre-role-body) .assistant-prose > p:not(:last-child) { margin-bottom:14px; }
 .ai-transcript[data-transcript-mode=conversation] .ai-role-user { font-size:var(--font-size-reading); line-height:1.55; }
 .settled-reply.is-reply-continuation:not(.is-archived):not(.is-awaiting-reply) { margin-block-start:calc(8px - var(--turn-entry-gap,12px)); }
 
 /* Activity stays on its own quiet row, aligned with the reading column. */
-.ai-turn > .turn-status {
+.ai-turn > .turn-status,
+.ai-turn > .reply-execution > .turn-status.is-live {
   position:relative;
   min-width:0;
   max-width:calc(var(--reply-body-width,720px) + var(--reply-avatar-column,40px));
@@ -78,7 +85,11 @@
 .reply-duration.is-thinking { position:relative; min-height:32px; padding:0 0 0 var(--reply-avatar-column,40px); border:0; }
 .ai-turn > .turn-status.is-thinking { padding-inline-start:var(--reply-avatar-column,40px); }
 .ai-turn > .turn-status.is-thinking.without-avatar,
+.ai-turn > .reply-execution > .turn-status.is-live.without-avatar,
 .reply-duration.is-thinking.without-avatar { padding-inline-start:0; }
+.ai-turn > .reply-execution > .turn-execution-details { margin-inline-start:var(--reply-avatar-column,40px); }
+.ai-turn > .reply-execution:has(> :is(.reply-footer,.response-identity)) > .turn-execution-details { margin-inline-start:0; }
+.ai-turn > .reply-execution > .response-identity { margin-block-end:0; }
 .turn-thinking-avatar { position:absolute; inset-inline-start:0; top:4px; width:var(--reply-avatar-size,24px); height:var(--reply-avatar-size,24px); }
 .turn-thinking-avatar .response-identity { margin:0; }
 .turn-thinking-avatar .response-identity > strong { display:none; }
@@ -88,7 +99,7 @@
 
 /* Older specialist report components share the same body geometry. */
 .ai-transcript .sre-role-message { width:100%; max-width:calc(var(--reply-body-width,720px) + 40px); }
-.ai-transcript .sre-role-message .sre-role-body { width:100%; max-width:var(--reply-body-width,720px); padding:0; font-size:var(--font-size-reading); line-height:1.75; }
+.ai-transcript .sre-role-message .sre-role-body { width:100%; max-width:var(--reply-body-width,720px); padding:0; font-size:var(--font-size-reading); line-height:var(--line-height-reading); }
 .ai-transcript .sre-role-conversation .sre-role-content { padding-inline-start:40px; }
 .ai-transcript .sre-role-conversation .sre-role-content > header { padding-inline-start:0; margin-bottom:8px; }
 

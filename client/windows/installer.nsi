@@ -90,6 +90,17 @@ Section "${APP_NAME}"
    Abort
   ${EndIf}
  ${EndIf}
+ ; Clean only artifacts owned by the former Go distribution. Existing data
+ ; is outside INSTDIR and is read by the TypeScript migration.
+ ${If} ${FileExists} "$INSTDIR\resources\lake.exe"
+  ClearErrors
+  Delete "$INSTDIR\resources\lake.exe"
+  ${If} ${Errors}
+   MessageBox MB_ICONSTOP "请先从托盘退出旧版 Lake，然后再次安装。"
+   Abort
+  ${EndIf}
+ ${EndIf}
+ Delete "$INSTDIR\resources\git\mingw64\bin\git-lfs.exe"
  CreateDirectory "$SMPROGRAMS\${APP_NAME}"
  CreateShortcut "$SMPROGRAMS\${APP_NAME}\${APP_NAME}.lnk" "$INSTDIR\Lake.exe"
  CreateShortcut "$DESKTOP\${APP_NAME}.lnk" "$INSTDIR\Lake.exe"

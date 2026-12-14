@@ -1,6 +1,14 @@
 # Lake macOS
 
-点击窗口关闭按钮只隐藏工作台，保留同一个 WebView、会话、终端连接和后台任务。点击 Dock 图标、再次打开应用，或选择 Lake 菜单中的“显示工作台”恢复窗口；“退出 Lake”或 ⌘Q 才执行正常退出和后台清理。此行为不改变系统休眠规则。
+点击窗口关闭按钮只隐藏工作台，保留同一个 WebView、会话、终端连接和后台任务。点击 Dock 图标、再次打开应用，或选择 Lake 菜单中的“显示工作台”恢复窗口。⌘Q 退出桌面界面，后台内核可继续运行。要一并停止内核，请用“停止内核并退出”。此行为不改变系统休眠规则。
+
+使用 TypeScript 内核时，从应用菜单选择“群聊通知 → 开启群聊通知…”，按 macOS 提示允许通知。已授权时可在此开关提醒或发送仅本机可见的测试通知。Dev 与正式版分别授权。没有看到横幅时，请检查系统设置中的通知样式和专注模式。
+
+通知覆盖各项目的群聊新回复、外部消息、专员汇报和值守告警、恢复及排查异常。短时间内同群更新会合并，点击通知可回到群聊。值守通知会定位到对应的告警卡片，多条更新合并时优先定位到横幅所示的告警。
+
+通知默认只显示群名、消息类型和适用的专员头衔。选择“群聊通知 → 显示告警指标”后，横幅可显示 CPU、内存或根分区的使用率和告警阈值。没有可靠指标时仍显示状态。开启后可用“发送测试通知”预览模拟数据，测试不会发送群消息。
+
+正在前台查看的群、本机自己发出的消息、流式片段和卡片采样刷新不提醒。关闭窗口后仍可接收，退出桌面界面后停止，重开时不会补发历史消息。
 
 当前 TypeScript/React 工作台的 AppKit + WKWebView 客户端，macOS 13.5+，仅 Apple Silicon（M 系列）arm64，运行不需要 Node、pnpm 或 Electron。应用启动内置签名 TS SEA，按包身份传入 `--dev` 或 `--production`，使用系统分配的 loopback 端口。只复用相同 runtime、准确 Home/data 的健康服务。当前 TS 正式水位由用户明确选择，完整旧版等价验收仍未完成，见 [发布说明](RELEASE_NOTES.md)。
 
@@ -36,6 +44,6 @@ sequenceDiagram
 
 验证：`swift run --package-path client/macos --build-system native LakeUpdateTests`、`python3 scripts/test_lake_macos_installer.py`、`go test -race ./...` 和前端测试。Swift 独立测试可执行文件可在不含 XCTest 的 Xcode Command Line Tools 环境运行。
 
-发布：先经授权的 `develop -> master` 发布 PR、自动验证及独立评审，合并后将本地 master 快进至 origin/master，再从干净生产提交构建 arm64 并运行 `scripts/publish_lake_macos.sh`。脚本校验摘要/签名和 HEAD=origin/master；有 GitHub CLI 登录时直接上传，否则通过 SSH Git 推送临时资产标签，由流水线以 `--target master` 发布，成功后自动删除临时标签，不创建发布分支。二进制资产不进入 master 的文件树。未来版本必须使用相同持久签名证书，不能每次临时生成证书，证书轮换须单独设计迁移。当前本地证书未公证；已有 Electron 版本应首次手动安装。
+发布前，确认经授权的 `develop -> master` PR 已通过 `branch-policy` 和 `workbench`，并解决所有讨论。合并后将本地 master 快进至 origin/master，再从干净生产提交构建 arm64 并运行 `scripts/publish_lake_macos.sh`。脚本校验摘要/签名和 HEAD=origin/master；有 GitHub CLI 登录时直接上传，否则通过 SSH Git 推送临时资产标签，由流水线以 `--target master` 发布，成功后自动删除临时标签，不创建发布分支。二进制资产不进入 master 的文件树。未来版本必须使用相同持久签名证书，不能每次临时生成证书，证书轮换须单独设计迁移。当前本地证书未公证；已有 Electron 版本应首次手动安装。
 
 从 0.3.27 或更早客户端自动更新时，执行的是旧客户端携带的安装器，仍受原 45 秒总就绪窗口约束，不能提前获得新版的 120 秒准备阶段。若首次迁移较大导致旧安装器回退，请保留备份并改用本版 ZIP/DMG 手动安装；本版安装器的单独准备与回退测试仅证明从本版开始的后续更新路径。

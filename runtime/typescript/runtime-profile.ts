@@ -7,8 +7,9 @@ export type RuntimeProfile={home:string;data:string;development?:boolean;product
 export function validateRuntimeProfile(options:RuntimeProfile,homes:{development:string;production:string}){
  if(options.development&&options.production)throw new Error('不能同时指定 Dev 与正式版运行身份');
  for(const kind of ['development','production'] as const){
-  const root=homes[kind],inside=(path:string)=>path===root||path.startsWith(root+sep);
-  const own=options[kind]===true&&options.home===root&&options.data.startsWith(root+sep);
+  const normalize=(path:string)=>process.platform==='win32'?path.toLowerCase():path;
+  const root=normalize(homes[kind]),inside=(path:string)=>normalize(path)===root||normalize(path).startsWith(root+sep);
+  const own=options[kind]===true&&normalize(options.home)===root&&normalize(options.data).startsWith(root+sep);
   if([options.home,options.data].some(inside)&&!own)
    throw new Error('请使用独立 Home 或明确匹配的运行身份；Dev 与正式版数据不能混用');
  }

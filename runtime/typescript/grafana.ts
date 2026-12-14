@@ -204,6 +204,21 @@ export class GrafanaClient {
         }))};
       case 'rules':
         return {operation, data:object(await this.request(path.rules))};
+      case 'duty-rules': {
+        // The Prometheus rules overview has no stable rule UID. Only expose
+        // the fields needed to preview a scope, never queries or annotations.
+        const rules = rows(await this.request('/api/v1/provisioning/alert-rules'));
+        return {operation, items:rules.flatMap(rule => {
+          const uid = string(rule.uid), title = string(rule.title).trim();
+          if (!/^[a-zA-Z0-9_-]{1,128}$/.test(uid) || !title || rule.record) return [];
+          const labels = Object.fromEntries(Object.entries(rule.labels ? object(rule.labels) : {})
+            .filter(([,v]) => typeof v === 'string')) as Record<string,string>;
+          const group=string(rule.ruleGroup);
+          // Group names are unique only within a folder.
+          const folder=string(rule.folderUID);
+          return [{uid, title, group:group&&folder ? group+' · '+folder : group, labels}];
+        })};
+      }
       case 'alerts':
         return {operation, data:rows(await this.request(path.alerts))};
       case 'metrics':

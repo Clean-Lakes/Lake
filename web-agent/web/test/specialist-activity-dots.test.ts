@@ -142,6 +142,12 @@ test('group list reflects live active workers per group with three-dot bubbles a
   assert.match(html, /data-activity="running"><span class="super-role-avatar"[^>]*data-motion="working"/);
   assert.match(html, /数据库专员：保持静置状态/);
   assert.equal((html.match(/activity-dots-bubble/g) ?? []).length, 1);
+
+  activeWorker.activity = {...activeWorker.activity!, phase: 'queued', label: '准备处理'};
+  const coordinator = {sessionId: 'group-obs', state: 'running'} as const;
+  const preparing = chatGroupActivity(groups[0]!, workspace, [], coordinator);
+  assert.equal(preparing.state, 'running');
+  assert.equal(preparing.detail, undefined, 'preparation keeps the latest real group message as the preview');
 });
 
 test('group rows elevate waiting confirmations over running dots when any member awaits user input', () => {

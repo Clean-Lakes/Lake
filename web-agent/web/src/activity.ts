@@ -35,7 +35,8 @@ export const toolLabels: Record<string, string> = {
   ls: "列出文件", glob: "查找文件", grep: "搜索文件", list_files: "列出文件",
   search_files: "搜索文件", web_search: "搜索网页", search_web: "搜索网页",
   web_fetch: "读取网页", fetch_url: "读取网页", query_sql: "查询数据库",
-  execute_sql: "执行 SQL", list_db_objects: "查看数据库对象", db_table_ddl: "读取表结构",
+  execute_sql: "执行 SQL", list_db_objects: "查看数据库对象", db_table_ddl: "读取表结构", read_db_table: "查询表数据",
+  inspect_postgres: "检查 PostgreSQL 状态", write_db_rows: "变更 PostgreSQL 数据",
   list_docker_containers: "查看容器", docker_container_logs: "读取容器日志",
   docker_container_action: "操作容器", redis_command: "执行 Redis 命令",
   read_terminal_screen: "读取终端", terminal_read: "读取终端", ssh_terminal_read: "读取终端",
@@ -83,7 +84,7 @@ export function formatElapsed(seconds: number): string {
 }
 
 /** Describe recognizable executed commands, never echo their contents into the summary. */
-function shellDescription(command:unknown):string|undefined {
+export function shellDescription(command:unknown):string|undefined {
  if(typeof command!=="string")return;
  // Only executable positions count: `echo uname` is not a system inspection.
  const prefix="(?:^|[\\n;]|&&|\\|\\|)\\s*(?:sudo\\s+)?";
@@ -93,6 +94,11 @@ function shellDescription(command:unknown):string|undefined {
  if(executes("(?:uname|hostname|lscpu|lsblk|dmidecode|uptime|free|vmstat|df)\\b") || executes("cat\\s+/(?:etc/(?:os-release|redhat-release)|proc/(?:cpuinfo|meminfo))\\b"))labels.push("检查系统与资源");
  if(executes("systemctl\\s+(?:status|show|is-active|list-units|list-unit-files)\\b"))labels.push("检查服务状态");
  if(executes("(?:ps|ss|netstat|pgrep)\\b"))labels.push("检查进程与连接");
+ if(executes("(?:docker|crictl)\\s+(?:ps|inspect|logs|stats)\\b"))labels.push("检查容器状态");
+ if(executes("kubectl\\s+(?:get|describe|logs|top)\\b"))labels.push("检查集群状态");
+ if(executes("journalctl\\b"))labels.push("查看系统日志");
+ if(executes("auditctl\\b"))labels.push("检查审计状态");
+ if(executes("curl\\b"))labels.push("检查接口连通性");
  if(executes("(?:mysql|psql|mongo|mongosh|redis-cli)\\b"))labels.push("执行数据库命令");
  return labels.length ? labels.slice(0,2).join("、")+(labels.length>2 ? "等" : "") : undefined;
 }

@@ -1,3 +1,4 @@
+import { privateFileAccess } from "./private-files";
 import { readFile, lstat, open } from "node:fs/promises";
 import { join, resolve } from "node:path";
 import { spawn, type ChildProcess } from "node:child_process";
@@ -293,7 +294,7 @@ export async function openClaudeMemIndex(store: LakeStore, guard: () => void) {
     if (
       !info.isFile() ||
       info.isSymbolicLink() ||
-      (process.platform !== "win32" && (info.mode & 0o077) !== 0)
+      (process.platform === "win32" ? !privateFileAccess(configPath, info) : (info.mode & 0o077) !== 0)
     )
       throw new Error("private config required");
     config = JSON.parse(await readFile(configPath, "utf8"));

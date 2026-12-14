@@ -12,6 +12,7 @@ type AssetSource = {
   sshRevision?: (resource: Resource) => string;
   executionRevision?:(resource:Resource)=>string;
   databaseRevision?: (resource:Resource)=>string;
+  postgresRevision?: (resource:Resource)=>string;
   grafanaRevision?: (resource:Resource)=>string;
   configurationPin?: (resource:Resource, revision:string)=>string|undefined;
 };
@@ -160,9 +161,9 @@ export function listProjectAssets(source: AssetSource, input: AssetQuery = {}) {
     if(resource.kind==='database'&&['mysql','postgres','sqlite'].includes(String(resource.settings?.driver))){
       entry.driver=String(resource.settings!.driver);if(typeof resource.settings?.database==='string')entry.database=resource.settings.database;
     }
-    if(resource.kind==='database'&&resource.settings?.driver==='mysql'){
-      entry.driver='mysql';if(typeof resource.settings.database==='string')entry.database=resource.settings.database;
-      if(resource.status==='available'&&source.databaseRevision)try{entry.configuration_revision=source.databaseRevision(resource);entry.connectionState='configured; not a connectivity or health observation';}catch{entry.configuration_state='unavailable';}
+    if(resource.kind==='database'&&resource.status==='available'){
+      const revision = entry.driver === 'postgres' ? source.postgresRevision : entry.driver === 'mysql' ? source.databaseRevision : undefined;
+      if(revision)try{entry.configuration_revision=revision(resource);entry.connectionState='configured; not a connectivity or health observation';}catch{entry.configuration_state='unavailable';}
     }
     if(resource.kind==='grafana'&&source.grafanaRevision){
       try{entry.configuration_revision=source.grafanaRevision(resource);}

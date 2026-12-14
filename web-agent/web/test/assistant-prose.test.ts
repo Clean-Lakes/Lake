@@ -4,10 +4,25 @@ import {createElement} from "react";
 import {renderToStaticMarkup} from "react-dom/server";
 import Markdown from "react-markdown";
 import remarkGfm from "remark-gfm";
-import {remarkAssistantProse} from "../src/assistantProse";
+import {remarkAssistantProse,specialistReportMarkdown} from "../src/assistantProse";
 import {SREProse} from '../src/SREReport';
 
 const render = (text:string) => renderToStaticMarkup(createElement(Markdown,{remarkPlugins:[remarkGfm,remarkAssistantProse],skipHtml:true,children:text}));
+
+test('long stored specialist reports are readable without changing their content or existing Markdown', () => {
+  const lead='已发布。';
+  const evidence='三项应用均已成功，发布顺序和构建版本已经按记录逐一核对，当前状态显示「已生效。」';
+  const limits='功能验收仍待确认。';
+  const plain=lead+evidence.repeat(8)+limits;
+  const formatted=specialistReportMarkdown(plain);
+  assert.equal(formatted.replaceAll('\n',''),plain);
+  assert.ok(formatted.startsWith(lead+'\n\n'));
+  assert.ok(formatted.endsWith('\n\n'+limits));
+  assert.doesNotMatch(formatted,/\n\n」/);
+  const structured=lead+'\n\n### 核对结果\n\n- '+evidence.repeat(8);
+  assert.equal(specialistReportMarkdown(structured),structured);
+  assert.equal(specialistReportMarkdown(lead),lead);
+});
 
 test('Chinese section references also work without spaces beside the number', () => {
  const html = render('把§1底数同步，按§5.4门禁检查；标识 x§2 和 §3A 保留。');

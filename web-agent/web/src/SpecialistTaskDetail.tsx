@@ -3,12 +3,14 @@ import type {SessionSnapshot,SuperWorker} from '../../shared/contracts';
 import {ObjectReferencesProvider} from './AssistantMarkdown';
 import {Glyph} from './Icons';
 import {SpecialistTaskControls} from './SpecialistTaskControls';
-import {SpecialistTaskMetadata,SpecialistTaskSteps,type OpenSpecialistTaskSource} from './SpecialistTaskList';
+import {SpecialistTaskMetadata,type OpenSpecialistTaskSource} from './SpecialistTaskList';
+import {SpecialistTaskExecution} from './SpecialistTaskExecution';
 import {SuperTaskInspector} from './SuperTaskInspector';
 import {TaskWatchdog} from './TaskWatchdog';
-import {WorkerExecutionResults,WorkerExecutionTree} from './WorkerExecutionTree';
+import {WorkerExecutionResults} from './WorkerExecutionTree';
 import {inspectorGoal} from './sessionInspectorModel';
 import type {SpecialistTaskSources} from './specialistTaskListModel';
+import {WorkerContextDetails} from './WorkerContextUsage';
 
 const tabs=[{id:'results',label:'结果与证据'},{id:'execution',label:'执行过程'}] as const;
 type TaskTab=typeof tabs[number]['id'];
@@ -40,6 +42,7 @@ export function SpecialistTaskDetail({snapshot,worker,connected,onBack,onContinu
    <h1>{task?.title??snapshot.session.title}</h1>
    {task&&goal&&!taskWorker&&<SuperTaskInspector task={task} goal={goal} summaryOnly hideTitle hideStatus/>}
    <SpecialistTaskMetadata snapshot={snapshot} worker={taskWorker} details connected={actionable} sources={sources} onOpenSource={onOpenSource}/>
+   {task&&<WorkerContextDetails execution={snapshot.superagent?.execution??taskWorker?.execution}/>}
   </header>
   <ObjectReferencesProvider resources={snapshot.resources} tasks={snapshot.ai?.agentRuns}>
    {!readOnly&&<SpecialistTaskControls snapshot={snapshot} connected={actionable}/>}
@@ -58,8 +61,7 @@ export function SpecialistTaskDetail({snapshot,worker,connected,onBack,onContinu
     {task&&goal&&<SuperTaskInspector task={task} goal={goal} worker={worker} plan hideHeading foldSteps/>}
    </div>
    <div className="specialist-task-detail-panel" role="tabpanel" id={`${id}-execution-panel`} aria-labelledby={`${id}-execution-tab`} hidden={selected!=='execution'}>
-    <SpecialistTaskSteps snapshot={snapshot} worker={worker} connected={actionable}/>
-    <WorkerExecutionTree snapshot={snapshot} worker={worker} connected={actionable} onUpdated={onUpdated}/>
+    <SpecialistTaskExecution snapshot={snapshot} worker={taskWorker} connected={actionable} onUpdated={onUpdated}/>
     {task&&goal&&!readOnly&&<SuperTaskInspector task={task} goal={goal} worker={worker} controlsOnly connected={actionable} onUpdated={onUpdated}/>}
     {goal&&watchdog&&<TaskWatchdog view={watchdog}/>}
    </div>

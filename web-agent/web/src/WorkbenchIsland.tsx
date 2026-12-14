@@ -34,6 +34,7 @@ export function WorkbenchIsland({
   terminalOpen,
   pilotTone,
   sessionKey,
+  autoExpandKey,
   expandedPanel,
 }: {
   conversation:(controls:WorkbenchIslandHeaderControls)=>ReactNode;
@@ -42,6 +43,7 @@ export function WorkbenchIsland({
   terminalOpen:boolean;
   pilotTone?:string;
   sessionKey?:string;
+  autoExpandKey?:string;
   expandedPanel?:(controls:{close:()=>void})=>ReactNode;
 }){
  const root=useRef<HTMLDivElement>(null),conversationIsland=useRef<HTMLDivElement>(null),terminalIsland=useRef<HTMLDivElement>(null);
@@ -58,6 +60,9 @@ export function WorkbenchIsland({
   if(restoreFocus&&drawer.current?.contains(document.activeElement))drawerTrigger.current?.focus({preventScroll:true});
  },[]);
  const [press,setPress]=useState<IslandPressState>('idle');
+ const [collapsing,setCollapsing]=useState(false);
+ const collapseTimer=useRef<number|undefined>(undefined);
+ const collapsePrev=useRef({expanded:false,sessionKey});
  const expandedRef=useRef(expanded);
  expandedRef.current=expanded;
  const pressTimers=useRef<{swell?:number;longPress?:number}>({});
@@ -72,7 +77,46 @@ export function WorkbenchIsland({
   pressState.current.active=false;
   setPress('idle');
  };
- useEffect(()=>{setOpenPanel(null);cancelPress();},[sessionKey,interactive]);
+ const prevSession=useRef(sessionKey),lastAutoExpandedKey=useRef<string|undefined>(undefined);
+ useEffect(()=>{
+  const sessionChanged=prevSession.current!==sessionKey;
+  prevSession.current=sessionKey;
+  if(sessionChanged){
+   cancelPress();
+   lastAutoExpandedKey.current=undefined;
+  }
+  if(!interactive){
+   lastAutoExpandedKey.current=undefined;
+   setOpenPanel(null);
+   return;
+  }
+  if(!autoExpandKey){
+   const wasAutoExpanded=lastAutoExpandedKey.current!==undefined;
+   lastAutoExpandedKey.current=undefined;
+   if(sessionChanged||wasAutoExpanded){
+    setOpenPanel(current=>sessionChanged||current==='details'?null:current);
+   }
+   return;
+  }
+  if(lastAutoExpandedKey.current!==autoExpandKey){
+   lastAutoExpandedKey.current=autoExpandKey;
+   setOpenPanel('details');
+  }else if(sessionChanged){
+   setOpenPanel(null);
+  }
+ },[sessionKey,interactive,autoExpandKey]);
+ useEffect(()=>{
+  window.clearTimeout(collapseTimer.current);
+  const prev=collapsePrev.current;
+  collapsePrev.current={expanded,sessionKey};
+  if(!expanded&&prev.expanded&&interactive&&prev.sessionKey===sessionKey){
+   setCollapsing(true);
+   collapseTimer.current=window.setTimeout(()=>setCollapsing(false),580);
+  }else{
+   setCollapsing(false);
+  }
+  return()=>window.clearTimeout(collapseTimer.current);
+ },[expanded,interactive,sessionKey]);
  useEffect(()=>{
   if(!expanded)return;
   const onPointerDown=(event:PointerEvent)=>{
@@ -294,12 +338,17 @@ export function WorkbenchIsland({
   const schedule=()=>{if(!frame)frame=requestAnimationFrame(measure);};
   scheduleLayout.current=schedule;
   const observer=new ResizeObserver(schedule);
+  const isSweepNode=(node:Node)=>node instanceof Element&&node.classList.contains('workspace-header-sweep');
   const content=new MutationObserver(records=>{
    // Terminal output and message rendering do not move the chrome. Their
    // containing panes/composer already report actual geometry changes above.
    if(records.some(record=>{
+    if(record.type==='childList'){
+     const changed=[...record.addedNodes,...record.removedNodes];
+     if(changed.length>0&&changed.every(isSweepNode))return false;
+    }
     const target=record.target instanceof Element?record.target:record.target.parentElement;
-    return !target?.closest('.terminal-session,.conversation,.session-inspector-scroll');
+    return !target?.closest('.terminal-session,.conversation,.session-inspector-scroll,.workspace-header-sweep');
    }))schedule();
   });
   content.observe(shell,{childList:true,subtree:true,characterData:true,attributes:true,attributeFilter:['class','data-pilot-roster-open','data-preferred-width']});
@@ -352,6 +401,8 @@ export function WorkbenchIsland({
    data-pilot-island-tone={pilotTone}
    data-island-interactive={interactive?'true':undefined}
    data-island-phase={interactive?(expanded?'expanded':'compact'):undefined}
+   data-island-decision={interactive&&expanded&&!!autoExpandKey?'true':undefined}
+   data-island-collapsing={interactive&&collapsing?'true':undefined}
    data-island-press={interactive?press:undefined}
    onPointerDown={interactive?handleIslandPointerDown:undefined}
    onPointerMove={interactive?handleIslandPointerMove:undefined}

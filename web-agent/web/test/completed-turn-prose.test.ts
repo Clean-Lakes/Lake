@@ -1,3 +1,4 @@
+import {visibleConversationMarkup} from './conversationMarkup';
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import {createElement} from 'react';
@@ -11,7 +12,7 @@ import {AITranscript} from '../src/AIPanel';
 
 const card = (id: string, type: string, content = id): TranscriptEntry => ({id, at: '2026-10-21T00:00:01Z', card: {id, at: '2026-10-21T00:00:01Z', type, content, status: 'completed'}});
 const turn = [card('interim', 'message', '先核对测试节点。'), card('tool', 'operation'), card('final', 'message', '最终结果：测试服务正常。')];
-const mainReply=(html:string)=>html.split(/<div[^>]*class="turn-execution-details/)[0]!;
+const mainReply=visibleConversationMarkup;
 
 test('a streaming reply after tools stays in the main body until another tool proves it interim',()=>{
  const resource={id:'host',name:'测试主机',kind:'local'} as Resource;

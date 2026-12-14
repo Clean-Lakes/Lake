@@ -16,7 +16,7 @@ const workspace=(workers=[worker()]):SuperWorkspace=>({active:true,project:{proj
  channels:workers.map(item=>({id:`channel-${item.id}`,roleId:item.roleId,roleName:item.roleName,sessionId:`channel-session-${item.id}`,projectId:'project',revision:1,createdAt:at}))});
 const render=(value:SuperWorkspace,connected=true)=>renderToStaticMarkup(createElement(PilotSpecialistConversation,{rows:pilotDispatchRows(value,'pilot',[user]),onSpecialist(){},connected}));
 
-test('Pilot shows each exact dispatched worker and its thinking text below the source reply',()=>{
+test('Pilot combines multiple dispatched workers into a single unified card inside Lake reply without splitting actions',()=>{
  const a=worker(),b={...worker('database'),roleName:'数据库专员'},state=workspace([a,b]);
  const rows=pilotDispatchRows(state,'pilot',[user]);
  assert.equal(rows.length,2);assert.deepEqual(rows.map(row=>row.author.channelSessionId),['channel-session-host','channel-session-database']);
@@ -25,14 +25,22 @@ test('Pilot shows each exact dispatched worker and its thinking text below the s
  const before=JSON.stringify(snapshot);
  const html=renderToStaticMarkup(createElement(AITranscript,{snapshot,pilotWorkspace:state,assistantIdentity:{name:'Pilot',pilot:true},onSpecialist(){}}));
  assert.ok(html.indexOf('我会检查这两项。')<html.indexOf('pilot-specialist-reply'));
+ assert.doesNotMatch(html,/pilot-specialist-reply reply-arrival/,'already visible on restore');
+ assert.equal((html.match(/lake-unified-specialist-reply/g)??[]).length,1,'multiple specialists share one unified reply container');
+ assert.match(html,/data-embedded=""/,'unified card embeds inside the single Lake reply without a second header');
+ assert.doesNotMatch(html,/<strong>Pilot<\/strong>|class="response-avatar"/);
+ assert.doesNotMatch(html,/aria-label="回复操作"/,'no intermediate action bar between Lake prose and unified card');
+ assert.equal((html.match(/class="lake-unified-card"/g)??[]).length,1,'multiple specialists share one unified Scheme 1 hairline card');
+ assert.doesNotMatch(html,/class="lake-unified-pill"/,'Scheme 1 omits the outer pill toggle');
  assert.equal((html.match(/data-worker-id=/g)??[]).length,2);
- assert.equal((html.match(/data-live-motion="active"/g)??[]).length,4);
- assert.equal((html.match(/data-live-glow="active"/g)??[]).length,4);
- assert.doesNotMatch(html,/animal-thinking-bubble|animal-thinking-character|turn-activity-mark|status-text--active/);
- const names=[...html.matchAll(/<strong>([\s\S]*?)<\/strong>/g)].map(match=>match[1].replace(/<[^>]*>/g,''));
+ assert.doesNotMatch(html,/animal-thinking-bubble|animal-thinking-character|pilot-specialist-thinking-label|turn-activity-mark|status-text--active/);
+ const names=[...html.matchAll(/<strong[^>]*>([\s\S]*?)<\/strong>/g)].map(match=>match[1].replace(/<[^>]*>/g,''));
  assert.ok(names.includes('服务器专员')&&names.includes('数据库专员'));
  assert.doesNotMatch(html,/pilot-dispatch-progress|专员工作进展/);
  assert.equal(JSON.stringify(snapshot),before,'live progress must never be persisted as a reply or report');
+ const standalone=renderToStaticMarkup(createElement(AITranscript,{snapshot:{...snapshot,messages:[user]},pilotWorkspace:state,assistantIdentity:{name:'Pilot',pilot:true},onSpecialist(){}}));
+ assert.doesNotMatch(standalone,/data-embedded|<strong>Pilot<\/strong>|class="response-avatar"/);
+ assert.match(standalone,/class="response-identity without-avatar"><span class="status-text status-text--active lake-unified-working-status">准备并行核查/);
 });
 
 test('queued, human confirmation, questions and external waits stay static; only current work moves',()=>{
@@ -41,7 +49,8 @@ test('queued, human confirmation, questions and external waits stay static; only
   const html=render(workspace([item]));
   assert.doesNotMatch(html,/animal-thinking-bubble|data-motion="thinking"/,phase);
   assert.ok(html.includes('pilot-specialist-reply'),phase);
-  assert.equal(html.includes('pilot-specialist-thinking-label'),phase==='thinking',phase);
+  assert.doesNotMatch(html,/pilot-specialist-thinking-label/,phase);
+  if(phase==='thinking')assert.doesNotMatch(html,/reply-process-status|正在分析/);
   assert.equal(html.includes('data-live-glow="active"'),phase==='thinking'||phase==='tool',phase);
   assert.doesNotMatch(html,/turn-activity-mark/,phase);assert.equal(html.includes('data-motion="working"'),phase==='tool'||phase==='thinking',phase);
  }
@@ -95,7 +104,9 @@ test('Pilot live loading preserves the SDK root instead of the task inspector ro
  assert.match(html.replace(/<[^>]*>/g,''),/本次隔离验收正文已经开始输出/);
  assert.doesNotMatch(html,/animal-thinking-bubble|正在生成回复/);
  assert.equal(renderToStaticMarkup(createElement(PilotSpecialistReplyView,{row:{...row,reportedTurns:['turn-current-sdk']},snapshot:loaded})),'','a delivered report retires only this exact live SDK invocation');
- assert.match(renderToStaticMarkup(createElement(PilotSpecialistReplyView,{row:{...row,reportedTurns:['super-task-origin']},snapshot:loaded})),/class="specialist-reply-cursor"/,'task origin is not proof that the current public reply was delivered');
+ const withOrigin=renderToStaticMarkup(createElement(PilotSpecialistReplyView,{row:{...row,reportedTurns:['super-task-origin']},snapshot:loaded}));
+ assert.match(withOrigin,/本次隔离验收正文已经开始输出/,'task origin is not proof that the current public reply was delivered');
+ assert.doesNotMatch(withOrigin,/class="specialist-reply-cursor/);
  for(const changed of [
   {...snapshot,session:{...snapshot.session,id:'other-session'}},
   {...snapshot,session:{...snapshot.session,projectId:'other-project'}},
@@ -199,13 +210,13 @@ function renderedReport(messages:Message[],status='completed',pilotWorkspace=wor
  const snapshot={session:{id:'pilot',projectId:'project',workspaceRole:'group'},messages:[user,...messages],
   resources:[],actions:[],ai:{session:'pilot',status,cards:[],cardsOffset:0}} as SessionSnapshot;
  return renderToStaticMarkup(createElement(AITranscript,{
-  snapshot,pilotWorkspace,assistantIdentity:{name:'Lake',pilot:true},onInspectSpecialist(){},
+  snapshot,pilotWorkspace,assistantIdentity:{name:'Lake',pilot:true},
  }));
 }
-const collapsedExecution=/<button[^>]*data-placement="inline"[^>]*aria-label="查看[^"]+的执行过程"[^>]*aria-expanded="false"/;
+const collapsedExecution=/<button[^>]*aria-label="查看[^"]+的执行过程"[^>]*aria-expanded="false"/;
 const hiddenExecution=/class="pilot-report-body" aria-hidden="true" inert="" hidden=""/;
 
-test('a finished single-specialist report has one inline process footer after the conclusion and attachments',()=>{
+test('a finished single-specialist report has one process header and one reply action row',()=>{
  const state=workspace();
  state.workers=[];
  state.channels!.push(...workspace([worker('database')]).channels!);
@@ -214,7 +225,8 @@ test('a finished single-specialist report has one inline process footer after th
  assert.ok(footer);
  assert.equal(html.match(/aria-label="查看发布专员的执行过程"/g)?.length,1);
  const attachment=html.indexOf('aria-label="下载 发布记录.txt"');
- assert.ok(attachment>html.indexOf('发布记录核对完成。')&&attachment<footer.index!);
+ assert.ok(footer.index!<html.indexOf('发布记录核对完成。')&&html.indexOf('发布记录核对完成。')<attachment);
+ assert.ok(attachment<html.indexOf('aria-label="回复操作"'));
  const duration=html.indexOf('4 分钟 42 秒');
  const hiddenProcess=html.search(hiddenExecution);
  assert.ok(footer.index!<duration&&duration<hiddenProcess&&hiddenProcess<html.indexOf('正在读取发布记录。'));
@@ -242,14 +254,16 @@ test('a delivered report folds its own process independently of other active wor
  assert.match(renderedReport([releaseReport],'completed',workspace([settling])),collapsedExecution);
 });
 
-test('multiple saved reports have independent closed execution details',()=>{
+test('multiple saved reports without a Lake conclusion retain their source controls',()=>{
  const second:Message={...releaseReport,id:'report-database',text:'数据库核对完成。',files:[],
+  createdAt:new Date(Date.parse(releaseReport.createdAt)+1000).toISOString(),
   author:{...releaseReport.author!,name:'数据库专员',roleId:'database',workerId:'database',sessionId:'worker-database',taskId:'task-database'},
   codexActivity:[{kind:'integration',id:'db-read',text:'读取数据库样例',status:'completed',at}],
  };
  const html=renderedReport([releaseReport,second]);
- assert.match(html,/2 份专员报告/);
- assert.match(html,/发布记录核对完成。[\s\S]*aria-label="查看发布专员的执行过程"[^>]*aria-expanded="false"/);
- assert.match(html,/数据库核对完成。[\s\S]*aria-label="查看数据库专员的执行过程"[^>]*aria-expanded="false"/);
- assert.equal(html.match(new RegExp(hiddenExecution.source,'g'))?.length,2);
+ assert.doesNotMatch(html,/2 份专员报告|查看 2 位专员的执行过程/);
+ assert.match(html,/data-unified-stage="settled"/);
+ assert.doesNotMatch(html,/发布记录核对完成。|数据库核对完成。/);
+ assert.match(html,/chat-group-avatar-chip[^>]*aria-expanded="false"[^>]*aria-controls="[^"]+-preview"[^>]*aria-label="1: 发布专员/);
+ assert.match(html,/chat-group-avatar-chip[^>]*aria-expanded="false"[^>]*aria-controls="[^"]+-preview"[^>]*aria-label="2: 数据库专员/);
 });

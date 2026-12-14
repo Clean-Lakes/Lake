@@ -98,8 +98,8 @@
   corner-shape:var(--corner-window);
   background:color-mix(in srgb,var(--info) 11%,transparent);
 }
-.sidebar.workspace-navigation .sidebar-conversation-list:has(> .sidebar-conversation-selection[data-ready]) :is(.sidebar-pilot-entry,.pilot-worker-row,.chat-group-nav-row)[aria-current="page"],
-.sidebar.workspace-navigation .sidebar-conversation-list:has(> .sidebar-conversation-selection[data-ready]) :is(.sidebar-pilot-entry,.pilot-worker-row,.chat-group-nav-row)[aria-current="page"]:hover {
+.sidebar.workspace-navigation .sidebar-conversation-list:has(> .sidebar-conversation-selection[data-ready]) :is(.sidebar-pilot-entry,.pilot-worker-row)[aria-current="page"],
+.sidebar.workspace-navigation .sidebar-conversation-list:has(> .sidebar-conversation-selection[data-ready]) :is(.sidebar-pilot-entry,.pilot-worker-row)[aria-current="page"]:hover {
   background:transparent;
 }
 .theme-options > .tab-selection-indicator {

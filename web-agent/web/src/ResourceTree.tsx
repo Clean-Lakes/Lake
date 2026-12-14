@@ -9,7 +9,7 @@ import { useContext, useEffect, useLayoutEffect, useRef, useState, type DragEven
 import type { Project, Resource, ResourceTreeNode } from "../../shared/contracts";
 import { api, readableError } from "./api";
 import { DragAutoScroll } from "./dragAutoScroll";
-import { canMoveInto, compareTreeNodes, dropPlacement, projectResourceTree, treeDropZone } from "./resource-tree-model";
+import { canMoveInto, dropPlacement, expandedResourceFoldersKey, indexResourceTreeChildren, projectResourceTree, readExpandedResourceFolders, treeDropZone } from "./resource-tree-model";
 
 type FolderEditor = {id?:string;parentId:string|null;name:string};
 function ResourceFolderDialog({editor,location,busy,blocked,error,returnFocus,onChange,onSave,onClose}:{editor:FolderEditor;location:string;busy:boolean;blocked:boolean;error:string;returnFocus:RefObject<HTMLButtonElement|null>;onChange:(name:string)=>void;onSave:()=>void;onClose:()=>void}) {
@@ -81,9 +81,7 @@ export function ResourceTree({project, resources, nodes, disabled, renderResourc
   const tree = projectResourceTree(project.id, nodes, resources);
   const resourceMap = new Map(resources.map(resource => [resource.id, resource]));
   const nodeMap = new Map(tree.map(node => [node.id, node]));
-  const children = new Map<string | null, ResourceTreeNode[]>();
-  for (const node of tree) { const siblings = children.get(node.parentId) ?? []; siblings.push(node); children.set(node.parentId,siblings); }
-  for (const siblings of children.values()) siblings.sort(compareTreeNodes);
+  const children = indexResourceTreeChildren(tree);
   const childrenOf = (parent: string | null) => children.get(parent) ?? [];
   const [sectionExpanded, setSectionExpanded] = useState(() => {
     try { return localStorage.getItem(`lake.resource-section.${project.id}`) !== "closed"; } catch { return true; }
@@ -91,10 +89,8 @@ export function ResourceTree({project, resources, nodes, disabled, renderResourc
   useEffect(() => { try { localStorage.setItem(`lake.resource-section.${project.id}`, sectionExpanded ? "open" : "closed"); } catch {} }, [project.id, sectionExpanded]);
   // Persist explicit expansions: absent/new folders stay collapsed, including after async loads.
   // The legacy key stored collapsed exceptions to an expanded default, so it is not reusable.
-  const [expandedFolders, setExpandedFolders] = useState<string[]>(() => {
-    try { const saved: unknown = JSON.parse(localStorage.getItem(`lake.resource-folders.expanded.${project.id}`) || "[]"); return Array.isArray(saved) ? saved.filter(id => typeof id === "string") : []; } catch { return []; }
-  });
-  useEffect(() => {try {localStorage.setItem(`lake.resource-folders.expanded.${project.id}`, JSON.stringify(expandedFolders));} catch {}}, [project.id, expandedFolders]);
+  const [expandedFolders, setExpandedFolders] = useState(() => readExpandedResourceFolders(project.id));
+  useEffect(() => {try {localStorage.setItem(expandedResourceFoldersKey(project.id), JSON.stringify(expandedFolders));} catch {}}, [project.id, expandedFolders]);
   const [editor, setEditor] = useState<FolderEditor|null>(null);
   const [context,setContext]=useState<{id:string;x:number;y:number}|null>(null);
   const contextAnchor=useRef<HTMLButtonElement|null>(null);

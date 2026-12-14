@@ -91,16 +91,18 @@ test('a group acknowledgement keeps a neutral preparation badge while the specia
  const stale={...workspace(),project:{...workspace().project,routerSessionId:'group'},cursor:19,workers:[]};
  const other={...stale,project:{...stale.project,routerSessionId:'other-group'},cursor:99};
  for(const w of [null,stale,other]){
-  assert.match(badge(s,w),/data-badge-state="idle"[^>]*title="准备处理"/);
+  const html=badge(s,w);
+  assert.match(html,/data-badge-state="idle"[^>]*title="已派发"/);
+  assert.doesNotMatch(html,/准备处理|session-state-label/);
  }
  const ready={...stale,cursor:20,workers:workspace().workers};
  const worker=ready.workers[0]!;
  worker.task.state='running';worker.assignmentState='active';
  worker.activity={phase:'queued',label:'准备处理',updatedAt:'2026-11-28T12:00:00Z'};
- assert.match(badge(s,ready),/data-badge-state="idle"[^>]*aria-label="运维专员：准备处理"/);
- worker.activity.phase='thinking';
+ assert.match(badge(s,ready),/data-badge-state="idle"[^>]*aria-label="已派发"/);
+ worker.activity={...worker.activity,phase:'thinking',label:'正在分析'};
  assert.match(badge(s,ready),/data-badge-state="working"/);
- worker.activity.phase='waiting_approval';
+ worker.activity={...worker.activity,phase:'waiting_approval',label:'等待确认'};
  assert.match(badge(s,ready),/data-badge-state="approval"/);
  worker.task.state='completed';worker.assignmentState='parked';delete worker.activity;
  assert.match(badge(s,{...ready,cursor:21}),/data-badge-state="ended"/);

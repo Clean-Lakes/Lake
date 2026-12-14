@@ -2,17 +2,13 @@
 
 `wechat.svg` is the WeChat logo previously used in the README contact section. It comes from SuperTinyIcons and is distributed under the MIT license. [Source](https://github.com/edent/SuperTinyIcons/blob/master/images/svg/wechat.svg) · [License](wechat.LICENSE)
 
-## Specialist collaboration animation
+## Lake v0.3.34 specialist collaboration
 
-`lake-specialists-light.webp` and `lake-specialists-dark.webp` show a fictional release check in the React workbench in a 20.69-second loop. Three specialists receive tasks and work in parallel. The animation follows the operations specialist's to-do through a Kubernetes check, opens the release tool result, and shows how each specialist reports back. It ends by reopening the Kubernetes tool's inputs and result from the completed task.
+The light and dark MP4s were recorded from native windows using the macOS v0.3.34 release package, production commit `7f2f156c43f408d12367d6be98675250de7a45f2`. Each recording runs for about 26 seconds at 1920 × 1260. [macOS v0.3.34](https://github.com/Clean-Lakes/Lake/releases/tag/v0.3.34)
 
-Use the Vite command below and open `/test/fixtures/readme-macos.html?theme=light&session=readme-release-group&replay=specialists` or the matching dark URL. Set the viewport to **1200 × 840** at device scale 1 and resize the sidebar to 340 pixels. Record directly from the viewport and encode the frames with `img2webp`.
+The recording used an isolated app profile with a local demo model and sample release files. It shows assignments in Lake Island, a file read, the three specialist reports, and the deployment specialist’s saved execution history.
 
-1. Call `window.lakeReadmeCapture.advanceReplay(1)` through `advanceReplay(3)` to assign the tasks, start them, and issue the tools. Expand the operations specialist's live tool group at step 3.
-2. Advance to step 4 to show the deployment result and completed to-do. At step 5, expand the release specialist's tool result while the operations report is visible. Advance through steps 6 and 7 to finish the reports and show the summary.
-3. Expand the three specialist reports. Collapse the sidebar, open the operations specialist's execution details, and scroll the expanded tool call into view to show its saved inputs and result.
-
-The fixture serves fictional records and events from memory and accepts only read requests.
+The README previews are looping 1200 × 788 WebPs sampled from the corresponding MP4s. [Light MP4](lake-specialists-light.mp4) · [Dark MP4](lake-specialists-dark.mp4)
 
 ## Lake v0.3.33 workbench
 

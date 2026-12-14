@@ -10,6 +10,7 @@ import type {
   AIView,
   AIPreset,
   AvailableModels,
+  BrowserGroupAccessState,
   Catalog,
   ChatGroup,
   FirstProjectInput,
@@ -106,6 +107,16 @@ export type ModelSyncState = ModelDisplayState & {
 };
 
 export const api = {
+  readDutyReport: (project:string, workerId:string, reportId:string) =>
+    post<{ok:true}>(`/api/projects/${encodeURIComponent(project)}/duties/report-read`,{workerId,reportId}),
+  localDuties: (project:string, signal?:AbortSignal) =>
+    request<{duties:import('../../shared/local-duty').LocalDuty[]}>(`/api/projects/${encodeURIComponent(project)}/duties`, {signal}),
+  dutyRules: (project:string, resourceId:string, revision:number, signal:AbortSignal) =>
+    request<{rules:import('../../shared/local-duty').DutyRule[]}>(`/api/projects/${encodeURIComponent(project)}/duties/rules?${new URLSearchParams({resourceId,revision:String(revision)})}`, {signal}),
+  testSshDuty: (project:string, resourceId:string, revision:number) =>
+    post<{sample:import('../../shared/local-duty').SshDutySample;probeId:string}>(`/api/projects/${encodeURIComponent(project)}/duties/ssh-test`,{resourceId,revision}),
+  changeDuty: (project:string, change:import('../../shared/local-duty').DutyChange) =>
+    request<import('../../shared/local-duty').LocalDuty>(`/api/projects/${encodeURIComponent(project)}/duties`, {method:'PUT',body:JSON.stringify(change)}),
   jumpServerBinding: (project: string) => request<{binding: import("../../shared/contracts").JumpServerBinding | null}>(`/api/projects/${encodeURIComponent(project)}/jumpserver`),
   previewJumpServer: (project: string, data: import("../../shared/contracts").JumpServerLogin) => post<import("../../shared/contracts").JumpServerPreview>(`/api/projects/${encodeURIComponent(project)}/jumpserver/preview`, data),
   saveJumpServer: (project: string, data: import("../../shared/contracts").JumpServerMount) => request<import("../../shared/contracts").JumpServerBinding>(`/api/projects/${encodeURIComponent(project)}/jumpserver`,{method:"PUT",body:JSON.stringify(data)}),
@@ -145,6 +156,12 @@ export const api = {
     post<ChatGroup>(`/api/projects/${encodeURIComponent(project)}/superagent/groups`,input),
   updateChatGroup:(project:string,sessionId:string,input:{expectedRevision:number;title?:string;description?:string;roleIds?:string[]})=>
     request<ChatGroup>(`/api/projects/${encodeURIComponent(project)}/superagent/groups/${encodeURIComponent(sessionId)}`,{method:'PATCH',body:JSON.stringify(input)}),
+  browserGroupAccess:(project:string,sessionId:string,signal?:AbortSignal)=>
+    request<BrowserGroupAccessState>(`/api/projects/${encodeURIComponent(project)}/superagent/groups/${encodeURIComponent(sessionId)}/browser-access`,{signal}),
+  createBrowserGroupInvite:(project:string,sessionId:string)=>
+    post<BrowserGroupAccessState>(`/api/projects/${encodeURIComponent(project)}/superagent/groups/${encodeURIComponent(sessionId)}/browser-access`,{}),
+  revokeBrowserGroupInvite:(project:string,sessionId:string)=>
+    request<BrowserGroupAccessState>(`/api/projects/${encodeURIComponent(project)}/superagent/groups/${encodeURIComponent(sessionId)}/browser-access`,{method:'DELETE'}),
   operationReview: (sessionId: string, operationId: string, signal?: AbortSignal) =>
     request<OperationReview>(`/api/sessions/${encodeURIComponent(sessionId)}/operation-reconciliation/${encodeURIComponent(operationId)}`, {signal}),
   confirmOperationReview: (sessionId: string, operationId: string, confirmation: OperationReviewConfirmation) =>
@@ -181,11 +198,6 @@ export const api = {
 	sreEvidence:(session:string,task:string,evidence:string,offset=0)=>request<{source:string;nextCursor:number|null;sourceTruncated:boolean;sourceBytes:number;collectedAt:string}>(`/api/sessions/${encodeURIComponent(session)}/sre/tasks/${encodeURIComponent(task)}/evidence/${encodeURIComponent(evidence)}?offset=${offset}`),
 	sreExport:(session:string,task:string)=>request<{name:string;content:string}>(`/api/sessions/${encodeURIComponent(session)}/sre/tasks/${encodeURIComponent(task)}/export`),
   mcpServers:()=>request<{servers:MCPServerConfig[]}>("/api/settings/mcp"),
-  specialistMcp:(projectId:string,roleId:string,signal?:AbortSignal)=>request<import('../../shared/contracts').SpecialistMcpState>(`/api/projects/${encodeURIComponent(projectId)}/superagent/specialists/${encodeURIComponent(roleId)}/mcp`,{signal}),
-  saveSpecialistMcpGrants:(projectId:string,roleId:string,value:{resourceGrants:import('../../shared/contracts').GatewayResourceGrant[];enabled?:boolean;expectedUpdatedAt?:string})=>request<import('../../shared/contracts').SpecialistMcpState>(`/api/projects/${encodeURIComponent(projectId)}/superagent/specialists/${encodeURIComponent(roleId)}/mcp/grants`,{method:"PUT",body:JSON.stringify(value)}),
-  createSpecialistMcpInvite:(projectId:string,roleId:string,value:{name?:string;recipient?:string;ttlMinutes?:number})=>request<{invite:import('../../shared/contracts').GatewayInviteView;state:import('../../shared/contracts').SpecialistMcpState}>(`/api/projects/${encodeURIComponent(projectId)}/superagent/specialists/${encodeURIComponent(roleId)}/mcp/invites`,{method:"POST",body:JSON.stringify(value)}),
-  revokeSpecialistMcpInvite:(projectId:string,roleId:string,inviteId:string)=>request<import('../../shared/contracts').SpecialistMcpState>(`/api/projects/${encodeURIComponent(projectId)}/superagent/specialists/${encodeURIComponent(roleId)}/mcp/invites/${encodeURIComponent(inviteId)}`,{method:"DELETE"}),
-  disconnectSpecialistMcp:(projectId:string,roleId:string)=>request<import('../../shared/contracts').SpecialistMcpState>(`/api/projects/${encodeURIComponent(projectId)}/superagent/specialists/${encodeURIComponent(roleId)}/mcp/disconnect`,{method:"POST",body:"{}"}),
   grafanaResourceWebhook: (id: string, signal?: AbortSignal) =>
     request<{source: import('../../shared/contracts').LakeEventSource | null}>(`/api/resources/${encodeURIComponent(id)}/grafana-webhook`, {signal}),
   createGrafanaResourceWebhook: (id: string) =>

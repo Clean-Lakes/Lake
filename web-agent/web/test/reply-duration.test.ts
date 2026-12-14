@@ -48,18 +48,18 @@ test('Pilot status text and specialist border characters survive initial, empty-
    const snapshot={session:{id:'s'},messages:[{id:'u',sessionId:'s',role:'user',text:'继续',createdAt:start}],resources:[],actions:[],replyTimings:[{...timing,status:'running',finishedAt:''}],ai:{session:'s',status:cards.length?'running':'idle',turnStartedAt:start,cards,cardsOffset:0}} as SessionSnapshot;
    const html=renderToStaticMarkup(createElement(AITranscript,{snapshot,assistantIdentity}));
    if(assistantIdentity.pilot){
-    assert.ok(html.slice(html.indexOf('turn-thinking-avatar')).includes('data-role="coordinator"'));
+    assert.doesNotMatch(html,/turn-thinking-avatar|data-role="coordinator"/);
     assert.ok(html.includes('status-text--active')&&!html.includes('turn-activity-mark')&&!html.includes('animal-thinking-bubble'));
    }else{
     assert.ok(!html.includes('turn-thinking-avatar')&&html.includes('data-reply-avatar="hidden"'));
     assert.ok(html.includes('animal-thinking-bubble')&&html.includes('width="28" height="28"')&&!html.includes('turn-activity-mark'));
    }
-   assert.equal((html.match(/class="response-avatar"/g)||[]).length,assistantIdentity.pilot?1:0,'empty reply placeholders do not add another blank identity bubble');
+   assert.doesNotMatch(html,/class="response-avatar"/);
   }
  }
 });
 
-test('Pilot keeps one avatar when thinking continues after public narration',t=>{
+test('Pilot keeps its status and timing aligned after public narration',t=>{
  t.mock.method(Date,'now',()=>Date.parse(start)+12000);
  const assistantIdentity={name:'Pilot',pilot:true};
  const narration:AICard={id:'narration',type:'message',status:'completed',content:'我先核对检查记录。',at:start};
@@ -69,11 +69,10 @@ test('Pilot keeps one avatar when thinking continues after public narration',t=>
    ai:{session:'s',status:'running',turnStartedAt:start,cards,cardsOffset:0}} as SessionSnapshot;
   return renderToStaticMarkup(createElement(AITranscript,{snapshot,assistantIdentity}));
  };
- assert.match(render([thinking]),/class="turn-thinking-avatar"/);
+ assert.match(render([thinking]),/正在思考…/);
  const withNarration=render([narration,thinking]);
  assert.match(withNarration,/我先核对检查记录。/);
- assert.equal((withNarration.match(/class="response-avatar"/g)??[]).length,1);
- assert.doesNotMatch(withNarration,/class="turn-thinking-avatar"|without-avatar/);
+ assert.doesNotMatch(withNarration,/class="(?:turn-thinking|response)-avatar"/);
  assert.doesNotMatch(withNarration,/turn-activity-mark/);
  assert.match(withNarration,/status-text--active/);
  assert.match(withNarration,/已处理 12秒/);
@@ -273,14 +272,13 @@ test('a completed timed reply shows elapsed time without a redundant completion 
  assert.ok(failed.includes('未完成')&&!failed.includes('已完成'));
 });
 
-test('side detail entry keeps a horizontal navigation arrow while inline disclosure retains its direction',()=>{
+test('the disclosure points to the inline execution records in either state',()=>{
  for(const open of [false,true]){
-  const html=renderToStaticMarkup(createElement(ReplyDuration,{timing,disclosure:{open,side:true,controls:'session-task-inspector',onToggle:()=>{}}}));
-  assert.ok(html.includes('data-placement="side"')&&html.includes('在右侧查看执行详细过程'));
-  assert.ok(html.includes(`aria-expanded="${open}"`)&&html.includes('aria-controls="session-task-inspector"'));
+  const html=renderToStaticMarkup(createElement(ReplyDuration,{timing,disclosure:{open,controls:'inline-details',onToggle:()=>{}}}));
+  assert.ok(html.includes(`aria-expanded="${open}"`)&&html.includes('aria-controls="inline-details"'));
+  assert.ok(html.includes(open?'收起执行详细过程':'展开执行详细过程'));
+  assert.doesNotMatch(html,/session-task-inspector/);
  }
- const inline=renderToStaticMarkup(createElement(ReplyDuration,{timing,disclosure:{open:true,controls:'inline-details',onToggle:()=>{}}}));
- assert.ok(inline.includes('data-placement="inline"')&&inline.includes('收起执行详细过程'));
 });
 
 test('Pilot shows timing beside execution history and leaves a plain acknowledgment without a footer',()=>{
@@ -291,8 +289,33 @@ test('Pilot shows timing beside execution history and leaves a plain acknowledgm
  const plain=renderToStaticMarkup(createElement(TurnExecutionDetails,{assistantIdentity:pilot,timing,details:[],children:body}));
  assert.equal(plain,'<p>专员正文</p>');
  const ended=renderToStaticMarkup(createElement(TurnExecutionDetails,{assistantIdentity:pilot,timing,details:[createElement('span',{key:'record'},'原始记录')],children:body}));
- assert.match(ended,/<\/button><span class="turn-status-elapsed"[^>]*>1 分钟 13 秒<\/span>/);
+ assert.match(ended,/<button[^>]*><span class="turn-status-elapsed"[^>]*>用时 1 分钟 13 秒<\/span>/);
  assert.ok(ended.indexOf('专员正文')<ended.indexOf('查看执行过程'));
+});
+
+test('a stopped Lake reply keeps the elapsed time and outcome together in its own heading',()=>{
+ const stop={...timing,finishedAt:'2026-10-12T03:00:07Z',status:'cancelled' as const};
+ const snapshot={session:{id:'s',projectId:'p',workspaceRole:'group'},
+  messages:[{id:'u',sessionId:'s',role:'user',text:'再试试',createdAt:start},
+   {id:'report',sessionId:'s',role:'assistant',text:'已停止这次工作。',createdAt:'2026-10-12T03:00:08Z',
+    author:{kind:'specialist',name:'检查专员',taskId:'task',roleId:'role',workerId:'worker',sessionId:'worker-session'}}],
+  resources:[],actions:[],replyTimings:[stop],ai:{session:'s',rootTurnId:'root',sourceMessageIds:['u'],status:'cancelled',
+   cardsOffset:0,cards:[{id:'route',type:'operation',title:'route_work',status:'completed',at:start,content:'已收到派单回执'}]}} as SessionSnapshot;
+ const render=()=>renderToStaticMarkup(createElement(AITranscript,{snapshot,assistantIdentity:{name:'Lake',pilot:true}}));
+ const assertHeading=(html:string)=>{
+  assert.match(html,/<div class="response-identity without-avatar"><div class="reply-duration [^"]+" data-inline="true"[^>]*><button [^>]*aria-expanded="false"[^>]*><span[^>]*>用时 7 秒<\/span>.*<\/button><span>已停止<\/span><\/div><\/div>/);
+  assert.equal((html.match(/用时 7 秒/g)??[]).length,1);
+  assert.doesNotMatch(html,/<div class="reply-execution"><div class="reply-duration [^"]*reply-footer/);
+ };
+ const unbound=render();
+ assertHeading(unbound);
+ assert.ok(unbound.indexOf('用时 7 秒')<unbound.indexOf('检查专员'));
+
+ snapshot.messages[1]!.replyToMessageId='u';
+ snapshot.ai!.cards.push({id:'reply',type:'message',status:'cancelled',at:'2026-10-12T03:00:04Z',content:'收到的 Lake 正文。'});
+ const withReply=render();
+ assertHeading(withReply);
+ assert.ok(withReply.indexOf('用时 7 秒')<withReply.indexOf('收到的 Lake 正文。'));
 });
 
 test('the elapsed and decision status owns one fixed slot after prose throughout the turn',t=>{

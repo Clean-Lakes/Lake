@@ -1,6 +1,7 @@
 import { useEffect, useId, useLayoutEffect, useRef, useState } from "react";
 import { api } from "./api";
 import { Glyph } from "./Icons";
+import { ContextUsageRing } from "./ContextUsageRing";
 import type { AIView, WorkSession } from "../../shared/contracts";
 
 const tokenCount = new Intl.NumberFormat("zh-CN", {notation: "compact", maximumFractionDigits: 1});
@@ -73,7 +74,7 @@ export function ContextUsage({view, model, status = "completed", compact = false
   if (presentation === "warning" && !nearLimit) return null;
   return <div className="ai-context-usage" data-session-status={status} ref={root} onMouseEnter={() => setOpen(true)} onMouseLeave={() => {if (!pinned) setOpen(false);}} onFocus={() => setOpen(true)} onBlur={event => {if (!pinned && !event.currentTarget.contains(event.relatedTarget)) setOpen(false);}} onKeyDown={event => {if (event.key === "Escape") {event.preventDefault(); event.stopPropagation(); trigger.current?.focus({preventScroll:true}); setOpen(false); setPinned(false);}}}>
     <button ref={trigger} type="button" className={`ai-context-trigger${presentation==="warning"?" ai-context-warning-trigger":""}`} aria-label={presentation==="warning"?`${warningLabel}，查看用量`:"上下文用量"} title={presentation==="warning"?`${warningLabel}，查看用量`:undefined} aria-expanded={open} aria-controls={panelId} aria-describedby={nearLimit ? warningId : undefined} onClick={() => {setPinned(!pinned); setOpen(!pinned);}}>
-      {presentation==="warning"?<><Glyph name="alert" size={14}/><span className="ai-context-warning-label">{warningLabel}</span></>:<svg viewBox="0 0 24 24" aria-hidden="true"><circle className="ai-context-track" cx="12" cy="12" r="9"/><circle className="ai-context-fill" cx="12" cy="12" r="9" pathLength="100" strokeDasharray={`${Math.min(100, Math.max(0, percent ?? 0))} 100`}/></svg>}
+      {presentation==="warning"?<><Glyph name="alert" size={14}/><span className="ai-context-warning-label">{warningLabel}</span></>:<ContextUsageRing percent={percent}/>}
       <span className={compact ? "visually-hidden" : undefined}>上下文 {percent === undefined ? "--" : `${percent.toFixed(percent < 1 ? 2 : 1)}%`}</span>
     </button>
     {nearLimit && <span id={warningId} className="visually-hidden">上下文输入预算接近或超过上限</span>}

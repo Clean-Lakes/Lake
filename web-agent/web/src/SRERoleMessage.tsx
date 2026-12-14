@@ -1,4 +1,4 @@
-import {DisclosureSummary} from './DisclosureSummary';
+import {DeferredDisclosure,DisclosureSummary} from './DisclosureSummary';
 import {sessionInspectorId,useSessionInspector} from './SessionInspectorContext';
 import {AssistantMarkdown} from './AssistantMarkdown';
 import {sreNeedsVerification,sreOperationLabel,sreReadCovered} from './sreOperationPolicy';
@@ -23,9 +23,9 @@ function SREEvidence({task,evidence,register}:{task:SRETask;evidence:AgentEviden
  return <details ref={register} className="sre-evidence-item" onToggle={e=>{if(e.currentTarget.open&&!source&&!busy)void load()}}><DisclosureSummary>{evidence.title}<small>{evidence.resourceName} · {new Date(evidence.collectedAt).toLocaleTimeString('zh-CN')}</small></DisclosureSummary><pre>{source||evidence.excerpt}</pre>{cursor!==null&&<button type="button" disabled={busy} onClick={()=>void load()}>{busy?'读取中…':'继续读取原文'}</button>}{error&&<p role="alert">{error}</p>}</details>
 }
 
-export function SRERoleMessage({task,entry,thread,snapshot,renderApproval,onUpdated,animateInitial=false,connected=true,detailsOnly=false}:{detailsOnly?:boolean;thread?:SRETranscriptEntry[];task:SRETask;entry:SRETranscriptEntry;snapshot:SessionSnapshot;renderApproval:(run:NonNullable<SessionSnapshot['ai']>['agentRuns'] extends (infer T)[]|undefined?T:never)=>ReactNode;onUpdated:()=>void;animateInitial?:boolean;connected?:boolean}){
+export function SRERoleMessage({task,entry,thread,snapshot,renderApproval,onUpdated,animateInitial=false,connected=true,detailsOnly=false,inlineExecution=false}:{detailsOnly?:boolean;inlineExecution?:boolean;thread?:SRETranscriptEntry[];task:SRETask;entry:SRETranscriptEntry;snapshot:SessionSnapshot;renderApproval:(run:NonNullable<SessionSnapshot['ai']>['agentRuns'] extends (infer T)[]|undefined?T:never)=>ReactNode;onUpdated:()=>void;animateInitial?:boolean;connected?:boolean}){
  const inspector=useSessionInspector();
- const useInspector=!!inspector&&!!task.pilot&&!detailsOnly;
+ const useInspector=!!inspector&&!!task.pilot&&!detailsOnly&&!inlineExecution;
  const openDetails=(evidenceId?:string)=>inspector?.open({sessionId:task.sessionId,taskId:task.id,task,attemptId:entry.attemptId,tab:'execution',evidenceId});
  const role=sreRoles[entry.roleId];if(!role)return null;
  const attempt=task.attempts?.find(a=>a.id===entry.attemptId),run=snapshot.ai?.agentRuns?.find(r=>r.id===entry.roleRunId);
@@ -74,13 +74,21 @@ export function SRERoleMessage({task,entry,thread,snapshot,renderApproval,onUpda
      :nodeReply?<SRECheckpoint body={body}/>
      :<SREProse compact={['summary','finding'].includes(entry.kind)} reveal={revealBody}>{body}</SREProse>}
    </div>)}
-   {showExecution&&!useInspector&&attempt&&<PilotResourceExecution task={task} attempt={attempt} snapshot={snapshot} run={run} active={live.active} connected={connected}/>}
+   {showExecution&&!useInspector&&attempt&&(inlineExecution&&!detailsOnly
+    ?<DeferredDisclosure className="reply-coordination-records" summary="执行过程"><PilotResourceExecution task={task} attempt={attempt} snapshot={snapshot} run={run} active={live.active} connected={connected}/></DeferredDisclosure>
+    :<PilotResourceExecution task={task} attempt={attempt} snapshot={snapshot} run={run} active={live.active} connected={connected}/>)}
    {!detailsOnly&&live.active&&run&&(!showExecution||useInspector)&&<SREActivity run={run} attempt={attempt} snapshotClock={!!snapshot.sre?.pilot} compact={!!thread} onInspect={useInspector?()=>openDetails():undefined}/>}
    {!useInspector&&calmProgress&&narration&&<details className="sre-live-record"><DisclosureSummary>运行详情</DisclosureSummary><SREProse>{sreEvidenceText(narration,attempt?.evidence??[])}</SREProse></details>}
    {firstPlan&&!detailsOnly&&(useInspector?<button type="button" className="inspector-inline-link" aria-controls={sessionInspectorId} onClick={()=>inspector.open({sessionId:task.sessionId,taskId:task.id,task,tab:'plan'})}><Glyph name="document" size={14}/>查看任务计划<Glyph name="arrow" size={13}/></button>:<SREPlanCard enabled={snapshot.sre?.enabled===true} task={task} resources={snapshot.resources} agentRuns={snapshot.ai?.agentRuns} onUpdated={onUpdated}/>)}
    {showRecords&&!useInspector&&!!attempt?.evidence?.length&&<details ref={evidenceList} className="sre-evidence-list"><DisclosureSummary>{attempt.evidence.length} 项证据<span>查看原始输出</span></DisclosureSummary>{attempt.evidence.map(ev=><SREEvidence key={ev.id} task={task} evidence={ev} register={node=>{if(node)evidenceItems.current.set(ev.id,node);else evidenceItems.current.delete(ev.id)}}/>)}</details>}
    {!detailsOnly&&approvalRuns.map(r=><div key={r.id} className="sre-approval-slot">{renderApproval(r)}</div>)}
-   {!!outstanding.length&&<div className="sre-role-error">执行结果待核实{outstanding.map(a=><button key={a.id} type="button" className="inspector-inline-link" onClick={()=>inspector?.open({sessionId:task.sessionId,taskId:task.id,task,attemptId:a.id,tab:'execution'})}>查看对应操作<Glyph name="next" size={11}/></button>)}</div>}
+   {!!outstanding.length&&<div className="sre-role-error">执行结果待核实{outstanding.map(a=>{
+    if(!inlineExecution)return <button key={a.id} type="button" className="inspector-inline-link" onClick={()=>inspector?.open({sessionId:task.sessionId,taskId:task.id,task,attemptId:a.id,tab:'execution'})}>查看对应操作<Glyph name="next" size={11}/></button>;
+    const record=thread?.find(message=>message.attemptId===a.id)??{...entry,attemptId:a.id,roleRunId:a.roleRunId};
+    return <DeferredDisclosure key={a.id} className="reply-coordination-records" summary="查看对应操作">
+     <SRERoleMessage detailsOnly inlineExecution task={task} entry={record} snapshot={snapshot} onUpdated={onUpdated} connected={connected} renderApproval={renderApproval}/>
+    </DeferredDisclosure>;
+   })}</div>}
    {!!priorErrors.length&&<details className="sre-role-error"><DisclosureSummary>需关注的记录 · {priorErrors.length}</DisclosureSummary>{priorErrors.map(m=><SREProse key={m.id}>{displayAiError(m.body)}</SREProse>)}</details>}
    {showRecords&&!useInspector&&(!detailsOnly||!showExecution)&&!!successfulOps.length&&<details className="sre-operation-group"><DisclosureSummary><Glyph name="terminal" size={13}/>{successfulOps.length} 项操作记录</DisclosureSummary>{successfulOps.map(operationRecord)}</details>}
    {showRecords&&!useInspector&&otherOps.filter(op=>!detailsOnly||!showExecution||sreNeedsVerification(op)).map(operationRecord)}

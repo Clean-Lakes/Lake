@@ -13,10 +13,10 @@ Assign tasks to specialists and see their progress and results.
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/images/lake-specialists-dark.webp">
   <source media="(prefers-color-scheme: light)" srcset="docs/images/lake-specialists-light.webp">
-  <img alt="Three Lake specialists review a release in parallel, showing assignments, tool output, and individual reports" src="docs/images/lake-specialists-light.webp" width="1200">
+  <img alt="Three Lake specialists check a release, showing task assignments, file reads, and individual reports" src="docs/images/lake-specialists-light.webp" width="1200">
 </picture>
 
-<p align="center"><sub>A release check from task assignment to tool results and reports · Fictional demonstration data</sub></p>
+<p align="center"><sub>Lake v0.3.34 macOS recording · Sample data · <a href="docs/images/lake-specialists-light.mp4?raw=true">Light MP4</a> · <a href="docs/images/lake-specialists-dark.mp4?raw=true">Dark MP4</a></sub></p>
 
 ## Getting started
 

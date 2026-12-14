@@ -20,6 +20,11 @@ if(query.has('history')&&!query.has('empty')){
  }));
 }
 if(query.has('plain'))for(const worker of workers)if(!worker.activity)worker.task.resources=[];
+if(query.has('context')&&workers.length>=4){
+ workers[0].execution!.context={basis:'input',usedTokens:118000,windowTokens:200000,outputTokens:632,measuredAt:at};
+ workers[1].execution!.context={basis:'input',usedTokens:3200,measuredAt:at};
+ workers[3].execution!.context={basis:'input',usedTokens:22058,windowTokens:475000,outputTokens:80,measuredAt:at};
+}
 let revision=1,offline=false,reading=true;
 window.lakeWindowAttention={isReading:async()=>reading};
 let readFailure=false,readGate:Promise<void>|undefined,releaseRead:(()=>void)|undefined;

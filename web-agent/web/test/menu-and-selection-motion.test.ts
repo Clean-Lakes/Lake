@@ -276,5 +276,9 @@ test('components with menu and selection motion remain SSR safe in Node ESM test
   const sidebarNavSource = readFileSync(new URL('../src/SidebarWorkspaceNavigation.tsx', import.meta.url), 'utf8');
   assert.match(sidebarNavSource, /sidebar-conversation-selection/);
   assert.match(sidebarNavSource, /sidebar-pilot-entry/);
-  assert.match(sidebarNavSource, /chat-group-nav-row/);
+  assert.doesNotMatch(sidebarNavSource, /chat-group-nav-row/);
+  const selectionStyles = readFileSync(new URL('../src/tabSelectionIndicator.css', import.meta.url), 'utf8');
+  const groupStyles = readFileSync(new URL('../src/chatGroup.css', import.meta.url), 'utf8');
+  assert.doesNotMatch(selectionStyles, /chat-group-nav-row/);
+  assert.match(groupStyles, /\.chat-group-nav-row\[aria-current=page\]\s*\{\s*background:color-mix\(in srgb,var\(--info\)/);
 });

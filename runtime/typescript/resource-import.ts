@@ -1,3 +1,4 @@
+import { privateFileAccess } from "./private-files";
 import {constants, closeSync, fstatSync, lstatSync, mkdirSync, openSync, readFileSync, readdirSync, realpathSync, unlinkSync, writeFileSync} from 'node:fs';
 import {isAbsolute, join, resolve, sep} from 'node:path';
 import {createHash} from 'node:crypto';
@@ -38,7 +39,7 @@ export class LakeResourceImport {
     const root = join(this.store.home,'secrets'), directory = join(root,'resource-imports');
     for (const path of [root,directory]) {
       mkdirSync(path,{recursive:true,mode:0o700});const info=lstatSync(path);
-      if (!info.isDirectory() || info.isSymbolicLink() || info.mode & 0o077 || process.platform !== 'win32' && info.uid !== process.getuid?.()) throw new HttpError(409,'导入计划须保存在当前 Lake Home 的私有目录');
+      if (!info.isDirectory() || !privateFileAccess(path, info)) throw new HttpError(409,'导入计划须保存在当前 Lake Home 的私有目录');
     }
     return directory;
   }
@@ -47,7 +48,7 @@ export class LakeResourceImport {
     let fd:number|undefined;
     try {
       const dir=lstatSync(root), info=lstatSync(path);
-      if (!path.startsWith(root+sep) || !realpathSync(path).startsWith(realpathSync(root)+sep) || dir.isSymbolicLink() || dir.mode & 0o077 || !info.isFile() || info.isSymbolicLink() || info.mode & 0o077 || info.size>6*1024*1024 || process.platform!=='win32' && (info.uid!==process.getuid?.()||dir.uid!==process.getuid?.())) throw new Error();
+      if (!path.startsWith(root+sep) || !realpathSync(path).startsWith(realpathSync(root)+sep) || !dir.isDirectory() || !privateFileAccess(root,dir) || !info.isFile() || !privateFileAccess(path,info) || info.size>6*1024*1024) throw new Error();
       fd=openSync(path,constants.O_RDONLY|(constants.O_NOFOLLOW??0));const opened=fstatSync(fd), bytes=readFileSync(fd), after=fstatSync(fd);
       if ([opened,after].some(value=>value.dev!==info.dev||value.ino!==info.ino||value.size!==info.size||value.mtimeMs!==info.mtimeMs||value.ctimeMs!==info.ctimeMs)) throw new Error();
       return digest([ref,info.dev,info.ino,info.size,info.mtimeMs,info.ctimeMs,createHash('sha256').update(bytes).digest('hex')]);
@@ -58,7 +59,7 @@ export class LakeResourceImport {
     if (typeof planId!=='string'||!planName.test(planId)) throw new HttpError(400,'导入计划身份无效');
     const path=join(this.directory(),planId+'.json');let fd:number|undefined;
     try {
-      const info=lstatSync(path);if(!info.isFile()||info.isSymbolicLink()||info.mode&0o077||info.size>4*1024*1024||process.platform!=='win32'&&info.uid!==process.getuid?.())throw new Error();
+      const info=lstatSync(path);if(!info.isFile()||!privateFileAccess(path,info)||info.size>4*1024*1024)throw new Error();
       fd=openSync(path,constants.O_RDONLY|(constants.O_NOFOLLOW??0));const opened=fstatSync(fd);if(opened.ino!==info.ino||opened.dev!==info.dev)throw new Error();
       const plan=JSON.parse(readFileSync(fd,'utf8')) as Plan;
       if(plan.id!==planId||!Array.isArray(plan.candidates)||plan.candidates.length>1000||!Number.isFinite(plan.expires))throw new Error();

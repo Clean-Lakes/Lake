@@ -350,10 +350,10 @@
 
 .workspace-project-sheet {
   --project-row-padding:var(--workspace-card-inset);
-  --project-icon-width:22px;
+  --project-icon-width:26px;
   --project-resource-width:84px;
   --project-indicator-width:18px;
-  --project-row-gap:8px;
+  --project-row-gap:10px;
   --project-checkbox-width:24px;
   overflow:hidden;
 }
@@ -385,9 +385,25 @@
 .workspace-project-row-icon {
   display:grid;
   place-items:center;
-  color:var(--pilot-header-muted);
 }
-.workspace-project-row[aria-current="true"] .workspace-project-row-icon { color:var(--info); }
+.workspace-project-monogram {
+  display:inline-grid;
+  place-items:center;
+  flex:none;
+  width:24px;
+  height:24px;
+  border-radius:var(--radius-settings-icon);
+  corner-shape:var(--corner-window);
+  font-size:var(--font-size-toolbar);
+  font-weight:var(--font-weight-semibold);
+  line-height:1;
+  user-select:none;
+}
+.workspace-project-monogram[data-tone="info"] { background:var(--info-soft); color:var(--info); }
+.workspace-project-monogram[data-tone="success"] { background:var(--success-soft); color:var(--success); }
+.workspace-project-monogram[data-tone="warning"] { background:var(--warning-soft); color:var(--warning); }
+.workspace-project-monogram[data-tone="purple"] { background:var(--tag-purple-soft); color:var(--tag-purple); }
+.workspace-project-monogram[data-tone="database"] { background:var(--resource-database-background); color:var(--resource-database-foreground); }
 .workspace-project-name { font-size:var(--font-size-ui); line-height:1.42; overflow-wrap:anywhere; }
 .workspace-project-row[aria-current="true"] .workspace-project-name { font-weight:var(--font-weight-semibold); }
 .workspace-project-resource-count {
@@ -426,11 +442,12 @@
   .workspace-project-toolbar { justify-content:space-between; }
   .workspace-project-sheet {
     --project-row-padding:8px;
-    --project-row-gap:5px;
-    --project-icon-width:16px;
+    --project-row-gap:6px;
+    --project-icon-width:20px;
     --project-resource-width:23px;
     --project-indicator-width:14px;
   }
+  .workspace-project-sheet .workspace-project-monogram { width:20px; height:20px; }
 }
 @media (pointer:coarse) {
   .workspace-page-header-actions .button,

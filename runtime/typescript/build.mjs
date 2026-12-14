@@ -16,6 +16,8 @@ import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 const root = resolve(dirname(fileURLToPath(import.meta.url)), "../..");
 const source = join(root, "third_party/agent-sdk");
+const windows = process.argv.includes("--windows");
+const webRequire = createRequire(join(root, "web-agent/package.json"));
 const require = createRequire(join(source, "package.json"));
 const { build } = require("esbuild");
 const manifests = new Map();
@@ -32,7 +34,7 @@ for (const base of ["packages", "apps/zcode-cli/packages"]) {
     }
   }
 }
-const destination = join(root, "bin/lake-runtime");
+const destination = join(root, windows ? "bin/lake-runtime-windows" : "bin/lake-runtime");
 await mkdir(join(root, "bin"), { recursive: true });
 const output = await mkdtemp(join(root, "bin/.lake-runtime-build-"));
 const bundled = await build({
@@ -251,12 +253,23 @@ await writeFile(join(output,'licenses/acp-dependencies.json'),JSON.stringify(dep
 const ptySource = dirname(require.resolve("node-pty/package.json"));
 const ptyOutput = join(output, "native/node-pty");
 await mkdir(ptyOutput, { recursive: true });
-for (const file of ["lib", "prebuilds", "package.json"])
+for (const file of ["lib", "package.json"])
   await cp(join(ptySource, file), join(ptyOutput, file), { recursive: true });
-await chmod(
-  join(ptyOutput, `prebuilds/${process.platform}-${process.arch}/spawn-helper`),
-  0o755,
-);
+const ptyTarget = windows ? "win32-x64" : `${process.platform}-${process.arch}`;
+const prebuild = join(ptyOutput, "prebuilds", ptyTarget);
+await cp(join(ptySource, "prebuilds", ptyTarget), prebuild, {
+  recursive: true, filter: path => !windows || !path.endsWith(".pdb"),
+});
+if (!windows) await chmod(join(prebuild, "spawn-helper"), 0o755);
+if (windows) {
+  const ffi = dirname(webRequire.resolve("koffi"));
+  const native = join(output, "native/koffi");
+  const addon = "build/koffi/win32_x64/koffi.node";
+  await mkdir(dirname(join(native, addon)), { recursive: true });
+  for (const file of ["index.js", "package.json", addon])
+    await copyFile(join(ffi, file), join(native, file));
+  await copyFile(join(ffi, "LICENSE.txt"), join(output, "licenses/Koffi-LICENSE"));
+}
 await copyFile(
   join(ptySource, "LICENSE"),
   join(output, "licenses/node-pty-LICENSE"),
@@ -274,12 +287,12 @@ await cp(join(root, "web-agent/web/dist"), join(output, "web"), {
   recursive: true,
 });
 await copyFile(
-  join(dirname(dirname(process.execPath)), "LICENSE"),
+  join(process.platform === "win32" ? dirname(process.execPath) : dirname(dirname(process.execPath)), "LICENSE"),
   join(output, "licenses/Node-LICENSE"),
 );
 await rm(destination, { recursive: true, force: true });
 await rename(output, destination);
-await writeFile(
+if (!windows) await writeFile(
   join(root, "bin/lake-sea.json"),
   JSON.stringify({
     main: join(destination, "server.cjs"),

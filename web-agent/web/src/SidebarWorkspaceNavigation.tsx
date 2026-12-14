@@ -60,9 +60,9 @@ export function SidebarWorkspaceNavigation({projectId,specialists,specialistRail
   </nav>
   <div className="sidebar-navigation-viewport">
    <div id={contentId} className="sidebar-navigation-content" inert={collapsed} aria-hidden={collapsed||undefined}>
-    {(projectPicker || headerActions) && <div className="sidebar-brand-row">
+    {(projectPicker || headerActions || !projectId) && <div className="sidebar-brand-row">
      {projectPicker ? <ProjectSwitcher {...projectPicker} disabled={collapsed || projectPicker.disabled}/> :
-     <span className="brand" aria-label="Lake"><strong>Lake</strong></span>}
+     !projectId ? <span className="brand" aria-label="Lake"><strong>Lake</strong></span> : null}
      {headerActions && <div className="sidebar-brand-actions">{headerActions}</div>}
     </div>}
     {header}
@@ -73,7 +73,7 @@ export function SidebarWorkspaceNavigation({projectId,specialists,specialistRail
        <TabSelectionIndicator
          className="sidebar-conversation-selection"
          selection={specialistsOpen?selectionId:''}
-         selector=':is(.sidebar-pilot-entry,.pilot-worker-row,.chat-group-nav-row)[aria-current="page"]'
+         selector=':is(.sidebar-pilot-entry,.pilot-worker-row)[aria-current="page"]'
        />
       </div>
      </SidebarScrollArea>

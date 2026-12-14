@@ -70,17 +70,44 @@ async function fixture(t: { after(fn: () => Promise<void>): void }, clock = Date
     aborted,steering: () => steering };
 }
 
-test('worker text deltas stay on their stream while structural changes still notify the router',async t=>{
+test('worker text and model measurements stay on their stream while structural changes still notify the router',async t=>{
   const f=await fixture(t),{taskId}=await f.start(),worker=f.worker(taskId);
   const before=f.store.cursor(f.router);
   for(const content of ['第一行','第一行已更新','第一行已更新\n第二行']){
     const event=f.store.event(worker.sessionId,'session',{textUpdate:{target:'card',cardType:'message',id:'reply',rootTurnId:'turn',content}});
     f.host.changed(worker.sessionId,event);
   }
+  const measurement=f.store.event(worker.sessionId,'session',{conversationProgress:true});
+  f.host.changed(worker.sessionId,measurement);
   assert.equal(f.store.cursor(f.router),before);
-  assert.equal(f.store.events(worker.sessionId,0).at(-1)?.textUpdate?.content,'第一行已更新\n第二行');
+  assert.equal(f.store.events(worker.sessionId,0).findLast(event=>event.textUpdate)?.textUpdate?.content,'第一行已更新\n第二行');
   f.host.changed(worker.sessionId);
   assert.equal(f.store.events(f.router,before).at(-1)?.type,'specialist');
+});
+
+test('external tool updates with text deltas notify the router and omit checklist bookkeeping from worker activity',async t=>{
+  let current:{toolName:string;startedAt:string}|undefined;
+  const f=await fixture(t);
+  (f.agents as any).isRunning=()=>true;
+  (f.agents as any).currentActivity=()=>current;
+  const {taskId}=await f.start(),worker=f.worker(taskId);
+  const workerActivity=()=>f.host.workspace(f.project.id).workers.find(item=>item.id===worker.id)?.activity;
+  assert.equal(workerActivity()?.label,'正在分析');
+  current={toolName:'TodoWrite',startedAt:'2026-12-04T00:00:01Z'};
+  assert.equal(workerActivity()?.label,'正在分析','checklist bookkeeping does not displace thinking');
+  current={toolName:'inspect_host',startedAt:'2026-12-04T00:00:02Z'};
+  assert.equal(workerActivity()?.phase,'tool');
+  assert.equal(workerActivity()?.toolName,'inspect_host');
+  assert.equal(workerActivity()?.label,'正在读取服务器指标');
+  const before=f.store.cursor(f.router);
+  const event=f.store.event(worker.sessionId,'session',{
+    textUpdate:{target:'card',cardType:'operation',id:'run-1',rootTurnId:'acp_turn_1',content:'...'},
+    externalToolUpdate:{id:'run-1',taskId:worker.taskId,rootTurnId:'acp_turn_1',progress:{total:1,running:1,failed:0}},
+  });
+  f.host.changed(worker.sessionId,event);
+  assert.equal(f.store.events(f.router,before).at(-1)?.type,'specialist');
+  current=undefined;
+  assert.equal(workerActivity()?.label,'正在分析');
 });
 
 test('a successfully routed supplement resumes the exact pending prerequisite without inventing answers',async t=>{
@@ -282,8 +309,12 @@ test('a group keeps its claimed specialist in preparation until execution starts
   });
   const message = await f.host.sendGroupMessage(f.project.id, group.sessionId, {text:'整理样例清单',requestId:'group-handoff'});
   assert.ok('id' in message);
+  const snapshot = () => f.host.decorate(f.store.snapshot(group.sessionId));
+  assert.deepEqual(snapshot().groupRoutingMessageIds,[message.id]);
+  assert.equal(f.host.decorate(f.store.snapshot(f.router)).groupRoutingMessageIds,undefined);
   const event = f.store.list<any>('superInputs').find(input => input.messageId === message.id)!;
   await f.activate();
+  assert.deepEqual(snapshot().groupRoutingMessageIds,[message.id]);
   const handoff = f.internal.route(group.sessionId, {
     event_id:event.id,part_key:'work',action:'create',role_id:f.role.id,title:'整理样例清单',quote:event.payload,reason:'本轮请求',
   });
@@ -291,7 +322,7 @@ test('a group keeps its claimed specialist in preparation until execution starts
   f.store.put('sessions', group.sessionId, {...groupSession,status:'completed'});
   f.store.put('views', group.sessionId, {...f.store.view(group.sessionId),status:'completed'});
   f.internal.routerFinished(group.sessionId);
-  const snapshot = () => f.host.decorate(f.store.snapshot(group.sessionId));
+  assert.deepEqual(snapshot().groupRoutingMessageIds,[]);
   const activity = () => f.host.workspace(f.project.id).workers.find(worker => worker.id === handoff.workerId)?.activity;
   assert.equal(snapshot().pilotWorkPending, true);
   const pilotSession = f.store.session(f.router);
@@ -351,6 +382,8 @@ test('one message can supplement an active task and create joint new work for th
  const other={...f.role,id:'role-evidence',roleKey:'evidence',name:'资料专员'};f.store.put('superRoles',other.id,other);
  const event=await f.admit('给原检查补充日志；并请项目检查员和资料专员共同整理另一份清单。');
  f.route(event,{part_key:'old-task',action:'followup',task_id:first.taskId,role_id:f.role.id,quote:'给原检查补充日志'});
+ assert.throws(()=>f.route(event,{part_key:'combined',action:'create',title:'独立资料清单',role_id:other.id}),/separate exact quotes/);
+ assert.equal(f.store.list('superWorkers').length,1,'overlap validation rolls back the proposed task');
  const joint=f.route(event,{part_key:'new-task',action:'create',title:'独立资料清单',role_ids:[f.role.id,other.id],quote:'项目检查员和资料专员共同整理另一份清单',
   role_instructions:[{role_id:f.role.id,instruction:'整理项目部分'},{role_id:other.id,instruction:'整理资料部分'}]});
  f.settleRouter();await f.activate();
@@ -361,6 +394,40 @@ test('one message can supplement an active task and create joint new work for th
  assert.equal(f.host.workers(f.project.id).filter(w=>w.roleId===f.role.id).length,2);
  assert.equal(f.store.list<any>('superWorkers').filter(w=>w.state==='active').length,2,'the existing project capacity still applies');
  assert.equal((await f.finish(first.taskId)).completionDeferred,true);assert.deepEqual(f.aborted,[]);
+});
+
+test('one input dispatches independent outcomes to the same specialist with separate worker context',async t=>{
+ const f=await fixture(t);
+ const firstQuote='检查样例目录',secondQuote='整理已核对的文件清单';
+ const event=await f.admit(`${firstQuote}；另外${secondQuote}。`);
+ const first=f.route(event,{part_key:'directory',action:'create',title:firstQuote,quote:firstQuote,role_id:f.role.id});
+ const second=f.route(event,{part_key:'list',action:'create',title:secondQuote,quote:secondQuote,role_id:f.role.id});
+ assert.notEqual(first.taskId,second.taskId);
+ assert.notEqual(first.sessionId,second.sessionId);
+ f.settleRouter();
+ await f.activate();
+ for(const [receipt,quote] of [[first,firstQuote],[second,secondQuote]] as const){
+  const input=f.requests.find(call=>call.sessionId===receipt.sessionId)?.input;
+  assert.equal(input?.assignment.taskId,receipt.taskId);
+  assert.equal(input.originalRequirement,quote);
+  assert.equal(input.goal.userText,quote);
+  assert.equal(input.assignedDeliverable,quote);
+ }
+ const live=new Map<string,string>();
+ Object.assign(f.agents,{isRunning:(sessionId:string)=>[first.sessionId,second.sessionId].includes(sessionId),
+  steer:async(sessionId:string,input:string)=>{live.set(sessionId,JSON.parse(input).followups[0].text);return true;}});
+ const firstSupplement='目录只看今天的变更',secondSupplement='清单按名称排序';
+ const next=await f.admit(`${firstSupplement}；${secondSupplement}。`);
+ f.route(next,{part_key:'directory',action:'followup',task_id:first.taskId,quote:firstSupplement,role_id:f.role.id});
+ f.route(next,{part_key:'list',action:'followup',task_id:second.taskId,quote:secondSupplement,role_id:f.role.id});
+ f.settleRouter();
+ assert.equal(live.get(first.sessionId),firstSupplement);
+ assert.equal(live.get(second.sessionId),secondSupplement);
+ assert.equal((await f.finish(first.taskId)).completionDeferred,true);
+ f.settleWorker(first.taskId);
+ await f.activate();
+ assert.deepEqual(f.requests.filter(call=>call.sessionId===first.sessionId).at(-1)?.input.followups,[{id:next.id,text:firstSupplement}]);
+ assert.equal(f.worker(second.taskId).state,'active');
 });
 
 test('a shared supplement reaches each selected existing task once without creating or stopping work',async t=>{
@@ -483,6 +550,37 @@ function recordCodexConnection(f:Awaited<ReturnType<typeof fixture>>, revision:n
  });
  Object.assign(f.agents,{external:{registry}});
 }
+
+test('a specialist executor change is picked up at dispatch without rewriting a running Worker',async t=>{
+ const f=await fixture(t);
+ recordCodexConnection(f,3,{authenticated:true,model:'gpt-6.1-sol'});
+ const registry=(f.agents as any).external.registry as ExternalAgentRegistry;
+ const newProfile=registry.get(f.project.id,'antigravity');
+ f.store.put('acpProfiles',f.project.id+':antigravity',{...newProfile,enabled:true,revision:1});
+ f.store.put<CodexConnectionProbe>('acpProbes',f.project.id+':antigravity',{
+  ready:true,authenticated:true,revision:1,model:'gemini-4-neon',authentication:newProfile.authentication,
+ });
+ f.host.setRoleExecution(f.project.id,f.role.id,{expectedRevision:1,execution:{kind:'acp',agent:'codex'}});
+ const prepare=async(name:string)=>{
+  const event=await f.admit(name),result=f.route(event,{action:'create',role_id:f.role.id,title:name});
+  f.settleRouter();return result.taskId;
+ };
+ const running=await prepare('正在检查'),toPause=await prepare('即将暂停的检查');
+ const before=f.worker(toPause).roleSnapshot.execution;
+ await f.activate();
+ const paused=f.worker(toPause);
+ await f.host.control(paused.sessionId,{command:'pause',goalId:paused.taskId,revision:f.host.ledger.get(paused.taskId).revision});
+ const waiting=await prepare('下一项检查');
+ f.host.setRoleExecution(f.project.id,f.role.id,{expectedRevision:2,execution:{kind:'acp',agent:'antigravity'}});
+ assert.equal(f.host.profile(f.worker(running).sessionId)!.execution!.model!.modelId,'gpt-6.1-sol');
+ await f.activate();
+ assert.equal(f.host.profile(f.worker(waiting).sessionId)!.execution!.model!.modelId,'gemini-4-neon');
+ f.settleWorker(running);
+ await f.host.control(paused.sessionId,{command:'resume',goalId:paused.taskId,revision:f.host.ledger.get(paused.taskId).revision});
+ await f.activate();
+ assert.deepEqual(f.worker(toPause).roleSnapshot.execution,before);
+ assert.equal(f.host.profile(paused.sessionId)!.execution!.model!.modelId,'gemini-4-neon');
+});
 
 test('model-only specialist creation keeps the requested model and freezes its compatible Codex Agent',async t=>{
  const f=await fixture(t);

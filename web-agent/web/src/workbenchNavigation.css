@@ -101,7 +101,8 @@
     corner-shape:var(--corner-window);
   }
   .app-shell.has-workbench-navigation > .sidebar.workspace-navigation .sidebar-navigation-panel .pilot-workspace,
-  .app-shell.has-workbench-navigation > .sidebar.workspace-navigation:has(.sidebar-specialist-roster) .sidebar-navigation-panel .pilot-workspace {
+  .app-shell.has-workbench-navigation > .sidebar.workspace-navigation:has(.sidebar-specialist-roster) .sidebar-navigation-panel .pilot-workspace,
+  .app-shell.has-workbench-navigation > .sidebar.workspace-navigation .sidebar-navigation-panel > .chat-group-navigation:first-child {
     padding-top:var(--sidebar-rail-top);
   }
   .app-shell.has-workbench-navigation > .sidebar.workspace-navigation .sidebar-content-header {

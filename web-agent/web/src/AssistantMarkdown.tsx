@@ -14,12 +14,14 @@ import {MarkdownCodeBlock} from './MarkdownCodeBlock';
 import {remarkReplyInfo} from './replyInfo';
 import {replyInfoComponents, ReplyInfoSpan} from './ReplyInfoElements';
 import {LiveTextMotionBoundary,LiveTextMotionText,pilotSummaryCursorComponents,remarkLiveTextMotion,remarkPilotSummaryCursor} from './liveTextMotion';
-import {MarkdownReveal,markdownRevealComponents,remarkRevealText,remarkSpecialistReplyCursor} from './markdownReveal';
+import {MarkdownReveal,markdownRevealComponents,remarkRevealText} from './markdownReveal';
 import {useReplyWaitingMotion} from './replyWaitingMotion';
-import type {LakeAvatarName} from './lakeAvatarCatalog';
 
 const emptyCatalog = objectCatalog();
 const References = createContext<{catalog: ObjectCatalog; open?: (reference: ObjectReference) => void}>({catalog: emptyCatalog});
+export const AnswerSourceHighlightContext = createContext<{litIds: ReadonlySet<string>; onHover?: (id: string | null) => void}>({litIds: new Set()});
+export const useObjectReferences = () => useContext(References);
+export const TextOnlyReplies = createContext(false);
 
 function ReferenceDetails({reference, onClose}: {reference: ObjectReference; onClose: () => void}) {
   const dialog = useRef<HTMLDialogElement>(null);
@@ -73,10 +75,18 @@ export function ReplyReferenceScope({cards, children}: {cards: AICard[]; childre
 
 function InlineReference({reference}: {reference: ObjectReference}) {
   const {open} = useContext(References);
+  const {litIds, onHover} = useContext(AnswerSourceHighlightContext);
   const inspectable = !!open && !!(reference.resource || reference.file || reference.task);
+  const lit = litIds.has(reference.key) || undefined;
   const className = `object-reference${reference.resource ? ' message-reference-token' : ''}`;
   const content = <>{reference.resource ? <ResourceIcon kind={reference.resource.jumpServer ? "jumpserver" : reference.resource.kind} size={12}/> : <Glyph name={reference.icon} size={12}/>}<span className="object-reference-label">{reference.label}</span></>;
-  return inspectable ? <button type="button" className={className} data-object-kind={reference.kind} data-object-id={reference.key} title={reference.description} aria-label={`查看${reference.description}`} onClick={() => open(reference)}>{content}</button> : <span className={className} data-object-kind={reference.kind} title={reference.description}>{content}</span>;
+  const hoverProps = onHover ? {
+    onMouseEnter: () => onHover(reference.key),
+    onMouseLeave: () => onHover(null),
+    onFocus: () => onHover(reference.key),
+    onBlur: () => onHover(null),
+  } : {};
+  return inspectable ? <button type="button" className={className} data-object-kind={reference.kind} data-object-id={reference.key} data-lit={lit} title={reference.description} aria-label={`查看${reference.description}`} {...hoverProps} onClick={() => open(reference)}>{content}</button> : <span className={className} data-object-kind={reference.kind} data-lit={lit} title={reference.description} {...hoverProps}>{content}</span>;
 }
 
 const liveTextComponents={
@@ -107,23 +117,27 @@ const components: Components = {
 };
 
 const textImageComponents:Components={...components,img:({alt})=>alt?<span>{alt}</span>:null};
+const plainLink=({children}:ExtraProps&{children?:ReactNode})=><>{children}</>;
 
-export const AssistantMarkdown = memo(function AssistantMarkdown({children, className = '', allowImages = true,liveMotion,reveal,animateInitial,finishPending,paceBursts,cursorAvatar,pilotCursor=false,arrive=false}: {children: string; className?: string; allowImages?: boolean;liveMotion?:boolean;reveal?:boolean;animateInitial?:boolean;finishPending?:boolean;paceBursts?:boolean;cursorAvatar?:LakeAvatarName;pilotCursor?:boolean;arrive?:boolean}) {
+const textOnlyComponents:Components={...textImageComponents,a:plainLink};
+
+export const AssistantMarkdown = memo(function AssistantMarkdown({children, className = '', allowImages = true,liveMotion,reveal,animateInitial,finishPending,paceBursts,waitingSweep=false,pilotCursor=false,arrive=false}: {children: string; className?: string; allowImages?: boolean;liveMotion?:boolean;reveal?:boolean;animateInitial?:boolean;finishPending?:boolean;paceBursts?:boolean;waitingSweep?:boolean;pilotCursor?:boolean;arrive?:boolean}) {
   const {catalog} = useContext(References);
+  const textOnly=useContext(TextOnlyReplies);
   const body = useRef<HTMLDivElement>(null);
   useReplyEntrance(body,arrive);
-  useReplyWaitingMotion(body,children,!!cursorAvatar);
+  useReplyWaitingMotion(body,children,waitingSweep);
   const decorateObjects = useMemo(() => remarkObjectReferences(catalog), [catalog]);
   const proseClass=`ai-markdown assistant-prose${className ? ` ${className}` : ''}`;
   const decorateMotion=liveMotion!==undefined;
+  const renderers=textOnly?textOnlyComponents:allowImages?components:textImageComponents;
   const render=useCallback((paintedThrough?:number)=><Markdown remarkPlugins={[
     remarkGfm, remarkAssistantProse, remarkReplyInfo, decorateObjects,
     ...(decorateMotion?[remarkLiveTextMotion]:[]),
     ...(paintedThrough===undefined?[]:[remarkRevealText(paintedThrough)]),
-    ...(cursorAvatar?[remarkSpecialistReplyCursor(cursorAvatar)]:[]),
     ...(pilotCursor?[remarkPilotSummaryCursor]:[]),
-  ]} components={allowImages?components:textImageComponents} skipHtml>{children}</Markdown>,
-  [children,decorateObjects,decorateMotion,allowImages,cursorAvatar,pilotCursor]);
+  ]} components={renderers} skipHtml>{children}</Markdown>,
+  [children,decorateObjects,decorateMotion,renderers,pilotCursor]);
   const prose=reveal===undefined?render():<MarkdownReveal source={children} active={reveal} animateInitial={animateInitial} finishPending={finishPending} paceBursts={paceBursts} render={render}/>;
   return liveMotion===undefined?<div ref={body} className={proseClass}>{prose}</div>:<LiveTextMotionBoundary ref={body} active={liveMotion} className={proseClass}>{prose}</LiveTextMotionBoundary>;
 });

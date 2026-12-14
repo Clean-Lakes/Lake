@@ -1,9 +1,10 @@
 .ai-turn { --turn-entry-gap:12px; display:flex; flex-direction:column; gap:var(--turn-entry-gap); min-width:0; }
-.conversation-directory { position:fixed; top:12px; left:12px; z-index:7; width:max-content; overflow-anchor:none; }
-.conversation-directory.is-open { z-index:100; }
+.conversation-directory { position:fixed; top:12px; left:12px; z-index:7; width:max-content; display:inline-flex; align-items:center; gap:6px; overflow-anchor:none; }
+.conversation-directory.is-open,.conversation-directory:has(.ui-rnc[data-open]) { z-index:100; }
 .conversation-directory-trigger { display:inline-flex; align-items:center; justify-content:center; gap:5px; min-height:28px; padding:4px 7px; border:0; border-radius:var(--radius-settings-control); corner-shape:var(--corner-window); background:transparent; color:var(--text-secondary); font:inherit; font-size:var(--font-size-ui); cursor:pointer; }
-.conversation-directory[data-compact] .conversation-directory-trigger { width:28px; padding-inline:0; }
-.conversation-directory[data-compact] .conversation-directory-trigger > span { display:none; }
+.conversation-directory[data-compact] .conversation-directory-trigger:not(.is-running-now) { width:28px; padding-inline:0; }
+.conversation-directory[data-compact] .conversation-directory-trigger:not(.is-running-now) > span { display:none; }
+.conversation-directory[data-compact] .conversation-directory-trigger.is-running-now .ui-rnc__word { display:none; }
 .conversation-directory-trigger:is(:hover,[aria-expanded="true"]) { color:var(--foreground); background:var(--surface-hover); }
 .conversation-directory-trigger:focus-visible { outline:2px solid var(--focus-outline); outline-offset:2px; }
 .conversation-directory-popover { position:fixed; z-index:100; display:flex; flex-direction:column; max-height:min(520px,calc(100dvh - 24px)); padding:8px; border:1px solid var(--border); border-radius:var(--radius-settings-panel); corner-shape:var(--corner-window); background:var(--surface); color:var(--foreground); box-shadow:var(--shadow-popover); font-size:var(--font-size-ui); }

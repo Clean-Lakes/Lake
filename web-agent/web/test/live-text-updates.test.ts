@@ -1,11 +1,40 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {applyExternalToolUpdate,applyLiveText} from '../src/liveTextUpdates';
+import {applyExternalToolUpdate,applyLiveText,applySpecialistSteps,applySpecialistToolUpdate} from '../src/liveTextUpdates';
 import {acceptSnapshot} from '../src/snapshotUpdates';
 import type {SessionEvent,SessionSnapshot} from '../../shared/contracts';
 const snapshot=()=>({session:{id:'s'},cursor:10,messages:[{id:'history'}],sre:{tasks:[]},resources:[],ai:{status:'running',rootTurnId:'turn',cards:[{id:'history',content:'历史',status:'completed'}],totalCards:1,agentRuns:[{id:'role',status:'running'}]}} as unknown as SessionSnapshot);
 const event=(textUpdate:SessionEvent['textUpdate'],seq=11)=>({sessionId:'s',seq,type:'message',createdAt:'now',textUpdate} as SessionEvent);
 const card=(content:string)=>({target:'card' as const,id:'reply',cardType:'message',content,at:'2026-10-18T10:00:00Z',rootTurnId:'turn'});
+test('live steps update only the active task invocation and preserve the streamed cards',()=>{
+ const before=snapshot();
+ before.superagent={task:{taskId:'shared-task',executionGoalId:'execution'}} as SessionSnapshot['superagent'];
+ const specialistSteps={taskId:'execution',rootTurnId:'turn',source:'checklist' as const,
+  steps:[{id:'lookup',title:'核对今天的样例记录',status:'in_progress' as const}]};
+ const packet={...event(undefined),specialistSteps};
+ const next=applySpecialistSteps(before,packet)!;
+ assert.equal(next.ai!.specialistSteps,specialistSteps);
+ assert.equal(next.ai!.cards,before.ai!.cards);
+ assert.equal(applySpecialistSteps(next,packet),next);
+ for(const wrong of [{...specialistSteps,taskId:'shared-task'},{...specialistSteps,rootTurnId:'other'}])
+  assert.equal(applySpecialistSteps(before,{...packet,specialistSteps:wrong}),null);
+ const hostSteps={...specialistSteps,source:'explicit_plan' as const};
+ const host={...before,ai:{...before.ai!,specialistSteps:hostSteps}};
+ assert.equal(applySpecialistSteps(host,packet)!.ai!.specialistSteps,hostSteps);
+});
+test('the first public fragment updates the reply phase without changing an unfinished checklist',()=>{
+ const before=snapshot();
+ before.superagent={task:{taskId:'shared-task',executionGoalId:'execution'}} as SessionSnapshot['superagent'];
+ before.ai!.specialistSteps={taskId:'execution',rootTurnId:'turn',source:'checklist',
+  steps:[{id:'lookup',title:'核对样例结果',status:'in_progress'}]};
+ const phase={taskId:'execution',rootTurnId:'turn',phase:'writing' as const};
+ const packet={...event(card('本次核对的结果')),specialistReplyPhase:phase};
+ const writing=applyLiveText(before,packet)!;
+ assert.equal(writing.ai!.specialistReplyPhase,phase);
+ assert.equal(writing.ai!.specialistSteps,before.ai!.specialistSteps);
+ assert.equal(applyLiveText(before,{...packet,specialistReplyPhase:{...phase,rootTurnId:'old'}})!.ai!.specialistReplyPhase,undefined);
+ assert.equal(acceptSnapshot(writing,before),writing);
+});
 test('ACP public text prefixes update only an existing exact root execution card',()=>{
  const before=snapshot();before.ai!.cards.push({id:'acp',type:'operation',status:'running',at:'now',content:'',data:{source:'external_agent',external_run_id:'acp',root_turn_id:'turn'}});
  const prefix={target:'card' as const,id:'acp',cardType:'operation',content:'公开的 Codex 回复',rootTurnId:'turn'};
@@ -25,6 +54,24 @@ test('live card events create once and update only the addressed item without a 
  assert.equal(next.ai!.totalCards,2);assert.equal(next.ai!.cards.at(-1)!.content,'中文👩🏽‍💻 新内容');
  assert.equal(next.ai!.cards[0],before.ai!.cards[0]);assert.equal(next.messages,before.messages);
  assert.equal(next.sre,before.sre);assert.equal(next.resources,before.resources);assert.equal(next.ai!.agentRuns,before.ai!.agentRuns);
+});
+test('a native tool between public stages keeps its position even when it ends before the next frame',()=>{
+ const before=snapshot();
+ before.superagent={task:{taskId:'shared-task',executionGoalId:'execution'}} as SessionSnapshot['superagent'];
+ const first=applyLiveText(before,event(card('第一阶段。')))!;
+ const tool={id:'lookup',title:'list_project_files',status:'running' as const,at:card('').at,taskId:'execution',rootTurnId:'turn'};
+ const start={...event(undefined,12),specialistToolUpdate:tool};
+ const running=applySpecialistToolUpdate(first,start)!;
+ const completed=applySpecialistToolUpdate(running,{...start,seq:13,specialistToolUpdate:{...tool,status:'completed'}})!;
+ const next=applyLiveText(completed,event({...card('第二阶段。'),id:'next'},14))!;
+ assert.deepEqual(next.ai!.cards.map(({id,status})=>[id,status]),[
+  ['history','completed'],['reply','running'],['lookup','completed'],['next','running'],
+ ]);
+ assert.equal(next.ai!.totalCards,4);
+ assert.equal(next.ai!.cards[1],first.ai!.cards[1]);
+ assert.equal(applySpecialistToolUpdate(next,start),next);
+ for(const specialistToolUpdate of [{...tool,taskId:'shared-task'},{...tool,rootTurnId:'earlier'},{...tool,id:'reply'}])
+  assert.equal(applySpecialistToolUpdate(first,{...start,specialistToolUpdate}),null);
 });
 test('SRE text events preserve task, audit and history branches, and support a new response identity',()=>{
  const before=snapshot();

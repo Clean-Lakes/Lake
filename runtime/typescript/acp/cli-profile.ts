@@ -1,3 +1,4 @@
+import { privateFileAccess } from "../private-files";
 import {execFile} from 'node:child_process';
 import {createHash} from 'node:crypto';
 import {accessSync,constants,lstatSync,realpathSync,statSync} from 'node:fs';
@@ -70,8 +71,8 @@ export function cliSource(home:string,profile:CliSourceSettings){
   const executable=cliExecutable(home,id,executablePath);
   let keyIdentity:string|undefined;
   try {
-    const info=lstatSync(join(home,'secrets',`model-${cliSecretId(profile)}.json`));
-    if(info.isFile()&&(info.mode&0o077)===0&&info.uid===process.getuid?.())keyIdentity=JSON.stringify([info.dev,info.ino,info.mtimeMs,info.ctimeMs]);
+    const path=join(home,'secrets',`model-${cliSecretId(profile)}.json`), info=lstatSync(path);
+    if(info.isFile()&&privateFileAccess(path,info))keyIdentity=JSON.stringify([info.dev,info.ino,info.mtimeMs,info.ctimeMs]);
   }catch {/* A missing or unreadable credential is not configured. */}
   const source=authentication==='claude-custom-api'?[executable?.fingerprint,authentication,claudeGateway,keyIdentity]:
     authentication==='cli-api-key'?[executable?.fingerprint,keyIdentity]:

@@ -96,9 +96,9 @@ export type ExternalSpecialistNotice = {
   execution?: AgentBackendRef;
   resourceNames?: string[];
 };
-/** An instruction that entered Lake from an external developer agent client. */
+/** A message delivered through a scoped external channel. */
 export type ExternalMessageOrigin = {
-  kind:'mcp';
+  kind:'mcp'|'web';
   connectionId?:string;
   connectionName?:string;
   threadId?:string;
@@ -106,8 +106,33 @@ export type ExternalMessageOrigin = {
   clientMessageId?:string;
   specialistNotice?: ExternalSpecialistNotice;
 };
+/** Host snapshot at notification time. Live readings belong to this exact duty case. */
+export type DutyNoticeCard = {
+  dutyId: string;
+  caseId: string;
+  kind: 'triggered'|'recovered'|'failed';
+  roleId: string;
+  roleName: string;
+  avatarId?: LakeAvatarName;
+  execution?: AgentBackendRef;
+  resourceName: string;
+  title: string;
+  instance?: string;
+  startsAt: string;
+  resolvedAt?: string;
+  critical?: boolean;
+  sshMetric?: import('./local-duty').SshDutyMetric;
+  strict?: boolean;
+  threshold?: number;
+  value?: number;
+  observedAt?: string;
+};
 export type Message = {
+  /** Host-generated group notice, independent of the alert's untrusted title. */
+  dutyNotice?: DutyNoticeCard['kind'];
+  dutyCard?: DutyNoticeCard;
   codexActivity?:import('./codex-activity').CodexActivityItem[];
+  specialistSteps?:import('./specialist-steps').SpecialistSteps;
   taskReference?: PilotTaskReference;
   /** Host-owned reply association; a later user message never owns this reply. */
   replyToMessageId?:string;
@@ -248,7 +273,8 @@ export type Catalog = {
 export type QueuedMessage = {supplementRootTurnId?:string; id: string; text: string; resourceIds: string[]; references?: Record<string,unknown>[]; mentions?: MessageMention[]; images: Pick<AIImage,"id" | "name" | "mimeType">[]; files: TextFileAttachment[]; createdAt: string};
 export type MessageQueue = {pushSupported?:boolean; paused: boolean; revision: number; lastError: string; items: QueuedMessage[]};
 export type QueueOperation = {operation:"pause" | "resume"; revision:number} | {operation:"remove" | "push"; revision:number; id:string} | {operation:"edit"; revision:number; id:string; text:string; resourceIds:string[]; references?:Record<string,unknown>[]; mentions?:MessageMention[]} | {operation:"reorder"; revision:number; ids:string[]};
-export type SendMessageResult = {pilotSessionId?:string;queued?: boolean; queuedMessageId?: string; messageQueue?: MessageQueue};
+export type SavedMessageReceipt = {message: Message; cursor: number};
+export type SendMessageResult = {id?:string;pilotSessionId?:string;queued?: boolean; queuedMessageId?: string; messageQueue?: MessageQueue; messageReceipt?: SavedMessageReceipt};
 
 export type ReplyTiming = {messageId:string;startedAt:string;finishedAt:string;status:"running" | "completed" | "cancelled" | "failed" | "interrupted"};
 
@@ -293,6 +319,8 @@ export type SessionSnapshot = {
  commandExecutions?:HostCommandView[];
  messageRead?:ConversationReadState;
  chatGroupRounds?:SpecialistConversation[];
+ /** Accepted group inputs still awaiting or undergoing Pilot routing. */
+ groupRoutingMessageIds?:string[];
  /** The coordinator's reply ended while this conversation still has live specialist work. */
  pilotWorkPending?:true;
 	superagent?:{task:SuperTask;goal?:WorkGoal;roleId?:string;pilotSessionId?:string;execution?:import('./external-agents').AgentExecutionSummary;deliveredReplies?:Message[];watchdog?:WatchdogView};
@@ -329,6 +357,8 @@ export type ExternalToolProgress = {total:number;running:number;failed:number};
 export type SessionEvent = {
 	conversationMode?: ConversationMode;
   conversationProgress?: true;
+  /** The conversation snapshot now contains the confirmed dispatch result. */
+  pilotRoutingResult?: true;
   pilotSummaryText?: {roundId:string;text:string};
   seq: number;
   sessionId: string;
@@ -336,6 +366,9 @@ export type SessionEvent = {
   createdAt: string;
   textUpdate?: {target:"card"|"agent";id:string;content:string;cardType?:string;at?:string;rootTurnId?:string;textId?:string;codexItem?:import('./codex-activity').CodexActivityItem;codexTaskId?:string;externalReply?:{id:string;content:string}};
   externalToolUpdate?: {id:string;taskId:string;rootTurnId:string;progress:ExternalToolProgress};
+  specialistToolUpdate?: {id:string;title:string;at:string;status:'running'|'completed'|'failed';taskId:string;rootTurnId:string;stepId?:string};
+  specialistSteps?:import('./specialist-steps').SpecialistSteps;
+  specialistReplyPhase?:import('./specialist-steps').SpecialistReplyPhase;
 };
 
 export type TerminalHistory = {
@@ -398,7 +431,7 @@ export type ProposedPlan = {id:string;content:string;at:string};
 export type ExternalWorkWatch={adapter:string;operationId:string;handle:string;state:string;lastObservedAt?:string};
 export type WorkAttemptView = {id:string; status:string; createdAt:string};
 export type WorkGoal={userText?:string;id:string;sessionId:string;originRootTurnId:string;title:string;status:string;revision:number;items:{id:string;title:string;status:string;reason?:string;attempts?:WorkAttemptView[];watch?:ExternalWorkWatch}[]|null;modelRounds:number;roundLimit?:number;deadlineAt:string;updatedAt:string;summary?:string};
-export type AIView = {replyTimings?:ReplyTiming[];sourceMessageIds?:string[];replyStatus?:string;workGoals?:WorkGoal[]; proposedPlan?: ProposedPlan; operationOutcomes?: AIOperationOutcome[]; todos?: AITodo[]; question?: AIQuestionRequest; session: string; status: string; cards: AICard[]; agentRuns?: AgentRun[]; rootTurnId?: string; delegatedUsage?: AIUsage; pending?: AIApproval; pendingApprovals?: AIApproval[]; usage: AIUsage; context?: AIContextUsage; profile: string; summary?: string; memoryStatus?: string; memoryAccess?: MemoryAccess[]; turns: number; cardsOffset: number; totalCards: number; startedAt?: string; turnStartedAt?: string; turnFinishedAt?: string };
+export type AIView = {replyTimings?:ReplyTiming[];sourceMessageIds?:string[];replyStatus?:string;workGoals?:WorkGoal[]; specialistSteps?:import('./specialist-steps').SpecialistSteps; specialistReplyPhase?:import('./specialist-steps').SpecialistReplyPhase; proposedPlan?: ProposedPlan; operationOutcomes?: AIOperationOutcome[]; todos?: AITodo[]; question?: AIQuestionRequest; session: string; status: string; cards: AICard[]; agentRuns?: AgentRun[]; rootTurnId?: string; delegatedUsage?: AIUsage; pending?: AIApproval; pendingApprovals?: AIApproval[]; usage: AIUsage; context?: AIContextUsage; profile: string; summary?: string; memoryStatus?: string; memoryAccess?: MemoryAccess[]; turns: number; cardsOffset: number; totalCards: number; startedAt?: string; turnStartedAt?: string; turnFinishedAt?: string };
 export type AIPreset = { id: string; title: string; content: string };
 
 export type AIImage = { id: string; mimeType: string; base64: string; sizeBytes: number; width: number; height: number; name?: string; url?: string };
@@ -448,8 +481,8 @@ export type TaskCollaboration = {
 export type SuperTask = {taskId:string;executionGoalId?:string;collaboration?:TaskCollaboration;sessionId:string;projectId?:string;title:string;state:SuperTaskState;acceptanceState:SuperTaskAcceptance;reportedOutcome?:'completed'|'partial';revision:number;originRootTurnId:string;deadlineAt:string;updatedAt?:string;reason?:string;summary?:string;resources?:{runtime:string;assetRef?:string;terminalId?:string}[]};
 export type PilotTaskReference = Pick<SuperTask,'taskId'|'title'>;
 export type SuperProject = {projectId:string;routerSessionId:string;version:number};
-export type SuperWorkerActivity = {phase:'queued'|'thinking'|'tool'|'waiting_approval'|'waiting_input'|'waiting_external';label:string;toolName?:string;updatedAt:string;sourceMessageId?:string;sourceSessionId?:string};
-export type SuperWorker = {id:string;createdAt?:string;roleId:string;roleName:string;sessionId:string;task:SuperTask;assignmentState:string;parentWorkerId?:string;sourceExternal?:boolean;sourceSessionId?:string;pilotSessionId?:string;pilotSourceMessageId?:string;activity?:SuperWorkerActivity;pilotReport?:{messageId:string;executionSettled:boolean};execution?:import('./external-agents').AgentExecutionSummary};
+export type SuperWorkerActivity = {dutyProgress?:{done:number;total:number};phase:'queued'|'thinking'|'tool'|'waiting_approval'|'waiting_input'|'waiting_external';label:string;toolName?:string;updatedAt:string;sourceMessageId?:string;sourceSessionId?:string};
+export type SuperWorker = {id:string;createdAt?:string;roleId:string;roleName:string;avatarId?:LakeAvatarName;sessionId:string;task:SuperTask;assignmentState:string;parentWorkerId?:string;sourceExternal?:boolean;sourceSessionId?:string;pilotSessionId?:string;pilotSourceMessageId?:string;activity?:SuperWorkerActivity;pilotReport?:{messageId:string;executionSettled:boolean};execution?:import('./external-agents').AgentExecutionSummary;localDuty?:true;dutyReport?:{messageId:string;seen:boolean}};
 export type SpecialistChannelInfo = {avatarId?:import('./specialist-avatars').LakeAvatarName;execution?:AgentBackendRef;messageRead?:ConversationReadState;id:string;projectId:string;roleId:string;roleName:string;duties?:string;roleRevision?:number;sessionId:string;revision:number;createdAt:string;needsConfirmation?:boolean;running?:boolean;preparing?:boolean;completionCursor?:string;seenCompletionCursor?:string};
 export type SpecialistChannelEntry = {id:string;sourceSessionId:string;taskId?:string;workerId?:string;createdAt:string;message?:Message;card?:AICard;reply?:{turnId:string;state:'working'|'settled'}};
 export type SpecialistChannelPage = {replyPresentation?:'invocation';channel:SpecialistChannelInfo;entries:SpecialistChannelEntry[];nextCursor:string;workers:SuperWorker[];active:SessionSnapshot[];routing:boolean;queued:number};
@@ -476,27 +509,53 @@ export type ChatGroup = {
   members:ChatGroupMember[];
   updatedAt:string;
   cursor?:number;
-  latest?:{text:string;author?:string};
+  latest?:{text:string;author?:string;duty?:{kind:DutyNoticeCard['kind']|'report';dutyId?:string;caseId?:string;taskId?:string;roleId?:string}};
+};
+export type BrowserGroupAccessState = {enabled:boolean;available:boolean;inviteUrl?:string};
+export type BrowserGroupReply = {
+  id?:string;
+  createdAt?:string;
+  author:string;
+  text:string;
+  specialist?:{roleId?:string;avatarId?:LakeAvatarName;agent?:import('./external-agents').StoredExternalAgentId|'native';memberId?:string};
+  conversation?:Omit<NonNullable<Message['conversation']>,'sourceMessageId'>;
+  durationMs?:number;
+  codexActivity?:Message['codexActivity'];
+};
+export type BrowserGroupRound = Pick<SpecialistConversation,'id'|'state'|'createdAt'|'deadlineAt'|'summaryRequested'|'summaryMessageId'> & {
+  members:Pick<SpecialistConversationMember,'id'|'roleId'|'roleName'|'avatarId'|'state'>[];
+};
+export type BrowserGroupProcess = Pick<AIView,'status'|'cards'|'rootTurnId'|'turnStartedAt'|'turnFinishedAt'>;
+export type BrowserGroupWorker = Pick<SuperWorker,'id'|'roleId'|'roleName'|'avatarId'|'assignmentState'|'pilotReport'|'execution'> & {
+  task:Pick<SuperTask,'title'|'state'|'revision'|'deadlineAt'|'updatedAt'>;
+  activity?:Omit<SuperWorkerActivity,'sourceSessionId'|'sourceMessageId'>;
+  process?:BrowserGroupProcess;
+};
+export type BrowserGroupTurn = {
+  id:string;
+  text:string;
+  createdAt:string;
+  state:'pending'|'waiting_approval'|'answered'|'failed';
+  replies:BrowserGroupReply[];
+  timing?:Omit<ReplyTiming,'messageId'>;
+  rounds?:BrowserGroupRound[];
+  pilot?:BrowserGroupProcess;
+  workers?:BrowserGroupWorker[];
+};
+export type BrowserGroupChat = {
+  threadId:string;
+  title:string;
+  members:string[];
+  roster?:Pick<ChatGroupMember,'roleId'|'roleName'|'avatarId'>[];
+  turns:BrowserGroupTurn[];
+  nextCursor?:string;
 };
 export type SpecialistQuestion = {author:SpecialistReplyAuthor;taskTitle:string;request:AIQuestionRequest;pilotSessionId?:string};
-export type GatewayApprovalPolicy = 'always_approve' | 'auto_in_scope';
-export type GatewayResourceGrant = {resourceId:string;approvalPolicy?:GatewayApprovalPolicy;expiresAt?:string};
-export type GatewayInviteStatus = 'active' | 'redeemed' | 'expired' | 'revoked';
-export type GatewayInviteView = {
-  id:string;name?:string;recipient?:string;createdAt:string;expiresAt?:string;redeemedAt?:string;redeemedCount?:number;reusable?:boolean;revokedAt?:string;
-  status:GatewayInviteStatus;inviteUrl?:string;invitePrompt?:string;
-};
-export type SpecialistMcpResourceOption = {id:string;name:string;kind:Resource['kind'];status?:string;host?:string;path?:string};
-export type SpecialistMcpState = {
-  projectId:string;projectName:string;roleId:string;roleName:string;avatarId?:LakeAvatarName;
-  connection:GatewayConnection|null;resources:SpecialistMcpResourceOption[];
-  invites:GatewayInviteView[];remoteEndpoint:string;
-};
 export type SuperWorkspace = {pilotMessageRead?:ConversationReadState;active:boolean;project:SuperProject;workers:SuperWorker[];questions?:SpecialistQuestion[];channels?:SpecialistChannelInfo[];conversations?:SpecialistConversation[];chatGroups?:ChatGroup[];cursor?:number};
 export type GatewayTokenView = {id:string;name:string;roles?:string[];createdAt:string};
 export type GatewayCommand = {program:string;script?:string;home:string;data?:string};
 export type GatewayRouting = {mode:'pilot'} | {mode:'specialist';roleId:string};
-export type GatewayConnection = {id:string;name:string;projectId:string;enabled:boolean;routing:GatewayRouting;resourceGrants?:GatewayResourceGrant[];createdAt:string;updatedAt:string;lastReceivedAt?:string};
+export type GatewayConnection = {id:string;name:string;projectId:string;enabled:boolean;routing:GatewayRouting;createdAt:string;updatedAt:string;lastReceivedAt?:string};
 export type GatewayConnections = {connections:GatewayConnection[];command:GatewayCommand;projects:{id:string;name:string}[];specialists:GatewaySpecialistRef[];legacyTokens:GatewayTokenView[];eventSources?:LakeEventSource[]};
 export type LakeEventSource = {
   id: string;
@@ -508,6 +567,7 @@ export type LakeEventSource = {
   webhookUrl: string;
   lastReceivedAt?: string;
   contactPoint?: GrafanaWebhookContactPoint;
+  injectionPending?: boolean;
   localReceiverReady?: boolean;
 };
 export type GrafanaWebhookContactPoint = {uid: string; name: string; receiverBase: string; localReceiver?: true; updatedAt: string};
@@ -527,11 +587,13 @@ export type GrafanaDelivery = {
 export type GrafanaDeliveryPage = {deliveries: GrafanaDelivery[]; nextCursor?: string};
 export type GrafanaDeliveryDetail = GrafanaDelivery & {payload: Record<string, unknown>};
 export type GrafanaReadInput =
+  | {operation:'duty-rules'}
   | {operation:'folders'|'dashboards';search?:string;page?:number}
   | {operation:'dashboard';uid:string}
   | {operation:'datasources'|'rules'|'alerts'}
   | {operation:'metrics'|'logs';datasourceUid:string;expression:string;start:number;end:number};
 export type GrafanaReadResult =
+  | {operation:'duty-rules';items:import('./local-duty').DutyRule[]}
   | {operation:'folders'|'dashboards';items:{uid:string;title:string;folderTitle:string}[];nextPage?:number}
   | {operation:'datasources';items:{uid:string;name:string;type:string}[]}
   | {operation:'dashboard'|'rules'|'alerts'|'metrics'|'logs';data:unknown};
@@ -546,7 +608,8 @@ export type GatewayInstructionStatus = {
   disposition:'pending'|'routed'|'blocked'|'stopped';
   tasks:GatewayInstructionTask[];
   conversations?:SpecialistConversation[];
-  replies:{text:string;taskId?:string;conversationId?:string;roleName?:string;createdAt:string;from:'specialist'|'pilot'}[];
+  replies:{text:string;taskId?:string;conversationId?:string;roleName?:string;createdAt:string;from:'specialist'|'pilot';
+    specialist?:BrowserGroupReply['specialist'];durationMs?:number;webMessage?:Pick<BrowserGroupReply,'id'|'conversation'>}[];
   error?:string;
 };
 export type SRESnapshot = {featureVersion:number;enabled:boolean;tasks:SRETask[];pilot?:PilotSettings};
