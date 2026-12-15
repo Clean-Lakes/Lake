@@ -7,6 +7,7 @@ import type {AICard} from '../../shared/contracts';
 import type {SpecialistSteps} from '../../shared/specialist-steps';
 
 type OperationItem = Exclude<CodexActivityItem, {kind: 'text'}>;
+type HumanWait = 'approval' | 'question';
 
 export const lakeTrailLabels: Partial<AgentTrailLabels> = {
   title: '任务步骤',
@@ -31,8 +32,8 @@ const cardStatusLabel: Record<string, string> = {
   stopped: '已停止',
   cancelled: '已停止',
   interrupted: '已停止',
-  pending: '待确认',
-  unknown: '待核查',
+  pending: '等待结果',
+  unknown: '结果待核实',
 };
 
 function parseTimestampMs(iso: string | undefined): number | undefined {
@@ -61,12 +62,13 @@ function stepDurationMs(calls: readonly OperationItem[], cards: readonly AICard[
 }
 
 function callSubstep(call: OperationItem, live: boolean): TrailSubstep {
-  const state: TrailSubstepState = call.status === 'running' && live ? 'running' : call.status === 'completed' || !live ? 'done' : 'done';
+  const state: TrailSubstepState = call.status === 'running' && live ? 'running' :
+    call.status === 'completed' ? 'done' : 'pending';
   const start = parseTimestampMs(call.at);
   const end = parseTimestampMs(call.endedAt);
   const elapsed = start !== undefined && end !== undefined && end >= start ? formatDuration(end - start) : '';
-  const detail = call.status === 'running' && live
-    ? undefined
+  const detail = call.status === 'running'
+    ? live ? undefined : '未收到结果'
     : cardStatusLabel[call.status] ?? (elapsed || undefined);
   return {
     id: call.id,
@@ -80,8 +82,9 @@ function nativeSubstep(card: AICard, live: boolean): TrailSubstep {
   const name = card.title ?? '';
   const title = toolLabels[name] ?? (name || '执行操作');
   const active = live && card.status === 'running';
-  const state: TrailSubstepState = active ? 'running' : card.status === 'pending' ? 'pending' : 'done';
-  const detail = cardStatusLabel[card.status];
+  const state: TrailSubstepState = active ? 'running' :
+    ['completed', 'succeeded', 'success'].includes(card.status) ? 'done' : 'pending';
+  const detail = !live && (card.status === 'running' || card.status === 'pending') ? '未收到结果' : cardStatusLabel[card.status];
   return {
     id: card.id,
     title,
@@ -118,16 +121,13 @@ export function buildLakeActivityTrailSteps(
 
   return groups.map((group) => {
     const runningCall = live ? group.filter((c) => c.status === 'running').at(-1) : undefined;
-    const hasWaiting = live && !runningCall && group.some((c) => c.status === 'unknown');
-    const featured = runningCall ?? group.at(-1)!;
-    const title = runningCall ? runningStageLabel(featured) : completedStageSummary(group);
-    const state: TrailStepState = runningCall
-      ? 'running'
-      : hasWaiting
-        ? 'waiting'
-        : !live && group.every((c) => c.status === 'failed')
-          ? 'failed'
-          : 'done';
+    // An operation group has receipts, never an interactive approval gate.
+    const unresolved = group.some(c => c.status === 'unknown' || c.status === 'running');
+    const title = runningCall ? runningStageLabel(runningCall) :
+      unresolved ? completedStageSummary(group) + ' · 结果待核实' : completedStageSummary(group);
+    const state: TrailStepState = runningCall ? 'running' :
+      group.every(c => c.status === 'completed') ? 'done' :
+      group.every(c => c.status === 'failed') ? 'failed' : 'pending';
     const starts = group.map((c) => parseTimestampMs(c.at)).filter((ms): ms is number => ms !== undefined);
     const startedAt = state === 'running' && starts.length ? Math.min(...starts) : undefined;
     const duration = state === 'done' ? stepDurationMs(group, []) : undefined;
@@ -136,7 +136,6 @@ export function buildLakeActivityTrailSteps(
       id: group[0]!.id,
       title,
       state,
-      ...(hasWaiting ? {gate: true} : {}),
       ...(state === 'running' ? {status: '执行中'} : {}),
       ...(startedAt !== undefined ? {startedAt} : {}),
       ...(duration !== undefined ? {duration} : {}),
@@ -153,33 +152,34 @@ export function buildLakeTrailSteps(
     activity = [],
     nativeCalls = [],
     live = false,
-    includeUnassigned = false,
+    waitingFor,
   }: {
     activeId?: string;
     activity?: readonly CodexActivityItem[];
     nativeCalls?: readonly AICard[];
     live?: boolean;
-    includeUnassigned?: boolean;
+    waitingFor?: HumanWait;
   } = {},
 ): TrailStep[] {
   const steps = progress?.steps ?? [];
   if (!steps.length) return [];
 
-  const stepIds = new Set(steps.map((s) => s.id));
-  const projected: TrailStep[] = steps.map((step) => {
+  const currentId = steps.find(s => s.status === 'in_progress')?.id ?? activeId;
+  return steps.map((step) => {
     const calls = activity.filter((item): item is OperationItem => item.kind !== 'text' && item.stepId === step.id);
     const stepCards = nativeCalls.filter((card) => (card.data as {stepId?: string} | undefined)?.stepId === step.id);
-    // External-agent codex_activity already reports each tool call; only retain
-    // host-side cards alongside calls when they carry a live pending approval gate.
-    const cards = calls.length > 0 ? stepCards.filter((card) => card.status === 'pending') : stepCards;
+    // External calls normally mirror host cards. Preserve distinct exceptional
+    // receipts without duplicating a call that has the same identity.
+    const cards = calls.length > 0 ? stepCards.filter(card =>
+      cardStatusLabel[card.status] && !calls.some(call => call.id === card.id)) : stepCards;
     const substeps: TrailSubstep[] = [
       ...calls.map((call) => callSubstep(call, live)),
       ...cards.map((card) => nativeSubstep(card, live)),
     ];
 
-    const hasPending = calls.some((call) => call.status === 'unknown') || cards.some((card) => card.status === 'pending');
-    const hasFailed = calls.some((call) => call.status === 'failed') || cards.some((card) => card.status === 'failed');
-    const isCurrent = step.status === 'in_progress' || (!!activeId && step.id === activeId);
+    // A retry, unresolved receipt or a stopped animation does not determine
+    // a checklist outcome. Only the owning turn can request a human action.
+    const isCurrent = step.id === currentId;
 
     let state: TrailStepState;
     let gate = false;
@@ -190,7 +190,7 @@ export function buildLakeTrailSteps(
       state = 'done';
       duration = stepDurationMs(calls, cards);
     } else if (isCurrent) {
-      if (live && hasPending) {
+      if (waitingFor) {
         state = 'waiting';
         gate = true;
       } else if (live) {
@@ -200,8 +200,6 @@ export function buildLakeTrailSteps(
           ...cards.map((c) => parseTimestampMs(c.at)),
         ].filter((ms): ms is number => ms !== undefined);
         if (starts.length) startedAt = Math.min(...starts);
-      } else if (hasFailed) {
-        state = 'failed';
       } else {
         state = 'pending';
       }
@@ -220,15 +218,6 @@ export function buildLakeTrailSteps(
       ...(substeps.length ? {substeps} : {}),
     };
   });
-
-  if (includeUnassigned) {
-    const unassignedOps = activity.filter((item) => item.kind !== 'text' && item.kind !== 'task' && (!item.stepId || !stepIds.has(item.stepId)));
-    if (unassignedOps.length) {
-      projected.push(...buildLakeActivityTrailSteps(unassignedOps, {live}));
-    }
-  }
-
-  return projected;
 }
 
 export function LakeAgentTrail({
@@ -239,7 +228,7 @@ export function LakeAgentTrail({
   nativeCalls,
   live = false,
   fallbackToActivity = false,
-  includeUnassigned = false,
+  waitingFor,
   defaultCollapseSubsteps = false,
 }: {
   title?: string;
@@ -249,12 +238,12 @@ export function LakeAgentTrail({
   nativeCalls?: readonly AICard[];
   live?: boolean;
   fallbackToActivity?: boolean;
-  includeUnassigned?: boolean;
+  waitingFor?: HumanWait;
   defaultCollapseSubsteps?: boolean;
 }) {
   const [expanded, setExpanded] = useState<string[]>([]);
   const steps = progress?.steps.length
-    ? buildLakeTrailSteps(progress, {activeId, activity, nativeCalls, live, includeUnassigned})
+    ? buildLakeTrailSteps(progress, {activeId, activity, nativeCalls, live, waitingFor})
     : fallbackToActivity
       ? buildLakeActivityTrailSteps(activity ?? [], {live})
       : [];
@@ -266,7 +255,11 @@ export function LakeAgentTrail({
       steps={steps}
       expanded={defaultCollapseSubsteps ? expanded : undefined}
       onExpandedChange={defaultCollapseSubsteps ? setExpanded : undefined}
-      labels={lakeTrailLabels}
+      labels={{
+        ...lakeTrailLabels,
+        ...(!live && !waitingFor ? {pending: '未标记完成'} : {}),
+        ...(waitingFor === 'question' ? {waiting: '需要你回答'} : {}),
+      }}
       inlineStyles={false}
     />
   );

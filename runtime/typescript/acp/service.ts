@@ -17,6 +17,7 @@ import { ExternalAgentRegistry } from './registry';
 import { externalAgentId,externalControlTools,externalProducts } from './catalog';
 import {externalAgentName,type AntigravityGoogleAuthorization,type ClaudeGateway} from '../../../web-agent/shared/external-agents';
 import { openHttpToolBridge,openToolBridge } from './bridge';
+import {WorkerToolTurn} from './worker-tool-turn';
 import {privatePath} from './private';
 import {codexConfig,tomlValue} from './codex-profile';
 import {ExternalPublicText} from './public-text';
@@ -529,9 +530,8 @@ export class LakeExternalAgents {
     const activePrompt=()=>{guard();if(run.state!=='running'||!['dispatching','sent'].includes(run.dispatchPhase))throw new HttpError(409,'当前没有可执行工具的外部 prompt');};
     const rootWorker=run.purpose==='worker'&&!!run.rootTurnId&&!run.childSessionId&&!run.agentRunId;
     const bridgeActivity=agentId!=='codex'&&rootWorker;
-    const invoke=async(name:string,input:unknown,callId:string)=>{
-      activePrompt();
-      if(!tools.some(tool=>tool.metadata.name===name))throw new HttpError(403,'外部执行不能调用此工具');
+    const workerTurn=rootWorker?new WorkerToolTurn(this.store,run,activePrompt):undefined;
+    const execute=async(name:string,input:unknown,callId:string)=>{
       const checklistWrite=rootWorker&&name==='TodoWrite';
       const detail=bridgeActivity&&!checklistWrite?codexToolDetail({type:'mcpToolCall',server:'lake',tool:name,arguments:input},this.redact):undefined;
       const recorded=bridgeActivity&&(detail||checklistWrite||name==='work_finish');
@@ -575,6 +575,11 @@ export class LakeExternalAgents {
         }
       }
     };
+    const invoke=async(name:string,input:unknown,callId:string)=>{
+      activePrompt();
+      if(!tools.some(tool=>tool.metadata.name===name))throw new HttpError(403,'外部执行不能调用此工具');
+      return workerTurn?workerTurn.invoke(name,()=>execute(name,input,callId)):execute(name,input,callId);
+    };
     persist();
     try{
       guard();
@@ -590,6 +595,7 @@ export class LakeExternalAgents {
       const mcp=bridge?{command:'/usr/bin/env',args:['-i','PATH='+process.env.PATH,'HOME='+directory,'TMPDIR='+directory,'LANG='+(process.env.LANG??'en_US.UTF-8'),'LAKE_TS_IMPORT_ONLY=0',launcher.executable,...launcher.args,bridge.socket]}:undefined;
       const publish=(update:AgentActivity)=>{
         if(controller.signal.aborted||!['dispatching','sent'].includes(run.dispatchPhase))return;
+        if(workerTurn?.closed&&(update.kind==='steps'||('toolSource' in update&&update.toolSource==='agent-plan')))return;
         if(update.kind==='input'){guard();actor.inputConsumed?.(update.inputId);}
         else if(update.kind==='usage'){run.usage=update.usage;persist();}
         else if(update.kind==='context'){

@@ -90,7 +90,10 @@ export function superPilotActivity(workspace:SuperWorkspace|null|undefined,sessi
   add(worker.roleId,worker.roleName,activityLabel(worker.activity),phase,phase==='thinking'||phase==='tool',
    phase==='waiting_approval'?worker.id:undefined);
  }
- for(const worker of closing)add(worker.roleId,worker.roleName,'正在提交报告','finishing',true);
+ for(const worker of closing){
+  const arrived=worker.pilotReport&&reports?.loadedMessageIds.has(worker.pilotReport.messageId);
+  add(worker.roleId,worker.roleName,arrived?'报告已送达，正在收尾':'正在提交报告','finishing',true);
+ }
  for(const member of roundMembers)add(member.roleId,member.roleName,member.state==='running'?'正在回应':'等待回应',
   member.state==='running'?'thinking':'queued',member.state==='running');
  const liveSources=new Set([...workers,...closing].flatMap(worker=>worker.pilotSourceMessageId?[worker.pilotSourceMessageId]:[]));

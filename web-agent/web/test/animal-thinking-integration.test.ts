@@ -250,12 +250,12 @@ test('discussion member running is not enough evidence to invent animal thinking
  assert.match(html,/1 位回复中/);assert.doesNotMatch(html,/animal-thinking-bubble/);
 });
 
-test('Pilot live snapshots stop every work loop for pending cards, child waits and explicit terminal states',t=>{
+test('Pilot live snapshots stop every work loop for actual approvals, child waits and explicit terminal states',t=>{
  t.mock.method(Date,'now',()=>now);
  const row=specialistRow();
  const base={session:{id:'worker',projectId:'project'},superagent:{roleId:row.worker.roleId,task:row.worker.task},cursor:1} as SessionSnapshot;
  const cases:[Partial<AIView>,string][]=[
-  [{cards:[{id:'approval',type:'operation',status:'pending',at}]},'等待确认'],
+  [{pending:{id:'approval'} as AIView['pending'],cards:[{id:'approval',type:'operation',status:'pending',at}]},'等待确认'],
   [{agentRuns:[{id:'child',sessionId:'worker',rootTurnId:'root',createdAt:at,status:'waiting_input'}] as AIView['agentRuns']},'等待确认'],
   [{status:'waiting_input'},'等待你补充信息'],[{status:'waiting_external'},'等待外部结果'],
   [{status:'waiting_approval'},'等待确认'],[{status:'queued'},'排队等待'],
@@ -267,5 +267,10 @@ test('Pilot live snapshots stop every work loop for pending cards, child waits a
   const html=renderToStaticMarkup(createElement(PilotSpecialistReplyView,{row,snapshot}));
   assert.ok(html.includes(label),`${phase}: ${label}`);
   assert.doesNotMatch(html,/animal-thinking-bubble|pilot-specialist-thinking-label|turn-activity-mark|status-text--active|data-motion="working"|data-live-(?:motion|glow)="active"/);
+ }
+ for(const status of ['pending','unknown'] as const){
+  const snapshot={...base,ai:view({rootTurnId:'root',replyStatus:'running',cards:[{id:'receipt',type:'operation',status,at}]})};
+  const html=renderToStaticMarkup(createElement(PilotSpecialistReplyView,{row,snapshot}));
+  assert.doesNotMatch(html,/等待确认|需要你确认|等待你的选择/);
  }
 });

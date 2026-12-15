@@ -5,7 +5,7 @@ import {currentSpecialistStep,specialistReplyPhaseForTurn,specialistStepsForTurn
 import {api} from './api';
 import {applyExternalToolUpdate,applyLiveText,applySpecialistSteps,applySpecialistToolUpdate} from './liveTextUpdates';
 import {acceptSnapshot} from './snapshotUpdates';
-import {awaitingPilotReport,continuePilotSpecialistTimeline,pilotSpecialistBinding,pilotSpecialistHasOperations,pilotSpecialistPresentation,pilotSpecialistTimeline,pilotWorkerInvocation,specialistSnapshotMatches,type PilotReplyPresentation,type PilotSpecialistRow} from './pilotSpecialistReplies';
+import {awaitingPilotReport,continuePilotSpecialistTimeline,pilotSpecialistBinding,pilotSpecialistHasOperations,pilotSpecialistPresentation,pilotSpecialistTimeline,pilotWorkerInvocation,specialistSnapshotMatches,specialistTurnStatus,type PilotReplyPresentation,type PilotSpecialistRow} from './pilotSpecialistReplies';
 import {pilotIdentity} from './superAgentPresentation';
 import {ReplyIdentity} from './ReplyIdentity';
 import {AssistantMarkdown} from './AssistantMarkdown';
@@ -21,7 +21,7 @@ import {LakeAgentTrail} from './LakeAgentTrail';
 import {quietCoordination} from './coordinationActivity';
 import {executionCard,nativeControlCard} from './workerExecutionModel';
 import {LakeAIAnswer} from './LakeAIAnswer';
-import {turnStatus} from './turnStatus';
+import {CodexActivity} from './CodexActivity';
 import {PilotReplyContent,type PilotReplyContentState} from './PilotReplyContent';
 import {buildSpecialistDualSummary,type SpecialistSummaryView} from './specialistReportSummary';
 import {SpecialistSummarySwitch} from './SpecialistSummarySwitch';
@@ -257,7 +257,7 @@ export function PilotSpecialistReplyView({
  const statusSnapshot=snapshot&&specialistSnapshotMatches(row,snapshot)&&(!row.continuity||!!row.observedRootTurnId&&snapshot.ai?.rootTurnId===row.observedRootTurnId)?snapshot:undefined;
  const invocation=statusSnapshot&&pilotWorkerInvocation(row,statusSnapshot);
  const observed=previous.current?.binding===binding&&previous.current.observed;
- const status=statusSnapshot?.ai?turnStatus(undefined,statusSnapshot.ai,statusSnapshot.ai.cards,statusSnapshot.ai.turnStartedAt??row.sourceCreatedAt,Date.now()):undefined;
+ const {status,waitingFor}=specialistTurnStatus(row,statusSnapshot?.ai);
  const candidate=row.finalReport;
  const report=candidate&&(!entry?.reply?.turnId||entry.reply.turnId===candidate.author?.rootTurnId||
   candidate.id===row.worker.pilotReport?.messageId||candidate.replyToMessageId===row.sourceMessageId&&Date.parse(candidate.createdAt)>=Date.parse(entry.createdAt))?candidate:undefined;
@@ -385,7 +385,8 @@ export function PilotSpecialistReplyView({
  };
  const stages=showTimeline?pilotSpecialistTimelineStages({transcript,writing,awaitingReport,stageEnd}):[];
  const hasToolStages=stages.some(item=>item.kind!=='text'&&item.kind!=='task');
- const hasTrailCard=showTimeline&&(hasChecklist||hasToolStages);
+ const handoff=awaitingReport&&!checklistComplete&&(hasChecklist||hasToolStages);
+ const hasTrailCard=showTimeline&&!handoff&&(hasChecklist||hasToolStages);
  const taskTitle=row.worker.task.title.trim();
  const taskHeading=taskLabel?.trim();
  const proseStages=stages.filter((item):item is Extract<CodexActivityItem,{kind:'text'}>=>item.kind==='text'&&!!item.text.trim());
@@ -401,9 +402,15 @@ export function PilotSpecialistReplyView({
  let body:ReactNode;
  if(planState)body=<PlanReference state={planState}/>;
  else if(showTimeline){
-  const currentProseStages=hasTrailCard?visibleProseStages.slice(-1):visibleProseStages;
-  const earlierProgress=hasTrailCard?visibleProseStages.slice(0,-1):[];
+  const currentProseStages=hasTrailCard||handoff?visibleProseStages.slice(-1):visibleProseStages;
+  const earlierProgress=hasTrailCard||handoff?visibleProseStages.slice(0,-1):[];
+  // Tool calls outside the current plan are records, not extra checklist items.
+  const unassigned=hasChecklist&&!concluding&&!handoff?stages.filter(item=>item.kind!=='text'&&item.kind!=='task'&&
+   (!item.stepId||!progress.steps.some(step=>step.id===item.stepId))):[];
+  const trailingCalls=checklistComplete&&hasTrailingTool&&unassigned.length>0;
+  const historyCount=earlierProgress.length+(trailingCalls?0:unassigned.length);
   body=<div className="ai-card ai-message">
+   {handoff&&!currentProseStages.length&&<ReplyProcessStatus>{row.worker.pilotReport?'正在提交报告':'收尾中'}</ReplyProcessStatus>}
    {hasTrailCard&&<LiveTrailSlot key="agent-trail" enter={trailEnters}><LakeAgentTrail
     title={taskTitle||undefined}
     progress={hasChecklist?progress:undefined}
@@ -412,9 +419,10 @@ export function PilotSpecialistReplyView({
     nativeCalls={nativeCalls}
     live={proseMotion}
     fallbackToActivity
-    includeUnassigned
+    waitingFor={inlineWait?waitingFor:undefined}
     defaultCollapseSubsteps={!hasChecklist}
    /></LiveTrailSlot>}
+   {trailingCalls&&<CodexActivity items={unassigned} live={proseMotion} stageSummary/>}
    {currentProseStages.map(item=>{
     const current=!concluding&&item===latestProseStage;
     const isNewStage=!initialProseIdsRef.current!.ids.has(item.id);
@@ -422,15 +430,16 @@ export function PilotSpecialistReplyView({
      reveal={proseMotion&&current} animateInitial={false} finishPending={false} paceBursts
      waitingSweep={proseMotion&&current}>{item.text}</AssistantMarkdown></LiveProseStageRow>;
    })}
-   {earlierProgress.length>0&&<DeferredDisclosure key={JSON.stringify([binding,root])} className="specialist-progress-history"
-    summary={<>进展记录 <span>· {earlierProgress.length} 条</span></>}>
-    <ol className="specialist-progress-history-list" aria-label="较早的进展">
+   {historyCount>0&&<DeferredDisclosure key={JSON.stringify([binding,root])} className="specialist-progress-history"
+    summary={<>进展记录 <span>· {historyCount} 条</span></>}>
+    {earlierProgress.length>0&&<ol className="specialist-progress-history-list" aria-label="较早的进展">
      {earlierProgress.map(item=><li key={item.id}>
       <AssistantMarkdown className="specialist-progress-history-text">{item.text}</AssistantMarkdown>
      </li>)}
-    </ol>
+    </ol>}
+    {!trailingCalls&&unassigned.length>0&&<CodexActivity items={unassigned} live={proseMotion}/>}
    </DeferredDisclosure>}
-   {concluding&&<LiveProseStageRow key="concluding-pending" enter={!initialConcludingRef.current.wasConcluding}>
+   {concluding&&!handoff&&<LiveProseStageRow key="concluding-pending" enter={!initialConcludingRef.current.wasConcluding}>
     <SpecialistConclusionPending animate={canAnimate&&!waitingLabel&&!interruptionLabel}>
      正在整理并汇总结论…
     </SpecialistConclusionPending>
@@ -457,7 +466,7 @@ export function PilotSpecialistReplyView({
   onAnimationEnd={entering?event=>{if(event.target===event.currentTarget&&event.animationName==='reply-arrival')setEntering(false);}:undefined}>
   <SpecialistReplyFlow binding={binding} author={author} report={report} progress={progress} step={showTimeline?undefined:activeStep} animateStep={statusMotion}
    activity={records} nativeCalls={nativeCalls} waiting={inlineWait} hasOperations={hasOperations}
-   live={available&&!report&&!failure} onInspect={onInspectProcess}
+   live={available&&!report&&!failure&&!awaitingReport} onInspect={onInspectProcess}
    wrapReply={(proseNode, trailing) => (
     <LakeAIAnswer
      sessionId={report?.sessionId}

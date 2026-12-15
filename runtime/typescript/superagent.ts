@@ -831,11 +831,15 @@ export class LakeSuperagent implements AgentHost {
         done: steps.filter(step => step.status === 'completed').length, total: steps.length,
       };
     }
-    if (this.ssh?.prompt(worker.sessionId)) return { phase: "waiting_approval", label: "等待确认服务器指纹", updatedAt, ...origin };
+    const hostKey = this.ssh?.prompt(worker.sessionId);
+    if (hostKey) return { phase: "waiting_approval", approvalId: hostKey.id, label: "等待确认服务器指纹", updatedAt, ...origin };
     const interaction = [...this.interactions.values()].find((entry) => entry.workerId === worker.id && entry.generation === worker.generation);
-    if (interaction) return { phase: interaction.kind === "plan" ? "waiting_approval" : "waiting_input",
-      label: interaction.kind === "plan" ? "等待确认计划" : "等待补充信息", updatedAt, ...origin };
-    if (view.pending) return { phase: "waiting_approval", label: "等待操作确认", updatedAt, ...origin };
+    if (interaction?.kind === "plan" && view.pending?.id === interaction.id)
+      return { phase: "waiting_approval", approvalId: interaction.id, label: "等待确认计划", updatedAt, ...origin };
+    if (interaction?.kind === "question" && view.question?.id === interaction.id)
+      return { phase: "waiting_input", label: "等待补充信息", updatedAt, ...origin };
+    const approval = view.pendingApprovals?.[0] ?? view.pending;
+    if (approval) return { phase: "waiting_approval", approvalId: approval.id, label: "等待操作确认", updatedAt, ...origin };
     const tool = this.agents.currentActivity(worker.sessionId);
     if (tool && !["work_begin", "work_read", "work_update", "work_finish", "work_wait", "ask_user_question", "TodoWrite", "TodoRead", "todo_write", "todo_read"].includes(tool.toolName))
       return { phase: "tool", label: toolActivityLabel(tool.toolName), toolName: tool.toolName, updatedAt: tool.startedAt, ...origin };

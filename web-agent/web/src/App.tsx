@@ -30,7 +30,7 @@ import {WorkbenchIsland,useWideWorkbench,type WorkbenchIslandHeaderControls} fro
 import {ConversationComposer,ConversationDock,ConversationHeader,ConversationPane,ConversationSendButton} from './ConversationView';
 import {GroupDispatchThinking} from './GroupDispatchThinking';
 import {LakeIslandCompactLive,LakeIslandDrawer} from './LakeIslandDrawer';
-import {deriveLakeIslandPresentation,resolveIslandQuestionTarget} from './lakeIslandStage';
+import {deriveLakeIslandPresentation,islandApprovalKey,resolveIslandQuestionTarget} from './lakeIslandStage';
 import {useInspectorWindow} from './inspectorWindow';
 import {inspectorExitMs,retainConversation,SessionInspectorProvider,useSessionInspector} from './SessionInspectorContext';
 import {SessionInspector} from './SessionInspector';
@@ -2626,7 +2626,7 @@ function AppContent() {
 
     {detachedConversation&&<WorkbenchIsland activity={headerSweep} conversation={workspaceHeading} terminal={sharedIsland?terminalHeading:null}
       terminalOpen={sharedIsland&&terminalOpen} pilotTone={pilotTone} sessionKey={selectedSession?.id}
-      autoExpandKey={activeIslandQuestion?.key}
+      autoExpandKey={activeIslandQuestion?.key??(pilotWorkspaceConnected?islandApprovalKey(pilotConversation,sessionId,pilotParticipants):undefined)}
       expandedPanel={selectedSession?({close})=><LakeIslandDrawer
         title={(superHeaderIdentity&&!selectedSuperPilot?selectedRoleName:headerTitle)??selectedSession.title}
         sessionKey={selectedSession.id}

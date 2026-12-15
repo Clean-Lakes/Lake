@@ -195,6 +195,43 @@ function replySnapshot(row:PilotSpecialistRow,text='本次真实公开回复'):S
 }
 const renderReply=(row:PilotSpecialistRow,snapshot?:SessionSnapshot)=>renderToStaticMarkup(createElement(PilotSpecialistReplyView,{row,snapshot}));
 
+test('the specialist checklist waits only on a human decision and retires during report handoff',()=>{
+ const row=replyRow(),snapshot=replySnapshot(row);
+ const rootTurnId=snapshot.ai!.rootTurnId!,data={taskId:'task',root_turn_id:rootTurnId,stepId:'draft'};
+ snapshot.ai!.specialistSteps={taskId:'task',rootTurnId,source:'checklist',steps:[
+  {id:'draft',title:'输出备份与恢复方案草案表',status:'in_progress'},
+ ]};
+ snapshot.ai!.cards.push(
+  {id:'failed',type:'operation',status:'failed',title:'execute_sql',at,data},
+  {id:'pending',type:'operation',status:'pending',title:'execute_sql',at,data},
+  {id:'lost',type:'operation',status:'unknown',title:'execute_sql',at,data},
+  {id:'live',type:'operation',status:'running',title:'execute_sql',at,data},
+  {id:'other',type:'operation',status:'completed',title:'inspect_host',at,data:{taskId:'task',root_turn_id:rootTurnId}},
+ );
+ const working=renderReply(row,snapshot);
+ assert.match(working,/data-state="running"/);
+ assert.match(working,/进展记录.*1 条/s);
+ assert.match(working,/0\/1/);
+ assert.doesNotMatch(working,/需要你确认|等待确认|需要你回答|data-state="failed"/);
+ snapshot.ai!.status='waiting_external';
+ assert.doesNotMatch(renderReply(row,snapshot),/需要你确认|需要你回答/);
+ snapshot.ai!.status='waiting_approval';
+ assert.match(renderReply(row,snapshot),/需要你确认/);
+ snapshot.ai!.status='waiting_input';
+ assert.match(renderReply(row,snapshot),/需要你回答/);
+ const closing:PilotSpecialistRow={...row,worker:{...row.worker,task:{...row.worker.task,state:'completed'},
+  pilotReport:{messageId:'report',executionSettled:false}},continuity:'terminal',observedRootTurnId:rootTurnId};
+ const handoff=renderReply(closing,snapshot);
+ assert.match(handoff.replace(/<[^>]*>/g,''),/本次真实公开回复/);
+ assert.doesNotMatch(handoff,/已提交报告|正在提交报告|收尾中/);
+ assert.doesNotMatch(handoff,/lake-agent-trail|需要你回答|需要你确认|等待确认|data-state="failed"|待执行|已完成/);
+ const beforeReport={...closing,worker:{...closing.worker,pilotReport:undefined}};
+ assert.doesNotMatch(renderReply(beforeReport,snapshot),/收尾中/);
+ snapshot.ai!.cards=snapshot.ai!.cards.filter(card=>card.type!=='message');
+ assert.match(renderReply(beforeReport,snapshot),/收尾中/);
+ assert.match(renderReply(closing,snapshot),/正在提交报告/);
+});
+
 test('a previously delivered exact root does not flash a thinking row before its snapshot reloads',()=>{
  const row={...replyRow(),reportedTurns:['delivered-sdk-root'],observedRootTurnId:'delivered-sdk-root'};
  assert.equal(renderReply(row),'');

@@ -5,6 +5,7 @@ import {renderToStaticMarkup} from 'react-dom/server';
 import type {SuperTask,SuperWorker,SuperWorkerActivity,SuperWorkspace,WorkSession} from '../../shared/contracts';
 import {SessionStateBadge} from '../src/SessionPresentation';
 import {superPilotActivity} from '../src/superPilotActivity';
+import {islandApprovalKey} from '../src/lakeIslandStage';
 import {pilotConversationView} from '../src/PilotWorkspace';
 
 const router={id:'pilot',projectId:'project',status:'completed'} as WorkSession;
@@ -62,6 +63,28 @@ test('live approvals and questions override running work without a running anima
  }
  const mixed=workspace([worker('waiting_input'),worker('waiting_approval',{id:'approval'})]);
  assert.equal(superPilotActivity(mixed,router)!.phase,'waiting_approval');
+});
+
+test('the island expands only for a concrete current approval and can reopen for a new request',()=>{
+ const waiting=worker('waiting_approval',{id:'approval-worker'});
+ const current=workspace([worker('tool'),waiting]);
+ const key=(connected=true)=>islandApprovalKey(current,router.id,superPilotActivity(current,router,connected)?.participants);
+ assert.equal(key(),undefined,'a label is not a request');
+ waiting.activity!.approvalId='approval-1';
+ const first=key();
+ assert.ok(first);
+ waiting.activity!.updatedAt='2026-12-12T04:04:05Z';
+ assert.equal(key(),first,'refreshes do not reopen dismissed approvals');
+ waiting.activity!.approvalId='approval-2';
+ assert.ok(key());
+ assert.notEqual(key(),first);
+ assert.equal(key(false),undefined);
+ const roster=superPilotActivity(current,router)!.participants;
+ assert.equal(islandApprovalKey(current,'other',roster),undefined);
+ assert.equal(islandApprovalKey(current,router.id,[]),undefined);
+ waiting.activity!.phase='tool';
+ assert.equal(islandApprovalKey(current,router.id,roster),undefined,'the stale entry cannot reopen');
+ assert.equal(key(),undefined);
 });
 
 test('the island selects a pending worker over other work by the same specialist',()=>{
@@ -169,6 +192,10 @@ test('Pilot ends only after each exact specialist report has settled and been pr
  const report=(id:string,executionSettled:boolean)=>worker(undefined,{id,task:{...task,state:'completed'},
   assignmentState:executionSettled?'parked':'active',pilotReport:{messageId:id,executionSettled}});
  // Another worker may flush the pending message before this invocation returns.
+ const closing=workspace([report('report-a',false)]);
+ const late=reportPresentation(closing,new Set(['report-a']));
+ assert.equal(superPilotActivity(closing,router,true,late)?.participants[0]?.detail,'报告已送达，正在收尾');
+ assert.equal(superPilotActivity(closing,router,true,{...late,loadedMessageIds:new Set()})?.participants[0]?.detail,'正在提交报告');
  assert.match(badge(workspace([report('report-a',false)]),new Set(['report-a'])),/data-badge-state="working"/);
  const delivered=workspace([report('report-a',true),report('report-b',true)]);
  assert.match(badge(delivered,new Set(['report-old','report-a'])),/data-badge-state="working"/);

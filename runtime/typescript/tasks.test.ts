@@ -5,6 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { LakeStore } from "./store";
 import { digest, TaskLedger, type Goal, type Operation } from "./tasks";
+import {WorkerToolTurn} from "./acp/worker-tool-turn";
 
 async function fixture(t: { after: (fn: () => Promise<void>) => void }, revalidate?: (operation: Operation) => void) {
   const home = await mkdtemp(join(tmpdir(), "lake-host-task-"));
@@ -29,6 +30,58 @@ test("ordinary tools retain actual receipts while report submission creates no a
  assert.equal(result.reportedOutcome,"completed");assert.equal(result.completionReportId,digest(["goal",1]));
  assert.deepEqual(f.store.list("superOperations"),operations);assert.equal(f.store.list<any>("superAttempts").at(-1).state,"succeeded");
  assert.equal(f.store.list("superAcceptance").length,0);assert.equal(f.store.list("superPendingReports").length,1);
+});
+
+const workerTurn={taskId:'goal',generation:1,workerId:'worker',sessionId:'session',projectId:'project'};
+
+test('root MCP tools drain before a single finish and cannot mutate a submitted partial report',async t=>{
+ const f=await fixture(t);f.create();
+ let valid=true;
+ const turn=new WorkerToolTurn(f.store,workerTurn,()=>{if(!valid)throw new Error('binding changed');});
+ let release!:()=>void;
+ const reading=new Promise<void>(resolve=>{release=resolve;});
+ const calls:string[]=[];
+ const first=turn.invoke('Read',async()=>{await reading;calls.push('read');});
+ const finish=turn.invoke('work_finish',async()=>{
+  calls.push('finish');
+  return f.ledger.finishHost('goal',{summary:'first',outcome:'partial'},1,'policy');
+ });
+ const late=['work_finish','TodoWrite','Bash'].map(name=>turn.invoke(name,async()=>{calls.push(name);}));
+ await new Promise(resolve=>setImmediate(resolve));
+ assert.deepEqual(calls,[]);
+ release();
+ await Promise.all([first,finish]);
+ for(const result of await Promise.all(late))assert.equal((result as {executed:boolean}).executed,false);
+ assert.deepEqual(calls,['read','finish']);
+ assert.equal(turn.closed,true);
+ assert.equal(f.ledger.get('goal').summary,'first');
+ assert.equal(f.store.list('superDeliveries').length,1);
+ assert.equal(f.store.list('superPendingReports').length,1);
+ valid=false;
+ await assert.rejects(turn.invoke('work_finish',async()=>{}),/binding changed/);
+});
+
+test('only a successful report for this task and generation closes its own root prompt',async t=>{
+ const f=await fixture(t);f.create();f.create({id:'other'});
+ const turn=new WorkerToolTurn(f.store,workerTurn,()=>{});
+ const submit=(summary:string)=>async()=>f.ledger.finishHost('goal',{summary,outcome:'completed'},1,'policy');
+ await assert.rejects(turn.invoke('work_finish',submit('')),/summary must be nonempty/);
+ assert.equal(turn.closed,false);
+ const deferred={taskId:'goal',completionDeferred:true,inputEventIds:['queued']};
+ assert.deepEqual(await turn.invoke('work_finish',async()=>deferred),deferred);
+ assert.equal(turn.closed,false);
+ await turn.invoke('work_finish',async()=>f.ledger.finishHost('other',{summary:'other',outcome:'completed'},1,'policy'));
+ assert.equal(turn.closed,false);
+ await turn.invoke('work_finish',async()=>({id:'goal',status:'completed',completionReportId:digest(['goal',1])}));
+ assert.equal(turn.closed,false,'a matching ID without a durable report is insufficient');
+ assert.equal(await turn.invoke('Read',async()=>'live'),'live');
+ const receipt=await turn.invoke('work_finish',submit('corrected'));
+ assert.equal(turn.closed,true);
+ const next=new WorkerToolTurn(f.store,{...workerTurn,generation:2},()=>{});
+ await next.invoke('work_finish',async()=>receipt);
+ assert.equal(next.closed,false);
+ assert.equal(await next.invoke('Read',async()=>'independent'),'independent');
+ assert.throws(()=>f.ledger.finishHost('goal',{summary:'changed',outcome:'completed'},1,'policy'),/Task is closed/);
 });
 
 test("fresh read-only recovery rejects mutations, opaque calls and children before dispatch",async t=>{
