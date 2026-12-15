@@ -3119,6 +3119,27 @@ test("MCP settings preserve private credentials, page real protocol catalogs, an
   assert.equal(mcp.requests.filter((request) => request.rpc.method === "tools/call").length, 0);
 });
 
+test("MCP settings only suggest an existing Motty directory to the macOS importer", {skip:process.platform!=="darwin"}, async (t) => {
+  const f = await fixture(t);
+  const previous = process.env.HOME;
+  const home = join(f.home, "fixture-user");
+  const dir = join(home, "Library", "Application Support", "motty");
+  const hints = "/api/settings/mcp?importHints=1";
+  try {
+    process.env.HOME = home;
+    assert.deepEqual(await f.api(hints), {servers: []});
+    await mkdir(dir, {recursive:true});
+    await writeFile(join(dir, "config.db"), "not a real database");
+    assert.deepEqual(await f.api(hints), {servers: [], mottyDataDir:dir});
+    assert.deepEqual(await f.api("/api/settings/mcp"), {servers: []});
+    await f.api("/api/settings/mcp/import", "POST", {fixture:{command:"node",isolation:"workspace"}}, 400);
+    assert.deepEqual(await f.api("/api/settings/mcp"), {servers: []});
+  } finally {
+    if (previous === undefined) delete process.env.HOME;
+    else process.env.HOME = previous;
+  }
+});
+
 test("MCP JSON import is atomic and authenticated redirects never send custom credentials to another origin", async (t) => {
   const f = await fixture(t), mcp = await mcpFixture(t);
   const imported = await f.api("/api/settings/mcp/import", "POST", { mcpServers: { first: { url: mcp.url, headers: { "X-Fixture-Key": "synthetic-mcp-token" } }, second: { type: "stdio", command: "node", args: ["fixture-only.cjs"], enabled: false } } });

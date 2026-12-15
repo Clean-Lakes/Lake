@@ -39,17 +39,25 @@ export function validateMCPInput(value:MCPInput){
   if(!['http:','https:'].includes(url.protocol)||url.username||url.password||url.search||url.hash)throw new Error('地址须为 HTTP(S)，认证信息请放在请求头中');
  }
 }
-export function parseMCPJSON(text:string):MCPInput[]{
+function readMCPMap(text:string){
  if(new TextEncoder().encode(text).length>100000)throw new Error('JSON 配置不能超过 100 KB');
  let value:unknown;try{value=JSON.parse(text.replace(/^\uFEFF/,''));}catch{throw new Error('JSON 格式无效，请检查引号、逗号和括号');}
  if(!record(value)||!Object.keys(value).length)throw new Error('请输入服务器名称与配置组成的 JSON 对象');
- if(Object.hasOwn(value,'mcpServers')){
+ const wrapped=Object.hasOwn(value,'mcpServers');
+ if(wrapped){
   if(Object.keys(value).length!==1||!record(value.mcpServers))throw new Error('mcpServers 须为服务器配置对象');
   value=value.mcpServers;
  }
  if(!record(value)||!Object.keys(value).length||Object.keys(value).length>50)throw new Error('一次可导入 1～50 个 MCP 服务');
+ return {servers:value,wrapped};
+}
+export function parseMCPJSON(text:string):MCPInput[]{
+ return parseMCPMap(readMCPMap(text).servers);
+}
+function parseMCPMap(servers:Record<string,unknown>):MCPInput[]{
  const names=new Set<string>();
- return Object.entries(value).map(([name,config])=>{
+ return Object.entries(servers).map(([name,config])=>{
+  if(record(config)&&Object.hasOwn(config,'isolation'))throw new Error('Lake 不支持 isolation 字段。本机 MCP 服务不会按工作区隔离进程。');
   if(!record(config)||!Object.keys(config).length||Object.entries(config).some(([key,item])=>!fields.has(key)||item===null))throw new Error('服务器包含不支持的字段或空值');
   const normalized=name.trim().toLowerCase();if(!normalized||names.has(normalized))throw new Error('服务名称不能为空或重复');names.add(normalized);
   for(const key of ['type','transport','url','command','protocolVersion'])if(config[key]!==undefined&&typeof config[key]!=='string')throw new Error('连接类型、地址、命令和协议版本须为字符串');
@@ -64,6 +72,41 @@ export function parseMCPJSON(text:string):MCPInput[]{
   for(const key of ['env','headers'])if(config[key]!==undefined&&(!record(config[key])||Object.values(config[key]).some(item=>typeof item!=='string')))throw new Error('环境变量和请求头须为字符串对象');
   return {name:name.trim(),transport:kind as MCPInput['transport'],enabled:config.enabled!==false,url:String(config.url??''),command:String(config.command??''),args:(config.args??[]) as string[],timeoutMs:(config.timeoutMs??30000) as number,protocolVersion:config.protocolVersion==='auto'?'':String(config.protocolVersion??''),...(config.env!==undefined?{env:config.env as Record<string,string>}:{}),...(config.headers!==undefined?{headers:config.headers as Record<string,string>}: {})};
  });
+}
+// A suggestion edits the visible draft only. Saving and switching modes always
+// go through the strict parser, including when the suggestion is not applied.
+export function mcpJSONPreview(text:string,existing:ReadonlyArray<Pick<MCPServerConfig,'name'>>,mottyDataDir?:string){
+ const {servers,wrapped}=readMCPMap(text);
+ const entries=Object.entries(servers);
+ const unchanged=()=>({count:parseMCPMap(servers).length,suggestion:undefined});
+ if(entries.length!==1)return unchanged();
+ const [name,config]=entries[0]!;
+ if(!record(config))return unchanged();
+
+ const taken=new Set(existing.map(row=>row.name.trim().toLowerCase()));
+ const rename=taken.has(name.trim().toLowerCase());
+ const removeIsolation=config.isolation==='workspace';
+ const useMottyDir=!!mottyDataDir&&config.command==='/Applications/Motty.app/Contents/MacOS/motty'
+  &&Array.isArray(config.args)&&config.args.length===1&&config.args[0]==='mcp-serve'&&config.env===undefined;
+ if(!rename&&!removeIsolation&&!useMottyDir)return unchanged();
+
+ const next={...config};
+ if(removeIsolation)delete next.isolation;
+ const row=parseMCPMap({[name]:next})[0]!;
+ if(row.transport!=='stdio')return unchanged();
+ validateMCPInput(row);
+ if(useMottyDir)next.args=[...row.args,'-data-dir',mottyDataDir];
+ let target=name;
+ if(rename){
+  const base=row.name+'-stdio';
+  target=base;
+  for(let i=2;taken.has(target.toLowerCase());i++)target=base+'-'+i;
+  if(new TextEncoder().encode(target).length>120)return unchanged();
+ }
+ const map={[target]:next};
+ const source=JSON.stringify(wrapped?{mcpServers:map}:map,null,2);
+ if(new TextEncoder().encode(source).length>100000)return unchanged();
+ return {count:1,suggestion:{source,removeIsolation,newName:rename?target:'',useMottyDir}};
 }
 export function mcpJSON(rows:MCPInput[]):string{
  const named=Object.fromEntries(rows.map(row=>[row.name||'my-mcp-server',{

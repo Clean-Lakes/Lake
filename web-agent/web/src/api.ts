@@ -197,7 +197,7 @@ export const api = {
 	sreOperation:(session:string,task:string,operation:string,data:Record<string,unknown>)=>post<import('../../shared/contracts').SRETask>(`/api/sessions/${encodeURIComponent(session)}/sre/tasks/${encodeURIComponent(task)}/${operation}`,data),
 	sreEvidence:(session:string,task:string,evidence:string,offset=0)=>request<{source:string;nextCursor:number|null;sourceTruncated:boolean;sourceBytes:number;collectedAt:string}>(`/api/sessions/${encodeURIComponent(session)}/sre/tasks/${encodeURIComponent(task)}/evidence/${encodeURIComponent(evidence)}?offset=${offset}`),
 	sreExport:(session:string,task:string)=>request<{name:string;content:string}>(`/api/sessions/${encodeURIComponent(session)}/sre/tasks/${encodeURIComponent(task)}/export`),
-  mcpServers:()=>request<{servers:MCPServerConfig[]}>("/api/settings/mcp"),
+  mcpServers:(importHints=false)=>request<{servers:MCPServerConfig[];mottyDataDir?:string}>("/api/settings/mcp"+(importHints?'?importHints=1':'')),
   grafanaResourceWebhook: (id: string, signal?: AbortSignal) =>
     request<{source: import('../../shared/contracts').LakeEventSource | null}>(`/api/resources/${encodeURIComponent(id)}/grafana-webhook`, {signal}),
   createGrafanaResourceWebhook: (id: string) =>

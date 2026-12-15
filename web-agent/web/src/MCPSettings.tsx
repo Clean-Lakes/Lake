@@ -6,15 +6,17 @@ import {Glyph} from './Icons';
 import {DisclosureSummary} from './DisclosureSummary';
 import {TabSelectionIndicator} from './TabSelectionIndicator';
 import {WorkspaceSettingSection} from './WorkspacePage';
-import {formatMCPArgs,mcpJSON,mcpProtocols,mcpSecretMap,parseMCPArgs,parseMCPJSON,validateMCPInput,type MCPInput} from './mcpConfig';
+import {formatMCPArgs,mcpJSON,mcpJSONPreview,mcpProtocols,mcpSecretMap,parseMCPArgs,parseMCPJSON,validateMCPInput,type MCPInput} from './mcpConfig';
 import './extensionSettings.css';
 const fresh=():MCPServerConfig=>({id:'',name:'',transport:'stdio',enabled:true,url:'',command:'',args:[],headersConfigured:false,envConfigured:false,timeoutMs:30000,protocolVersion:''});
 export function MCPSettings({onBusyChange}:{onBusyChange:(busy:boolean)=>void}){
- const detail=useRef<HTMLDivElement>(null),file=useRef<HTMLInputElement>(null);
+ const detail=useRef<HTMLDivElement>(null),file=useRef<HTMLInputElement>(null),editor=useRef<HTMLTextAreaElement>(null);
  const [servers,setServers]=useState<MCPServerConfig[]>([]),[draft,setDraft]=useState<MCPServerConfig|null>(null);
+ const [mottyDataDir,setMottyDataDir]=useState<string>();
  const [mode,setMode]=useState<'form'|'json'>('form'),[source,setSource]=useState(''),[args,setArgs]=useState(''),[headers,setHeaders]=useState(''),[env,setEnv]=useState('');
  const [loading,setLoading]=useState(true),[busy,setBusy]=useState(''),[dirty,setDirty]=useState(false),[error,setError]=useState(''),[notice,setNotice]=useState(''),[tools,setTools]=useState<MCPToolCatalog|null>(null),[deleteId,setDeleteId]=useState('');
- useEffect(()=>{let active=true;void api.mcpServers().then(data=>{if(active)setServers(data.servers);}).catch(err=>{if(active)setError(readableError(err));}).finally(()=>{if(active)setLoading(false);});return()=>{active=false;};},[]);
+ function loaded(data:Awaited<ReturnType<typeof api.mcpServers>>){setServers(data.servers);setMottyDataDir(data.mottyDataDir);}
+ useEffect(()=>{let active=true;void api.mcpServers(true).then(data=>{if(active)loaded(data);}).catch(err=>{if(active)setError(readableError(err));}).finally(()=>{if(active)setLoading(false);});return()=>{active=false;};},[]);
  function edit(next:MCPServerConfig){setDraft({...next,timeoutMs:next.timeoutMs||30000,protocolVersion:next.protocolVersion||''});setArgs(formatMCPArgs(next.args));setHeaders('');setEnv('');setSource('');setMode('form');setDirty(!next.id);setError('');setNotice('');setTools(null);setDeleteId('');detail.current?.scrollTo({top:0});}
  function cancel(){setDraft(null);setSource('');setHeaders('');setEnv('');setArgs('');setDirty(false);setError('');setNotice('');detail.current?.scrollTo({top:0});}
  function changed(){setDirty(true);setError('');setNotice('');}
@@ -48,7 +50,10 @@ export function MCPSettings({onBusyChange}:{onBusyChange:(busy:boolean)=>void}){
   let text:string;try{text=await selected.text();}catch{throw new Error('无法读取 JSON 文件，请重新选择');}
   setSource(text.replace(/^\uFEFF/,''));setMode('json');changed();
  }
- let count=0;if(mode==='json')try{count=parseMCPJSON(source).length;}catch{ /* Save reports validation errors without echoing pasted data. */ }
+ let preview:ReturnType<typeof mcpJSONPreview>|undefined;
+ if(mode==='json')try{preview=mcpJSONPreview(source,draft?.id?[]:servers,draft?.id?undefined:mottyDataDir);}catch{ /* Save reports validation errors without echoing pasted data. */ }
+ const {count=0,suggestion}=preview??{};
+ const requiresEdit=!!(suggestion?.removeIsolation||suggestion?.newName);
  return <section id="mcp-settings-panel" role="tabpanel" aria-labelledby="mcp-settings-tab" className="extension-settings mcp-settings"><div className="mcp-content" ref={detail}>
   {error&&<p className="form-error" role="alert">{error}</p>}{notice&&<p className="provider-success" role="status">{notice}</p>}
   {draft?<WorkspaceSettingSection id="mcp-editor-title" title={draft.id?'编辑 MCP 服务器':'新建 MCP 服务器'} actions={
@@ -61,8 +66,18 @@ export function MCPSettings({onBusyChange}:{onBusyChange:(busy:boolean)=>void}){
     </div>
     <fieldset disabled={!!busy} className="mcp-form-fields">
      {mode==='json'?<div className="workspace-setting-row extension-editor-block">
+      {suggestion&&<div className="mcp-import-suggestion">
+       <p className="settings-note" role="status" id="mcp-import-hint">
+        {suggestion.removeIsolation&&'Lake 不按工作区隔离 MCP 进程。调整草稿会移除 isolation 字段。'}
+        {suggestion.newName&&<>已有同名服务，建议将新服务命名为 <bdi>{suggestion.newName}</bdi>。</>}
+        {suggestion.useMottyDir&&'将用 -data-dir 指定本机 Motty 配置目录，以读取已授权的主机。'}
+       </p>
+       <button type="button" className="button secondary" aria-describedby="mcp-import-hint" onClick={()=>{
+        setSource(suggestion.source);changed();editor.current?.focus();
+       }}>{suggestion.useMottyDir?'按建议调整草稿':suggestion.removeIsolation?(suggestion.newName?'移除 isolation 并改名':'移除 isolation'):'使用建议名称'}</button>
+      </div>}
       <label className="field-label">完整配置
-       <textarea className="extension-code mcp-json-input" rows={12} spellCheck={false} autoComplete="off" value={source} onChange={event=>{setSource(event.target.value);changed();}}/>
+       <textarea ref={editor} className="extension-code mcp-json-input" rows={12} spellCheck={false} autoComplete="off" value={source} onChange={event=>{setSource(event.target.value);changed();}}/>
       </label>
       <p className="settings-note">支持直接粘贴 {'{"server-name": {...}}'} 或 {'{"mcpServers": {"server-name": {...}}}'}，也可一次导入多个服务。</p>
       <div className="mcp-json-file">
@@ -126,12 +141,12 @@ export function MCPSettings({onBusyChange}:{onBusyChange:(busy:boolean)=>void}){
     </fieldset>
     <div className="workspace-setting-row extension-editor-actions">
      <button type="button" className="button secondary" disabled={!!busy} onClick={cancel}>取消</button>
-     <button type="button" className="button primary" disabled={!!busy||!dirty||(mode==='form'?!draft.name.trim():!source.trim())} onClick={()=>void run('save',save)}>{busy==='save'?'保存中…':count>1?`导入 ${count} 个服务`:'保存'}</button>
+     <button type="button" className="button primary" disabled={!!busy||requiresEdit||!dirty||(mode==='form'?!draft.name.trim():!source.trim())} onClick={()=>void run('save',save)}>{busy==='save'?'保存中…':count>1?`导入 ${count} 个服务`:'保存'}</button>
     </div>
    </div>
   </WorkspaceSettingSection>:<>
    <WorkspaceSettingSection id="mcp-list-title" title="MCP 服务器" actions={<>
-    <button type="button" className="icon-button" aria-label="刷新 MCP 服务" disabled={!!busy||loading} onClick={()=>void run('refresh',async()=>{setServers((await api.mcpServers()).servers);})}><Glyph name="refresh" size={15}/></button>
+    <button type="button" className="icon-button" aria-label="刷新 MCP 服务" disabled={!!busy||loading} onClick={()=>void run('refresh',async()=>loaded(await api.mcpServers(true)))}><Glyph name="refresh" size={15}/></button>
     <button type="button" className="button primary" disabled={!!busy||loading} onClick={()=>edit(fresh())}><Glyph name="plus" size={14}/>新建 MCP 服务器</button>
    </>}>
    {loading?<p className="settings-note" role="status">正在加载…</p>:servers.length?<div className="mcp-server-list workspace-setting-card">
