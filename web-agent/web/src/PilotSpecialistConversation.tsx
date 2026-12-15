@@ -410,7 +410,7 @@ export function PilotSpecialistReplyView({
   const trailingCalls=checklistComplete&&hasTrailingTool&&unassigned.length>0;
   const historyCount=earlierProgress.length+(trailingCalls?0:unassigned.length);
   body=<div className="ai-card ai-message">
-   {handoff&&<ReplyProcessStatus>{row.worker.pilotReport?'已提交报告':'收尾中'}</ReplyProcessStatus>}
+   {handoff&&!currentProseStages.length&&<ReplyProcessStatus>{row.worker.pilotReport?'正在提交报告':'收尾中'}</ReplyProcessStatus>}
    {hasTrailCard&&<LiveTrailSlot key="agent-trail" enter={trailEnters}><LakeAgentTrail
     title={taskTitle||undefined}
     progress={hasChecklist?progress:undefined}

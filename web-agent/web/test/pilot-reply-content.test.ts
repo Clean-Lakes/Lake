@@ -222,8 +222,14 @@ test('the specialist checklist waits only on a human decision and retires during
  const closing:PilotSpecialistRow={...row,worker:{...row.worker,task:{...row.worker.task,state:'completed'},
   pilotReport:{messageId:'report',executionSettled:false}},continuity:'terminal',observedRootTurnId:rootTurnId};
  const handoff=renderReply(closing,snapshot);
- assert.match(handoff,/已提交报告/);
+ assert.match(handoff.replace(/<[^>]*>/g,''),/本次真实公开回复/);
+ assert.doesNotMatch(handoff,/已提交报告|正在提交报告|收尾中/);
  assert.doesNotMatch(handoff,/lake-agent-trail|需要你回答|需要你确认|等待确认|data-state="failed"|待执行|已完成/);
+ const beforeReport={...closing,worker:{...closing.worker,pilotReport:undefined}};
+ assert.doesNotMatch(renderReply(beforeReport,snapshot),/收尾中/);
+ snapshot.ai!.cards=snapshot.ai!.cards.filter(card=>card.type!=='message');
+ assert.match(renderReply(beforeReport,snapshot),/收尾中/);
+ assert.match(renderReply(closing,snapshot),/正在提交报告/);
 });
 
 test('a previously delivered exact root does not flash a thinking row before its snapshot reloads',()=>{
