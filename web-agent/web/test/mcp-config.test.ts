@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {formatMCPArgs,mcpJSON,mcpJSONPreview,mcpSecretMap,parseMCPArgs,parseMCPJSON,validateMCPInput} from '../src/mcpConfig';
+import {formatMCPArgs,mcpJSON,mcpJSONPreview,mcpSecretMap,parseMCPArgs,parseMCPJSON,suggestMottyArgs,validateMCPInput} from '../src/mcpConfig';
 
 test('MCP workspace conversion is an explicit draft change and preserves stdio arguments and nested fields',()=>{
  const local={type:'stdio',command:'/Applications/Motty.app/Contents/MacOS/motty',args:['mcp-serve'],env:{isolation:'keep'},enabled:false};
@@ -33,6 +33,26 @@ test('Motty draft suggests the detected data directory only for the exact local 
  assert.equal(mcpJSONPreview(JSON.stringify({motty:row}),[]).suggestion,undefined);
  for(const config of [{...row,env:{HOME:'/custom'}},{...row,args:['mcp-serve','-host','fixture']},{...row,command:'/other/motty'}]){
   assert.equal(mcpJSONPreview(JSON.stringify({motty:config}),[],dir).suggestion,undefined);
+ }
+});
+test('editing Motty only suggests draft arguments and never renames the existing service',()=>{
+ const dir='/fixture/Library/Application Support/motty';
+ const draft={id:'fixture-id',name:'motty',envConfigured:false};
+ const row={type:'stdio',command:'/Applications/Motty.app/Contents/MacOS/motty',args:['mcp-serve'],enabled:false,timeoutMs:75000};
+ const source=JSON.stringify({mcpServers:{motty:row}});
+ const form=parseMCPJSON(source)[0]!;
+ const args=suggestMottyArgs(form,dir,draft.envConfigured)!;
+ assert.deepEqual(parseMCPArgs(formatMCPArgs(args)),['mcp-serve','-data-dir',dir]);
+ assert.deepEqual(form.args,['mcp-serve']);
+ const fix=mcpJSONPreview(source,[draft],dir,draft).suggestion!;
+ assert.equal(fix.newName,'');
+ assert.deepEqual(JSON.parse(fix.source),{mcpServers:{motty:{...row,args}}});
+ assert.equal(mcpJSONPreview(fix.source,[draft],dir,draft).suggestion,undefined);
+ assert.equal(mcpJSONPreview(source,[draft],dir,{...draft,envConfigured:true}).suggestion,undefined);
+ assert.equal(suggestMottyArgs(form,dir,true),undefined);
+ for(const custom of [{...form,env:{}},{...form,transport:'http' as const},{...form,args:['mcp-serve','-data-dir','/custom']},{...form,command:'/other/motty'}]){
+  assert.equal(suggestMottyArgs(custom,dir),undefined);
+  assert.equal(mcpJSONPreview(mcpJSON([custom]),[draft],dir,draft).suggestion,undefined);
  }
 });
 test('workspace conversion never drops unsupported values, adjusts batches or changes remote services',()=>{

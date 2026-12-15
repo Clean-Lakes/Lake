@@ -73,9 +73,14 @@ function parseMCPMap(servers:Record<string,unknown>):MCPInput[]{
   return {name:name.trim(),transport:kind as MCPInput['transport'],enabled:config.enabled!==false,url:String(config.url??''),command:String(config.command??''),args:(config.args??[]) as string[],timeoutMs:(config.timeoutMs??30000) as number,protocolVersion:config.protocolVersion==='auto'?'':String(config.protocolVersion??''),...(config.env!==undefined?{env:config.env as Record<string,string>}:{}),...(config.headers!==undefined?{headers:config.headers as Record<string,string>}: {})};
  });
 }
+// Saved environment variables are intentionally absent from the editor.
+export function suggestMottyArgs(row:Pick<MCPInput,'transport'|'command'|'args'|'env'>,dir?:string,envConfigured=false){
+ if(!dir||envConfigured||row.env!==undefined||row.transport!=='stdio'||row.command!=='/Applications/Motty.app/Contents/MacOS/motty')return;
+ if(row.args.length===1&&row.args[0]==='mcp-serve')return [...row.args,'-data-dir',dir];
+}
 // A suggestion edits the visible draft only. Saving and switching modes always
 // go through the strict parser, including when the suggestion is not applied.
-export function mcpJSONPreview(text:string,existing:ReadonlyArray<Pick<MCPServerConfig,'name'>>,mottyDataDir?:string){
+export function mcpJSONPreview(text:string,existing:ReadonlyArray<Pick<MCPServerConfig,'name'>>,mottyDataDir?:string,draft?:Pick<MCPServerConfig,'id'|'envConfigured'>|null){
  const {servers,wrapped}=readMCPMap(text);
  const entries=Object.entries(servers);
  const unchanged=()=>({count:parseMCPMap(servers).length,suggestion:undefined});
@@ -84,18 +89,16 @@ export function mcpJSONPreview(text:string,existing:ReadonlyArray<Pick<MCPServer
  if(!record(config))return unchanged();
 
  const taken=new Set(existing.map(row=>row.name.trim().toLowerCase()));
- const rename=taken.has(name.trim().toLowerCase());
+ const rename=!draft?.id&&taken.has(name.trim().toLowerCase());
  const removeIsolation=config.isolation==='workspace';
- const useMottyDir=!!mottyDataDir&&config.command==='/Applications/Motty.app/Contents/MacOS/motty'
-  &&Array.isArray(config.args)&&config.args.length===1&&config.args[0]==='mcp-serve'&&config.env===undefined;
- if(!rename&&!removeIsolation&&!useMottyDir)return unchanged();
-
  const next={...config};
  if(removeIsolation)delete next.isolation;
  const row=parseMCPMap({[name]:next})[0]!;
  if(row.transport!=='stdio')return unchanged();
+ const mottyArgs=suggestMottyArgs(row,mottyDataDir,draft?.envConfigured);
+ if(!rename&&!removeIsolation&&!mottyArgs)return {count:1,suggestion:undefined};
  validateMCPInput(row);
- if(useMottyDir)next.args=[...row.args,'-data-dir',mottyDataDir];
+ if(mottyArgs)next.args=mottyArgs;
  let target=name;
  if(rename){
   const base=row.name+'-stdio';
@@ -106,7 +109,7 @@ export function mcpJSONPreview(text:string,existing:ReadonlyArray<Pick<MCPServer
  const map={[target]:next};
  const source=JSON.stringify(wrapped?{mcpServers:map}:map,null,2);
  if(new TextEncoder().encode(source).length>100000)return unchanged();
- return {count:1,suggestion:{source,removeIsolation,newName:rename?target:'',useMottyDir}};
+ return {count:1,suggestion:{source,removeIsolation,newName:rename?target:'',useMottyDir:!!mottyArgs}};
 }
 export function mcpJSON(rows:MCPInput[]):string{
  const named=Object.fromEntries(rows.map(row=>[row.name||'my-mcp-server',{

@@ -6,11 +6,12 @@ import {Glyph} from './Icons';
 import {DisclosureSummary} from './DisclosureSummary';
 import {TabSelectionIndicator} from './TabSelectionIndicator';
 import {WorkspaceSettingSection} from './WorkspacePage';
-import {formatMCPArgs,mcpJSON,mcpJSONPreview,mcpProtocols,mcpSecretMap,parseMCPArgs,parseMCPJSON,validateMCPInput,type MCPInput} from './mcpConfig';
+import {formatMCPArgs,mcpJSON,mcpJSONPreview,mcpProtocols,mcpSecretMap,parseMCPArgs,parseMCPJSON,suggestMottyArgs,validateMCPInput,type MCPInput} from './mcpConfig';
 import './extensionSettings.css';
+const mottyDirHint='在草稿中添加 -data-dir，保存后 Motty 将从本机配置目录读取已授权的主机。';
 const fresh=():MCPServerConfig=>({id:'',name:'',transport:'stdio',enabled:true,url:'',command:'',args:[],headersConfigured:false,envConfigured:false,timeoutMs:30000,protocolVersion:''});
 export function MCPSettings({onBusyChange}:{onBusyChange:(busy:boolean)=>void}){
- const detail=useRef<HTMLDivElement>(null),file=useRef<HTMLInputElement>(null),editor=useRef<HTMLTextAreaElement>(null);
+ const detail=useRef<HTMLDivElement>(null),file=useRef<HTMLInputElement>(null),editor=useRef<HTMLTextAreaElement>(null),argsInput=useRef<HTMLInputElement>(null);
  const [servers,setServers]=useState<MCPServerConfig[]>([]),[draft,setDraft]=useState<MCPServerConfig|null>(null);
  const [mottyDataDir,setMottyDataDir]=useState<string>();
  const [mode,setMode]=useState<'form'|'json'>('form'),[source,setSource]=useState(''),[args,setArgs]=useState(''),[headers,setHeaders]=useState(''),[env,setEnv]=useState('');
@@ -51,7 +52,11 @@ export function MCPSettings({onBusyChange}:{onBusyChange:(busy:boolean)=>void}){
   setSource(text.replace(/^\uFEFF/,''));setMode('json');changed();
  }
  let preview:ReturnType<typeof mcpJSONPreview>|undefined;
- if(mode==='json')try{preview=mcpJSONPreview(source,draft?.id?[]:servers,draft?.id?undefined:mottyDataDir);}catch{ /* Save reports validation errors without echoing pasted data. */ }
+ let formArgs:string[]|undefined;
+ try{
+  if(mode==='json')preview=mcpJSONPreview(source,servers,mottyDataDir,draft);
+  else if(draft?.transport==='stdio'&&mottyDataDir&&!env.trim())formArgs=suggestMottyArgs({...draft,args:parseMCPArgs(args)},mottyDataDir,draft.envConfigured);
+ }catch{ /* Save reports validation errors without echoing pasted data. */ }
  const {count=0,suggestion}=preview??{};
  const requiresEdit=!!(suggestion?.removeIsolation||suggestion?.newName);
  return <section id="mcp-settings-panel" role="tabpanel" aria-labelledby="mcp-settings-tab" className="extension-settings mcp-settings"><div className="mcp-content" ref={detail}>
@@ -70,11 +75,11 @@ export function MCPSettings({onBusyChange}:{onBusyChange:(busy:boolean)=>void}){
        <p className="settings-note" role="status" id="mcp-import-hint">
         {suggestion.removeIsolation&&'Lake 不按工作区隔离 MCP 进程。调整草稿会移除 isolation 字段。'}
         {suggestion.newName&&<>已有同名服务，建议将新服务命名为 <bdi>{suggestion.newName}</bdi>。</>}
-        {suggestion.useMottyDir&&'将用 -data-dir 指定本机 Motty 配置目录，以读取已授权的主机。'}
+        {suggestion.useMottyDir&&mottyDirHint}
        </p>
        <button type="button" className="button secondary" aria-describedby="mcp-import-hint" onClick={()=>{
         setSource(suggestion.source);changed();editor.current?.focus();
-       }}>{suggestion.useMottyDir?'按建议调整草稿':suggestion.removeIsolation?(suggestion.newName?'移除 isolation 并改名':'移除 isolation'):'使用建议名称'}</button>
+       }}>{suggestion.useMottyDir?(requiresEdit?'按建议调整草稿':'补充配置目录'):suggestion.removeIsolation?(suggestion.newName?'移除 isolation 并改名':'移除 isolation'):'使用建议名称'}</button>
       </div>}
       <label className="field-label">完整配置
        <textarea ref={editor} className="extension-code mcp-json-input" rows={12} spellCheck={false} autoComplete="off" value={source} onChange={event=>{setSource(event.target.value);changed();}}/>
@@ -114,8 +119,14 @@ export function MCPSettings({onBusyChange}:{onBusyChange:(busy:boolean)=>void}){
        </div>
        <div className="workspace-setting-row">
         <div className="workspace-setting-copy"><label htmlFor="mcp-args">参数</label><p className="settings-note">用空格分隔参数。含空格的参数请加引号，也可粘贴 JSON 字符串数组。</p></div>
-        <input className="workspace-setting-field" id="mcp-args" value={args} placeholder="-y @modelcontextprotocol/server-memory" spellCheck={false} onChange={event=>{setArgs(event.target.value);changed();}}/>
+        <input className="workspace-setting-field" id="mcp-args" ref={argsInput} value={args} placeholder="-y @modelcontextprotocol/server-memory" spellCheck={false} onChange={event=>{setArgs(event.target.value);changed();}}/>
        </div>
+       {formArgs&&<div className="workspace-setting-row">
+        <div className="workspace-setting-copy"><strong>Motty 配置目录</strong><p id="motty-dir-hint" className="settings-note">{mottyDirHint}</p></div>
+        <button type="button" className="button secondary" aria-describedby="motty-dir-hint" onClick={()=>{
+         setArgs(formatMCPArgs(formArgs));changed();argsInput.current?.focus();
+        }}>补充配置目录</button>
+       </div>}
       </>:<div className="workspace-setting-row">
        <div className="workspace-setting-copy"><label htmlFor="mcp-url">服务地址</label></div>
        <input className="workspace-setting-field" id="mcp-url" value={draft.url} placeholder="https://example.com/mcp" spellCheck={false} onChange={event=>update({url:event.target.value})}/>
