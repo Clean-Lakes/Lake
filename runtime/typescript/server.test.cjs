@@ -3075,7 +3075,7 @@ for(const entrance of ["followup","predecessor"]) test(`real SDK invalid-memory 
   assert.equal(JSON.stringify({goal:f.app.store.require("superGoals",source.id),worker:f.app.store.require("superWorkers",worker.id),usage:f.app.store.require("memoryReads",worker.sessionId),unknown:f.app.store.require("superOperations",unknown.id)}),before);
 });
 
-async function mcpFixture(t, { toolName = "second_tool" } = {}) {
+async function mcpFixture(t, { toolName = "second_tool", rejectListing = false } = {}) {
   const requests = [], stolen = [];
   const sink = createServer((req, res) => { stolen.push(req.url); res.writeHead(200); res.end(); });
   await new Promise((resolve) => sink.listen(0, "127.0.0.1", resolve));
@@ -3087,6 +3087,11 @@ async function mcpFixture(t, { toolName = "second_tool" } = {}) {
     if (rpc.id === undefined) { res.writeHead(202); res.end(); return; }
     let result;
     if (rpc.method === "initialize") result = { protocolVersion: "2025-11-25", capabilities: { tools: {} }, serverInfo: { name: "Lake fixture", version: "1" } };
+    else if (rpc.method === "tools/list" && rejectListing) {
+      res.writeHead(200, {"Content-Type":"application/json"});
+      res.end(JSON.stringify({jsonrpc:"2.0", id:rpc.id, error:{code:-32603, message:"fixture-private-directory"}}));
+      return;
+    }
     else if (rpc.method === "tools/list") result = rpc.params?.cursor ? { tools: [{ name: toolName, description: "Second catalog page", inputSchema: { type: "object", properties: {} } }] }
       : { tools: [{ name: "count_documents", description: "Count fixture documents", inputSchema: { type: "object", properties: {} } }], nextCursor: "page-2" };
     else if (rpc.method === "tools/call") result = { content: [{ type: "text", text: rpc.params.name==="update_fixture" ? "测试变更已记录。" : "42 fixture documents" }], isError: false };
@@ -3117,6 +3122,21 @@ test("MCP settings preserve private credentials, page real protocol catalogs, an
   assert.equal((await f.api("/api/settings/mcp")).servers[0].id, server.id);
   await f.api(`/api/settings/mcp/${server.id}/test`, "POST", {});
   assert.equal(mcp.requests.filter((request) => request.rpc.method === "tools/call").length, 0);
+});
+
+test("MCP settings distinguish handshake and catalog failures without returning raw service errors", async t => {
+  const f = await fixture(t), mcp = await mcpFixture(t, {rejectListing:true});
+  const create = config => f.api("/api/settings/mcp", "POST", {enabled:true, ...config});
+  const listing = await create({name:"inventory", transport:"http", url:mcp.url});
+  const fail = async server => JSON.stringify(await f.api(`/api/settings/mcp/${server.id}/test`, "POST", {}, 502));
+  const error = await fail(listing);
+  assert.match(error, /已连接 MCP，但读取工具列表失败/);
+  assert.doesNotMatch(error, /fixture-private-directory|Motty/);
+  assert.equal(f.app.store.get("mcpCatalogs", listing.id), undefined);
+  const unrelated = await create({name:"motty", transport:"stdio", command:process.execPath, args:["--version"]});
+  const generic = await fail(unrelated);
+  assert.match(generic, /无法连接 MCP/);
+  assert.doesNotMatch(generic, /补充配置目录/);
 });
 
 test("MCP settings only suggest an existing Motty directory to the macOS importer", {skip:process.platform!=="darwin"}, async (t) => {
@@ -4686,6 +4706,10 @@ for(const transport of ['http','stdio'])for(const automatic of [true,false])test
  const state=await until(()=>f.api(`/api/projects/${f.project.id}/superagent`),s=>s.workers[0]?.task.state==='completed');
  const methods=mcp?mcp.requests.map(r=>r.rpc.method):(await readFile(log,'utf8')).trim().split('\n');
  assert.equal(methods.filter(method=>method==='tools/call').length,1);assert.equal(state.workers[0].task.acceptanceState,"not_evaluated");
+ const discovery=f.app.store.list('superOperations').find(o=>o.tool==='list_mcp_tools'&&o.status==='succeeded');
+ assert.deepEqual(Object.keys(discovery.output.server).sort(),['id','name','transport']);
+ assert.equal(discovery.output.server.transport,transport);
+ assert.ok(!JSON.stringify(discovery.output).includes(mcp?.url??script));
  assert.equal(f.app.store.list('superOperations').filter(o=>o.tool==='call_mcp_tool'&&o.status==='succeeded').length,1);
 });
 

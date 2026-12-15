@@ -1,4 +1,5 @@
 import type {MCPServerConfig} from '../../shared/contracts';
+import {usesDefaultMottyDirectory} from '../../shared/mcp-launch';
 export type MCPInput={name:string;transport:MCPServerConfig['transport'];enabled:boolean;url:string;command:string;args:string[];timeoutMs:number;protocolVersion:string;headers?:Record<string,string>;env?:Record<string,string>};
 export const mcpProtocols=['2026-07-28','2025-11-25','2025-06-18','2025-03-26','2024-11-05'];
 const fields=new Set(['type','transport','enabled','url','command','args','timeoutMs','protocolVersion','headers','env']);
@@ -75,8 +76,7 @@ function parseMCPMap(servers:Record<string,unknown>):MCPInput[]{
 }
 // Saved environment variables are intentionally absent from the editor.
 export function suggestMottyArgs(row:Pick<MCPInput,'transport'|'command'|'args'|'env'>,dir?:string,envConfigured=false){
- if(!dir||envConfigured||row.env!==undefined||row.transport!=='stdio'||row.command!=='/Applications/Motty.app/Contents/MacOS/motty')return;
- if(row.args.length===1&&row.args[0]==='mcp-serve')return [...row.args,'-data-dir',dir];
+ if(dir&&usesDefaultMottyDirectory(row,envConfigured||row.env!==undefined))return [...row.args,'-data-dir',dir];
 }
 // A suggestion edits the visible draft only. Saving and switching modes always
 // go through the strict parser, including when the suggestion is not applied.
