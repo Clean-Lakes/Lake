@@ -2007,6 +2007,19 @@ export class LakeSuperagent implements AgentHost {
     this.decision(worker.sessionId, {id: entry.id, accept: true}, sessionId);
     return {pilotSessionId: sessionId};
   }
+  private routingMcpServers(root:SuperProject,event:InputEvent) {
+    if(!this.extensions||event.external)return [];
+    try{
+      // Match list_mcp_servers visibility, including the main Pilot's
+      // denyLocalExecution setting when routing in a group session.
+      const options=this.store.session(root.routerSessionId).options;
+      return this.extensions.projectServers(root.projectId,options).servers
+        .map(({id,name})=>({id,name:this.agents.redact(name)}));
+    }catch{
+      // An unavailable catalog must not prevent unrelated conversations.
+      return [];
+    }
+  }
   private async pump() {
     if (this.closed) return;
     if (this.duties) {
@@ -2108,6 +2121,7 @@ export class LakeSuperagent implements AgentHost {
                 ({ detail: this.agents.redact(item.reason), recordUpdatedAt: goal.updatedAt })) };
           }), resources: this.store.catalog().resources.filter((resource) => resource.projectId === project.projectId).map((resource) =>
             ({ id: resource.id, projectId: resource.projectId, name: resource.name, kind: resource.kind, status: resource.status, driver:typeof resource.settings?.driver==="string"?resource.settings.driver:undefined, revision: this.store.get<number>("resourceRevisions", resource.id) ?? 1 })),
+          mcpServers:this.routingMcpServers(root,events[0]),
           agentTools:[...agentToolNames,...childControlTools],
           adapters: { ssh: !!this.ssh, extensions: !!this.extensions, mysql: !!this.mysql, postgres: !!this.postgres } });
         const { input, complete, eventIds } = context;
@@ -3861,6 +3875,7 @@ export class LakeSuperagent implements AgentHost {
   }
   private failureNotice(error?:string) {
     // Known host failures only; arbitrary provider/tool payloads stay in details.
+    if(error==="workspace routing discovery timed out")return "Codex 连接工作区超时。请检查网络和 Codex 登录状态后重试。";
     if(error==="原项目策略不允许此命令资源")return "这次检查尚未完成：命令选择了原项目策略未允许的资源。需要使用任务已授权的目标；读取长回执可使用任务内回执入口。";
     if(error==="资源不属于本次专员分工，请使用该分工内的准确 asset_ref")return "这次检查尚未完成：命令目标不属于本次分工，需要使用分工内的准确资源。";
     return "这次处理遇到错误，尚未完成。具体原因可在执行详情中查看。";

@@ -76,6 +76,12 @@ Antigravity 的无编号文本流沿用同一条消息。Lake 接收正式报告
 
 支持待办的 Antigravity 任务会收到多步骤工作的 `TodoWrite` 调用示例，指引模型在主要检查前创建待办、在阶段变化时更新。单项查询可直接执行。当前轮收到的 ACP `plan` 清单按变化展示，公开阶段说明沿公开消息流进入执行过程。计划通知只投影进度，工具授权及任务完成仍沿原 Worker 流程。[ACP Agent Plan](https://agentclientprotocol.com/protocol/v1/agent-plan)
 
+## 本机对话的 MCP 名称与 Codex 启动
+
+Pilot 仅在本机对话中匹配当前项目允许发现的 MCP 服务。显式引用优先，用户单独补充「MCP」时只回看同一会话上一条用户请求。路由只附带命中的服务名称，由 Pilot 按任务职责选专员。匹配过程不连接服务、不启动进程，专员实际调用时仍按当前项目策略检查权限和审批。
+
+本机 Codex 在创建线程前读取账号时，如果工作区路由发现超时，允许在同一连接上额外读取一次。取消或账号配置变更时停止，不重放模型回合或工具调用。再次超时则在对话中提示检查网络和登录状态。
+
 ## 迁移与交付边界
 
 profile 升级为 schema3，记录 `runtimeKind: codex-app-server`。schema1/schema2 迁移增加 revision，旧 Worker/run 和来源记录保持原样；新的配置不能静默续接旧执行。官方引擎 0.170.0 安装在现有 Lake Home 的运行时目录。固定引擎和模型目录纳入连接版本。
