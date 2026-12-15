@@ -43,6 +43,45 @@ async function fixture(t:{after(fn:()=>Promise<void>):void}){
  t.after(()=>rm(home,{recursive:true,force:true}));return {home,source,config,auth,login,secrets,local};
 }
 
+test('only an exact workspace discovery timeout retries account/read once before dispatch',async t=>{
+ const timeout='workspace routing discovery timed out';
+ for(const [scenario,expected,reads] of [
+  ['transient',null,2],['persistent',timeout,2],['unauthorized','workspace routing discovery unauthorized (401)',1],
+  ['config-timeout',timeout,0],['changed','本机 Codex 配置或账号已变化，请重新连接',1],
+  ['changed-during-retry','本机 Codex 配置或账号已变化，请重新连接',2],['logged-out',null,2],
+ ] as const)await t.test(scenario,async t=>{
+  const f=await fixture(t),engine=join(f.home,'account.cjs');
+  await writeFile(engine,`
+   const fs=require('node:fs'),path=require('node:path'),scenario=process.argv[2];
+   let reads=0;
+   require('node:readline').createInterface({input:process.stdin}).on('line',line=>{
+    const {id,method,params}=JSON.parse(line);
+    fs.appendFileSync('methods',method+'\\n');
+    if(id===undefined)return;
+    let result={},error;
+    if(method==='config/read'){
+     if(scenario==='config-timeout')error='workspace routing discovery timed out';
+     else result={config:{model:'fixture'}};
+    }else if(method==='account/read'){
+     reads++;
+     if(params.refreshToken!==false)throw new Error('unexpected credential refresh');
+     if(scenario==='changed')fs.writeFileSync(path.join(process.env.CODEX_HOME,'config.toml'),'model="other"');
+     if(scenario==='changed-during-retry'&&reads===2)fs.writeFileSync(path.join(process.env.CODEX_HOME,'auth.json'),'{}');
+     if(scenario==='unauthorized')error='workspace routing discovery unauthorized (401)';
+     else if(reads===1||scenario==='persistent')error='workspace routing discovery timed out';
+     else result={requiresOpenaiAuth:true,account:scenario==='logged-out'?null:{type:'chatgpt'}};
+    }
+    console.log(JSON.stringify(error?{id,error:{code:-32000,message:error}}:{id,result}));
+   });
+  `);
+  const inspection=f.local.inspect(process.execPath,engine,f.home,[scenario],AbortSignal.timeout(10000));
+  if(expected)await assert.rejects(inspection,{message:expected});
+  else assert.equal((await inspection).authenticated,scenario!=='logged-out');
+  assert.deepEqual((await readFile(join(f.home,'methods'),'utf8')).trim().split('\n'),
+   ['initialize','initialized','config/read',...Array(reads).fill('account/read')]);
+ });
+});
+
 test('local source registers secrets in memory and identifies accounts without invalidating token refresh',async t=>{
  const f=await fixture(t),initial=f.local.current();
  await f.login('account-a','refreshed');assert.equal(f.local.current().fingerprint,initial.fingerprint);
