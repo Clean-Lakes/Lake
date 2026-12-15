@@ -1041,7 +1041,17 @@ export async function startLakeServer(options: ServerOptions) {
         else throw new HttpError(405, '不支持此回收站请求');
       }
       else if (path[1] === "settings" && path[2] === "mcp") {
-        if (path.length === 3 && method === "GET") result = extensions!.servers();
+        if (path.length === 3 && method === "GET") {
+          const settings = extensions!.servers();
+          result = settings;
+          // Only the interactive importer requests this hint. Do not open the
+          // database, change the stdio HOME, or add arguments during execution.
+          if (process.platform === "darwin" && url.searchParams.get("importHints") === "1") {
+            const mottyDataDir = join(homedir(), "Library", "Application Support", "motty");
+            const db = await lstat(join(mottyDataDir, "config.db")).catch(() => undefined);
+            if (db?.isFile()) result = { ...settings, mottyDataDir };
+          }
+        }
         else if (path.length === 3 && method === "POST") result = extensions!.save(undefined, data);
         else if (path.length === 4 && path[3] === "import" && method === "POST") result = extensions!.import(data);
         else if (path.length === 4 && method === "PUT") result = extensions!.save(path[3], data);
