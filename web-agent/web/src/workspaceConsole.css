@@ -139,6 +139,36 @@
 .workspace-console-tab:focus-visible { outline:2px solid var(--focus-outline); outline-offset:-2px; }
 .workspace-console-tab:disabled:not([aria-selected="true"]) { opacity:.6; }
 .workspace-console-empty { padding-inline:8px; color:var(--pilot-header-muted); font-size:var(--font-size-toolbar); }
+.workspace-console-account {
+  flex:none;
+  margin-top:auto;
+  padding:10px var(--console-tab-inset) 12px;
+  border-top:1px solid var(--border);
+}
+.workspace-console-account-button {
+  display:flex;
+  align-items:center;
+  gap:9px;
+  width:100%;
+  min-width:0;
+  min-height:32px;
+  padding:4px 10px;
+  border:0;
+  border-radius:var(--radius-settings-control);
+  corner-shape:var(--corner-window);
+  background:transparent;
+  color:var(--pilot-header-muted);
+  font-size:var(--font-size-ui);
+  font-weight:var(--font-weight-medium);
+  text-align:start;
+}
+.workspace-console-account-button > svg { flex:none; }
+.workspace-console-account-button:hover:not(:disabled) { background:var(--surface-hover); color:var(--foreground); }
+.workspace-console-account-button:focus-visible { outline:2px solid var(--focus-outline); outline-offset:-2px; }
+.workspace-console-account-button:disabled { opacity:.6; }
+@media (pointer:coarse) {
+  .workspace-console-account-button { min-height:44px; }
+}
 .workspace-console-content,
 .workspace-console > .app-select-popup {
   --font-size-ui:var(--font-size-reading);

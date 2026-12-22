@@ -205,6 +205,8 @@ function AppContent() {
   const [authInput, setAuthInput] = useState("");
   const [authBusy, setAuthBusy] = useState(false);
   const [authError, setAuthError] = useState("");
+  const [authMode, setAuthMode] = useState<"token" | "password" | null>(null);
+  const [logoutBusy, setLogoutBusy] = useState(false);
   const [catalog, setCatalog] = useState<Catalog | null>(null);
   const [catalogError, setCatalogError] = useState("");
   const [booting, setBooting] = useState(true);
@@ -484,18 +486,29 @@ function AppContent() {
   }, []);
   useEffect(() => () => { if (noticeRef.current) clearTimeout(noticeRef.current); }, []);
 
+  const presentAuth = useCallback(async (message?: string) => {
+    snapshotCache.current.clear();
+    setAuthRequired(true);
+    setAuthMode(null);
+    setAuthInput("");
+    setAuthError(message ?? "");
+    setBootstrap(null);
+    setCatalog(null);
+    setStreamState("disconnected");
+    let mode: "token" | "password" = "token";
+    try {
+      mode = (await api.authStatus()).mode;
+    } catch { /* fall back to the local access-token form */ }
+    setAuthMode(mode);
+  }, []);
+
   const handleFailure = useCallback((error: unknown) => {
     if (error instanceof ApiRequestError && error.status === 401) {
-      snapshotCache.current.clear();
-      setAuthRequired(true);
-      setAuthError("会话已失效。请重新输入访问令牌。");
-      setBootstrap(null);
-      setCatalog(null);
-      setStreamState("disconnected");
+      void presentAuth("会话已失效，请重新登录。");
       return;
     }
     notify(readableError(error));
-  }, [notify]);
+  }, [notify, presentAuth]);
   if (!inputQueue.current) inputQueue.current = new TerminalInputQueue(api.terminalInput, error => handleFailure(error));
 
   const loadApp = useCallback(async (token?: string) => {
@@ -506,6 +519,7 @@ function AppContent() {
       const info = await api.bootstrap(token);
       const data = await api.catalog();
       setBootstrap(info);
+      setAuthMode(info.authMode ?? "token");
       setAuthRequired(false);
       setAuthInput("");
       setCatalog(data);
@@ -516,16 +530,22 @@ function AppContent() {
       setBootstrap(null);
       setCatalog(null);
       if (error instanceof ApiRequestError && error.status === 401) {
-        snapshotCache.current.clear();
-        setAuthRequired(true);
-        setAuthError(token ? "访问令牌无效。请检查后重试。" : "此服务需要访问令牌。请输入管理员提供的令牌。");
+        if (token) {
+          snapshotCache.current.clear();
+          setAuthRequired(true);
+          setAuthMode("token");
+          setAuthError("访问令牌无效。请检查后重试。");
+          setStreamState("disconnected");
+        } else {
+          await presentAuth();
+        }
       } else {
         setCatalogError(readableError(error));
       }
     } finally {
       setBooting(false);
     }
-  }, []);
+  }, [presentAuth]);
 
   useEffect(() => { const token = new URLSearchParams(window.location.hash.slice(1)).get("token") || undefined;
     if (token) window.history.replaceState(null, "", window.location.pathname + window.location.search);
@@ -1549,8 +1569,31 @@ function AppContent() {
     event.preventDefault();
     if (!authInput.trim() || authBusy) return;
     setAuthBusy(true);
-    await loadApp(authInput);
-    setAuthBusy(false);
+    setAuthError("");
+    try {
+      if (authMode === "password") {
+        await api.login(authInput);
+        await loadApp();
+      } else {
+        await loadApp(authInput);
+      }
+    } catch (error) {
+      setAuthError(error instanceof ApiRequestError && error.message ? error.message : readableError(error));
+    } finally {
+      setAuthBusy(false);
+    }
+  }
+  async function logout() {
+    if (logoutBusy) return;
+    setLogoutBusy(true);
+    try {
+      await api.logout();
+      await presentAuth();
+    } catch (error) {
+      notify(readableError(error));
+    } finally {
+      setLogoutBusy(false);
+    }
   }
   function openProjectDialog() {
     if (firstRun) {
@@ -2132,17 +2175,19 @@ function AppContent() {
     });
   }, [activeSnapshot, conversationTerminals, sessionConnected, pendingOperation, messageBlocked]);
 
+  if (authRequired && !authMode) return <div className="gate-shell startup-loading" aria-busy="true"><span role="status">正在检查登录方式…</span></div>;
+
   if (authRequired) return <div className="gate-shell"><div className="gate-card">
     <Brand large />
     <div className="gate-rule" />
     <div className="gate-icon"><Glyph name="lock" size={24} /></div>
-    <h1>连接你的 Lake 工作台</h1>
-    <p>此服务需要访问令牌。验证后会建立仅供本次浏览器会话使用的安全 Cookie。</p>
+    <h1>{authMode === "password" ? "登录 Lake Web" : "连接你的 Lake 工作台"}</h1>
+    <p>{authMode === "password" ? "请输入管理员密码。验证后会建立仅供本次浏览器会话使用的安全 Cookie。" : "此服务需要访问令牌。验证后会建立仅供本次浏览器会话使用的安全 Cookie。"}</p>
     <form onSubmit={submitAuth} className="gate-form">
-      <label htmlFor="auth-token">访问令牌</label>
-      <input id="auth-token" type="password" autoComplete="off" autoFocus placeholder="输入访问令牌" value={authInput} onChange={event => setAuthInput(event.target.value)} />
+      <label htmlFor="auth-token">{authMode === "password" ? "管理员密码" : "访问令牌"}</label>
+      <input id="auth-token" type="password" autoComplete={authMode === "password" ? "current-password" : "off"} autoFocus placeholder={authMode === "password" ? "输入管理员密码" : "输入访问令牌"} value={authInput} onChange={event => setAuthInput(event.target.value)} />
       {authError && <p className="form-error" role="alert">{authError}</p>}
-      <button className="button primary" type="submit" disabled={!authInput.trim() || authBusy}>{authBusy ? "正在验证…" : "连接工作台"}<Glyph name="arrow" size={16}/></button>
+      <button className="button primary" type="submit" disabled={!authInput.trim() || authBusy}>{authBusy ? "正在验证…" : authMode === "password" ? "登录" : "连接工作台"}<Glyph name="arrow" size={16}/></button>
     </form>
   </div></div>;
 
@@ -2474,7 +2519,8 @@ function AppContent() {
   const workspaceConsole = <WorkspaceConsole dialogRef={consoleRef} open={isWorkspacePage} typescriptBackend={typescriptBackend}
       page={route.view==='updates'?'updates':isSettingsPage?activeSettingsTab:'workspace'} busy={isSettingsPage&&settingsBusy}
       onPage={selectConsolePage} onClose={closeWorkbenchConsole} overlay={isWorkspacePage&&workspaceOverlayOpen?workspaceOverlays:undefined}
-      notice={isWorkspacePage?noticeView:undefined}>
+      notice={isWorkspacePage?noticeView:undefined}
+      accountAction={bootstrap?.authMode === "password" ? <button type="button" className="workspace-console-account-button" disabled={logoutBusy} onClick={() => void logout()}><Glyph name="logout" size={16}/><span>{logoutBusy ? "正在退出…" : "退出登录"}</span></button> : undefined}>
       <DesktopUpdate visible={route.view==='updates'} onUnreadChange={setWorkspaceUpdateUnread}/>
       {isSettingsPage?(activeSettingsTab==='specialists'?<SpecialistManagement key={sidebarProject?.id} project={sidebarProject}
         channels={pilotWorkspace.workspace?.active?pilotWorkspace.workspace.channels??[]:undefined}

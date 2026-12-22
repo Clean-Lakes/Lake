@@ -2,6 +2,10 @@
 
 当前 macOS **v0.3.33** 使用 Lake React 界面、TypeScript HTTP/SSE 宿主与签名的内置运行时。应用运行时无需另装 Node.js；本机 Codex 的登录与 Agent 配置另见 [Pilot 使用说明](../docs/lake-pilot.md)。当前分发范围与未完成的兼容项见 [macOS 发布说明](../client/macos/RELEASE_NOTES.md) 和 [TypeScript 状态](../runtime/typescript/README.md)。
 
+## 自托管 Web 版
+
+`lake web` 可以用管理员密码登录的方式作为常驻 Web 服务运行，让浏览器直接访问同一套 React 工作台与 TypeScript 后端。监听地址、密码文件、反向代理（HTTPS/SSE）和会话边界见 [Web 版部署说明](../docs/web-edition.md)；不传 Web 参数时仍保持仅监听 `localhost` 的原有随机访问令牌模式。
+
 ## 当前工作区
 
 - Pilot 是侧栏固定的内置话事人，专员与资源通过页签切换。专员页面展示任务记录，派工和共同对话从 Pilot 发起。

@@ -76,4 +76,4 @@ Lake Dev 使用 `~/.lake-dev` 保存数据。桌面包内置前端和运行时�
 
 ---
 
-[Web 工作台](web-agent/README.md) · [macOS](client/macos/README.md) · [Windows 开发说明](client/windows/README.md) · [Apache 2.0](LICENSE-APACHE)
+[Web 工作台](web-agent/README.md) · [自托管 Web 版](docs/web-edition.md) · [macOS](client/macos/README.md) · [Windows 开发说明](client/windows/README.md) · [Apache 2.0](LICENSE-APACHE)

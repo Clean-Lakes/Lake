@@ -58,6 +58,15 @@
       ]
     },
     {
+      "name": "authStatus",
+      "routes": [
+        {
+          "method": "GET",
+          "path": "\"/api/auth/status\""
+        }
+      ]
+    },
+    {
       "name": "availableModels",
       "routes": [
         {
@@ -117,6 +126,15 @@
         {
           "method": "GET",
           "path": "\"/api/catalog\""
+        }
+      ]
+    },
+    {
+      "name": "changeDuty",
+      "routes": [
+        {
+          "method": "PUT",
+          "path": "`/api/projects/${encodeURIComponent(project)}/duties`"
         }
       ]
     },
@@ -373,6 +391,15 @@
       ]
     },
     {
+      "name": "dutyRules",
+      "routes": [
+        {
+          "method": "GET",
+          "path": "`/api/projects/${encodeURIComponent(project)}/duties/rules?${new URLSearchParams({resourceId,revision:String(revision)})}`"
+        }
+      ]
+    },
+    {
       "name": "editResourceTree",
       "routes": [
         {
@@ -576,6 +603,33 @@
         {
           "method": "GET",
           "path": "`/api/projects/${encodeURIComponent(project)}/jumpserver`"
+        }
+      ]
+    },
+    {
+      "name": "localDuties",
+      "routes": [
+        {
+          "method": "GET",
+          "path": "`/api/projects/${encodeURIComponent(project)}/duties`"
+        }
+      ]
+    },
+    {
+      "name": "login",
+      "routes": [
+        {
+          "method": "POST",
+          "path": "\"/api/auth/login\""
+        }
+      ]
+    },
+    {
+      "name": "logout",
+      "routes": [
+        {
+          "method": "POST",
+          "path": "\"/api/auth/logout\""
         }
       ]
     },
@@ -801,6 +855,15 @@
         {
           "method": "PUT",
           "path": "`/api/sessions/${encodeURIComponent(session)}/messages-read`"
+        }
+      ]
+    },
+    {
+      "name": "readDutyReport",
+      "routes": [
+        {
+          "method": "POST",
+          "path": "`/api/projects/${encodeURIComponent(project)}/duties/report-read`"
         }
       ]
     },
@@ -1399,6 +1462,15 @@
         {
           "method": "POST",
           "path": "`/api/projects/${encodeURIComponent(projectId)}/resources/test`"
+        }
+      ]
+    },
+    {
+      "name": "testSshDuty",
+      "routes": [
+        {
+          "method": "POST",
+          "path": "`/api/projects/${encodeURIComponent(project)}/duties/ssh-test`"
         }
       ]
     },

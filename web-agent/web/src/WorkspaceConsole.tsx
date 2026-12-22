@@ -19,7 +19,7 @@ function alignSelection(list: HTMLElement, background: HTMLElement, reveal = fal
   });
 }
 
-export function WorkspaceConsole({dialogRef, open, page, typescriptBackend, busy, overlay, notice, onClose, onPage, children}: {
+export function WorkspaceConsole({dialogRef, open, page, typescriptBackend, busy, overlay, notice, onClose, onPage, accountAction, children}: {
   dialogRef: RefObject<HTMLDialogElement | null>;
   open: boolean;
   page: ConsolePage;
@@ -27,6 +27,7 @@ export function WorkspaceConsole({dialogRef, open, page, typescriptBackend, busy
   busy: boolean;
   overlay?: ReactNode;
   notice?: ReactNode;
+  accountAction?: ReactNode;
   onClose: () => void;
   onPage: (page: ConsolePage) => void;
   children: ReactNode;
@@ -234,6 +235,7 @@ export function WorkspaceConsole({dialogRef, open, page, typescriptBackend, busy
           </div>)}
           {!first && <p className="workspace-console-empty" role="status">没有匹配的分类</p>}
         </div>
+        {accountAction && <div className="workspace-console-account">{accountAction}</div>}
       </nav>
       <div className="workspace-console-content">
         <button type="button" className="icon-button workspace-console-close" title="关闭控制台"
