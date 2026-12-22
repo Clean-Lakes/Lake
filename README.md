@@ -76,4 +76,4 @@ Lake Dev stores its data in `~/.lake-dev`. The desktop package bundles the front
 
 ---
 
-[Web workbench](web-agent/README.md) · [macOS](client/macos/README.md) · [Windows development](client/windows/README.md) · [Apache 2.0](LICENSE-APACHE)
+[Web workbench](web-agent/README.md) · [Self-hosted web edition](docs/web-edition.md) · [macOS](client/macos/README.md) · [Windows development](client/windows/README.md) · [Apache 2.0](LICENSE-APACHE)

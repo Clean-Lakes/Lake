@@ -51,6 +51,7 @@ import { LakeSuperagent } from "./superagent";
 import { LakeGateway, type GatewayAuth } from "./gateway";
 import { BrowserGroupAccess } from "./browser-group-access";
 import { DesktopGroupNotifications } from "./desktop-group-notifications";
+import { WebAuth, isLoopbackHost, parsePublicOrigin } from "./web-auth";
 import { LakeEventReceiver } from "./event-receiver";
 import { applyLegacyMigration, importLegacySSH, importLegacyMySQL, importLegacyMCP, importLegacyServices, importLegacyWorkflows, loadLegacyView } from "./migration";
 import { digest } from "./tasks";
@@ -69,7 +70,7 @@ export { LakeMemory } from "./memory";
 export {sessionArchiveName, legacySessionArchiveName} from "./session-archive";
 
 declare const __LAKE_VERSION__:string;
-export type ServerOptions = { codexHome?:string; home: string; data: string; port: number; staticRoot: string; development?: boolean; production?:boolean; importLegacy?: boolean; importOnly?:boolean; desktopOwner?: boolean; resourceImport?:HexHubImportOptions; grafanaReceiverBase?:string;
+export type ServerOptions = { codexHome?:string; home: string; data: string; port: number; staticRoot: string; development?: boolean; production?:boolean; importLegacy?: boolean; importOnly?:boolean; desktopOwner?: boolean; resourceImport?:HexHubImportOptions; grafanaReceiverBase?:string; host?: string; publicOrigin?: string; webPasswordFile?: string;
   /** Exercise stored automation settings in isolated compatibility fixtures. */
   allowAutomationOverrides?: boolean;
 };
@@ -119,6 +120,19 @@ export async function startLakeServer(options: ServerOptions) {
     data: resolve(options.data),
     staticRoot: resolve(options.staticRoot),
   };
+  if (options.host !== undefined && !options.host.trim()) throw new Error("无效的监听地址");
+  const host = options.host?.trim() ?? "localhost";
+  if (!/^[A-Za-z0-9._\-:\[\]]+$/.test(host)) throw new Error("无效的监听地址");
+  const publicOrigin = options.publicOrigin ? parsePublicOrigin(options.publicOrigin) : undefined;
+  const webPasswordMode = !!options.webPasswordFile;
+  if (!isLoopbackHost(host) && !webPasswordMode)
+    throw new Error("绑定非回环地址时必须使用 --web-password-file 配置管理员密码");
+  if (!isLoopbackHost(host) && !publicOrigin)
+    throw new Error("绑定非回环地址时必须使用 --public-origin 指定浏览器访问地址");
+  if (publicOrigin && !webPasswordMode)
+    throw new Error("使用 --public-origin 时必须通过 --web-password-file 配置管理员密码");
+  if (options.port === 0 && (publicOrigin || !isLoopbackHost(host)))
+    throw new Error("Web 模式请指定固定端口（--port）");
   options.home = await canonicalNewPath(options.home);
   options.data = await canonicalNewPath(options.data);
   validateRuntimeProfile(options,{production:await canonicalNewPath(resolve(homedir(),'.lake')),development:await canonicalNewPath(resolve(homedir(),'.lake-dev'))});
@@ -173,6 +187,7 @@ export async function startLakeServer(options: ServerOptions) {
   let agents: LakeAgents | undefined;
   let superagent: LakeSuperagent | undefined;
   let gateway: LakeGateway | undefined;
+  let webAuth: WebAuth | undefined;
   let browserGroups: BrowserGroupAccess | undefined;
   let groupNotifications: DesktopGroupNotifications | undefined;
   let eventReceiver: LakeEventReceiver | undefined;
@@ -223,7 +238,10 @@ export async function startLakeServer(options: ServerOptions) {
       const url = new URL(request.url ?? "/", origin || "http://localhost");
       const path = url.pathname.split("/").filter(Boolean).map(decodeURIComponent);
       const method = request.method ?? "GET";
-      if (request.headers.origin && request.headers.origin !== origin)
+      if (webAuth?.passwordMode) {
+        webAuth.assertHost(request.headers.host);
+        webAuth.assertOrigin(request.headers.origin);
+      } else if (request.headers.origin && request.headers.origin !== origin)
         throw new HttpError(403, "请求来源不受信任");
       if (path[0] !== "api") {
         if (method !== "GET" && method !== "HEAD") throw new HttpError(405, "不支持此请求方法");
@@ -271,6 +289,44 @@ export async function startLakeServer(options: ServerOptions) {
           .map((part) => part.trim())
           .find((part) => part.startsWith("lake_session="))
           ?.slice("lake_session=".length) ?? "";
+      const tokenAuth = equal(token, bearer) || equal(token, cookie);
+      const sessionAuth = webAuth?.sessionValid(request.headers.cookie) === true;
+      if (path[1] === "auth") {
+        if (path[2] === "status" && path.length === 3 && method === "GET") {
+          json(response, 200, {
+            mode: webAuth?.passwordMode ? "password" : "token",
+            authenticated: tokenAuth || sessionAuth,
+          });
+          return;
+        }
+        if (path[2] === "login" && path.length === 3 && method === "POST") {
+          if (!webAuth?.passwordMode) throw new HttpError(404, "此服务未启用密码登录");
+          const input = await body(request, 4096);
+          const password = input.password;
+          if (typeof password !== "string" || !password) throw new HttpError(400, "请输入管理员密码");
+          if (password.length > 4096) throw new HttpError(400, "管理员密码过长");
+          const verified = await webAuth.verifyPassword(password, request.socket.remoteAddress ?? "unknown");
+          if (verified.retryAfterSeconds !== undefined) {
+            response.setHeader("Retry-After", String(verified.retryAfterSeconds));
+            throw new HttpError(429, "登录尝试过于频繁，请稍后再试");
+          }
+          if (!verified.ok) throw new HttpError(401, "管理员密码不正确");
+          response.setHeader("Set-Cookie", await webAuth.createSessionCookie());
+          json(response, 200, { mode: "password", authenticated: true });
+          return;
+        }
+        if (path[2] === "logout" && path.length === 3 && method === "POST") {
+          await body(request, 4096).catch(() => ({}));
+          await webAuth?.revokeSession(request.headers.cookie);
+          if (webAuth?.passwordMode) response.setHeader("Set-Cookie", webAuth.clearSessionCookie());
+          json(response, 200, {
+            mode: webAuth?.passwordMode ? "password" : "token",
+            authenticated: false,
+          });
+          return;
+        }
+        throw new HttpError(404, "认证接口不存在");
+      }
       let gatewayAuth: GatewayAuth | undefined;
       if (path[1] === "gateway") {
         if (!["connection", "messages", "specialists", "instructions"].includes(path[2])) {
@@ -281,7 +337,7 @@ export async function startLakeServer(options: ServerOptions) {
         // gateway token deliberately cannot open anything else.
         if (!gateway) throw new HttpError(503, "服务正在启动");
         gatewayAuth = gateway.authenticate(bearer);
-      } else if (!equal(token, bearer) && !equal(token, cookie)) {
+      } else if (!tokenAuth && !sessionAuth) {
         throw new HttpError(401, "需要 Lake 访问凭据");
       }
       if (!store || !agents || !superagent) throw new HttpError(503, "服务正在启动");
@@ -318,7 +374,7 @@ export async function startLakeServer(options: ServerOptions) {
         }
         return;
       }
-      if (path[1] === "bootstrap")
+      if (path[1] === "bootstrap" && tokenAuth)
         response.setHeader(
           "Set-Cookie",
           `lake_session=${token}; HttpOnly; SameSite=Strict; Path=/`,
@@ -410,6 +466,7 @@ export async function startLakeServer(options: ServerOptions) {
       };
       const bootstrap = () => ({
         authenticated: true,
+        authMode: webAuth?.passwordMode ? "password" : "token",
         ...modelDisplay(),
         terminalMode: terminals?.supported ? "pty" : "command",
         aiRuntime: "typescript",
@@ -436,7 +493,7 @@ export async function startLakeServer(options: ServerOptions) {
         } else throw new HttpError(404, "记忆接口不存在");
       }
       else if (path[1] === "jumpserver" && path[2] === "events" && path.length === 3 && method === "GET") {
-        response.writeHead(200,{"Content-Type":"text/event-stream","Cache-Control":"no-store"});
+        response.writeHead(200,{"Content-Type":"text/event-stream","Cache-Control":"no-store","X-Accel-Buffering":"no"});
         response.write("event: catalog\ndata: {}\n\n");
         catalogStreams.add(response);
         response.once("close",()=>catalogStreams.delete(response));
@@ -868,6 +925,7 @@ export async function startLakeServer(options: ServerOptions) {
             "Content-Type": "text/event-stream",
             "Cache-Control": "no-store",
             Connection: "keep-alive",
+            "X-Accel-Buffering": "no",
           });
           response.write(": connected\n\n");
           for (const event of store.events(sessionId, after))
@@ -1247,13 +1305,21 @@ export async function startLakeServer(options: ServerOptions) {
     eventReceiver = new LakeEventReceiver(store, security, value => ssh!.scrub(extensions!.scrub(value)), () => draining,
       (projectId,resourceId,receipt,alerts)=>superagent!.receiveGrafana(projectId,resourceId,receipt,alerts));
     await eventReceiver.restoreLocalReceivers();
+    webAuth = await WebAuth.create({
+      home: options.home,
+      passwordFile: options.webPasswordFile,
+      publicOrigin,
+    });
     await new Promise<void>((resolveListen, reject) => {
       server.once("error", reject);
-      server.listen(options.port, "localhost", () => resolveListen());
+      server.listen(options.port, host, () => resolveListen());
     });
     const address = server.address();
     if (!address || typeof address === "string") throw new Error("无法确定服务端口");
-    origin = `http://localhost:${address.port}`;
+    const boundPort = address.port;
+    const localOrigin = `http://${host.includes(":") && !host.startsWith("[") ? `[${host}]` : host}:${boundPort}`;
+    origin = publicOrigin ?? localOrigin;
+    webAuth.configureOrigins(isLoopbackHost(host) ? localOrigin : undefined, publicOrigin);
     await browserGroups.restore();
     superagent.duties?.start(resourceId=>eventReceiver!.resourceSource(resourceId,origin),()=>superagent!.wakeDuties());
     const runtimePath = join(options.data, "runtime.json");
@@ -1294,7 +1360,7 @@ async function main() {
   }
   if (args.includes("--help") || !args.length) {
     console.log(
-      "Lake TypeScript backend\n用法：lake web --home <目录> [--port 0] [--data <目录>] [--dev | --production]\n消息渠道接入：lake --mcp-channel --home <目录> --connection <id> [--data <目录>]\n兼容专员入口：lake --mcp-specialist --home <目录> [--role <roleId>] [--token-id <id>]",
+      "Lake TypeScript backend\n用法：lake web --home <目录> [--port 0] [--data <目录>] [--dev | --production]\nWeb 版：lake web --home <目录> --host 0.0.0.0 --port 4182 --public-origin https://lake.example.com --web-password-file <私有密码文件>\n消息渠道接入：lake --mcp-channel --home <目录> --connection <id> [--data <目录>]\n兼容专员入口：lake --mcp-specialist --home <目录> [--role <roleId>] [--token-id <id>]",
     );
     return;
   }
@@ -1303,14 +1369,25 @@ async function main() {
     const index = args.indexOf(name);
     return index >= 0 ? args[index + 1] : undefined;
   };
+  const optionValue = (name: string) => {
+    const index = args.indexOf(name);
+    if (index < 0) return undefined;
+    const value = args[index + 1];
+    if (!value || value.startsWith("--")) throw new Error(`缺少 ${name} 参数值`);
+    return value;
+  };
   const home = option("--home") ?? process.env.LAKE_HOME;
   if (!home) throw new Error("请使用 --home 显式指定 Lake 数据目录");
   const data = option("--data") ?? process.env.LAKE_WEB_DATA_DIR ?? join(home, "web-agent");
   const port = Number(option("--port") ?? 4182);
   if (!Number.isInteger(port) || port < 0 || port > 65535) throw new Error("无效的端口");
+  const host = optionValue("--host") ?? (process.env.LAKE_WEB_HOST?.trim() || "localhost");
+  const publicOrigin = optionValue("--public-origin") ?? (process.env.LAKE_WEB_PUBLIC_ORIGIN?.trim() || undefined);
+  const webPasswordFile = optionValue("--web-password-file") ?? (process.env.LAKE_WEB_PASSWORD_FILE?.trim() || undefined);
   const root = isSea() ? join(dirname(process.execPath), "lake-runtime") : __dirname;
   const desktopOwner = process.platform === "win32" && args.includes("--desktop-owner");
   const app = await startLakeServer({ home, data, port, staticRoot: join(root, "web"), development: args.includes("--dev"), production:args.includes('--production'), importLegacy: args.includes("--migrate-legacy"),importOnly:args.includes('--import-only'), desktopOwner,
+    host, publicOrigin, webPasswordFile,
     grafanaReceiverBase: process.env.LAKE_GRAFANA_RECEIVER_BASE_URL });
   if (args.includes("--import-only")) {
     console.log("Lake legacy catalog migration completed; original Go databases and execution ledgers retained");
@@ -1327,6 +1404,7 @@ async function main() {
     process.stdin.resume();
   }
   console.log(`Lake TypeScript backend listening at ${app.origin}`);
+  if (webPasswordFile) console.log("Lake Web 管理员密码登录已启用");
 }
 if (process.env.LAKE_TS_IMPORT_ONLY !== "1")
   void main().catch((error) => {

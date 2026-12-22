@@ -91,8 +91,11 @@ function post<T>(path: string, body: object): Promise<T> {
   return request<T>(path, { method: "POST", body: JSON.stringify(body) });
 }
 
+export type AuthStatus = { mode: "password" | "token"; authenticated: boolean };
+
 export type Bootstrap = ModelDisplayState & {
   authenticated: boolean;
+  authMode?: "password" | "token";
   terminalMode: "command" | "pty";
   aiRuntime?: "typescript" | "go" | "legacy";
   backendRuntime?: "typescript" | "go";
@@ -228,6 +231,9 @@ export const api = {
  commandPolicy: (command:string) => post<CommandPolicy>("/api/commands/policy",{command}),
   bootstrap: (token?: string) =>
     request<Bootstrap>("/api/bootstrap", token ? { headers: { Authorization: `Bearer ${token}` } } : {}),
+  authStatus: () => request<AuthStatus>("/api/auth/status"),
+  login: (password: string) => post<AuthStatus>("/api/auth/login", { password }),
+  logout: () => post<AuthStatus>("/api/auth/logout", {}),
   workflows: (project:string, signal?:AbortSignal) => request<WorkflowCatalog>(`/api/projects/${encodeURIComponent(project)}/workflows`, {signal}),
   saveWorkflow: (project:string, data:WorkflowInput, id?:string) => id ? request<WorkflowTemplate>(`/api/projects/${encodeURIComponent(project)}/workflows/${encodeURIComponent(id)}`, {method:"PUT", headers:{"Content-Type":"application/json"},body:JSON.stringify(data)}) : post<WorkflowTemplate>(`/api/projects/${encodeURIComponent(project)}/workflows`,data),
   deleteWorkflow: (project:string,id:string,version:number) => request(`/api/projects/${encodeURIComponent(project)}/workflows/${encodeURIComponent(id)}`,{method:"DELETE",headers:{"Content-Type":"application/json"},body:JSON.stringify({version})}),
