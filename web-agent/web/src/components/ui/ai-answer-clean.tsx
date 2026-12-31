@@ -1,5 +1,7 @@
 "use client";
 
+import {observeReplyHeight} from "../../replyHeight";
+
 import { memo, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from "react";
 
 /*
@@ -349,54 +351,14 @@ export function AIAnswer({
     return () => cancelAnimationFrame(frame);
   }, [phase, total, streaming, rate, renderAnswer]);
 
-  // The card glides to its new height instead of jumping (works for both default and custom renderAnswer prose)
-  const prevHeightRef = useRef<number>(0);
+  // History and nested specialist rows do not need a second height controller.
+  const trackHeight = smoothHeight && (renderAnswer ? streaming : !finished);
   useLayoutEffect(() => {
     const card = cardRef.current;
     const inner = innerRef.current;
-    // Rows that already animate their own height must not resize an ancestor
-    // in response to the very same transition (WebKit ResizeObserver loop).
-    if (!smoothHeight || !card || !inner || typeof ResizeObserver === "undefined") return;
-    let clearTimer = 0;
-    const measure = () => {
-      const nextH = Math.ceil(inner.offsetHeight);
-      if (nextH <= 0) return;
-      const prevH = prevHeightRef.current;
-      if (prevH <= 0) {
-        prevHeightRef.current = nextH;
-        return;
-      }
-      if (document.hidden || reducedMotion() || Math.abs(nextH - prevH) < 2) {
-        prevHeightRef.current = nextH;
-        return;
-      }
-      // Yield to an active outer BlurCrossfade height morph so two height transitions never fight.
-      if (card.closest("[data-busy]")) {
-        prevHeightRef.current = nextH;
-        return;
-      }
-      const fromH = Math.ceil(card.getBoundingClientRect().height) || prevH;
-      prevHeightRef.current = nextH;
-      window.clearTimeout(clearTimer);
-      card.style.transition = "none";
-      card.style.height = `${fromH}px`;
-      void card.offsetHeight;
-      card.style.transition = "";
-      card.style.height = `${nextH}px`;
-      clearTimer = window.setTimeout(() => {
-        card.style.height = "";
-      }, 380);
-    };
-    measure();
-    const ro = new ResizeObserver(measure);
-    ro.observe(inner);
-    return () => {
-      ro.disconnect();
-      window.clearTimeout(clearTimer);
-      card.style.height = "";
-      card.style.transition = "";
-    };
-  }, [smoothHeight]);
+    if (!trackHeight || !card || !inner || typeof ResizeObserver === "undefined") return;
+    return observeReplyHeight(card, inner, () => !!card.closest("[data-busy]"));
+  }, [trackHeight]);
 
   useEffect(() => {
     if (!copied || typeof window === "undefined") return;

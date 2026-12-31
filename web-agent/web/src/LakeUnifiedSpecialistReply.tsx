@@ -1,4 +1,4 @@
-import {Fragment,useCallback,useContext,useEffect,useId,useLayoutEffect,useMemo,useRef,useState,type ReactNode,type RefObject} from 'react';
+import {Fragment,useCallback,useContext,useEffect,useId,useLayoutEffect,useMemo,useRef,useState,type ReactNode} from 'react';
 import type {CodexActivityItem} from '../../shared/codex-activity';
 import {AgentBackendLogo} from './AgentBackendLogo';
 import type {Message,Resource,SessionSnapshot,SpecialistReplyAuthor} from '../../shared/contracts';
@@ -7,6 +7,7 @@ import {AssistantMarkdown} from './AssistantMarkdown';
 import {BlurCrossfade} from './components/ui/blur-crossfade';
 import {CitedAnswer,type CitedAnswerLabels} from './components/ui/cited-answer-clean';
 import {revealConversationPreview} from './followScroll';
+import {observeReplyHeight} from './replyHeight';
 import {UnifiedSpecialistSources} from './UnifiedSpecialistSources';
 import {Glyph,ResourceIcon} from './Icons';
 import {InlineExecutionRecords} from './InlineExecutionRecords';
@@ -110,60 +111,6 @@ function SpecialistRowMark({status}:{status:UnifiedLiveSpecialistInput['status']
    <circle className="lake-unified-mark__arc" cx="8" cy="8" r="5.8"/>
   </svg>
  </span>;
-}
-
-function useSmoothHeightGlide(boxRef:RefObject<HTMLDivElement|null>,innerRef:RefObject<HTMLDivElement|null>){
- const prevH=useRef(0);
- useLayoutEffect(()=>{
-  const box=boxRef.current;
-  const inner=innerRef.current;
-  if(!box||!inner||typeof ResizeObserver==='undefined')return;
-  let timer=0;
-  const reduced=()=>typeof window!=='undefined'&&!!window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
-  const measure=()=>{
-   const nextH=Math.ceil(inner.offsetHeight);
-   if(nextH<=0)return;
-   if(inner.querySelector('.lake-unified-fold[data-animating="true"]')){
-    window.clearTimeout(timer);
-    box.style.height='';
-    prevH.current=nextH;
-    return;
-   }
-   const oldH=prevH.current;
-   if(oldH<=0){
-    prevH.current=nextH;
-    return;
-   }
-   if(reduced()||Math.abs(nextH-oldH)<2){
-    prevH.current=nextH;
-    return;
-   }
-   if(box.closest('[data-busy]')){
-    prevH.current=nextH;
-    return;
-   }
-   const fromH=Math.ceil(box.getBoundingClientRect().height)||oldH;
-   prevH.current=nextH;
-   window.clearTimeout(timer);
-   box.style.transition='none';
-   box.style.height=`${fromH}px`;
-   void box.offsetHeight;
-   box.style.transition='';
-   box.style.height=`${nextH}px`;
-   timer=window.setTimeout(()=>{
-    box.style.height='';
-   },300);
-  };
-  measure();
-  const ro=new ResizeObserver(measure);
-  ro.observe(inner);
-  return ()=>{
-   ro.disconnect();
-   window.clearTimeout(timer);
-   box.style.height='';
-   box.style.transition='';
-  };
- },[boxRef,innerRef]);
 }
 
 function UnifiedFold({open,keepMounted=false,children}:{open:boolean;keepMounted?:boolean;children:ReactNode}){
@@ -432,7 +379,6 @@ export function LakeUnifiedSpecialistReply({
  const reportPreviewRef=useRef<HTMLDivElement>(null);
  const cancelPreviewReveal=useRef<(()=>void)|undefined>(undefined);
  useEffect(()=>()=>cancelPreviewReveal.current?.(),[]);
- useSmoothHeightGlide(glideBoxRef,glideInnerRef);
 
  const [liveStates,setLiveStates]=useState<ReadonlyMap<string,ObservedWorkerState>>(()=>new Map());
  const [expandedWorkerId,setExpandedWorkerId]=useState<string|null>(null);
@@ -621,6 +567,12 @@ export function LakeUnifiedSpecialistReply({
  const totalPlannedSteps=allLiveItems.reduce((sum,item)=>sum+item.totalSteps,0);
  const reportCount=allLiveItems.filter(item=>item.settled).length;
  const crossfadeId=stage==='settled'?'answer':'working';
+ useLayoutEffect(()=>{
+  const box=glideBoxRef.current,inner=glideInnerRef.current;
+  if(crossfadeId!=='working'||!box||!inner||typeof ResizeObserver==='undefined')return;
+  return observeReplyHeight(box,inner,()=>!!box.closest('[data-busy]')||
+   !!inner.querySelector('.lake-unified-fold[data-animating="true"], .ui-atrc__subs[data-open]'));
+ },[crossfadeId]);
  const activeCopyText=hasJointConclusion?citedModel?.markdown??'':'';
  const firstReport=sourceInputs[0]?.message;
  const lastReport=sourceInputs.at(-1)?.message;
