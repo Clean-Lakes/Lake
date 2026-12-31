@@ -4,14 +4,15 @@ import {startAutoRefresh, type RefreshEnvironment} from "../src/autoRefresh";
 
 function environment() {
   let visible = true;
+  let timers = 0;
   let tick = () => {};
   let wake = () => {};
   const runtime: RefreshEnvironment = {
     visible: () => visible,
-    every: (callback, milliseconds) => { assert.equal(milliseconds,2000); tick=callback; return () => { tick=() => {}; }; },
+    every: (callback, milliseconds) => { assert.equal(milliseconds,2000); timers++; tick=callback; return () => { timers--; tick=() => {}; }; },
     wake: callback => { wake=callback; return () => { wake=() => {}; }; },
   };
-  return {runtime, tick: () => tick(), wake: () => wake(), hide: () => { visible=false; }, show: () => { visible=true; }};
+  return {runtime, timers:()=>timers, tick: () => tick(), wake: () => wake(), hide: () => { visible=false; }, show: () => { visible=true; }};
 }
 const flush = () => new Promise<void>(resolve => setImmediate(resolve));
 function deferred<T>() {
@@ -51,6 +52,26 @@ test("slow polls do not overlap and an old response cannot overwrite an explicit
   old.resolve("stale");await flush();
   assert.deepEqual(seen,["selected"]);
   refresh.stop();
+});
+
+test("catalog skips a duplicate bootstrap read, drops late polls and resumes a single timer",async () => {
+  const env=environment(), old=deferred<string>(), seen:string[]=[];
+  let signal:AbortSignal|undefined, calls=0;
+  const refresh=startAutoRefresh(async next=>{
+    if (++calls===1) { signal=next;return old.promise; }
+    return "current";
+  },value=>seen.push(value),env.runtime,undefined,false);
+  assert.equal(calls,0);
+  env.tick();
+  env.hide();env.wake();
+  assert.equal(signal?.aborted,true);
+  assert.equal(env.timers(),0);
+  env.show();env.wake();env.wake();
+  assert.equal(env.timers(),1);
+  old.resolve("stale");await flush();
+  assert.deepEqual(seen,["current"]);
+  refresh.stop();
+  assert.equal(env.timers(),0);
 });
 
 test("temporary failures retry automatically; disposing suppresses a response that ignores abort",async () => {

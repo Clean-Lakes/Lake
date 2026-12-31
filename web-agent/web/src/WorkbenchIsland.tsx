@@ -183,6 +183,7 @@ export function WorkbenchIsland({
   const measure=()=>{
    if(frame)cancelAnimationFrame(frame);
    frame=0;
+   if(document.hidden)return;
    const workspace=shell.querySelector<HTMLElement>('.workspace');
    const view=workspace?.querySelector<HTMLElement>('.session-layout > .session-view');
    if(!workspace||!view)return;
@@ -335,7 +336,7 @@ export function WorkbenchIsland({
    for(const node of observed)if(!candidates.has(node)){observer.unobserve(node);observed.delete(node);}
    for(const node of candidates)if(!observed.has(node)){observed.add(node);observer.observe(node);}
   };
-  const schedule=()=>{if(!frame)frame=requestAnimationFrame(measure);};
+  const schedule=()=>{if(!frame&&!document.hidden)frame=requestAnimationFrame(measure);};
   scheduleLayout.current=schedule;
   const observer=new ResizeObserver(schedule);
   const isSweepNode=(node:Node)=>node instanceof Element&&node.classList.contains('workspace-header-sweep');

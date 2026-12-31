@@ -354,7 +354,9 @@ export function AIAnswer({
   useLayoutEffect(() => {
     const card = cardRef.current;
     const inner = innerRef.current;
-    if (!card || !inner || typeof ResizeObserver === "undefined") return;
+    // Rows that already animate their own height must not resize an ancestor
+    // in response to the very same transition (WebKit ResizeObserver loop).
+    if (!smoothHeight || !card || !inner || typeof ResizeObserver === "undefined") return;
     let clearTimer = 0;
     const measure = () => {
       const nextH = Math.ceil(inner.offsetHeight);
@@ -364,7 +366,7 @@ export function AIAnswer({
         prevHeightRef.current = nextH;
         return;
       }
-      if (!smoothHeight || reducedMotion() || Math.abs(nextH - prevH) < 2) {
+      if (document.hidden || reducedMotion() || Math.abs(nextH - prevH) < 2) {
         prevHeightRef.current = nextH;
         return;
       }

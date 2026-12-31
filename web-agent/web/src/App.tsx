@@ -1465,19 +1465,10 @@ function AppContent() {
     } catch(error) { await refreshCatalog().catch(()=>{}); throw error; }
     finally {sessionNavigationSaving.current=false;setSessionNavigationBusy(false);}
   }
-  useEffect(() => {
-    if (!bootstrap?.authenticated) return;
-    let disposed=false, syncing=false;
-    const sync = async () => {
-      if(disposed || syncing || document.hidden)return;
-      syncing=true;
-      try { const data=await api.catalog();if(!disposed)setCatalog(current=>reuseUnchanged(current,data)); }
-      catch {} finally {syncing=false;}
-    };
-    const timer=setInterval(() => void sync(),2000);
-    window.addEventListener("focus",sync);
-    return () => {disposed=true;clearInterval(timer);window.removeEventListener("focus",sync);};
-  }, [bootstrap?.authenticated]);
+  // Bootstrap already reads the catalog. Subsequent reads share the model
+  // refresh lifecycle, including cancellation while the window is hidden.
+  useAutoRefresh(api.catalog, data => setCatalog(current => reuseUnchanged(current,data)),
+    !!bootstrap?.authenticated, {immediate:false});
   // Deliberately ignores arguments: it is used directly as a promise callback
   // (e.g. `.then(refresh)`), where the resolved value must not be mistaken for
   // an AbortSignal.

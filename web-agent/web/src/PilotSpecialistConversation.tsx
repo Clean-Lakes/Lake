@@ -465,6 +465,7 @@ export function PilotSpecialistReplyView({
      text={report&&!planState?text:''}
      createdAt={report?.createdAt}
      streaming={!report}
+     smoothHeight={false}
      showActions={!!report&&!planState}
      afterAnswer={trailing}
     >
