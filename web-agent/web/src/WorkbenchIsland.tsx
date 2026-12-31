@@ -44,7 +44,7 @@ export function WorkbenchIsland({
   pilotTone?:string;
   sessionKey?:string;
   autoExpandKey?:string;
-  expandedPanel?:(controls:{close:()=>void})=>ReactNode;
+  expandedPanel?:(controls:{close:()=>void;expanded:boolean})=>ReactNode;
 }){
  const root=useRef<HTMLDivElement>(null),conversationIsland=useRef<HTMLDivElement>(null),terminalIsland=useRef<HTMLDivElement>(null);
  const drawer=useRef<HTMLDivElement>(null),drawerTrigger=useRef<HTMLButtonElement>(null),drawerId=useId();
@@ -420,7 +420,7 @@ export function WorkbenchIsland({
    })}
    {expandedPanel&&<div ref={drawer} id={drawerId} className="island-expand-drawer" data-open={expanded} aria-hidden={!expanded} inert={!expanded}>
     <div className="island-expand-inner">
-     {expandedPanel({close:()=>closeDrawer(true)})}
+     {expandedPanel({close:()=>closeDrawer(true),expanded})}
     </div>
    </div>}
   </div>

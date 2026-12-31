@@ -4,6 +4,18 @@ export type RevealToken = {
   text: string;
 };
 
+// Only the most recent words can still be entering. Keep the rest in one
+// text node, and avoid rescanning a long paragraph on each playback frame.
+export function revealTail(tokens: RevealToken[], visibleLength: number) {
+  let low = 0, high = tokens.length;
+  while (low < high) {
+    const mid = Math.floor((low + high) / 2);
+    if (tokens[mid]!.start < visibleLength) low = mid + 1;
+    else high = mid;
+  }
+  return tokens.slice(Math.max(0, low - 64), low);
+}
+
 const segmenter = new Intl.Segmenter(undefined, {granularity: 'grapheme'});
 const CJK_RE = /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Hangul}]/u;
 const WORD_CORE_RE = /^[\p{L}\p{N}_]$/u;

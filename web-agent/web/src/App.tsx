@@ -52,7 +52,7 @@ import {SidebarWorkspaceNavigation} from './SidebarWorkspaceNavigation';
 import {planComposerDraft} from './PlanMode';
 import './planMode.css';
 import {DisclosureSummary} from './DisclosureSummary';
-import {acceptSnapshot,applyConversationMode,applyMessageReceipt,applySessionModel,reuseUnchanged} from './snapshotUpdates';
+import {acceptSnapshot,applyConversationMode,applyMessageReceipt,applySessionModel,reuseUnchanged,updateCatalogSession} from './snapshotUpdates';
 import {NaturalMemoryNotice} from './NaturalMemoryNotice';
 import {useAutoRefresh} from './useAutoRefresh';
 import {applyLiveText} from './liveTextUpdates';
@@ -684,13 +684,12 @@ function AppContent() {
     let terminalRefreshTimer: ReturnType<typeof setTimeout> | null = null;
     let streamGraceTimer: ReturnType<typeof setTimeout> | undefined;
     let pollTimer: ReturnType<typeof setInterval> | null = null;
-    const requests = new AbortController();
+    let requests = new AbortController();
     const fetchSnapshot = () => api.snapshot(sessionId, AbortSignal.any([requests.signal, AbortSignal.timeout(12000)]));
     let syncing = false;
     let queued = false;
     let queuedRevision = false;
     let restoring = false;
-    let everConnected = false;
     let pollingHealthy = false;
     setSnapshot(current => current?.session.id === sessionId ? current : snapshotCache.current.get(sessionId) ?? null);
     setStreamSessionId(sessionId);
@@ -700,38 +699,43 @@ function AppContent() {
     streamCursor.current = 0;
 
     const refresh = async () => {
+      if (disposed || document.hidden) return;
       if (syncing) { queued = true; return; }
       syncing = true;
+      const {signal} = requests;
       try {
         const fresh = await fetchSnapshot();
-        if (disposed || activeSession.current !== sessionId) return;
+        if (signal.aborted || activeSession.current !== sessionId) return;
         setSnapshot(current=>hydrateConversation(current,fresh));
         streamCursor.current = Math.max(streamCursor.current, fresh.cursor);
-        setCatalog(current => current ? {
-          ...current,
-          sessions: current.sessions.some(session => session.id === fresh.session.id)
-            ? current.sessions.map(session => session.id === fresh.session.id ? fresh.session : session)
-            : [...current.sessions, fresh.session],
-        } : current);
+        setCatalog(current => updateCatalogSession(current, fresh.session));
         setSessionError("");
         setRestoringStream(false);
         if (!stream || stream.readyState !== EventSource.OPEN) { pollingHealthy = true; setStreamState("polling"); }
+        else stopPolling();
         if (queuedRevision) {
           queuedRevision = false;
           setTerminalRevision(value => value + 1);
         }
       } catch (error) {
-        if (!disposed) {
+        if (!signal.aborted) {
           pollingHealthy = false;
           if (error instanceof ApiRequestError && error.status === 401) handleFailure(error);
-          else { setSessionError(readableError(error)); setRestoringStream(true); }
+          else {
+            setSessionError(readableError(error)); setRestoringStream(true);
+            // A live socket alone cannot recover a missed snapshot.
+            if (!pollTimer && !streamGraceTimer) streamGraceTimer = setTimeout(startPolling, 2000);
+          }
         }
       } finally {
-        syncing = false;
-        if (queued && !disposed) { queued = false; void refresh(); }
+        if (!signal.aborted) {
+          syncing = false;
+          if (queued) { queued = false; void refresh(); }
+        }
       }
     };
     const onEvent = (incoming: MessageEvent<string>) => {
+      if (disposed || document.hidden || (incoming.currentTarget && incoming.currentTarget !== stream)) return;
       try {
         const event = JSON.parse(incoming.data) as SessionEvent;
         if (event.sessionId !== sessionId || typeof event.seq !== "number" || event.seq <= streamCursor.current) return;
@@ -798,21 +802,20 @@ function AppContent() {
     };
     const connectStream = () => {
       if (disposed || document.hidden || stream) return;
-      stream = new EventSource(api.eventsUrl(sessionId, streamCursor.current), { withCredentials: true });
+      const connection = new EventSource(api.eventsUrl(sessionId, streamCursor.current), { withCredentials: true });
+      stream = connection;
       stream.onopen = () => {
-        if (disposed) return;
-        stopPolling();
+        if (disposed || stream !== connection) return;
         setStreamState("connected");
-        if (everConnected || restoring) {
+        if (restoring) {
           restoring = false;
           queuedRevision = true;
           setRestoringStream(true);
           void refresh();
-        } else setRestoringStream(false);
-        everConnected = true;
+        } else if (pollingHealthy || !pollTimer) stopPolling();
       };
       stream.onerror = () => {
-        if (disposed) return;
+        if (disposed || stream !== connection) return;
         restoring = true;
         if (!pollingHealthy) { setRestoringStream(true); setStreamState("disconnected"); }
         startPolling();
@@ -825,13 +828,23 @@ function AppContent() {
       if (!ready) return;
       if (document.hidden) {
         stream?.close(); stream = null; stopPolling(); pollingHealthy = false;
+        requests.abort();
+        requests = new AbortController();
+        syncing = queued = restoring = false;
+        if (terminalRefreshTimer) clearTimeout(terminalRefreshTimer);
+        terminalRefreshTimer = null;
         if (refreshTimer) clearTimeout(refreshTimer);
         refreshTimer = null;
         if(textFrame!==null)cancelAnimationFrame(textFrame);
         textFrame=null;textEvents=[];
         // A hidden tab deliberately suspends its stream; it has not failed.
         setStreamState("connecting"); setRestoringStream(true);
-      } else { setStreamState("connecting"); setSessionError(""); restoring = true; startPolling(); connectStream(); }
+      } else if (!stream) {
+        // One catch-up read owns the wake. Opening this new socket must not
+        // enqueue another one or clear the restoring state before it lands.
+        setStreamState("connecting"); setSessionError("");
+        startPolling(); connectStream();
+      }
     };
     document.addEventListener("visibilitychange", visibility);
     (async () => {
@@ -841,7 +854,7 @@ function AppContent() {
         setSnapshot(current=>hydrateConversation(current,first));
         setSessionError("");
         streamCursor.current = first.cursor;
-        setCatalog(current => current ? { ...current, sessions: current.sessions.map(session => session.id === first.session.id ? first.session : session) } : current);
+        setCatalog(current => updateCatalogSession(current, first.session, false));
         ready = true;
         if (!document.hidden) {
           // Let the stream catch up from the fresh snapshot before polling again.
@@ -853,7 +866,13 @@ function AppContent() {
         setStreamState("disconnected");
         setRestoringStream(true);
         if (error instanceof ApiRequestError && error.status === 401) handleFailure(error);
-        else setSessionError(readableError(error));
+        else {
+          setSessionError(readableError(error));
+          ready = true;
+          if (!document.hidden) {
+            streamGraceTimer = setTimeout(() => { startPolling(); connectStream(); }, 2000);
+          }
+        }
       }
     })();
     return () => {
@@ -1468,9 +1487,7 @@ function AppContent() {
     if (activeSession.current !== fresh.session.id) return;
     setSnapshot(current=>hydrateConversation(current,fresh));
     streamCursor.current = Math.max(streamCursor.current, fresh.cursor);
-    setCatalog(current => current ? { ...current, sessions: current.sessions.some(session => session.id === fresh.session.id)
-      ? current.sessions.map(session => session.id === fresh.session.id ? fresh.session : session)
-      : [...current.sessions, fresh.session] } : current);
+    setCatalog(current => updateCatalogSession(current, fresh.session));
     setTerminalRevision(value => value + 1);
   }, []);
 
@@ -2627,7 +2644,8 @@ function AppContent() {
     {detachedConversation&&<WorkbenchIsland activity={headerSweep} conversation={workspaceHeading} terminal={sharedIsland?terminalHeading:null}
       terminalOpen={sharedIsland&&terminalOpen} pilotTone={pilotTone} sessionKey={selectedSession?.id}
       autoExpandKey={activeIslandQuestion?.key}
-      expandedPanel={selectedSession?({close})=><LakeIslandDrawer
+      expandedPanel={selectedSession?({close,expanded})=><LakeIslandDrawer
+        expanded={expanded}
         title={(superHeaderIdentity&&!selectedSuperPilot?selectedRoleName:headerTitle)??selectedSession.title}
         sessionKey={selectedSession.id}
         projectName={projectList.find(project=>project.id===selectedSession.projectId)?.name}
@@ -2671,7 +2689,7 @@ function AppContent() {
         duties={dutyWorkspace&&supportsDuty(selectedResource)?<ResourceDuties workspace={dutyWorkspace} resourceId={selectedResource.id}
           onChannel={channel=>{taskListVisits.current.set(channel.sessionId,{duty:true,source:'all',query:'',scrollTop:0});openSpecialistTaskList(channel);}}/>:undefined}
         pilotSessionId={pilotWorkspace.workspace?.active&&pilotWorkspace.workspace.project.projectId===selectedResource.projectId?pilotWorkspace.workspace.project.routerSessionId:undefined} project={projectList.find(project => project.id === selectedResource.projectId)} sessions={catalog.sessions.filter(session => session.projectId === selectedResource.projectId)} selectedSession={selectedSession} terminalList={resourceTerminals} disabled={!connected || !!pendingOperation} onBack={() => navigate({ sessionId, resourceId: null })} onNewSession={() => openSessionDialog(selectedResource.projectId)} onSession={id => navigate({ sessionId: id, resourceId: null })} onEdit={() => selectedResource.jumpServer ? setJumpAccount(selectedResource) : setEditTerminalResource(selectedResource)} />
-        </> : sessionId && selectedSession ? isPlansPage ? <SessionPlansPage key={sessionId} session={selectedSession} snapshot={activeSnapshot} error={visibleSessionError} disabled={!sessionConnected||turnActive||!!pendingOperation||modeSaving.has(sessionId)} onBack={returnToConversation} onRetry={()=>setSessionReload(value=>value+1)} onRevise={()=>{returnToConversation();requestAnimationFrame(()=>messageInputRef.current?.focus());}} onExecuted={async()=>{await refreshCurrent();returnToConversation();}}/> : <ConversationPane viewRef={attachInspectorView} conversationRef={attachConversation}
+        </> : sessionId && selectedSession ? isPlansPage ? <SessionPlansPage key={`plans:${sessionId}`} session={selectedSession} snapshot={activeSnapshot} error={visibleSessionError} disabled={!sessionConnected||turnActive||!!pendingOperation||modeSaving.has(sessionId)} onBack={returnToConversation} onRetry={()=>setSessionReload(value=>value+1)} onRevise={()=>{returnToConversation();requestAnimationFrame(()=>messageInputRef.current?.focus());}} onExecuted={async()=>{await refreshCurrent();returnToConversation();}}/> : <ConversationPane viewRef={attachInspectorView} conversationRef={attachConversation}
         backdrop={sessionHeader} pending={historyPending} instantEntrance={isChatGroup} specialistTasks={specialistTaskPage} assistantHome={showAssistantHome} inspector={inspectorView}
         content={<>
           {groupHistoryPending ? null : !activeSnapshot ? visibleSessionError ? <div className="timeline-empty"><div className="empty-icon"><Glyph name="refresh" size={24}/></div><h2>会话未能加载</h2><p>{visibleSessionError}</p><button className="button secondary" onClick={() => setSessionReload(value => value + 1)}><Glyph name="refresh" size={16}/>重新获取</button></div> : <div className="session-loading" aria-busy="true"/> : selectedSession.workspaceRole==='role'?<div className="timeline-list"><SpecialistChannel key={sessionId} snapshot={activeSnapshot} connected={sessionConnected}
@@ -2699,7 +2717,7 @@ function AppContent() {
           </>}
           beforeInput={<>
           {dutyWorkspace&&selectedSuperPilot&&!isChatGroup&&!pilotTaskReference&&!pendingOperation&&conversationMode==='conversation'&&
-            <DutyDraftAction key={sessionId} workspace={dutyWorkspace} draft={composerDraft}
+            <DutyDraftAction key={`duty:${sessionId}`} workspace={dutyWorkspace} draft={composerDraft}
               onSaved={()=>{clearSubmitted(sessionId,composerDraft);notify('已委托值守，可在专员的「值守」页查看。');}}/>}
           {pilotTaskReference&&!pilotTaskReference.sent&&<div className="composer-task-context" aria-live="polite"><PilotTaskReferenceChip task={pilotTaskReference} specialistTitle={dutyTitle} members={pilotTaskMembers} onClear={()=>selectPilotTask()}/></div>}
           {mention && <ComposerMentions rows={mentionRows} allOptions={allMentionOptions}

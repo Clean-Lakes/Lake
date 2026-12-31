@@ -109,14 +109,24 @@ function fixture(saved={sidebar:280,terminal:400,inspector:382},docked=false,sid
   transitionTimingFunction:'ease',
  });
  const runningNowNode=options?.runningNowTrigger?{getBoundingClientRect:()=>{const t=options.runningNowTrigger!;return {x:t.x,y:t.y,width:t.width,height:t.height,left:t.x,top:t.y,right:t.x+t.width,bottom:t.y+t.height};}}:null;
- const context={window,Event,innerWidth:1512,innerHeight:900,localStorage:{getItem(){return null;},setItem(_key:string,value:string){widthSaves.push(JSON.parse(value));}},document:{body:{},head:{appendChild(){}},documentElement:{dataset:{theme:'light'},classList:{add(){},remove(){}}},timeline:{currentTime:10},createElement:()=>makeNode(),querySelector:()=>shell,querySelectorAll:(selector:string)=>selector.includes('.ui-rnc__trigger')&&runningNowNode?[runningNowNode]:[],addEventListener(){}},getComputedStyle,ResizeObserver:class{
+ const documentEvents=new Map<string,Function>();
+ let mutations=(records:unknown[])=>{};
+ const context={window,Event,innerWidth:1512,innerHeight:900,localStorage:{getItem(){return null;},setItem(_key:string,value:string){widthSaves.push(JSON.parse(value));}},document:{hidden:false,body:{},head:{appendChild(){}},documentElement:{dataset:{theme:'light'},classList:{add(){},remove(){}}},timeline:{currentTime:10},createElement:()=>makeNode(),querySelector:()=>shell,querySelectorAll:(selector:string)=>selector.includes('.ui-rnc__trigger')&&runningNowNode?[runningNowNode]:[],addEventListener(type:string,callback:Function){documentEvents.set(type,callback);}},getComputedStyle,ResizeObserver:class{
   constructor(private readonly onResize:()=>void){}
   observe(element:unknown){if(element===chromeIsland)islandResized=this.onResize;}
   disconnect(){if(islandResized===this.onResize)islandResized=undefined;}
- },MutationObserver:class{observe(){}disconnect(){}},IntersectionObserver:class{observe(){}disconnect(){}takeRecords(){return [];}},requestAnimationFrame:(callback:(time:number)=>void)=>{callbacks.set(++nextFrame,callback);return nextFrame;},cancelAnimationFrame:(frame:number)=>callbacks.delete(frame)};
+ },MutationObserver:class{
+  constructor(private callback:typeof mutations){}
+  observe(_element:unknown,options:{childList?:boolean}){if(options.childList)mutations=this.callback;}
+  disconnect(){}
+ },IntersectionObserver:class{observe(){}disconnect(){}takeRecords(){return [];}},requestAnimationFrame:(callback:(time:number)=>void)=>{callbacks.set(++nextFrame,callback);return nextFrame;},cancelAnimationFrame:(frame:number)=>callbacks.delete(frame)};
  runInNewContext(source,context);
  const flush=(time=0)=>{for(const [id,callback] of callbacks){callbacks.delete(id);callback(time);}};flush();
- return {properties,animations,flush,widthSaves,chromeMessages,conversation,surface,sidebarPane:sidebar,workspace,dock,islands,navigation,shell,
+ return {properties,animations,flush,
+  mutations,scheduled:()=>callbacks.size,
+  scroll(target:unknown){documentEvents.get('scroll')!({target});},
+  hide(hidden:boolean){context.document.hidden=hidden;documentEvents.get('visibilitychange')!();},
+  widthSaves,chromeMessages,conversation,surface,sidebarPane:sidebar,workspace,dock,islands,navigation,shell,
   sidebar:handles.get('sidebar') as ReturnType<typeof makeNode>,
   resizeIsland(bounds:Partial<ChromeIsland>){Object.assign(options?.chromeIsland??{},bounds);islandResized?.();flush();},
   chromeResize(trigger?:Partial<ChromeRect>){if(trigger&&options?.runningNowTrigger)Object.assign(options.runningNowTrigger,trigger);events.get('lake-chrome-resize')!();flush();},
@@ -403,4 +413,28 @@ test('native titlebar chrome excludes Running Now trigger and updates bounds on 
  page.chromeResize({x:1270,width:136});
  assert.equal(isDraggable(1285,32),false,'lake-chrome-resize updates Running Now trigger drag exclusion');
  assert.equal(isDraggable(1200,32),true,'neighboring titlebar remains draggable after resize');
+});
+
+test('text updates and conversation scroll skip pane layout while floating controls still update hit regions',()=>{
+ const page=fixture(undefined,true,'420ms',undefined,{chrome:true});
+ const content={closest:()=>true,contains:()=>false,matches:()=>false};
+ const child=(overlay:boolean)=>({type:'childList',target:content,addedNodes:[{nodeType:1,matches:()=>overlay}],removedNodes:[]});
+ for(let i=0;i<35;i++){
+  page.mutations([child(false),{target:content,type:'attributes',attributeName:'class'}]);
+  page.scroll(content);
+  assert.equal(page.scheduled(),0);
+ }
+ page.mutations([child(true)]);
+ page.mutations([child(true)]);
+ assert.equal(page.scheduled(),1,'adding a dialog still schedules one native hit-region update');
+ page.hide(true);
+ assert.equal(page.scheduled(),0);
+ page.scroll({closest:()=>false});
+ page.mutations([child(true)]);
+ assert.equal(page.scheduled(),0);
+ page.hide(false);
+ assert.equal(page.scheduled(),1);
+ page.flush();
+ page.mutations([{target:{closest:()=>false},type:'childList'}]);
+ assert.equal(page.scheduled(),1,'changes outside the transcript still update the shell');
 });

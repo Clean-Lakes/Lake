@@ -4,7 +4,7 @@ import test from 'node:test';
 import {createElement} from 'react';
 import {renderToStaticMarkup} from 'react-dom/server';
 import type {AgentRun, Resource} from '../../shared/contracts';
-import {splitRevealTokens} from '../src/answerRevealTokens';
+import {revealTail,splitRevealTokens} from '../src/answerRevealTokens';
 import {AssistantMarkdown, ObjectReferencesProvider} from '../src/AssistantMarkdown';
 import type {FileChange} from '../src/file-changes-model';
 import {extractAnswerSources, LakeAIAnswer} from '../src/LakeAIAnswer';
@@ -131,6 +131,20 @@ test('LakeAIAnswer renders affectUI Clean shell without source cards by default,
   );
   assert.ok(animatedHtml.includes('data-animate=""'));
   assert.ok(animatedHtml.includes('animation-delay:120ms'));
+});
+
+test('reveal tail keeps a bounded set of stable words without skipping a partial word or the prefix', () => {
+  const text = '响应时间 92.3ms 👩🏻‍💻 已完成。'.repeat(70);
+  const tokens = splitRevealTokens(text);
+  assert.deepEqual(revealTail(tokens,0), []);
+  for (const length of [1,tokens[10]!.start,tokens[80]!.start+1,text.length]) {
+    const tail = revealTail(tokens,length);
+    const all = tokens.filter(token=>token.start<length);
+    assert.deepEqual(tail,all.slice(-64));
+    assert.equal(tail.at(-1),all.at(-1));
+    const prefix = text.slice(0,tail[0]!.start);
+    assert.equal(prefix+tail.map(t=>text.slice(t.start,Math.min(length,t.end))).join(''),text.slice(0,length));
+  }
 });
 
 test('splitRevealTokens is lossless for CJK, mixed metrics, emoji ZWJ clusters, punctuation and newlines', () => {
