@@ -6,6 +6,7 @@ import { AgentIcon } from "./AgentIcon";
 import { activeAgentStatus, agentDuration, agentGroupLabel, agentIdentity, agentStatusLabels, agentSummary } from "./agentTasks";
 import { readableError } from "./api";
 import {AssistantMarkdown} from './AssistantMarkdown';
+import {watchVisibleSeconds} from './visibleSeconds';
 
 function StatusIcon({ status }: { status: AgentRunStatus }) {
   if (status === "running") return null;
@@ -27,9 +28,7 @@ export function AgentTaskList({ runs, resources, evidence = [], live = false, on
   const timed = runs.some(run => activeAgentStatus(run.status) && run.startedAt);
   useEffect(() => {
     if (!timed) return;
-    setNow(Date.now());
-    const timer = window.setInterval(() => setNow(Date.now()), 1000);
-    return () => window.clearInterval(timer);
+    return watchVisibleSeconds(setNow);
   }, [timed]);
   if (!runs.length) return null;
   const completed = runs.filter(run => run.status === "completed").length;

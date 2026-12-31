@@ -199,6 +199,7 @@ test('layout scroll events cannot cancel line-growth following, but reader gestu
 test('following survives input at the old tail that did not scroll, while actual upward reading holds its position',()=>{
  const previous={Element:globalThis.Element,window:globalThis.window,ResizeObserver:globalThis.ResizeObserver,MutationObserver:globalThis.MutationObserver};
  class ScrollBox extends EventTarget {
+  ownerDocument=Object.assign(new EventTarget(),{hidden:false});
   scrollHeight=1000;
   clientHeight=500;
   clientWidth=700;
@@ -245,6 +246,21 @@ test('following survives input at the old tail that did not scroll, while actual
   control.setFollowing(false);
   wheel(80);
   assert.equal(state.following,true,'downward input at the tail resumes even without a scroll event');
+  const visibility=(hidden:boolean)=>{
+   box.ownerDocument.hidden=hidden;
+   box.ownerDocument.dispatchEvent(new Event('visibilitychange'));
+  };
+  grow();
+  assert.ok(frames.size);
+  visibility(true);
+  grow();
+  assert.equal(frames.size,0,'hidden conversations cancel pending frames and ignore further growth');
+  visibility(false);
+  assert.equal(box.scrollTop,box.scrollHeight-box.clientHeight,'resume at the new tail without replaying missed frames');
+  control.setFollowing(false);
+  box.scrollTop=150;
+  visibility(true);grow();visibility(false);
+  assert.equal(box.scrollTop,150,'returning to a history reader preserves the reading position');
   control.dispose();
  } finally {Object.assign(globalThis,previous);}
 });

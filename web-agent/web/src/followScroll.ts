@@ -155,7 +155,8 @@ export function bindConversationFollow(box:HTMLElement, state:{following:boolean
   const motion=window.matchMedia('(prefers-reduced-motion: reduce)');
   let gestureTail: {top:number;height:number;viewport:number} | undefined;
   let gestureFrame: number | undefined;
-  const follower=new FollowScroll(box,()=>state.following&&!gestureTail,undefined,motion.matches);
+  const page=box.ownerDocument;
+  const follower=new FollowScroll(box,()=>state.following&&!gestureTail&&!page?.hidden,undefined,motion.matches);
   const events=new AbortController();
   const options={signal:events.signal,passive:true};
   const setFollowing=(value:boolean)=>{
@@ -219,8 +220,15 @@ export function bindConversationFollow(box:HTMLElement, state:{following:boolean
     if(event.buttons===1&&owns(event)&&window.getSelection()?.type==='Range'&&conversationCanScroll(box))setFollowing(false);
   },options);
   box.addEventListener('scroll',()=>{
+    if(page?.hidden)return;
     if(movedUp())setFollowing(false);
     else if((!state.following||gestureTail)&&atConversationTail(box))setFollowing(true);
+  },options);
+  page?.addEventListener('visibilitychange',()=>{
+    if(page.hidden){
+      if(gestureTail)setFollowing(!movedUp());
+      follower.stop();
+    }else follower.jump();
   },options);
   motion.addEventListener('change',event=>follower.setReducedMotion(event.matches),options);
   const stopObserving=observeConversationGrowth(box,followGrowth);

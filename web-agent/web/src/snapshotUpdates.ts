@@ -1,4 +1,4 @@
-import type {ConversationModeUpdate,SavedMessageReceipt,SessionModelState,SessionSnapshot} from '../../shared/contracts';
+import type {Catalog,ConversationModeUpdate,SavedMessageReceipt,SessionModelState,SessionSnapshot,WorkSession} from '../../shared/contracts';
 
 export function applyMessageReceipt(previous: (SessionSnapshot & {serverSnapshotCursor?: number}) | null, receipt: SavedMessageReceipt) {
  const {message,cursor}=receipt;
@@ -34,6 +34,18 @@ export function reuseUnchanged<T>(previous:T,next:T):T {
   if(!Object.hasOwn(old,key)||value!==old[key])same=false;
  }
  return same?previous:result as T;
+}
+
+export function updateCatalogSession(catalog: Catalog | null, session: WorkSession, insert = true) {
+ if (!catalog) return catalog;
+ const index = catalog.sessions.findIndex(item => item.id === session.id);
+ if (index < 0) return insert ? {...catalog, sessions: [...catalog.sessions, session]} : catalog;
+ const current = catalog.sessions[index]!;
+ const next = reuseUnchanged(current, session);
+ if (next === current) return catalog;
+ const sessions = catalog.sessions.slice();
+ sessions[index] = next;
+ return {...catalog, sessions};
 }
 
 export function applySessionModel(previous: SessionSnapshot | null, session: string, update: SessionModelState): SessionSnapshot | null {

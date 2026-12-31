@@ -658,6 +658,14 @@ a { color: inherit; }
   .modal { padding: 20px; }
   .confirm-facts { grid-template-columns: 1fr; }
 }
+/* Keep native CSS clocks at their current phase while the window is hidden. */
+html[data-lake-hidden] *, html[data-lake-hidden] *::before, html[data-lake-hidden] *::after {
+  transition: none !important;
+}
+html[data-lake-hidden] *, html[data-lake-hidden] *::before, html[data-lake-hidden] *::after,
+.island-expand-drawer[aria-hidden="true"] * {
+  animation-play-state: paused !important;
+}
 @media (prefers-reduced-motion: reduce) {
   /* The iteration limit is load-bearing: without it an infinite animation keeps
      looping at 0.01ms, and the terminal cursor flickers as fast as the renderer

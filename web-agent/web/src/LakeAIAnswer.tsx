@@ -284,7 +284,7 @@ export function LakeAIAnswer({
       answer={text}
       streaming={streaming}
       animate={animate || liveSeenRef.current}
-      smoothHeight={smoothHeight}
+      smoothHeight={smoothHeight && streaming}
       hideLabel
       hideFooter={!showActions || !text.trim()}
       highlightedSourceId={hoveredRefId}

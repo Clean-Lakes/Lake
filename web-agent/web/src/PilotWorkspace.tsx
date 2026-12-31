@@ -16,6 +16,7 @@ import {SidebarPilotEntry} from './SidebarPilotEntry';
 import {AgentBackendLogo,agentTypeName} from './AgentBackendLogo';
 import {reuseUnchanged} from './snapshotUpdates';
 import {applyWorkerEventToWorkspace} from './pilotWorkspaceSync';
+import {usePageVisible} from './usePageVisible';
 
 function withSeenCursor(channel:SpecialistChannelInfo,cursor:string):SpecialistChannelInfo {
  const state=channel.messageRead;
@@ -41,6 +42,7 @@ export function pilotConversationView(workspace:SuperWorkspace|null,sessionId?:s
 }
 
 export function usePilotWorkspace(projectId:string|undefined,connected:boolean,visiblePilotSessionId?:string){
+ const visible=usePageVisible();
  const [loadedWorkspace,setWorkspace]=useState<SuperWorkspace|null>(null),[error,setError]=useState('');
  const workspace=loadedWorkspace?.project.projectId===projectId?loadedWorkspace:null;
  const generation=useRef(0),rosterRevision=useRef(0),refreshRef=useRef<()=>Promise<void>>(async()=>{});
@@ -56,8 +58,10 @@ export function usePilotWorkspace(projectId:string|undefined,connected:boolean,v
  },[]);
  useEffect(()=>{deletedRoles.current.clear();},[projectId]);
  useEffect(()=>{
-  const current=++generation.current;setError('');
+  const current=++generation.current;
   setWorkspace(previous=>previous?.project.projectId===projectId?previous:null);
+  if(!visible)return;
+  setError('');
   if(!projectId||!connected)return;
   const controller=new AbortController();let busy=false,queued=false,nextActivation=0;
   const refresh=async()=>{
@@ -66,7 +70,7 @@ export function usePilotWorkspace(projectId:string|undefined,connected:boolean,v
    try{
     let next=await api.superWorkspace(projectId,controller.signal);
     if(!next.active&&Date.now()>=nextActivation){nextActivation=Date.now()+15000;await api.ensureSuperWorkspace(projectId,controller.signal);next=await api.superWorkspace(projectId,controller.signal);}
-    if(generation.current===current&&roster===rosterRevision.current){
+    if(!controller.signal.aborted&&generation.current===current&&roster===rosterRevision.current){
      setWorkspace(previous=>{
       // A workspace poll started before an acknowledgement can arrive after it.
       const seen=new Map(previous?.project.projectId===next.project.projectId
@@ -87,14 +91,14 @@ export function usePilotWorkspace(projectId:string|undefined,connected:boolean,v
   refreshRef.current=refresh;
   void refresh();const timer=window.setInterval(()=>void refresh(),2500);
   return()=>{controller.abort();refreshRef.current=async()=>{};window.clearInterval(timer);};
- },[projectId,connected]);
+ },[projectId,connected,visible]);
  const conversation=useMemo(()=>pilotConversationView(workspace,visiblePilotSessionId),[workspace,visiblePilotSessionId]);
  const routerId=conversation?.project.routerSessionId??(workspace?.active?workspace.project.routerSessionId:undefined);
  const workerScope=JSON.stringify(conversation?conversation.workers.filter(worker=>!worker.parentWorkerId&&
   (['active','queued'].includes(worker.assignmentState)||worker.pilotReport?.executionSettled===false)).map(worker=>worker.sessionId).sort():[]);
  const cursor=useRef(0);cursor.current=(conversation??workspace)?.cursor??0;
  useEffect(()=>{
-  if(!routerId||!connected||typeof EventSource==='undefined')return;
+  if(!visible||!routerId||!connected||typeof EventSource==='undefined')return;
   const workers=new Set<string>(JSON.parse(workerScope));
   const stream=new EventSource(api.eventsUrl(routerId,cursor.current,[...workers]),{withCredentials:true});
   let cooldown:number|undefined;
@@ -141,7 +145,7 @@ export function usePilotWorkspace(projectId:string|undefined,connected:boolean,v
   stream.addEventListener('worker-subscriptions',()=>ready(true));
   stream.onerror=()=>{reconnecting=true;ready(false);};
   return()=>{stream.close();ready(false);window.clearTimeout(cooldown);};
- },[routerId,connected,workerScope]);
+ },[routerId,connected,workerScope,visible]);
  useEffect(()=>{const refresh=()=>refreshRef.current();window.addEventListener('lake:conversation-read',refresh);return()=>window.removeEventListener('lake:conversation-read',refresh);},[]);
  const saveRole=(channel:SpecialistChannelInfo)=>{
   if(channel.projectId!==projectId||deletedRoles.current.has(channel.roleId))return;

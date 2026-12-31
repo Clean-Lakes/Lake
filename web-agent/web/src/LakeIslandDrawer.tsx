@@ -3,6 +3,7 @@ import type {SpecialistChannelInfo} from '../../shared/contracts';
 import type {ExternalAgentStatus} from '../../shared/external-agents';
 import {Glyph} from './Icons';
 import {LakeIslandQuestionCard} from './LakeIslandQuestionCard';
+import {watchVisibleSeconds} from './visibleSeconds';
 import type {IslandQuestionTarget, LakeIslandStage} from './lakeIslandStage';
 import {SuperRoleAvatar} from './SuperRoleAvatar';
 import type {PilotParticipant} from './superPilotActivity';
@@ -17,7 +18,7 @@ function formatElapsed(seconds: number): string {
 }
 
 /** Tracks live elapsed running time per session without placing conditional hooks inside AppContent. */
-export function useIslandElapsed(active: boolean, resetKey = 'default'): string {
+export function useIslandElapsed(active: boolean, resetKey = 'default', displayed = true): string {
   const [elapsedSec, setElapsedSec] = useState(0);
   useEffect(() => {
     if (!active) {
@@ -28,11 +29,8 @@ export function useIslandElapsed(active: boolean, resetKey = 'default'): string 
     const existingStart = activeRunStarts.get(resetKey);
     const startedAt = existingStart ?? Date.now();
     if (existingStart === undefined) activeRunStarts.set(resetKey, startedAt);
-    const sync = () => setElapsedSec(Math.floor((Date.now() - startedAt) / 1000));
-    sync();
-    const timer = window.setInterval(sync, 1000);
-    return () => window.clearInterval(timer);
-  }, [active, resetKey]);
+    if (displayed) return watchVisibleSeconds(now => setElapsedSec(Math.floor((now - startedAt) / 1000)));
+  }, [active, resetKey, displayed]);
   return formatElapsed(elapsedSec);
 }
 
@@ -50,7 +48,7 @@ export function LakeIslandCompactLive({
   stage?: Exclude<LakeIslandStage, 'idle'>;
   summary?: string;
 }) {
-  const elapsed = useIslandElapsed(active && stage !== 'waiting', resetKey);
+  const elapsed = useIslandElapsed(active && stage !== 'waiting', resetKey, !stage || stage === 'intake');
   if (!stage) {
     return <span className="lake-island-compact-live">
       <span className="lake-island-dots" role="img" aria-label={label}><i/><i/><i/></span>
@@ -60,7 +58,7 @@ export function LakeIslandCompactLive({
   return <span className="lake-island-compact-live" data-stage={stage} title={label}>
     <span className="lake-island-compact-divider" aria-hidden="true"/>
     <span className="lake-island-compact-mask">
-      <span key={`${stage}:${summary || label}`} className="lake-island-compact-text" data-shimmer={stage !== 'waiting' && stage !== 'choose' || undefined}>{summary || label}</span>
+      <span key={stage} className="lake-island-compact-text" data-shimmer={stage !== 'waiting' && stage !== 'choose' || undefined}>{summary || label}</span>
     </span>
     {stage === 'intake' && <span className="lake-island-elapsed">{elapsed}</span>}
     <span className="lake-island-compact-mark" data-stage={stage} role="img" aria-label={label}>
@@ -77,6 +75,7 @@ export function LakeIslandCompactLive({
 }
 
 export type LakeIslandDrawerProps = {
+  expanded?: boolean;
   title: string;
   sessionKey?: string;
   projectName?: string;
@@ -124,6 +123,7 @@ const participantPhaseLabel: Record<NonNullable<PilotParticipant['phase']>, stri
 
 /** Expanded Dynamic Island card matching Lake's unified frosted surface and single-line worker rows. */
 export function LakeIslandDrawer({
+  expanded = true,
   title,
   sessionKey,
   projectName,
@@ -155,7 +155,7 @@ export function LakeIslandDrawer({
   onConfigureSpecialist,
   onClose,
 }: LakeIslandDrawerProps) {
-  const liveElapsed = useIslandElapsed(running, sessionKey);
+  const liveElapsed = useIslandElapsed(running, sessionKey, expanded && !elapsedLabel && !guest && !question);
   const displayElapsed = elapsedLabel ?? (running ? liveElapsed : undefined);
   const executors = channels.map(channel => {
     const execution = channel.execution;

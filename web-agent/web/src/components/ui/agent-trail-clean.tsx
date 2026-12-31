@@ -2,6 +2,7 @@
 "use client";
 
 import { useEffect, useId, useLayoutEffect, useRef, useState, type CSSProperties, type ReactNode } from "react";
+import {watchVisibleSeconds} from '../../visibleSeconds';
 
 /*
  * Agent Trail (Clean) – the way an agent works through a task, in a single self-contained file.
@@ -140,9 +141,7 @@ function useNow(active: boolean) {
   const [now, setNow] = useState(() => Date.now());
   useEffect(() => {
     if (!active) return;
-    setNow(Date.now());
-    const id = setInterval(() => setNow(Date.now()), 1000);
-    return () => clearInterval(id);
+    return watchVisibleSeconds(setNow);
   }, [active]);
   return now;
 }

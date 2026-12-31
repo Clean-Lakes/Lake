@@ -12,6 +12,7 @@ import {channelExecutionTimeline,currentChannelReplies,mergeChannelPage} from '.
 import {conversationPlanEntry} from './planConversation';
 import {useSmoothText} from './useSmoothText';
 import {usePageVisible} from './usePageVisible';
+import {reuseUnchanged} from './snapshotUpdates';
 import {SpecialistTaskList,type OpenSpecialistTaskSource} from './SpecialistTaskList';
 import {specialistTaskRows,type SpecialistTaskFilters,type SpecialistTaskSources} from './specialistTaskListModel';
 import {specialistInterimText} from './assistantProse';
@@ -149,7 +150,7 @@ export function SpecialistChannel({snapshot,connected,onTask,onTasks,onActivity,
   const refresh=async()=>{
    if(busy){queued=true;return;}busy=true;
    try{const next=await api.specialistChannel(session,'',controller.signal);if(current!==generation.current)return;
-    setPage(next);setEntries(old=>mergeChannelPage(old,next));setError('');
+    setPage(old=>reuseUnchanged(old,next));setEntries(old=>reuseUnchanged(old,mergeChannelPage(old,next)));setError('');
    }catch(reason){if(!controller.signal.aborted&&current===generation.current)setError(readableError(reason));}finally{busy=false;if(queued&&!controller.signal.aborted){queued=false;void refresh();}}
   };
   refreshCurrent.current=()=>void refresh();

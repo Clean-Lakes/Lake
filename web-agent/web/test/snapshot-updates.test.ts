@@ -1,7 +1,19 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {acceptSnapshot,applyConversationMode,applyMessageReceipt,applySessionModel,reuseUnchanged} from '../src/snapshotUpdates';
-import type {Message,SessionSnapshot} from '../../shared/contracts';
+import {acceptSnapshot,applyConversationMode,applyMessageReceipt,applySessionModel,reuseUnchanged,updateCatalogSession} from '../src/snapshotUpdates';
+import type {Catalog,Message,SessionSnapshot} from '../../shared/contracts';
+
+test('a snapshot with unchanged session metadata leaves the sidebar and catalog mounted',()=>{
+ const catalog={sessions:[{id:'a',title:'会话',resourceIds:['one']},{id:'b'}]} as Catalog;
+ const same=structuredClone(catalog.sessions[0]!);
+ assert.equal(updateCatalogSession(catalog,same),catalog);
+ const renamed=updateCatalogSession(catalog,{...same,title:'新标题'})!;
+ assert.equal(renamed.sessions[0]!.title,'新标题');
+ assert.equal(renamed.sessions[0]!.resourceIds,catalog.sessions[0]!.resourceIds);
+ assert.equal(renamed.sessions[1],catalog.sessions[1]);
+ assert.equal(updateCatalogSession(catalog,{...same,id:'c'},false),catalog);
+ assert.equal(updateCatalogSession(catalog,{...same,id:'c'})?.sessions.length,3);
+});
 
 test('a saved user message is visible before its full snapshot and survives an older refresh',()=>{
  const message:Message={id:'sent',role:'user',sessionId:'group',text:'继续核查',createdAt:'2026-12-08T06:00:00Z'};

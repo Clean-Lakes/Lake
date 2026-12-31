@@ -6,6 +6,7 @@ import {Glyph} from "./Icons";
 import {WorkspacePageHeader, WorkspaceSettingSection} from "./WorkspacePage";
 import packageInfo from "../../package.json";
 import {checkReleaseAnnouncement,repositoryURL,releasesURL,type UpdateState,type UpdateBridge} from "./desktopUpdateModel";
+import {reuseUnchanged} from './snapshotUpdates';
 
 declare global {interface Window {lakeWindowsDesktop?:UpdateBridge;lakeDesktopUpdates?:UpdateBridge}}
 const processing = new Set(["checking","downloading","verifying","installing"]);
@@ -27,12 +28,31 @@ export function DesktopUpdate({visible,onUnreadChange}:{
 
   useEffect(() => {
     if (!bridge) return;
-    let active=true;
-    const poll = () => {void bridge.command("state").then(next => {if(active)setState(next);}).catch(() => {});};
-    const updated=(event:Event)=>{const next=(event as CustomEvent<UpdateState>).detail;if(active&&next?.currentVersion&&next.status)setState(next);};
+    // macOS publishes updater changes through the native bridge. Other hosts
+    // still need polling for progress and the unread badge.
+    let active=true, revision=0, pending=false;
+    const apply=(next:UpdateState)=>setState(current=>reuseUnchanged(current,next));
+    const poll = () => {
+      if(document.hidden||pending)return;
+      pending=true;
+      const before=revision;
+      void bridge.command("state").then(next => {if(active&&before===revision)apply(next);})
+        .catch(() => {}).finally(()=>{pending=false;});
+    };
+    const updated=(event:Event)=>{
+      const next=(event as CustomEvent<UpdateState>).detail;
+      if(active&&next?.currentVersion&&next.status){revision++;apply(next);}
+    };
     window.addEventListener("lake-desktop-update",updated);
-    poll();const timer=window.setInterval(poll,1000);
-    return () => {active=false;window.clearInterval(timer);window.removeEventListener("lake-desktop-update",updated);};
+    document.addEventListener("visibilitychange",poll);
+    poll();
+    const timer=bridge===window.lakeDesktopUpdates?undefined:window.setInterval(poll,1000);
+    return () => {
+      active=false;
+      window.clearInterval(timer);
+      document.removeEventListener("visibilitychange",poll);
+      window.removeEventListener("lake-desktop-update",updated);
+    };
   }, [bridge]);
   useEffect(()=>{
     if(!visible){checkedOnEntry.current=false;return;}

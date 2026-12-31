@@ -63,6 +63,9 @@
   let previousSidebar, sidebarSlide, sidebarOrigin;
   const reducedMotion = window.matchMedia?.('(prefers-reduced-motion: reduce)');
   const navigationButtons = '.workbench-navigation button';
+  const overlaySelector = '.conversation-directory-trigger, .ui-rnc__trigger, .modal-scrim, dialog[open], [role="dialog"], [role="menu"], [role="listbox"]';
+  const contentSelector = '.conversation, .terminal-session, .session-inspector-scroll';
+  let overlays = [];
   let observedContextPanel;
   const contextResize = new ResizeObserver(() => schedule());
   let observedConversationIsland = null;
@@ -497,7 +500,7 @@
   }
   function syncChrome() {
     const bridge = window.webkit?.messageHandlers?.lakeChrome;
-    if (!bridge) return;
+    if (!bridge || document.hidden) return;
     const conversationIsland = shell?.querySelector('.island-conversation[data-island-interactive="true"]') ?? null;
     if (conversationIsland !== observedConversationIsland) {
       conversationIslandResize.disconnect();
@@ -520,7 +523,8 @@
     // The conversation island handles pointer presses on its surface, including the title and timer.
     if (conversationIsland && getComputedStyle(conversationIsland).visibility === 'visible') excluded.push(rect(conversationIsland));
     if (sidebarSlide?.shell === shell) excluded.push(...sidebarSlide.buttonPaths);
-    for (const element of document.querySelectorAll('.conversation-directory-trigger, .ui-rnc__trigger, .modal-scrim, dialog[open], [role="dialog"], [role="menu"], [role="listbox"]')) excluded.push(rect(element));
+    overlays = [...document.querySelectorAll(overlaySelector)];
+    for (const element of overlays) excluded.push(rect(element));
     const body = JSON.stringify({ regions, excluded, theme: document.documentElement.dataset.theme || 'light', appearance: window.lakeAppearance || 'light' });
     if (body !== lastChrome) { lastChrome = body; bridge.postMessage(JSON.parse(body)); }
   }
@@ -550,7 +554,10 @@
     panel.style.top = `${clamp(top, topEdge, Math.max(topEdge, innerHeight - height - 12))}px`;
   }
   function sync() {
+    // A synchronous pane commit can consume a previously queued resize.
+    if (frame) cancelAnimationFrame(frame);
     frame = 0;
+    if (document.hidden) return;
     const nextShell = document.querySelector('.app-shell');
     if (active && (!active.handle.isConnected || active.pane === 'sidebar' &&
       (nextShell !== shell || document.hidden || innerWidth <= 700 || nextShell.classList.contains('has-collapsed-sidebar')))) clearDrag();
@@ -570,20 +577,48 @@
     if (inspector) addHandle(inspector, 'inspector');
     apply(); syncChrome(); placeContextPanel();
   }
-  function schedule() { if (!frame) frame = requestAnimationFrame(sync); }
-  new MutationObserver(schedule).observe(document.body, { childList:true, subtree:true, attributes:true, attributeFilter:['class'] });
+  function schedule() { if (!frame && !document.hidden) frame = requestAnimationFrame(sync); }
+  // Token spans and scrolling inside a pane do not change column widths or
+  // native titlebar hit regions. Floating controls can still cross that strip.
+  function affectsChrome(record) {
+    const target = record.target;
+    if (!target.closest(contentSelector)) return true;
+    if (record.type === 'attributes') {
+      return record.attributeName === 'open' || target.matches(overlaySelector) || overlays.includes(target);
+    }
+    return [...record.addedNodes, ...record.removedNodes].some(node =>
+      node.nodeType === 1 && (node.matches(overlaySelector) || node.firstElementChild && node.querySelector(overlaySelector)));
+  }
+  new MutationObserver(records => {
+    if (!frame && !document.hidden && records.some(affectsChrome)) schedule();
+  }).observe(document.body, { childList:true, subtree:true, attributes:true, attributeFilter:['class','open','role'] });
   new MutationObserver(schedule).observe(document.documentElement, { attributes:true, attributeFilter:['data-theme'] });
   window.addEventListener('resize', schedule);
-  document.addEventListener('visibilitychange', schedule);
+  function visibilityChanged() {
+    if (document.hidden) {
+      document.documentElement.dataset.lakeHidden = '';
+      if (frame) cancelAnimationFrame(frame);
+      frame = 0;
+      finishSidebarSlide();
+      if (active) clearDrag();
+    } else {
+      delete document.documentElement.dataset.lakeHidden;
+      schedule();
+    }
+  }
+  document.addEventListener('visibilitychange', visibilityChanged);
   reducedMotion?.addEventListener('change', schedule);
   // React pane toggles must settle widths in the same commit, before paint.
   window.addEventListener('lake-workbench-sidebar-toggle', captureSidebarOrigin);
   window.addEventListener('lake-workbench-layout', sync);
-  document.addEventListener('scroll', () => { if (!sidebarSlide) schedule(); }, true);
+  document.addEventListener('scroll', ({target}) => {
+    if (sidebarSlide || target.closest?.(contentSelector) && !overlays.some(node => target.contains(node))) return;
+    schedule();
+  }, true);
   window.addEventListener('lake-chrome-resize', schedule);
   document.addEventListener('transitionend', event => {
     if (event.target === observedConversationIsland) syncChrome();
     if (event.target.matches('.app-shell, .terminal-side-panel, .workbench-navigation, .workbench-sidebar-toggle')) schedule();
   });
-  schedule();
+  visibilityChanged();
 })();

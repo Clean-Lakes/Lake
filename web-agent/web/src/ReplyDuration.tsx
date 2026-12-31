@@ -8,6 +8,7 @@ import {ExecutionIcon} from './ExecutionIcon';
 import {ReplyIdentity,showsReplyAvatar,type AssistantIdentity} from './ReplyIdentity';
 import {conversationActivity,conversationAvatarMotion} from './superAgentPresentation';
 import {AnimalThinkingBubble} from './AnimalThinkingBubble';
+import {watchVisibleSeconds} from './visibleSeconds';
 const emptyCards:AICard[]=[];
 
 export type ReplyDurationProps={processLabel?:string;assistantIdentity?:AssistantIdentity;showThinkingAvatar?:boolean;connected?:boolean;current?:boolean;previewAt?:number;elapsedOnly?:boolean;processOnly?:boolean;timing?:ReplyTiming;view?:AIView;cards?:AICard[];latestUserAt?:string;detailNotice?:string;latestStep?:AICard;disclosure?:{open:boolean;controls:string;onToggle:()=>void}};
@@ -24,13 +25,12 @@ export function ReplyDuration({assistantIdentity,showThinkingAvatar=true,connect
  const [presence,setPresence]=useState({running,reveal:false});
  if(presence.running!==running)setPresence({running,reveal:!running});
 
+ const hiddenStatus=(streamingReply||processOnly)&&!disclosure&&!detailNotice;
  useEffect(() => {
-  setNow(Date.now());
-  if (!running) return;
-  const timer=window.setInterval(() => setNow(Date.now()),1000);
-  return () => window.clearInterval(timer);
- },[timing?.messageId,timing?.startedAt,view?.turnStartedAt,running]);
- if((streamingReply||processOnly)&&!disclosure&&!detailNotice)return null;
+  if (!running || hiddenStatus) return;
+  return watchVisibleSeconds(setNow);
+ },[timing?.messageId,timing?.startedAt,view?.turnStartedAt,running,hiddenStatus]);
+ if(hiddenStatus)return null;
  const startedAt=Date.parse(timing?.startedAt || view?.turnStartedAt || latestUserAt);
  if (live&&phase!=='settled'&&!waiting&&!thinking&&Number.isFinite(startedAt)&&now-startedAt<1000) return null;
  if ((!text||!duration&&!visibleState)&&!disclosure&&!detailNotice) return null;

@@ -1,6 +1,7 @@
 import {Glyph} from './Icons';
 import {sessionInspectorId} from './SessionInspectorContext';
 import {useEffect,useState} from 'react';
+import {watchVisibleSeconds} from './visibleSeconds';
 import type {AgentRun,SRETask,SREStepAttempt,SRETranscriptEntry} from '../../shared/contracts';
 import {StatusText} from './StatusText';
 import {sreIncompleteRead} from './sreOperationPolicy';
@@ -34,7 +35,7 @@ export function sreActivityLabel(run:AgentRun){
 }
 export function SREActivity({run,attempt,snapshotClock=false,compact=false,onInspect}:{run:AgentRun;attempt?:SREStepAttempt;snapshotClock?:boolean;compact?:boolean;onInspect?:()=>void}){
  const [now,setNow]=useState(Date.now);
- useEffect(()=>{if(snapshotClock)return;const timer=setInterval(()=>setNow(Date.now()),1000);return()=>clearInterval(timer)},[snapshotClock]);
+ useEffect(()=>{if(!snapshotClock)return watchVisibleSeconds(setNow);},[snapshotClock]);
  const activityTime=snapshotClock?Date.parse(run.activityUpdatedAt??run.startedAt??run.createdAt):now;
  const seconds=Math.max(0,Math.floor((activityTime-Date.parse(run.startedAt??run.createdAt))/1000));
  const elapsed=Number.isFinite(seconds)?seconds>=60?`${Math.floor(seconds/60)}分${seconds%60}秒`:`${seconds}秒`:'';
