@@ -41,6 +41,7 @@ window.fetch=async(input)=>{
  const path=String(input);let value:unknown={};
  if(path==='/api/bootstrap')value={authenticated:true,modelConfigured:true,modelName:'测试模型',modelId:'fixture',aiRuntime:'go',terminalMode:'pty'};
  else if(path==='/api/catalog'){metrics.catalogs++;value={projects:[{id:'p',name:'隔离测试',createdAt:at}],sessions:[state.session],resources:[],terminals:[],resourceTree:[]}}
+ else if(path==='/api/projects/p/superagent')value={active:false,project:{projectId:'p',routerSessionId:'',version:1},workers:[],channels:[],cursor:0};
  else if(path.endsWith('/snapshot')){metrics.snapshots++;value=state}
  else if(path.includes('/presets'))value=[];
  else if(path.includes('/reasoning'))value={levels:[],effort:'',modelId:'fixture'};
