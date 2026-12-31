@@ -98,7 +98,20 @@ export class CodexLocalSource {
       const provider=typeof config.model_provider==='string'?config.model_provider:'openai',providerConfig=object(object(config.model_providers)[provider]);
       this.providerEnvironment(providerConfig,env);
       if(providerConfig.env_key&&!env[providerConfig.env_key])throw new HttpError(409,'本机 Codex provider 所需的环境凭据不可用，请检查本机 Codex 配置');
-      const account=await connection.request('account/read',{refreshToken:false},signal);
+      const readAccount=()=>connection.request('account/read',{refreshToken:false},signal);
+      const account=await readAccount().catch(async error=>{
+        // Codex can time out resolving its workspace before the thread exists.
+        // Retry only this read on the same connection, never the business turn.
+        if(!(error instanceof Error)||error.message!=='workspace routing discovery timed out')throw error;
+        const checkSource=()=>{
+          signal.throwIfAborted();
+          if(this.current().fingerprint!==source.fingerprint)throw new HttpError(409,'本机 Codex 配置或账号已变化，请重新连接');
+        };
+        checkSource();
+        const retried=await readAccount();
+        checkSource();
+        return retried;
+      });
       const authenticated=account.requiresOpenaiAuth===false||!!account.account;
       const authMode=account.account?.type==='chatgpt'?'chatgpt':account.account?.type==='apiKey'?'api_key':account.requiresOpenaiAuth===false?'provider':'none';
       let model=isCodexModelId(config.model)?config.model:undefined;

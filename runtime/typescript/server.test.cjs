@@ -3228,6 +3228,39 @@ test('Mini Box interrupts only its exact live SDK command and rejects stale or f
  assert.equal(dispatched,1);
 });
 
+test("group Pilot receives only matched and admitted MCP service names without connecting", async t => {
+  const f = await fixture(t, "super-chat"), mcp = await mcpFixture(t);
+  for (const name of ["inventory", "unmentioned"]) {
+    await f.api("/api/settings/mcp", "POST", {name, transport:"http", enabled:true, url:mcp.url});
+  }
+  await f.api("/api/settings/mcp", "POST", {name:"inventory-local", transport:"stdio", enabled:true, command:process.execPath, args:["--version"]});
+  const {group, project} = await browserTaskGroup(f);
+  const ask = async (name = "inventory") => {
+    const offset = f.requests.length;
+    await f.api("/api/sessions/"+group.sessionId+"/messages", "POST", {text:name+"查下集群状态"}, 202);
+    await until(() => f.api("/api/sessions/"+group.sessionId+"/snapshot"), s => f.requests.length > offset && s.ai.status === "completed");
+    const raw = f.requests[offset].messages.map(m => typeof m.content === "string" ? m.content : (m.content??[]).map(p => p.text??"").join(""))
+      .findLast(text => text.startsWith("[LAKE ADMITTED HUMAN EVENTS"));
+    assert.ok(!raw.includes("unmentioned") && !raw.includes(mcp.url));
+    return JSON.parse(raw.split("\n")[1])[0].mentionedMcpServers;
+  };
+  assert.equal(await ask(), undefined);
+  await f.api(`/api/projects/${f.project.id}/security/mcp-inheritance`, "PUT", {actionId:"inherit-fixture", expectedRevision:0, enabled:true});
+  assert.deepEqual(await ask(), ["inventory"]);
+  assert.deepEqual(await ask("inventory-local"), ["inventory-local"]);
+  await f.api(`/api/sessions/${project.routerSessionId}/ai/configure`, "POST", {denyLocalExecution:true});
+  assert.equal(await ask("inventory-local"), undefined);
+  assert.equal(mcp.requests.length, 0);
+  assert.equal(f.app.store.list("superWorkers").length, 0);
+});
+
+test("only a known workspace discovery timeout discloses a specific Codex failure notice", async t => {
+  const f = await fixture(t);
+  const notice = message => f.app.superagent.failureNotice(message);
+  assert.match(notice("workspace routing discovery timed out"), /Codex.*工作区超时.*登录/);
+  assert.equal(notice("workspace routing discovery timed out: private details"), notice("unknown"));
+});
+
 test("ordinary Pilot conversation completes in one model request without routing or spawning a Worker", async (t) => {
   const f = await fixture(t, "super-chat"), project = await f.api(`/api/projects/${f.project.id}/superagent`, "POST", {});
   await f.api(`/api/sessions/${project.routerSessionId}/messages`, "POST", { text: "你是谁" }, 202);

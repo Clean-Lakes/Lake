@@ -26,6 +26,7 @@ export type RouterResource = { id: string; projectId: string; name: string; kind
 type RouterSpecialist = { id: string; projectId: string; name: string; duties?: string; revision: number; deletedAt?: string };
 export type RouterContextInput = { projectId: string; events: RouterEvent[]; messages: RouterMessage[]; tasks: RouterTask[];
   specialists?: RouterSpecialist[];
+  mcpServers?: {id:string;name:string}[];
   resources: RouterResource[]; agentTools?:string[]; adapters: { ssh: boolean; extensions: boolean; mysql?:boolean; postgres?:boolean }; now: string; maxBytes?: number };
 const hash = (value: unknown) => createHash("sha256").update(JSON.stringify(value)).digest("hex");
 function clip(value: string, maximum: number) {
@@ -38,6 +39,30 @@ const mechanicalNotices = new Set(["专员已保留当前进度；尚未取得�
 
 const wordSegmenter = new Intl.Segmenter("zh", { granularity: "word" });
 export const normalizeSpecialistText = (value: string) => value.normalize("NFKC").toLowerCase();
+
+// Only project-visible names can be matched. A Latin service name can be
+// adjacent to a Chinese verb, but must not match a longer identifier.
+function matchingMcpNames(event:RouterEvent, dialogue:RouterMessage[], servers:NonNullable<RouterContextInput["mcpServers"]>){
+  if(event.external||!servers.length)return [];
+  const selected=new Set<unknown>();
+  for(const item of event.selectedReferences?.mentions??[])if(item.kind==="mcp")selected.add(item.id);
+  for(const item of event.selectedReferences?.references??[])if(item.kind==="mcp")selected.add(item.server_id);
+  let query=normalizeSpecialistText(event.payload);
+  if(/^\s*(?:是|用|指的是)?\s*mcp[。.!！\s]*$/.test(query)){
+    const prior=dialogue.findLast(item=>item.role==="user"&&item.sessionId===event.sessionId);
+    if(prior)query=normalizeSpecialistText(prior.text);
+  }
+  const matches=servers.filter(server=>{
+    if(!server.name||Buffer.byteLength(server.name)>120||/[\x00-\x1f\x7f]/.test(server.name))return false;
+    if(selected.size)return selected.has(server.id);
+    const name=normalizeSpecialistText(server.name);
+    for(let at=query.indexOf(name);at>=0;at=query.indexOf(name,at+1)){
+      if(!/[a-z0-9_.-]/.test(query.charAt(at-1))&&!/[a-z0-9_.-]/.test(query.charAt(at+name.length)))return true;
+    }
+    return false;
+  });
+  return matches.slice(0,4).map(server=>server.name);
+}
 
 function specialistPreview(roles: RouterSpecialist[], request: string, preferred: Set<string>) {
   if (!roles.length) return [];
@@ -98,8 +123,10 @@ export function buildRouterContext(source: RouterContextInput) {
   let previewBytes = 4096, conversationBytes = 900, summaryBytes = 450;
   let taskCount = Math.min(8, taskRows.length), messageCount = selected.length, resourceCount = relevantResources.length;
   let specialistCount = Math.min(20, specialists.length);
+  const mcpNames=events.map(event=>matchingMcpNames(event,selected,source.mcpServers??[]));
   const format = () => {
-    const admitted = events.map((event) => ({ id: event.id, sourceSessionId: event.sessionId, preferredRoleID: event.preferredRoleId,
+    const admitted = events.map((event,index) => ({ id: event.id, sourceSessionId: event.sessionId, preferredRoleID: event.preferredRoleId,
+      ...(mcpNames[index].length>0&&{mentionedMcpServers:mcpNames[index]}),
       explicitTaskID: event.explicitTaskId, revision: event.revision, hash: event.hash, text: clip(event.payload, previewBytes),
       ...(event.external && { externalOrigin: event.external.kind, ...(event.external.connectionId&&{connectionId:event.external.connectionId,
         threadId:event.external.threadId,threadTitle:event.external.threadTitle}) }),
@@ -152,6 +179,7 @@ export function buildRouterContext(source: RouterContextInput) {
     else if (taskCount > 1) taskCount--;
     else if (resourceCount) resourceCount--;
     else if (messageCount > 2) messageCount--;
+    else if (mcpNames.some(names=>names.length)) mcpNames.forEach(names=>names.pop());
     else if (specialistCount) specialistCount--;
     else throw new Error("Router request identity exceeds the working-set bound");
   }

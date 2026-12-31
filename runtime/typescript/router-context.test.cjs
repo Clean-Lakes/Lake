@@ -15,6 +15,34 @@ function parse(result) {
   return { events: JSON.parse(lines[1]), tasks: JSON.parse(lines[3]), context: JSON.parse(lines[5]) };
 }
 
+test("Pilot distinguishes visible MCP names from role choices and respects explicit tool references", () => {
+  const mcpServers = [{id:"one", name:"inventory"}, {id:"two", name:"inventory-dev"}];
+  const admitted = (payload, extra = {}) => parse(buildRouterContext(source({
+    events:[event({payload, ...extra})], mcpServers, adapters:{ssh:true, extensions:true}
+  }))).events[0];
+  const request = admitted("ＩＮＶＥＮＴＯＲＹ查下集群状态");
+  assert.deepEqual(request.mentionedMcpServers, ["inventory"]);
+  assert.equal(request.preferredRoleID, "ops");
+  assert.deepEqual(admitted("使用 inventory-dev 查下集群状态").mentionedMcpServers, ["inventory-dev"]);
+  assert.equal(admitted("myinventory inventory_01 inventory.xyz").mentionedMcpServers, undefined);
+  assert.equal(admitted("inventory查集群", {external:{kind:"browser"}}).mentionedMcpServers, undefined);
+  for (const selectedReferences of [{mentions:[{kind:"mcp",id:"two"}]}, {references:[{kind:"mcp",server_id:"two"}]}]) {
+    assert.deepEqual(admitted("inventory", {selectedReferences}).mentionedMcpServers, ["inventory-dev"]);
+  }
+  assert.equal(admitted("inventory", {selectedReferences:{mentions:[{kind:"mcp",id:"unavailable"}]}}).mentionedMcpServers, undefined);
+});
+
+test("MCP clarification only looks back to the last user request in that channel", () => {
+  const context = (payload, previous) => parse(buildRouterContext(source({
+    mcpServers:[{id:"one",name:"inventory"}], events:[event({payload})],
+    messages:[message("first","user","inventory 查一下",1), message("prev","user",previous,2),
+      message("another","user","inventory",3,{sessionId:"other"}), message("reply","assistant","inventory?",4)]
+  }))).events[0].mentionedMcpServers;
+  assert.deepEqual(context("mcp", "inventory查询集群"), ["inventory"]);
+  assert.equal(context("是 MCP。", "查询集群"), undefined);
+  assert.equal(context("继续", "inventory查询集群"), undefined);
+});
+
 test("an empty specialist catalog still carries default delegation without removing shared capabilities", () => {
   const result = buildRouterContext(source({ specialists: [], agentTools: ["Bash", "Agent"] }));
   const value = parse(result).context;
