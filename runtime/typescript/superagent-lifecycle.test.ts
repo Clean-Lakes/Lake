@@ -764,11 +764,36 @@ test("old generations, explicit plans and a stopped worker cannot start report r
   assert.equal(f.store.list("superReportRepairs").length, 0);
 });
 
+test("Claude report repair is single-use and respects pending decisions and the task deadline", async t => {
+  const f=await fixture(t),{taskId}=await f.start(),worker=f.worker(taskId);
+  const profile=f.host.profile(worker.sessionId)!;
+  const request=()=>profile.requestFinalReport!("claude-code");
+  const view=f.store.view(worker.sessionId);
+  f.store.put("views",worker.sessionId,{...view,question:{id:"question",questions:[]}});
+  assert.equal(request(),false);
+  f.store.put("views",worker.sessionId,{...view,pendingApprovals:[{id:"approval"}]});
+  assert.equal(request(),false);
+  f.store.put("views",worker.sessionId,view);
+  const goal=f.host.ledger.get(taskId);
+  f.store.put("superGoals",taskId,{...goal,deadlineAt:new Date(0).toISOString()});
+  assert.equal(request(),false);
+  f.store.put("superGoals",taskId,goal);
+  assert.equal(f.store.list("superReportRepairs").length,0);
+  assert.equal(request(),true);
+  assert.equal(request(),false);
+  assert.equal(f.store.list("superReportRepairs").length,1);
+  assert.equal(f.store.list("superDeliveries").length,0);
+  const expired=f.internal.reportPresentation({...goal,status:"paused",summary:"deadline_reached"},"原有发现");
+  assert.match(expired.body,/截止时间/);
+  assert.doesNotMatch(expired.body,/补交/);
+});
+
 test("pending human steering defers a partial submission instead of starting report repair", async t => {
   const f = await fixture(t), { taskId } = await f.start(), worker = f.worker(taskId), profile = f.host.profile(worker.sessionId)!;
   const next = await f.admit("还要说明缺失的平台事件。");
   f.route(next, { action: "followup", task_id: taskId, role_id: f.role.id });
   assert.equal(profile.requestFinalReport!(), false);
+  assert.equal(profile.requestFinalReport!("claude-code"), false);
   const finish = profile.tools.find(entry => entry.metadata.name === "work_finish")!;
   await finish.handler({ summary: "现有发现已保留，仍缺平台事件。", outcome: "partial" }, {} as any);
   assert.equal(profile.requestFinalReport!(), false);
@@ -781,6 +806,7 @@ test("an ordinary partial report is delivered without requesting another model s
   const finish = profile.tools.find(entry => entry.metadata.name === "work_finish")!;
   await finish.handler({ summary: "已读取记录，尚缺平台事件。", outcome: "partial" }, {} as any);
   assert.equal(profile.requestFinalReport!(), false);
+  assert.equal(profile.requestFinalReport!("claude-code"), false);
   assert.equal(f.store.list("superReportRepairs").length, 0);
   assert.equal(f.host.ledger.get(taskId).status, "completed");
   assert.notEqual(f.host.ledger.get(taskId).acceptanceState, "pass");

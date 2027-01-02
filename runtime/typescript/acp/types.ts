@@ -63,6 +63,7 @@ export type ExternalRun = {
   dispatchPhase: 'not_sent' | 'dispatching' | 'sent' | 'answered';
   externalSessionId?: string; createdAt: string; updatedAt: string;
   stopReason?: string; summary?: string; error?: string; events: ExternalEvent[];
+  reportRepair?: 'requested' | 'submitted' | 'deferred' | 'missing' | 'failed';
   usage: {inputTokens:number;outputTokens:number} | null;
   context?:WorkerContextUsage;
 };
@@ -93,6 +94,7 @@ export type ExternalActor = {
   event: (run: ExternalRun, event: ExternalEvent) => void;
   contextChanged?: () => void;
   inputConsumed?: (inputId:string) => void;
+  requestFinalReport?: () => boolean;
 };
 export type ExternalResult = {
   run_id: string; agent: string; state: ExternalRunState; summary: string;

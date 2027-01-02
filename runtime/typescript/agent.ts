@@ -241,6 +241,12 @@ export class LakeAgents {
         }finally{this.externalCalls.delete(callId);if(trackActivity)this.toolActivity.finish(sessionId,activityId);}
       },event:(run,event)=>this.externalEvent(sessionId,run,event),
       ...(purpose==='worker'&&!child&&{
+        requestFinalReport:()=>{
+          guard();
+          const live=this.live.get(sessionId);
+          if(!live||live.children?.active()||live.pendingTaskInputs.size)return false;
+          return profile.requestFinalReport?.('claude-code')??false;
+        },
         inputConsumed:(inputId:string)=>{
           this.live.get(sessionId)?.pendingTaskInputs.delete(inputId);this.host?.inputsConsumed?.(sessionId,[inputId]);
         },

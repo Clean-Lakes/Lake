@@ -170,13 +170,13 @@ type TranscriptMessageProps = {
  arrive?: boolean; pendingImages?: number; assistantIdentity?: AssistantIdentity;
  onSpecialist?: (author: SpecialistReplyAuthor)=>void; onInspectProcess?: ()=>void;
  hideIdentity?: boolean; compactIdentity?: boolean; continued?: boolean; roleBreak?: boolean;
- motion?: AvatarMotion; nameMotion?: boolean; taskLabel?: string; foldSpecialistProcess?: boolean;
+ motion?: AvatarMotion; nameMotion?: boolean; foldSpecialistProcess?: boolean;
  showReplyActions?:boolean; processHeaderId?:string;
  requestProcess?:UserMessageProcess;
 };
 export function TranscriptMessage({
  message,sessionId,resources,arrive=false,pendingImages,assistantIdentity,onSpecialist,onInspectProcess,onContinueDuty,dutyTitle,dutyVisit,
- hideIdentity=false,compactIdentity=false,continued=false,roleBreak=false,motion='idle',nameMotion,taskLabel,foldSpecialistProcess=false,showReplyActions=true,processHeaderId=message.id,requestProcess,
+ hideIdentity=false,compactIdentity=false,continued=false,roleBreak=false,motion='idle',nameMotion,foldSpecialistProcess=false,showReplyActions=true,processHeaderId=message.id,requestProcess,
 }:TranscriptMessageProps) {
  const [animate]=useState(()=>arrive&&message.role==='user'&&!document.hidden&&!window.matchMedia("(prefers-reduced-motion: reduce)").matches);
  // Handoffs belong to execution records, not the human-facing conversation.
@@ -228,11 +228,9 @@ export function TranscriptMessage({
  const collapseProcess=!!activity&&foldSpecialistProcess&&!!reportText.trim();
  const steps=message.author?.rootTurnId&&message.specialistSteps?.rootTurnId===message.author.rootTurnId?message.specialistSteps:undefined;
  const renderHeader=(metadata?:ReactNode,mergedBackend=false)=>message.role==='assistant'&&<ReplyProcessHeader id={processHeaderId}
-  inline={!message.author&&!hideIdentity&&!continued} renderIdentity={timing=><>
+  inline={!message.author&&!hideIdentity&&!continued} renderIdentity={timing=>
    <ReplyIdentity identity={assistantIdentity} author={message.author} showBackendName={!mergedBackend&&message.codexActivity?.some(item=>item.kind!=='text')} hideBackend={mergedBackend} onSpecialist={onSpecialist}
-    hidden={hideIdentity} compact={compactIdentity} continued={continued} motion={motion} nameMotion={nameMotion} metadata={metadata??timing} trailing={summarySwitch}/>
-   {taskLabel&&<small className="pilot-specialist-task-label">{taskLabel}</small>}
-  </>}/>;
+    hidden={hideIdentity} compact={compactIdentity} continued={continued} motion={motion} nameMotion={nameMotion} metadata={metadata??timing} trailing={summarySwitch}/>}/>;
  const specialistHeader=message.role==='assistant'&&message.author?.kind==='specialist'&&!hideIdentity&&!continued?renderHeader:undefined;
  const process=activity&&<SpecialistExecutionProcess key="process" items={activity} report={message} collapse={collapseProcess} onInspect={onInspectProcess} renderHeader={specialistHeader}>
    {steps?.steps.length?<SpecialistStepRecords progress={steps} activity={activity} reportText={message.text} chronological={collapseProcess}/>:undefined}
@@ -689,7 +687,7 @@ function AITranscriptContent({ dutyWorkspace,history,windowGroupHistory,proseInC
         :(turnDispatchRows.length>0||savedReports.length>0)&&
             <PilotReportGroup members={participants} count={reports.length} fold={fold} connected={pilotConnected&&connected}>
               <PilotSpecialistConversation rows={turnDispatchRows} arriving={arrivingSpecialists} onSpecialist={onSpecialist} connected={pilotConnected} subscribeWorkerEvents={subscribeWorkerEvents} workerSnapshots={workerSnapshots} onObservedTurn={onObservedTurn} onReportPresented={onPilotReportsPresented?onReportPresented:undefined} reportArrives={replyArrives} taskLabels={taskLabels} onInspectProcess={onInspect}/>
-              {savedReports.map(message=><TranscriptMessage key={message.id} message={message} sessionId={snapshot.session.id} arrive={replyArrives(message.id)} assistantIdentity={assistantIdentity} onSpecialist={onSpecialist} hideIdentity={hideReplyIdentity} taskLabel={taskLabels.get(message.author!.workerId)}
+              {savedReports.map(message=><TranscriptMessage key={message.id} message={message} sessionId={snapshot.session.id} arrive={replyArrives(message.id)} assistantIdentity={assistantIdentity} onSpecialist={onSpecialist} hideIdentity={hideReplyIdentity}
                 foldSpecialistProcess={foldSpecialistProcess} onInspectProcess={onInspect}
                 dutyVisit={duty?.separateReports.has(message.id)?dutyVisit(message.id):undefined}/>)}
             </PilotReportGroup>;
