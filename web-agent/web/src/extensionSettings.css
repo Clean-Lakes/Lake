@@ -84,6 +84,8 @@
 .model-settings-page .mcp-extra-fields .field-label { margin:10px 0 0; }
 .mcp-json-input { min-height:240px; white-space:pre; overflow-wrap:normal; }
 .mcp-json-file { display:flex; align-items:center; flex-wrap:wrap; gap:8px 14px; }
+.mcp-import-suggestion { display:flex; flex-wrap:wrap; align-items:center; gap:8px 14px; }
+.mcp-import-suggestion .settings-note { flex:1 1 240px; margin:0; overflow-wrap:anywhere; }
 .mcp-server-list { overflow:hidden; }
 .workspace-setting-row.mcp-server-row { justify-content:flex-start; }
 .mcp-server-row > svg { flex:none; color:var(--text-secondary); }

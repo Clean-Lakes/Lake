@@ -6,6 +6,7 @@ import { lstatSync, readFileSync, realpathSync, existsSync, mkdirSync, openSync,
 import { basename, dirname, join, resolve, sep } from "node:path";
 import { homedir } from "node:os";
 import type { MCPServerConfig, SkillConfig } from "../../web-agent/shared/contracts";
+import { usesDefaultMottyDirectory } from "../../web-agent/shared/mcp-launch";
 import { HttpError, id, LakeStore, now } from "./store";
 import { digest, text } from "./tasks";
 import type { LakeSecurity } from "./security";
@@ -181,9 +182,18 @@ export class LakeExtensions {
       record.connecting = client.connect(transport, { signal, timeout: server.timeoutMs }).then(() => {
         if (server.protocolVersion && client.getNegotiatedProtocolVersion() !== server.protocolVersion) throw new HttpError(409, "MCP 服务未使用指定协议版本");
         if (this.adapters.get(serverId) !== expected || digest(this.raw(serverId)) !== hash || signal.aborted) throw new HttpError(409, "MCP 配置或调用状态已改变");
-      }).catch(async () => {
-        if (this.adapters.get(serverId) === expected) this.adapters.delete(serverId);
+      }).catch(async error => {
+        const replaced = this.adapters.get(serverId) !== expected;
+        if (!replaced) this.adapters.delete(serverId);
         await client.close().catch(() => {});
+        if (signal.aborted) throw new HttpError(409, "MCP 调用已取消");
+        if (replaced) throw new HttpError(409, "MCP 配置或调用状态已改变");
+        // Only preserve host-side configuration conflicts. Transport failures
+        // (including rejected HTTP redirects) keep the public 502 contract.
+        if (error instanceof HttpError && error.status === 409) throw error;
+        if (process.platform === "darwin" && usesDefaultMottyDirectory(server, Object.keys(server.env ?? {}).length > 0)) {
+          throw new HttpError(502, "无法连接 Motty MCP。Lake 使用独立主目录，当前启动参数未指定配置目录。请在控制台 → MCP 工具中编辑该服务，补充配置目录后保存并测试连接。");
+        }
         throw new HttpError(502, "无法连接 MCP，请检查地址、命令及认证配置");
       });
     }
@@ -210,7 +220,11 @@ export class LakeExtensions {
     let cursor: string | undefined;
     const seen = new Set<string>();
     do {
-      const page = await record.client.listTools(cursor ? { cursor } : {}, { signal, timeout: server.timeoutMs, cacheMode: "refresh" });
+      const page = await record.client.listTools(cursor ? { cursor } : {}, { signal, timeout: server.timeoutMs, cacheMode: "refresh" }).catch(() => {
+        if (signal.aborted) throw new HttpError(409, "MCP 调用已取消");
+        if (this.adapters.get(serverId) !== record) throw new HttpError(409, "MCP 配置或调用状态已改变");
+        throw new HttpError(502, "已连接 MCP，但读取工具列表失败。请检查服务的工具列表和访问权限。");
+      });
       tools.push(...page.tools.map((tool) => ({ name: tool.name, description: this.scrub(tool.description ?? ""), inputSchema: tool.inputSchema })));
       if (tools.length > 1000 || page.nextCursor && seen.has(page.nextCursor)) throw new HttpError(502, "MCP 目录分页无效或超过 1000 个工具");
       cursor = page.nextCursor; if (cursor) seen.add(cursor);
@@ -303,7 +317,12 @@ export class LakeExtensions {
     const before = this.fence(projectId, input.server_id, options); this.verifyPins(before, input);
     const result = await this.test(input.server_id, signal), after = this.fence(projectId, input.server_id, options); this.verifyPins(after, input);
     const binding = this.binding(projectId, input.server_id);
-    return { ...result, tools: result.tools.filter((tool) => !binding.ToolNames || binding.ToolNames.includes(tool.name)), configurationRevision: after.configurationHash, bindingRevision: after.bindingHash };
+    // Settings can display launch options. Worker receipts must not include
+    // the local profile path, process arguments or endpoint.
+    const { id, name, transport } = result.server;
+    return { server: { id, name, transport }, catalogHash: result.catalogHash,
+      tools: result.tools.filter((tool) => !binding.ToolNames || binding.ToolNames.includes(tool.name)),
+      configurationRevision: after.configurationHash, bindingRevision: after.bindingHash };
   }
   async call(projectId: string, input: any, options: Record<string, unknown>, signal: AbortSignal) {
     const before = this.fence(projectId, input.server_id, options, input.tool); this.verifyPins(before, input, true);
